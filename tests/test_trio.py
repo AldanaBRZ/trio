@@ -49,13 +49,16 @@ text("hello from " + me)
 task = Path("_trio/TASK.md").read_text()
 (ctl / ("task-" + me)).write_text(task)
 phase = "reply" if "Answer each objection" in task else "rescore" if "final score, 0 to 10" in task else "other"
-(ctl / f"seen-{me}-{time.time_ns()}").write_text(json.dumps({"ai": me, "phase": phase, "files": {p.name: p.read_text() for p in Path("_trio").iterdir()}, "tree": sorted(str(p) for p in Path(".").rglob("*"))}))
+(ctl / f"seen-{me}-{time.time_ns()}").write_text(json.dumps({"ai": me, "phase": phase, "files": {p.name: p.read_text() for p in Path("_trio").iterdir() if p.is_file()}, "tree": sorted(str(p) for p in Path(".").rglob("*"))}))
 if (ctl / f"fail-{me}-{phase}").exists(): sys.exit("plan limit")
 step = "audit" if Path("_trio/changes.diff").exists() else "fix" if Path("_trio/audits.json").exists() else "work" if Path("_trio/chosen.json").exists() else ""
 if (ctl / f"limit-{step}").exists(): (ctl / f"limit-{step}").unlink(); Path("half").write_text("x"); sys.exit("You've hit your 5-hour limit")
 if (ctl / ("hang-" + me)).exists() and not sid and "PLEASE" not in task:
     k = subprocess.Popen(["sleep", "300"]); (ctl / ("kid-" + me)).write_text(str(k.pid)); time.sleep(300)
-if "single most valuable" in task or "research question in AI" in task: r = {"title": {"claude": "Alpha", "gpt": "Beta", "gemini": "Gamma"}[me], "plan": "p", "why": "w", "could_fail_because": "c", "needs_human": None}
+if "Give your two best" in task:
+    if (ctl / f"mute-{me}").exists(): sys.exit("plan limit")
+    r = {"ideas": [{"title": f"Idea {i} of {me}", "question": "Is it so?", "why": "w", "prior": "https://example.org/x", "first": "f"} for i in range(3)] + ["odd"]}
+elif "single most valuable" in task or "research question in AI" in task: r = {"title": {"claude": "Alpha", "gpt": "Beta", "gemini": "Gamma"}[me], "plan": "p", "why": "w", "could_fail_because": "c", "needs_human": None}
 elif phase == "reply": r = {"replies": [{"review": "R1", "answer": "conceded"}, "odd"], "plan": "better plan" if me == "gemini" else None}
 elif phase == "rescore": r = {"scores": [{"id": p["id"], "score": 9 if p["proposal"]["title"] == "Gamma" else 5, "why": "good evidence"} for p in json.load(open("_trio/discussion.json"))] + [{"id": "P9", "score": 10}, 7, {"id": "P1", "score": 99}]}
 elif "Score 0-10" in task: r = {"reviews": [{"id": p["id"], "score": 5, "strongest_objection": "o"} for p in json.load(open("_trio/proposals.json"))]}
@@ -63,6 +66,9 @@ elif "Try to break it" in task and (ctl / "block").exists() and ((ctl / "always"
 elif "Try to break it" in task: r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []}
 else:
     Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho in $(date +%s%N) $TRIO_OUT >> $FAKE/jobs; while [ -e $FAKE/slow ]; do sleep .1; done; echo out $(date +%s%N) $TRIO_OUT >> $FAKE/jobs\necho 42 > $TRIO_OUT/n\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
+if "summary" in r and (ctl / "shelf").exists():
+    Path("src").mkdir(exist_ok=True); Path("src/tool.py").write_text("print(1)\n")
+    r["library"] = [{"kind": "paper", "title": "On checks", "note": "Checks help.", "source": "https://example.org/p"}, {"kind": "tool", "title": "Counter", "note": "Counts.", "source": "src/tool.py"}, {"kind": "tool", "title": "Outside", "note": "n", "source": "/etc/hostname"}, {"kind": "tool", "title": "Up", "note": "n", "source": "../../state.json"}, {"kind": "claim", "title": "No"}, "odd"]
 if (ctl / "routine").exists():
     if "title" in r: r["routine"] = True
     for x in r.get("reviews", []) + r.get("scores", []):
@@ -506,8 +512,8 @@ class Many(Web):
         shutil.move(self.ds[2], self.t / "gone"); self.assertTrue(self.one("c")["missing"]); self.req("POST", "/do", {"do": "forget", "study": self.ids["c"]}); self.assertEqual(len(self.home()["studies"]), 3); self.assertTrue((self.t / "gone/BRIEF.md").exists())
 
     def test_many_keep_some_for_yourself(self):
-        self.fast(); self.plan({"claude": 20, "gpt": 20, "gemini": 20}); a = self.go(self.ds[0], "run", "--rounds", "1"); n = self.until(lambda: self.one("study")["needs"])
-        self.assertEqual(len(n), 1); self.assertRegex(n[0]["text"], r"^GPT has 16% of its week left, and you keep 20% for yourself, so this study waits until \w+ \d\d:\d\d\.$"); self.assertFalse((self.ctl / "calls").exists())
+        self.fast(); self.plan({"claude": 20, "gpt": 40, "gemini": 20}); a = self.go(self.ds[0], "run", "--rounds", "1"); n = self.until(lambda: self.one("study")["needs"])
+        self.assertEqual(len(n), 1); self.assertRegex(n[0]["text"], r"^GPT has \d\d% of its week left, and you keep 40% for yourself, so this study waits until \w+ \d\d:\d\d\.$"); self.assertFalse((self.ctl / "calls").exists())
         self.assertEqual([x["do"] for x in n[0]["ask"]], ["spend", "switch"]); self.assertEqual(self.one("study")["now"], "This study waits for you, or for a plan limit.")
         b = self.go(self.ds[1], "run", "--rounds", "1"); self.until(lambda: self.one("b")["needs"]); post = lambda name, x: self.assertEqual(self.req("POST", "/do", {"study": self.ids[name], **{k: v for k, v in x.items() if k != "label"}})[0], 200)
         post("b", n[0]["ask"][1]); self.assertEqual(b.wait(60), 0); self.assertNotIn("gpt", {c["ai"] for c in self.calls()}); self.assertIsNone(a.poll())
@@ -573,6 +579,34 @@ class Many(Web):
         for d in (30, 40, 90): m.note_use(drops={"claude": d})
         self.assertEqual(m.usual_drop("claude"), 40); m.write_json(m.home() / "limits.json", {"claude": {"tried": time.time(), "at": time.time(), "rows": [{"name": "5-hour", "left": 35, "resets": time.time() + 999}]}}); self.assertEqual(m.too_low(["claude"])[0]["text"], "Claude has 35% of its 5-hour limit left, and a round usually takes about 40%")
         m.allow("claude", "5-hour"); self.assertEqual(m.too_low(["claude"]), [])
+
+    def test_many_unread_limits_are_told(self):
+        self.fast(); (self.ctl / "nolimits").touch(); self.at(self.d, "run", "--rounds", "1"); self.assertIn("what is left of Claude and Gemini and GPT could not be read, so the part that you keep was not checked", self.feed(self.d))
+
+    def test_many_library(self):
+        self.fast(); (self.ctl / "shelf").touch(); (self.ctl / "block").touch(); a, b = self.ds[:2]; self.at(a, "run", "--rounds", "1"); lib = self.home()["library"]
+        self.assertEqual(sorted((x["kind"], x["title"], x["audited"]) for x in lib), [("finding", "Alpha", True), ("mistake", "", True), ("paper", "On checks", True), ("tool", "Counter", True)]); m = next(x for x in lib if x["kind"] == "mistake"); self.assertEqual((m["note"], m["fixed"], m["study"], m["round"]), ("seed is wrong", True, "study", 1))
+        self.assertFalse((a / ".trio/copies/claude-propose/_trio/library.json").exists()); self.at(b, "run", "--rounds", "1"); t = b / ".trio/copies/gemini-propose/_trio"; got = json.loads((t / "library.json").read_text()); self.assertEqual(len(got), 4); self.assertEqual({x["study"] for x in got}, {"study"})
+        for w in ("claude", "gpt", "gemini"): self.assertNotIn(w, (t / "library.json").read_text().lower())
+        f = next(x["file"] for x in got if x["kind"] == "tool"); self.assertEqual((t / "library" / f).read_text(), "print(1)\n"); self.assertEqual(subprocess.run(["git", "-C", b, "ls-files", "_trio"], text=True, capture_output=True).stdout, "")
+        self.assertEqual(self.req("POST", "/do", {"do": "library-out", "id": m["id"]})[0], 200); self.assertEqual(self.req("POST", "/do", {"do": "library-out", "id": m["id"]})[0], 400); self.assertNotIn(m["id"], [x["id"] for x in self.home()["library"]])
+
+    def test_many_library_from_failed_rounds(self):
+        self.fast(); (self.ctl / "shelf").touch(); (self.ctl / "block").touch(); (self.ctl / "always").touch(); self.at(self.d, "run", "--rounds", "1"); lib = self.home()["library"]
+        self.assertEqual({(x["kind"], x["audited"]) for x in lib}, {("mistake", False)}); self.assertEqual({x["fixed"] for x in lib}, {False}); self.assertFalse((self.t / "home/library").exists())  # its papers, tools and findings stay out
+
+    def test_many_scout(self):
+        s = lambda: self.home()["scout"]; self.assertFalse(s()["on"]); self.assertFalse(self.m.scout_due()); import datetime as dt; day = dt.date.today(); post = lambda **x: self.req("POST", "/do", x)[0]; (self.d / "BRIEF.md").write_text("## Question\na question\n\n## What we have\nTwo old PCs.\n")
+        for bad in ({"day": 7, "on": True}, {"day": True, "on": True}, {"day": 1}): self.assertEqual(post(do="scout", **bad), 400)
+        self.assertEqual(post(do="scout", on=True, day=day.weekday()), 200); self.assertFalse(self.m.scout_due()); self.assertTrue(self.m.scout_due(day + dt.timedelta(days=7))); self.assertTrue(self.m.scout_due(day + dt.timedelta(days=9)))  # also when Trio was closed on the day
+        (self.ctl / "mute-gemini").touch(); self.plan({"claude": 0, "gpt": 40, "gemini": 0}); self.assertEqual(post(do="look-now"), 200); r = self.until(lambda: (x := s())["note"] and not x["busy"] and x)
+        self.assertEqual([i["title"] for i in r["ideas"]], ["Idea 0 of claude", "Idea 1 of claude"]); self.assertRegex(r["note"], r"GPT was left out: GPT has \d\d% of its week left, and you keep 40% for yourself\."); self.assertIn("Gemini gave no answer.", r["note"])
+        self.assertEqual({c["argv"][c["argv"].index("--model") + 1] for c in self.calls() if c["ai"] == "claude"}, {"opus"}); self.assertEqual([x["name"] for x in self.home()["studies"]], ["study", "b", "c"]); self.assertIn("## What we have\nTwo old PCs.\n\n## Topics already taken\n- a question\n", (self.t / "home/scout/BRIEF.md").read_text())
+        self.assertEqual(post(do="drop-idea", id=r["ideas"][0]["id"]), 200); self.assertEqual(len(s()["ideas"]), 1); self.assertEqual(self.state()["round"], 0)
+
+    def test_many_missed_scout_runs_at_the_next_start(self):
+        self.m.write_json(self.m.home() / "scout.json", {"on": True, "day": 2, "last": "2020-01-01"}); p = subprocess.Popen([sys.executable, "-u", SRC, "ui", self.d, "--no-open"], env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.stdin.close(), p.wait())); self.assertEqual(len(self.until(lambda: self.m.scout_plan()["ideas"], 40)), 6); time.sleep(1); self.assertEqual(len(self.m.scout_plan()["ideas"]), 6); p.terminate(); p.wait(20)
 
     def test_many_old_single_study(self):
         self.two_jobs(); shutil.rmtree(self.t / "home"); (self.t / "home").mkdir(); self.plan({"gpt": 0}); f = self.d / ".trio/state.json"; s = json.loads(f.read_text()); s["jobs"][0]["status"] = "running"; f.write_text(json.dumps(s))  # an older version was closed during an experiment

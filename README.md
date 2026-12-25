@@ -94,6 +94,13 @@ stops other programs. An experiment's results go into its study before its next 
   goes on from the same step, also after a restart. Such a round is not a failed one.
 - **The stop rule.** After two failed audits in a row, a study stops and asks how to go on. You can
   also pause it.
+- **The library.** When a round ends, Trio passes on what other studies can use: papers, tools and a
+  plain finding from rounds that passed, and the auditors' objections from all rounds. Each entry
+  names its study, round and source, and says whether it was audited. The AIs of other studies get
+  a copy. A finding needs a new check in the study that uses it. You can take entries out.
+- **The scout** is off until you turn it on. Then the cheaper models look for new topics once a
+  week, on the day you choose, or at the next start if Trio was closed. It gives you a list of
+  ideas that nobody has checked yet. It never starts a study.
 
 ## From a terminal
 
@@ -131,7 +138,7 @@ criticising, discussing, working, auditing and fixing have run so far, on one co
 else has been tried only with stand-ins, including going on after a round that was set aside with
 "One more fix", declining an experiment, cheaper models for routine work,
 falling back when a model is refused, approving an experiment, several studies at once, waiting for a
-plan limit, shares, and the stop rule. No finding made with Trio has been published or checked by others yet.
+plan limit, shares, the stop rule, the library and the scout. No finding made with Trio has been published or checked by others yet.
 
 ## License
 
