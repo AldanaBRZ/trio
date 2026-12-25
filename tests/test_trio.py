@@ -1,10 +1,13 @@
 """Tests with stand-ins for claude, codex and agy. Run: python3 tests/test_trio.py"""
-import http.client, importlib.util, json, os, shutil, signal, subprocess, sys, tempfile
+import http.client, importlib.util, json, os, re, shutil, signal, subprocess, sys, tempfile
 import threading, time, unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SRC = next(p for p in (HERE.parent / "trio.py", HERE.parent / "trio_new.py") if p.exists())
+SRC = HERE.parent / "trio.py"
+sys.path.insert(0, str(HERE.parent))
+sys.dont_write_bytecode = True
+import view
 FAKE = r'''#!/usr/bin/env python3
 import json, os, subprocess, sys, time
 from pathlib import Path
@@ -52,7 +55,7 @@ elif "Score 0-10" in task: r = {"reviews": [{"id": p["id"], "score": 5, "stronge
 elif "Try to break it" in task and (ctl / "block").exists() and me == "gemini" and not (ctl / "blocked").exists(): (ctl / "blocked").touch(); r = {"verdict": "block", "checked": ["ran it"], "blocking": ["seed is wrong"], "minor": []}
 elif "Try to break it" in task: r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []}
 else:
-    Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("echo 42 > $TRIO_OUT/n\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it"}
+    Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho 42 > $TRIO_OUT/n\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
 r = json.dumps(r)
 if me == "claude": out({"type": "result", "session_id": s, "is_error": False, "result": r})
 elif me == "gpt": Path(a[a.index("-o") + 1]).write_text(r)
@@ -200,16 +203,18 @@ class Web(Base):
         super().setUp()
         spec = importlib.util.spec_from_file_location("trio_t", SRC); self.m = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.m)
         old = dict(os.environ); os.environ.update(self.env); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
-        self.srv, self.link, self.page = self.m.make_server(str(self.d))
+        self.srv, self.link, self.page = self.m.make_server(str(self.d), ports=(0,))
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.addCleanup(lambda: (self.srv.shutdown(), self.srv.server_close()))
         self.port = self.srv.server_port; self.url = self.link().split(str(self.port), 1)[1]
-        code, body = self.req("GET", self.url, key=None); self.assertEqual(code, 200)
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20); c.request("GET", self.url, headers={"Host": f"trio.localhost:{self.port}"}); x = c.getresponse(); x.read(); c.close()
+        self.assertEqual((x.status, x.headers["Location"]), (303, "/")); self.set_cookie = x.headers["Set-Cookie"]; self.cookie = self.set_cookie.split(";")[0]
+        code, body = self.req("GET", "/", key=None, cookie=self.cookie); self.assertEqual(code, 200)
         self.html = body; self.key = body.split('KEY = "')[1].split('"')[0]
 
-    def req(self, m, path, body=None, key="", host=None):
+    def req(self, m, path, body=None, key="", host=None, cookie=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
-        h = {"Host": host or f"127.0.0.1:{self.port}"}
+        h = {"Host": host or f"trio.localhost:{self.port}"} | ({"Cookie": cookie} if cookie else {})
         if key is not None: h["X-Trio-Key"] = key or self.key
         c.request(m, path, json.dumps(body) if body else None, h); r = c.getresponse(); t = r.read().decode(); c.close()
         return r.status, t
@@ -217,19 +222,29 @@ class Web(Base):
     def test_doors(self):
         self.assertEqual(self.srv.server_address[0], "127.0.0.1")
         self.assertEqual(self.req("GET", self.url, key=None)[0], 403)
-        for k, h in ((None, None), ("bad", None), ("", "evil.example"), ("", f"evil.example:{self.port}")):
+        for k, h in ((None, None), ("bad", None), ("", "evil.example"), ("", f"evil.example:{self.port}"), ("", f"127.0.0.1:{self.port}")):
             self.assertEqual(self.req("GET", "/look?from=-1", key=k, host=h)[0], 403)
             self.assertEqual(self.req("POST", "/do", {"do": "say", "to": "all", "text": "x"}, key=k, host=h)[0], 403)
         self.assertFalse((self.d / ".trio/messages.jsonl").exists())
         self.assertEqual(self.req("GET", "/doc?name=../.trio/state.json")[0], 404)
         for f in self.t.rglob("*"):
             if f.is_file(): self.assertNotIn(self.key.encode(), f.read_bytes())
-        self.assertNotIn("innerHTML", self.html)
+        self.assertNotIn("innerHTML", self.html); self.assertNotIn("insertAdjacent", self.html); self.assertNotRegex(self.html, r'(src|href)="?https?:')
+        ticket = self.cookie.split("=", 1)[1]
+        for f in self.t.rglob("*"):
+            if f.is_file(): self.assertNotIn(ticket.encode(), f.read_bytes())
+
+    def test_refresh(self):
+        for flag in ("HttpOnly", "SameSite=Strict"): self.assertIn(flag, self.set_cookie)
+        self.assertNotIn(self.key, self.set_cookie)
+        for _ in range(2): self.assertEqual(self.req("GET", "/", key=None, cookie=self.cookie)[0], 200)
+        for c, h in ((None, None), (self.cookie + "x", None), (self.cookie, "evil.example"), (self.cookie, f"127.0.0.1:{self.port}")): self.assertEqual(self.req("GET", "/", key=None, cookie=c, host=h)[0], 403)
+        self.assertEqual(self.req("GET", "/look?from=-1", key=None, cookie=self.cookie)[0], 403)  # the cookie alone gives no data
 
     def test_brief_switch_say(self):
         self.assertEqual(self.req("POST", "/do", {"do": "brief", "text": "new q"})[0], 200); self.assertEqual((self.d / "BRIEF.md").read_text(), "new q")
         self.req("POST", "/do", {"do": "switch", "ai": "gpt", "on": False}); self.req("POST", "/do", {"do": "say", "to": "gpt", "text": "hey"})
-        d = json.loads(self.req("GET", "/look?from=-1")[1]); self.assertFalse(d["ais"][1]["on"]); self.assertEqual(d["events"][-1]["text"], "hey")
+        d = json.loads(self.req("GET", "/look?from=-1")[1]); self.assertFalse(d["ais"][1]["on"]); self.assertEqual(d["events"][-1]["items"], [{"say": "hey"}])
         self.assertEqual(json.loads(self.req("GET", f"/look?from={d['next']}")[1])["events"], [])
         self.assertEqual(self.req("POST", "/do", {"do": "switch", "ai": "../x", "on": False})[0], 400)
 
@@ -266,6 +281,37 @@ class Web(Base):
         (self.ctl / "nolimits").touch(); time.sleep(5.1); self.req("POST", "/do", {"do": "limits"})
         d2 = self.until(lambda: (x := look()) and all(v["failed"] for v in x.values()) and x); self.assertEqual(d2["gpt"]["rows"], d["gpt"]["rows"])
 
+    def test_needs_summary_results_and_integrity(self):
+        look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); research = lambda: json.loads(self.req("GET", "/research")[1])
+        self.assertEqual((look()["needs"], research()["claims"], research()["loose"], research()["results"], research()["rounds"]), ([], [], False, [], []))
+        self.cli("run", "--rounds", "1"); d = look()
+        self.assertEqual([n["go"] for n in d["needs"]], ["Experiments"]); self.assertEqual(d["jobs"][0]["about"], "Runs the pilot. One minute.\nCounts against: a flat line.")
+        self.assertEqual([x["mark"] for x in d["story"]["steps"]], ["done"] * 5 + ["skipped", "done"]); self.assertIn("passed the audit", d["story"]["now"])
+        x = research()["rounds"][0]; self.assertEqual((x["plain"], x["passed"], x["lead"], x["fixes"]), ("They tried a thing.", True, "gemini", 0))
+        self.cli("approve", "r1-pilot"); self.assertEqual(look()["needs"], []); c = research()["results"][0]; self.assertEqual((c["ok"], c["charts"][0]["series"][0]["points"][0]["n"]), (True, 5))
+        (self.d / "results/r1-pilot/chart.json").write_text("{}"); self.assertIn("no longer what", look()["needs"][0]["text"]); c = research()["results"][0]; self.assertEqual((c["ok"], c["charts"]), (False, []))
+        self.cli("off", "gpt"); self.cli("off", "claude"); self.assertTrue(any("two AIs must be on" in n["text"] for n in look()["needs"]))
+
+    def test_new_version_loads_and_the_run_goes_on(self):
+        for f in ("trio.py", "view.py", "page.html"): shutil.copy(HERE.parent / f, self.t / f)
+        p = subprocess.Popen([sys.executable, "-u", self.t / "trio.py", "ui", self.d, "--no-open"], env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.stdout.close(), p.stdin.close(), p.wait()))
+        link = next(m for m in (re.search(r"localhost:(\d+)(/open\S+)", p.stdout.readline()) for _ in range(9)) if m); self.port = int(link[1])
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20); c.request("GET", link[2], headers={"Host": f"trio.localhost:{self.port}"}); x = c.getresponse(); x.read(); c.close(); cookie = x.headers["Set-Cookie"].split(";")[0]
+        self.key = self.req("GET", "/", key=None, cookie=cookie)[1].split('KEY = "')[1].split('"')[0]
+        look = lambda: json.loads(self.req("GET", "/look?from=-1")[1])
+        def tries():
+            try: return look()
+            except (OSError, http.client.HTTPException): return None
+        (self.ctl / "hang-gpt").touch(); self.req("POST", "/do", {"do": "pitch"}); kid = self.kid("gpt"); self.assertFalse(look()["update"])
+        (self.t / "page.html").write_text((self.t / "page.html").read_text().replace("<title>Trio", "<title>Newer")); self.assertTrue(look()["update"])
+        good = (self.t / "view.py").read_text(); (self.t / "view.py").write_text("oops("); self.assertEqual(self.req("POST", "/do", {"do": "load-new"})[0], 400); self.assertTrue(look()["busy"]); (self.t / "view.py").write_text(good)
+        self.assertEqual(self.req("POST", "/do", {"do": "load-new"})[0], 200); time.sleep(0.6)
+        self.assertFalse(self.until(tries)["update"]); self.assertIn("<title>Newer", self.req("GET", "/", key=None, cookie=cookie)[1])
+        self.assertTrue(look()["busy"]); self.assertTrue(alive(kid))
+        for f in Path(f"/proc/{p.pid}").glob("[ce][mn][dv]*"): self.assertNotIn(self.key.encode(), f.read_bytes())
+        p.send_signal(signal.SIGHUP); p.wait(40); self.until(lambda: not alive(kid))  # closing the window still stops them
+
     def test_run_approve_stop_now(self):
         look = lambda: json.loads(self.req("GET", "/look?from=-1")[1])
         self.assertEqual(self.req("POST", "/do", {"do": "run", "rounds": 1})[0], 200)
@@ -275,6 +321,45 @@ class Web(Base):
         (self.ctl / "hang-gpt").touch(); self.until(lambda: self.req("POST", "/do", {"do": "pitch"})[0] == 200); kid = self.kid("gpt")
         self.assertEqual(self.req("POST", "/do", {"do": "run", "rounds": 1})[0], 400)
         self.assertEqual(self.req("POST", "/do", {"do": "stop-now"})[0], 200); self.until(lambda: not look()["busy"]); self.assertFalse(alive(kid))
+
+
+class View(unittest.TestCase):
+    def test_activity(self):
+        for line, want in (
+                ('> WebFetch {"url": "https://arxiv.org/abs/1", "prompt": "x"}', ("Opened a paper", "arxiv.org")),
+                ("> web_search https://example.com/a", ("Opened a web page", "example.com")), ("> web_search 'loops'", ("Searched the web", "loops")), ("> web_search", ("Searched the web", "")),
+                ('> read_file {"EndLine": 3, "Path": "/a/b/notes.md"}', ("Read a file", "notes.md")),
+                ('> Bash {"command": "grep -r llama-server .", "description": "Look for the server"}', ("Looked through files", "Look for the server")),
+                ('> Bash {"command": "cd x && python3 -m unittest"}', ("Ran a test", "")), ("> /bin/bash -lc 'nvidia-smi; ls'", ("Checked the graphics card", "")),
+                ("> /bin/bash -lc \"python3 - <<'P'\nimport docker\nP\"", ("Ran some Python", "")), ('> Bash {"command": "frobnicate --now"}', ("Ran a command", "")),
+                ("> brand_new_tool {}", ("Used a tool", "brand_new_tool")), ('> run_command {"CommandLine": "cat a.txt | he...', ("Looked through files", ""))):
+            self.assertEqual(view.activity(line)[1:], want, line)
+        i = view.items({"who": "claude", "text": 'I will look.\n> Read {"file_path": "/x/a.py"}\n> a quote'}); self.assertEqual([x.get("say") or x["label"] for x in i], ["I will look.", "Read a file", "> a quote"])
+        self.assertEqual(view.items({"who": "gpt", "text": 'Done.\n{"verdict": "pass", "checked": []}'})[0]["label"], "Handed in its audit")
+
+    def test_story_of_an_older_feed(self):
+        s = view.Story(); on = list(view.AIS)
+        def say(*lines):
+            for x in lines: s.add({"at": "10:00", "who": "trio", "text": x})
+            return s.state(True, on, {})
+        d = say("round 3: proposing", "claude: working", "gpt: working", "gemini: working"); self.assertEqual(d["steps"][0]["mark"], "now"); self.assertEqual(d["who"], "Claude, GPT and Gemini")
+        d = say("claude: done", "gpt: done", "gemini: unavailable, resting it. limit", "claude: working", "gpt: working"); self.assertEqual(d["steps"][1]["mark"], "now"); self.assertIn("limit", d["ais"]["gemini"]["text"])
+        d = say('round 3: gpt leads "X"', "gpt: working"); self.assertEqual((d["steps"][3]["mark"], d["title"]), ("now", "X"))
+        s.add({"at": "10:01", "who": "gpt", "text": "> todo_list", "todo": [["a", "done"], ["b", "in_progress"]]}); x = s.state(True, on, {})["ais"]["gpt"]; self.assertEqual((x["done"], x["total"], x["task"]), (1, 2, "b"))
+        d = say("gpt: done", "claude: working"); self.assertEqual(d["steps"][4]["mark"], "now"); self.assertEqual(s.phase, "audit")
+        d = say("round 3: blocked, gpt is fixing", "gpt: working"); self.assertEqual(d["steps"][5]["mark"], "now"); say("gpt: done", "claude: working"); self.assertEqual(s.phase, "audit")
+        say("round 3: parked"); self.assertIn("set aside", s.state(False, on, {})["now"])
+        say("round 4: proposing", "they need an answer from you: Which one?\nReply with: x"); self.assertIn("question for you", s.state(False, on, {})["now"]); self.assertEqual(s.question, "Which one?")
+        # a list that was cut short gives the current task but no made-up progress
+        s = view.Story(); say = s.add; say({"at": "1:00", "who": "trio", "text": "gemini: working"}); say({"at": "1:00", "who": "gemini", "text": '> update_steps {"steps": [{"status": "in_progress", "title": "A"}, {"status": "pen...'}); x = s.state(True, on, {})["ais"]["gemini"]; self.assertEqual((x["task"], x["total"]), ("A", None))
+
+    def test_claims_and_charts(self):
+        got, loose = view.claims("# Claims\n\nAbout these.\n\n### A is true\n- **Claim:** more\n  words\n- **Status:** solid\n- **Evidence:** results/x\n- **Confidence:** Low, one run\n- **What would overturn it:** B\n\n### C\n- **Evidence:** y\n- **Confidence:** Medium\n\n## Old\n- **Status:** overturned by D\n- **Evidence:** z\n\n### Odd\n- **Evidence:** q\n\n### Loose\nJust text.\n")
+        self.assertEqual([(c["title"], c["status"]) for c in got], [("A is true", "solid"), ("C", "uncertain"), ("Old", "overturned"), ("Odd", "unknown")]); self.assertEqual((got[0]["overturn"], got[0]["text"]), ("B", "more\nwords")); self.assertTrue(loose)
+        self.assertEqual(view.claims("# Claims\n\nNothing established yet.\n"), ([], False))
+        self.assertEqual(view.question("# B\n## Question\nIs it\nso?\n## Other\n"), "Is it so?"); self.assertEqual(view.question("## Question\n(what we want to find out)"), "")
+        for bad in (None, [], {"series": 1}, {"series": []}, {"series": [{"points": [{"x": 1, "y": "2"}]}]}, {"series": [{"points": [{"x": 1, "y": float("nan")}]}]}, {"series": [{"points": [{"x": [], "y": 1}]}]}): self.assertIsNone(view.chart(bad), bad)
+        c = view.chart({"series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1}]}]}); self.assertNotIn("low", c["series"][0]["points"][0]); self.assertIsNone(c["series"][0]["points"][0]["n"])
 
 
 if __name__ == "__main__":

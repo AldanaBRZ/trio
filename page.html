@@ -2,122 +2,136 @@
 <html lang="en"><head><meta charset="utf-8"><title>Trio</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style nonce="{{NONCE}}">
-:root{color-scheme:light dark;--bg:#f6f6f4;--card:#fff;--ink:#1d1d1b;--dim:#6a6a66;--line:#dcdcd6;--claude:#b4542f;--gpt:#1f7a55;--gemini:#2f62c4;--warn:#fff0c9;--warnink:#5b4300}
-@media (prefers-color-scheme:dark){:root{--bg:#171716;--card:#21211f;--ink:#ecece8;--dim:#a0a09a;--line:#3a3a36;--claude:#e98a63;--gpt:#5cc39a;--gemini:#86aaf5;--warn:#453708;--warnink:#ffe9ad}}
+:root{color-scheme:light dark;--bg:#f5f5f3;--card:#fff;--ink:#1c1c1a;--dim:#62625d;--line:#dcdcd6;--soft:#eeeeea;--claude:#f47230;--gpt:#00b894;--gemini:#257de0;--accent:#257de0;--warn:#fff1cc;--warnline:#c98a00;--good:#1d7a35;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#20201e;--ink:#ecece8;--dim:#a3a39d;--line:#3a3a36;--soft:#2a2a27;--claude:#e76624;--gpt:#00a888;--gemini:#338ced;--accent:#338ced;--warn:#3b3009;--warnline:#d9a520;--good:#6cc784;--bad:#ff8a80}}
 *{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;padding:16px;display:flex;flex-direction:column;gap:12px;min-height:100vh}
-button,input,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 12px}
-button{cursor:pointer}button:hover:not(:disabled){border-color:var(--dim)}button:disabled{opacity:.45;cursor:default}
-:focus-visible{outline:2px solid var(--gemini);outline-offset:1px}
-header{display:flex;flex-wrap:wrap;gap:8px;align-items:center}h1{font-size:18px;margin:0}#state{color:var(--dim);margin-right:auto}
-#rounds{width:4.5em}
-.note{background:var(--warn);color:var(--warnink);border-radius:6px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+body{margin:0 auto;max-width:1500px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;padding:16px;display:flex;flex-direction:column;gap:12px}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px 11px}
+button{cursor:pointer}button:hover:not(:disabled){border-color:var(--dim)}button:disabled{opacity:.45;cursor:default}button.main{border-color:var(--accent);font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+h1,h2,h3,p,ol,ul{margin:0}h1{font-size:18px}h2{font-size:16px}h3{font-size:15px}
+p,li,h2,h3,summary{overflow-wrap:anywhere}p{white-space:pre-wrap}.dim,small{color:var(--dim)}small{font-size:13px}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center}header h1{margin-right:auto}#rounds{width:4em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+#now h2{font-size:21px;line-height:1.35}#now>p{color:var(--dim)}
+#steps{display:flex;list-style:none;padding:0;margin-top:14px}
+#steps li{flex:1;min-width:0;text-align:center;position:relative;font-size:14px;color:var(--dim);padding:0 2px}
+#steps li::before{content:"";position:absolute;top:13px;left:-50%;width:100%;height:2px;background:var(--line)}#steps li:first-child::before{display:none}
+#steps i{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;width:28px;height:28px;margin:0 auto 4px;border-radius:50%;font-style:normal;background:var(--card);border:2px solid var(--line)}
+#steps .done i{border-color:var(--good);color:var(--good)}#steps .now i{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 0 0 4px var(--soft)}#steps .stopped i{border-color:var(--warnline)}
+#steps .now,#steps .stopped{color:var(--ink);font-weight:600}#steps small{display:block;font-weight:400}
+#needs.some{background:var(--warn);border-color:var(--warnline)}#needs ul{list-style:none;padding:0;display:grid;gap:8px;margin-top:6px}#needs li{display:flex;gap:10px;align-items:start;justify-content:space-between;white-space:pre-wrap}
+#alert{border-color:var(--bad)}
 #cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.col{background:var(--card);border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;height:60vh;min-height:380px}
-.col.off{opacity:.6}.head{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line)}
-.head b{font-size:16px}.head span{color:var(--dim);font-size:13px;margin-right:auto;overflow-wrap:anywhere}
-.claude b{color:var(--claude)}.gpt b{color:var(--gpt)}.gemini b{color:var(--gemini)}
-.limits{padding:6px 12px;border-bottom:1px solid var(--line);font-size:13px}.limits div{display:grid;grid-template-columns:6.5em 1fr auto;gap:8px;align-items:center}.limits .free{grid-template-columns:6.5em 1fr}.limits progress{width:100%;height:8px;accent-color:var(--gpt)}.limits .low{color:var(--claude);font-weight:600}.limits .low progress{accent-color:var(--claude)}.limits a{color:inherit}.limits small{color:var(--dim)}
-.feed{overflow-y:auto;padding:8px 12px;flex:1}.feed p,#progress p{margin:0 0 8px;white-space:pre-wrap;overflow-wrap:anywhere}
-.feed p.tool{font:12.5px/1.45 ui-monospace,Consolas,monospace;color:var(--dim)}
-p.you{background:var(--bg);border-radius:6px;padding:4px 8px}time{color:var(--dim);font-size:12px;margin-right:6px}
-#say{display:flex;gap:8px}#say textarea{flex:1;resize:vertical;height:42px;min-width:0}
-nav{display:flex;flex-wrap:wrap;gap:4px}nav button[aria-selected=true]{border-color:var(--ink);font-weight:600}
-#panel{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;min-height:180px;max-height:60vh;overflow-y:auto}
-pre{margin:0 0 8px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,Consolas,monospace}
-#brief textarea{width:100%;height:42vh;font:13px/1.5 ui-monospace,Consolas,monospace}
-.msg{border-left:3px solid var(--line);padding:2px 0 2px 12px;margin:0 0 18px;max-width:80ch}.msg.from-claude{border-color:var(--claude)}.msg.from-gpt{border-color:var(--gpt)}.msg.from-gemini{border-color:var(--gemini)}.msg p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}.msg .part{color:var(--dim)}
-.job{border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:12px}.job pre{background:var(--bg);padding:8px;border-radius:6px}
-@media (max-width:800px){#cols{grid-template-columns:1fr}.col{height:40vh}#say{flex-wrap:wrap}#say textarea{flex-basis:100%}}
+.ai{padding:0;display:flex;flex-direction:column;border-top:4px solid var(--line)}
+.claude{--me:var(--claude)}.gpt{--me:var(--gpt)}.gemini{--me:var(--gemini)}.ai.claude,.ai.gpt,.ai.gemini{border-top-color:var(--me)}.ai.off>:not(.head){opacity:.55}
+.head{display:flex;gap:8px;align-items:center;padding:10px 14px 0}.head small{margin-right:auto}
+.dot{display:inline-flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px;border-radius:50%;border:2px solid var(--me,var(--line));font-size:12px;font-weight:700}
+.doing{padding:6px 14px 10px;min-height:76px}.doing b{display:block}progress{width:100%;height:8px;accent-color:var(--accent)}
+.limits{padding:8px 14px;border-top:1px solid var(--line);font-size:13px}.limits div{display:grid;grid-template-columns:6.2em minmax(30px,1fr) auto;gap:8px;align-items:center}.limits .free{grid-template-columns:6.2em 1fr}.limits .low{font-weight:600}.limits .low progress{accent-color:var(--warnline)}.limits a,.open a{color:inherit}
+.feed{border-top:1px solid var(--line);overflow-y:auto;padding:10px 14px;height:260px;flex:1 0 260px}.feed>*{margin-bottom:7px}
+.feed details:not(.more)>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:1.6em 1fr auto;gap:2px}.feed summary::-webkit-details-marker{display:none}.feed summary:hover .lab{text-decoration:underline}
+.feed .det{color:var(--dim)}time{color:var(--dim);font-size:12px;white-space:nowrap}
+pre{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.5 ui-monospace,Consolas,monospace;background:var(--soft);border-radius:6px;padding:8px;max-height:340px;overflow-y:auto}
+.you{background:var(--soft);border-radius:8px;padding:5px 9px}
+#say{display:flex;gap:8px}#say textarea{flex:1;resize:vertical;height:40px;min-width:0}
+nav{display:flex;flex-wrap:wrap;gap:6px}nav button[aria-selected=true]{border-color:var(--ink);font-weight:600}
+#panel{min-height:240px}#panel>div{display:grid;gap:16px}#panel>div>*{min-width:0}
+.pill{display:inline-block;border:1px solid currentColor;border-radius:99px;padding:0 9px;font-size:13px;font-weight:600;white-space:nowrap}.good{color:var(--good)}.bad{color:var(--bad)}.mid{color:var(--ink)}
+.sum{border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:grid;gap:10px}.sum .big{font-size:16px}.sum h3{color:var(--dim);font-size:13px;font-weight:600}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sum ul{padding-left:20px}details.more>summary{cursor:pointer;color:var(--dim)}
+.msg{display:grid;grid-template-columns:32px minmax(0,1fr);gap:8px;max-width:900px}.bubble{background:var(--soft);border-radius:4px 12px 12px 12px;padding:9px 13px;border-left:3px solid var(--me,var(--line));display:grid;gap:6px}
+.scores{display:grid;gap:12px;border:1px solid var(--line);border-radius:10px;padding:14px 16px}.score{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,300px);gap:4px 16px;align-items:center}.score .why{grid-column:1/-1;padding-left:32px;font-size:14px;color:var(--dim)}
+svg{display:block}svg text{fill:var(--ink);font:12px system-ui,sans-serif}svg .d{fill:var(--dim)}svg .grid{stroke:var(--line)}
+#map{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(200px,26%) minmax(0,1fr);gap:16px 56px;align-items:center}#map svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}#map .side{display:grid;gap:12px;position:relative}
+.q{position:relative;border:2px solid var(--ink);border-radius:14px;padding:14px;text-align:center;background:var(--card);font-weight:600}
+.claim{position:relative;background:var(--card);border:2px solid var(--line);border-radius:10px;padding:10px 12px}.claim summary{cursor:pointer;list-style:none;display:grid;gap:5px}.claim summary::-webkit-details-marker{display:none}.claim.solid{border-color:var(--good)}.claim.uncertain{border-style:dashed;border-color:var(--warnline)}.claim.overturned{border-color:var(--bad)}.claim.overturned h3{text-decoration:line-through}.claim .open{display:grid;gap:8px;margin-top:10px;font-size:14px}
+.empty{color:var(--dim);padding:20px;text-align:center;border:1px dashed var(--line);border-radius:10px}
+table{border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid var(--line);padding:3px 12px 3px 0;text-align:left}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);border-radius:6px;padding:5px 9px;font-size:13px;white-space:pre;z-index:9}
+#brieftext{width:100%;height:46vh;font:13px/1.5 ui-monospace,Consolas,monospace}
+@media (max-width:1000px){.limits div{grid-template-columns:4.8em 1fr}.limits div progress{display:none}#map{grid-template-columns:1fr}#map svg{display:none}.q{order:-1}.head{flex-wrap:wrap}}
+@media (max-width:760px){#cols{grid-template-columns:1fr}.feed{height:200px}#say{flex-wrap:wrap}#say textarea{flex-basis:100%}#steps{flex-wrap:wrap;gap:8px}#steps li{flex:1 0 22%}#steps li::before{display:none}.score{grid-template-columns:1fr}}
 </style></head><body>
-<header><h1>Trio</h1><span id="state" role="status">connecting</span>
-<button id="limits">Refresh what is left</button><button id="pitch">Pitch topics</button>
-<button id="run">Run rounds</button><input id="rounds" type="number" min="1" max="50" value="3" aria-label="How many rounds">
+<header><h1>Trio <small id="study"></small></h1>
+<button id="run" class="main">Run rounds</button><input id="rounds" type="number" min="1" max="50" value="1" aria-label="How many rounds">
+<button id="pitch">Pitch topics</button><button id="stop">Stop after this step</button><button id="stopnow">Stop now</button>
 <label title="Authors answer their critics, who may then change their scores. Uses up to 6 more AI steps per round."><input type="checkbox" id="discuss"> Discussion step</label>
-<button id="stop">Stop after this step</button><button id="stopnow">Stop now</button></header>
-<div id="alert" class="note" role="alert" hidden></div><div id="note" class="note" hidden></div>
+<button id="notify">Turn on notifications</button></header>
+<div id="update" class="card row" hidden><span>A new version of Trio is installed. Loading it does not stop a running round.</span><button id="loadnew" class="main">Load it</button></div>
+<div id="alert" class="card" role="alert" hidden></div>
+<section id="now" class="card" aria-label="Right now"><h2 id="sentence" role="status">Connecting…</h2><p id="then"></p><p id="chosen" hidden></p><ol id="steps"></ol></section>
+<section id="needs" class="card"><h2 id="needshead">Nothing needs you</h2><ul id="needslist"></ul></section>
 <div id="cols"></div>
 <form id="say"><select id="to" aria-label="Who gets the message"><option value="all">To all three</option><option value="claude">To Claude</option><option value="gpt">To GPT</option><option value="gemini">To Gemini</option></select>
-<textarea id="text" aria-label="Message" placeholder="Nudge them. Enter sends, Shift+Enter starts a new line."></textarea><button>Send</button></form>
+<textarea id="text" aria-label="Message" placeholder="Nudge them. Enter sends, Shift+Enter starts a new line."></textarea><button>Send</button><button type="button" id="limits">Refresh what is left</button></form>
 <nav role="tablist" id="tabs"></nav>
-<div id="panel" role="tabpanel"><div id="progress"></div><div id="talk" hidden><p><select id="part" aria-label="Which round"></select></p><div id="msgs"></div></div><div id="jobs" hidden></div><pre id="doc" hidden></pre>
-<div id="brief" hidden><textarea aria-label="Research brief" id="brieftext"></textarea><p><button id="save">Save brief</button> <span id="saved"></span></p></div></div>
+<div id="panel" class="card" role="tabpanel">
+<div id="t-Summary"></div>
+<div id="t-Conversation"><p><select id="part" aria-label="Which round"></select></p><div id="scores"></div><div id="msgs"></div></div>
+<div id="t-Map"></div>
+<div id="t-Experiments"><div id="jobs"></div><div id="results"></div></div>
+<div id="t-Pitches"><pre id="pitches"></pre></div>
+<div id="t-Brief"><textarea aria-label="Research brief" id="brieftext"></textarea><p><button id="save">Save brief</button> <span id="saved"></span></p></div>
+<div id="t-Details"><h3>What trio.py did</h3><pre id="progress"></pre><h3>LOG.md</h3><pre id="log"></pre><h3>CLAIMS.md</h3><pre id="claimstext"></pre></div>
+</div><div id="tip" hidden></div>
 <script nonce="{{NONCE}}">
 (() => { "use strict";
-history.replaceState(null, "", "/");
 const KEY = "{{KEY}}", NAMES = {claude: "Claude", gpt: "GPT", gemini: "Gemini"}, $ = id => document.getElementById(id);
-const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
-let next = -1, tab = "Progress", jobsSeen = "", briefDirty = false, cols = {};
-const TABS = ["Progress", "Conversation", "Experiments", "LOG", "CLAIMS", "PITCHES", "BRIEF"];
+const el = (tag, text, cls, ...kids) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; e.append(...kids); return e; };
+const svg = (tag, at, text) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in at) e.setAttribute(k, at[k]); if (text != null) e.textContent = text; return e; };
+const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+const same = {}, changed = (id, v) => { const s = JSON.stringify(v); if (same[id] === s) return false; same[id] = s; return true; };
+const badge = a => el("span", NAMES[a] ? {claude: "C", gpt: "G", gemini: "Ge"}[a] : "?", "dot " + (NAMES[a] ? a : ""));
+const ago = t => { const m = Math.max(0, Math.floor((Date.now() / 1000 - t) / 60)); return m < 1 ? "less than a minute" : m < 60 ? m + " min" : Math.floor(m / 60) + " h " + m % 60 + " min"; };
+const clock = t => typeof t === "string" ? t : new Date(t * 1000).toLocaleString([], {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+const long = (text, n = 420) => { if (text.length <= n) return el("p", text); const d = el("details", null, "more"), s = el("summary", text.slice(0, n).trimEnd() + "… (show all)"); d.append(s, el("p", text)); d.ontoggle = () => s.textContent = d.open ? "Show less" : text.slice(0, n).trimEnd() + "… (show all)"; return d; };
+const TABS = {Summary: "Summary", Conversation: "Conversation", Map: "Research map", Experiments: "Experiments", Pitches: "Pitches", Brief: "Brief", Details: "Details"};
+let next = -1, tab = "Summary", briefDirty = false, last = null, cols = {}, lost = false;
 
 async function api(path, body) {
   const r = await fetch(path, {method: body ? "POST" : "GET", headers: {"X-Trio-Key": KEY}, body: body && JSON.stringify(body)});
   const d = await r.json(); if (!r.ok) throw Error(d.error); return d;
 }
-function problem(text) { $("alert").textContent = text; $("alert").hidden = !text; }
+function problem(text) { put("alert", text); $("alert").hidden = !text; }
 async function act(body) { try { await api("/do", body); problem(""); await look(); return true; } catch (e) { problem(e.message); return false; } }
 
 for (const a in NAMES) {
-  const c = el("section", null, "col " + a), h = el("div", null, "head"), info = el("span"), b = el("button"), f = el("div", null, "feed"), l = el("div", null, "limits");
-  f.tabIndex = 0; h.append(el("b", NAMES[a]), info, b); c.append(h, l, f); $("cols").append(c);
-  cols[a] = {c, info, b, f, l, on: true}; b.onclick = () => act({do: "switch", ai: a, on: !cols[a].on});
+  const c = el("section", null, "card ai " + a), info = el("small"), b = el("button"), doing = el("div", null, "doing"), l = el("div", null, "limits"), f = el("div", null, "feed");
+  c.setAttribute("aria-label", NAMES[a]); f.tabIndex = 0; c.append(el("div", null, "head", badge(a), el("h2", NAMES[a]), info, b), doing, l, f); $("cols").append(c);
+  cols[a] = {c, info, b, doing, l, f, on: true, group: null}; b.onclick = () => act({do: "switch", ai: a, on: !cols[a].on});
 }
-for (const t of TABS) { const b = el("button", t === "BRIEF" ? "Brief" : t === "LOG" ? "Log" : t === "CLAIMS" ? "Claims" : t === "PITCHES" ? "Pitches" : t);
-  b.id = "tab-" + t; b.setAttribute("role", "tab"); b.onclick = () => { tab = t; show(); }; $("tabs").append(b); }
+for (const t in TABS) { const b = el("button", TABS[t]); b.id = "tab-" + t; b.setAttribute("role", "tab"); b.onclick = () => { tab = t; show(); }; $("tabs").append(b); }
 
-function add(box, e, text, cls) {
-  const scroller = box.id === "progress" ? $("panel") : box, low = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
-  const p = el("p", null, cls); p.append(el("time", e.at), text); box.append(p);
-  while (box.childElementCount > 500) box.firstChild.remove();
-  if (low) scroller.scrollTop = scroller.scrollHeight;
+// what each AI did, with repeats together
+function activity(c, at, x) {
+  const f = c.f, low = f.scrollHeight - f.scrollTop - f.clientHeight < 50;
+  if (x.label) {
+    let g = c.group;
+    if (!g || g.label !== x.label) {
+      g = c.group = {label: x.label, n: 0, lab: el("span", null, "lab"), when: el("time"), d: el("details")};
+      g.d.append(el("summary", null, "", el("span", x.icon), g.lab, g.when)); f.append(g.d);
+    }
+    g.n++; g.lab.replaceChildren(x.label + (g.n > 1 ? ` (${g.n} times)` : ""), el("span", x.detail ? (g.n > 1 ? ", last: " : ": ") + x.detail : "", "det")); g.when.textContent = at;
+    const kept = g.d.querySelectorAll("pre"); if (kept.length >= 40) kept[0].remove(); g.d.append(el("pre", x.raw));
+  } else { c.group = null; const p = long(x.say, 300); p.prepend(el("time", at + " ")); if (x.you) p.className = "you"; f.append(p); }
+  while (f.childElementCount > 200) f.firstChild.remove();
+  if (low) f.scrollTop = f.scrollHeight;
 }
 function event(e) {
-  if (cols[e.who]) add(cols[e.who].f, e, e.text, e.text.startsWith("> ") ? "tool" : "");
-  else if (e.who === "you") { for (const a in cols) if (e.to === "all" || e.to === a) add(cols[a].f, e, "You: " + e.text, "you"); }
-  else { add($("progress"), e, e.text); const m = /^(claude|gpt|gemini): (.*)/s.exec(e.text); if (m) add(cols[m[1]].f, e, m[2], "tool"); }
-}
-async function show() {
-  for (const t of TABS) $("tab-" + t).setAttribute("aria-selected", t === tab);
-  $("progress").hidden = tab !== "Progress"; $("jobs").hidden = tab !== "Experiments"; $("talk").hidden = tab !== "Conversation"; $("brief").hidden = tab !== "BRIEF";
-  $("doc").hidden = !["LOG", "CLAIMS", "PITCHES"].includes(tab);
-  if (tab === "Conversation") try { talk((await api("/talk")).messages); } catch (e) { problem(e.message); }
-  const t = tab; if (!$("doc").hidden || (t === "BRIEF" && !briefDirty)) try {
-    const d = await api("/doc?name=" + t); if (t !== tab) return;
-    if (t === "BRIEF") { if (!briefDirty && $("brieftext").value !== d.text) $("brieftext").value = d.text; }
-    else { const x = d.text || "Nothing here yet."; if ($("doc").textContent !== x) $("doc").textContent = x; }
-  } catch (e) { problem(e.message); }
-}
-const SAYS = {proposal: "proposes", critique: "criticises", reply: "answers", rescore: "gives a final score to", work: "reports its work to", audit: "audits the work of", fix: "answers the audit by"};
-let talkSeen = "", follow = true;
-$("part").onchange = () => { follow = $("part").selectedIndex === $("part").options.length - 1; talkSeen = ""; show(); };
-function talk(list) {
-  const parts = [...new Set(list.map(m => m.part))], now = follow || !parts.includes($("part").value) ? parts.at(-1) : $("part").value;
-  const sig = now + list.length + parts.length; if (sig === talkSeen) return; talkSeen = sig;
-  $("part").replaceChildren(...parts.map(p => el("option", p))); $("part").hidden = !parts.length; if (now) $("part").value = now;
-  $("msgs").replaceChildren(); if (!list.length) $("msgs").append(el("p", "Nothing here yet. The conversation appears as they pass work to each other."));
-  for (const m of list.filter(m => m.part === now)) {
-    const d = el("div", null, "msg"); if (NAMES[m.from]) d.classList.add("from-" + m.from);
-    d.append(el("b", `${NAMES[m.from] || m.from} ${SAYS[m.kind] || m.kind}${m.kind === "proposal" ? "" : " " + m.to.map(x => NAMES[x] || x).join(" and ")} `), el("time", m.at.slice(-5)));
-    for (const [label, text] of m.body) { const p = el("p"); if (label) p.append(el("span", label + ": ", "part")); p.append((text.startsWith("- ") ? "\n" : "") + text); if (!label) p.style.fontWeight = 600; d.append(p); }
-    $("msgs").append(d);
+  for (const x of e.items) {
+    if (cols[e.who]) activity(cols[e.who], e.at, x);
+    else if (e.who === "you") { for (const a in cols) if (e.to === "all" || e.to === a) activity(cols[a], e.at, {say: "You: " + x.say, you: true}); $("progress").append(`${e.at} you to ${e.to}: ${x.say}\n`); }
+    else $("progress").append(`${e.at} ${x.say}\n`);
   }
 }
-function jobs(list, busy) {
-  $("tab-Experiments").textContent = "Experiments" + (list.length ? ` (${list.length} waiting)` : "");
-  const sig = JSON.stringify([list, busy]); if (sig === jobsSeen) return; jobsSeen = sig; $("jobs").replaceChildren();
-  if (!list.length) $("jobs").append(el("p", "No experiments are waiting."));
-  for (const j of list) { const d = el("div", null, "job"), b = el("button", j.approved ? "Approved, runs between rounds" : "Approve and run"); b.disabled = j.approved;
-    b.onclick = () => act({do: "approve", id: j.id});
-    d.append(el("h3", j.id), el("p", "This runs on your computer without a sandbox. The auditors passed it."), el("pre", j.text), el("p", "Other files changed in the same round, which it may use:"), el("pre", j.files), b); $("jobs").append(d); }
-}
-const clock = t => typeof t === "string" ? t : new Date(t * 1000).toLocaleString([], {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+
 function limits(name, c, d, reading) {
   const out = [];
   for (const r of d && d.rows || []) {
-    const row = el("div"), known = r.left !== null;
+    const row = el("div"), known = r.left !== null; row.append(el("span", r.name));
     if (known && r.left < 20) row.className = "low";
-    row.append(el("span", r.name));
-    if (known) { const p = el("progress"); p.max = 100; p.value = r.left; p.setAttribute("aria-label", r.name + " left"); row.append(p, el("span", Math.round(r.left) + "% left" + (r.resets ? ", resets " + clock(r.resets) : ""))); }
+    if (known) { const p = el("progress"); p.max = 100; p.value = r.left; p.setAttribute("aria-label", r.name + " left"); row.append(p, el("span", (r.left < 20 ? "Low: " : "") + Math.round(r.left) + "% left" + (r.resets ? ", resets " + clock(r.resets) : ""))); }
     else row.append(el("span", "not reported"));
     out.push(row);
   }
@@ -138,30 +152,166 @@ function limits(name, c, d, reading) {
   }
   const mins = d && d.at ? Math.floor((Date.now() / 1000 - d.at) / 60) : null;
   out.push(el("small", (mins === null ? reading || !d ? "Reading what is left..." : "What is left: not reported" : mins < 1 ? "Read just now" : `Read ${mins} min ago`) + (d && d.failed && mins !== null ? ". The last try failed" : "")));
-  const sig = JSON.stringify(out.map(x => x.outerHTML)); if (c.sig !== sig) { c.sig = sig; c.l.replaceChildren(...out); }
+  if (changed("l" + name, out.map(x => x.outerHTML))) c.l.replaceChildren(...out);
 }
+
+function top(d) {
+  const s = d.story; put("sentence", (d.stopping ? "Stopping after this step. " : "") + s.now); put("then", s.next);
+  put("chosen", s.title ? `${s.part}: “${s.title}”` : s.part); $("chosen").hidden = !s.part;
+  const time = s.since ? ago(s.since) : "", mark = {done: "✓", now: "●", stopped: "‖", skipped: "–", todo: ""};
+  if (changed("steps", [s.steps, s.who, time])) $("steps").replaceChildren(...s.steps.map((x, i) => {
+    const li = el("li", null, x.mark, el("i", mark[x.mark] || String(i + 1)), x.label);
+    if (x.mark === "now") { li.setAttribute("aria-current", "step"); li.append(el("small", [s.who, time && "for " + time].filter(Boolean).join(", "))); }
+    if (x.mark === "stopped") li.append(el("small", "stopped here")); if (x.mark === "skipped") li.append(el("small", "skipped")); return li; }));
+  $("needs").classList.toggle("some", d.needs.length > 0); put("needshead", d.needs.length ? "Needs you" : "Nothing needs you right now");
+  if (changed("needs", d.needs)) $("needslist").replaceChildren(...d.needs.map(n => { const li = el("li", null, "", el("span", n.text)); if (n.go) { const b = el("button", "Show me"); b.onclick = () => { tab = n.go; show(); $("tabs").scrollIntoView({block: "start"}); }; li.append(b); } return li; }));
+  document.title = (d.needs.length ? `(${d.needs.length}) ` : "") + "Trio: " + (d.busy ? s.part || "working" : "not running");
+  for (const a of d.ais) {
+    const c = cols[a.name], x = s.ais[a.name]; c.on = a.on; c.c.classList.toggle("off", !a.on); put2(c.info, a.model); put2(c.b, a.on ? "Switch off" : "Switch on");
+    const bits = [el("b", x.text)]; if (x.since) bits.push(el("small", "for " + ago(x.since) + (x.doing ? ". Last: " + x.doing : "")));
+    if (x.total) { const p = el("progress"); p.max = x.total; p.value = x.done; p.setAttribute("aria-label", "Its own to-do list"); bits.push(p, el("small", `${x.done} of ${x.total} on its own list done` + (x.task ? ". Now: " + x.task : ""))); }
+    else if (x.task) bits.push(el("small", " Now: " + x.task));
+    if (changed("d" + a.name, bits.map(b => b.outerHTML))) c.doing.replaceChildren(...bits);
+    limits(a.name, c, a.limits, a.reading);
+  }
+}
+const put2 = (e, t) => { if (e.textContent !== t) e.textContent = t; };
+
+// notifications, only after the person turns them on
+const canNotify = "Notification" in window;
+const noteState = () => { $("notify").hidden = !canNotify || Notification.permission === "granted"; if (canNotify && Notification.permission === "denied") { $("notify").textContent = "Notifications are blocked in Chrome"; $("notify").disabled = true; } };
+$("notify").onclick = async () => { await Notification.requestPermission(); noteState(); if (Notification.permission === "granted") new Notification("Trio", {body: "Notifications are on."}); };
+const tell = text => { if (canNotify && Notification.permission === "granted") { const n = new Notification("Trio", {body: text}); n.onclick = () => { window.focus(); n.close(); }; } };
+function news(d) {
+  if (last) {
+    const old = new Set(last.needs.map(n => n.text)); for (const n of d.needs) if (!old.has(n.text)) tell("Needs you: " + n.text);
+    if (d.story.outcome && (d.story.outcome !== last.story.outcome || d.story.part !== last.story.part)) tell(d.story.part + " is finished" + ({passed: ": the work passed.", parked: ": the work was set aside.", pitched: "."}[d.story.outcome] || "."));
+  }
+  last = d;
+}
+
+// the tabs
+async function show() {
+  for (const t in TABS) { $("tab-" + t).setAttribute("aria-selected", t === tab); $("t-" + t).hidden = t !== tab; }
+  try {
+    const t = tab;
+    if (t === "Summary" || t === "Map" || t === "Experiments") { const d = await api("/research"); if (t === "Summary") summary(d); if (t === "Map") map(d); if (t === "Experiments") results(d.results); }
+    if (t === "Conversation") talk((await api("/talk")).messages);
+    if (t === "Pitches") put("pitches", (await api("/doc?name=PITCHES")).text || "No pitches yet.");
+    if (t === "Details") { put("log", (await api("/doc?name=LOG")).text); put("claimstext", (await api("/doc?name=CLAIMS")).text); }
+    if (t === "Brief" && !briefDirty) { const d = await api("/doc?name=BRIEF"); if (!briefDirty && $("brieftext").value !== d.text) $("brieftext").value = d.text; }
+  } catch (e) { if (!lost) problem(e.message); }
+}
+const list = (head, xs) => xs.length ? [el("h3", head), el("ul", null, "", ...xs.map(x => el("li", null, "", long(x, 300))))] : [];
+function summary(d) {
+  if (!changed("summary", d.rounds)) return;
+  const box = $("t-Summary"); if (!d.rounds.length) return box.replaceChildren(el("p", "No round is finished yet. When one is, you can read here what they tried, what they found, and what the auditors said.", "empty"));
+  box.replaceChildren(...d.rounds.map((r, i) => {
+    const c = el("section", null, "sum"), blocked = r.audits.flatMap(a => a.blocking.map(x => `${NAMES[a.by] || a.by}: ${x}`)), minor = r.audits.flatMap(a => a.minor.map(x => `${NAMES[a.by] || a.by}: ${x}`));
+    c.append(el("div", null, "row", el("h2", "Round " + r.round), el("span", r.passed ? "✓ Passed the audit" : "✕ Did not pass, set aside", "pill " + (r.passed ? "good" : "bad")), el("small", `Led by ${NAMES[r.lead] || r.lead}, checked by ${r.audits.map(a => NAMES[a.by] || a.by).join(" and ")}` + (r.fixes ? `, sent back to be fixed ${r.fixes === 1 ? "once" : r.fixes + " times"}` : ""))));
+    c.append(el("h3", "What they tried"), el("p", r.title), el("h3", r.plain ? "What came out, in plain words" : "What came out (this round has no plain version)"), r.plain ? el("p", r.plain, "big") : long(r.summary, 600));
+    c.append(...list("What the auditors said must be fixed", blocked)); if (!blocked.length && r.passed) c.append(el("h3", "What the auditors objected to"), el("p", minor.length ? "Nothing serious. They noted smaller points." : "Nothing."));
+    if (r.next && r.next !== '""') c.append(el("h3", "Still open"), long(r.next, 400));
+    const m = el("details", null, "more"); m.append(el("summary", "Technical details")); if (r.plain) m.append(el("p", r.summary)); m.append(...list("Smaller points from the auditors", minor)); if (r.plain || minor.length) c.append(m);
+    return c; }));
+}
+
+const SAYS = {proposal: "proposes", critique: "criticises", reply: "answers", rescore: "gives a final score to", work: "reports its work to", audit: "audits the work of", fix: "answers the audit by"};
+let follow = true;
+$("part").onchange = () => { follow = $("part").selectedIndex === $("part").options.length - 1; same.talk = ""; show(); };
+function talk(all) {
+  const parts = [...new Set(all.map(m => m.part))], now = follow || !parts.includes($("part").value) ? parts.at(-1) : $("part").value, mine = all.filter(m => m.part === now);
+  if (!changed("talk", [now, parts, mine.length])) return;
+  $("part").replaceChildren(...parts.map(p => el("option", p))); $("part").hidden = !parts.length; if (now) $("part").value = now; $("scores").hidden = !parts.length; scores(mine);
+  if (!all.length) return $("msgs").replaceChildren(el("p", "Nothing here yet. The conversation appears as they pass work to each other. Rounds that began on an older version appear when they are finished.", "empty"));
+  $("msgs").replaceChildren(...mine.map(m => {
+    const b = el("div", null, "bubble " + (NAMES[m.from] ? m.from : "")); b.append(el("div", null, "row", el("b", NAMES[m.from] || m.from), el("span", (SAYS[m.kind] || m.kind) + (m.kind === "proposal" ? "" : " " + m.to.map(x => NAMES[x] || x).join(" and ")), "dim"), el("time", m.at.slice(-5))));
+    for (const [label, text] of m.body) { if (label) b.append(el("small", label)); const t = long(text); if (!label && m.kind === "proposal") t.className = "big"; b.append(t); }
+    const row = el("div", null, "msg", badge(m.from), b); row.style.marginBottom = "12px"; return row; }));
+}
+// one bar per proposal: the line is the first score, the bar the final one
+function scores(msgs) {
+  const rows = msgs.filter(m => m.kind === "proposal").map(p => {
+    const by = {}; for (const m of msgs) if (m.to[0] === p.from && m.score != null) { const r = by[m.from] ||= {}; const why = (m.body.find(b => b[0] === "Why") || [])[1]; if (m.kind === "critique") r.first = m.score; if (m.kind === "rescore") { r.final = m.score; r.why = why; } }
+    const v = Object.values(by), mean = f => v.length ? v.reduce((n, x) => n + f(x), 0) / v.length : null;
+    return {p, by, first: mean(x => x.first ?? x.final), final: mean(x => x.final ?? x.first), moved: v.some(x => x.final != null)}; }).filter(r => r.final !== null);
+  $("scores").className = "scores"; $("scores").hidden = !rows.length; if (!rows.length) return;
+  rows.sort((a, b) => b.final - a.final); const lead = (msgs.find(m => m.kind === "work") || {}).from;
+  $("scores").replaceChildren(el("h2", "How the ideas were scored"), el("small", rows.some(r => r.moved) ? "Average score out of 10. The bar is the final score, the thin line the score before the discussion." : "Average score out of 10. There was no discussion step."), ...rows.map(r => {
+    const X = x => x * 20, g = svg("svg", {viewBox: "0 0 250 26", width: "100%", role: "img", "aria-label": `Final score ${r.final.toFixed(1)}, first score ${r.first.toFixed(1)}`});
+    g.append(svg("rect", {x: 0, y: 8, width: 200, height: 10, rx: 4, fill: "var(--soft)"}), svg("rect", {x: 0, y: 8, width: X(r.final), height: 10, rx: 4, fill: "var(--accent)"}));
+    if (r.moved) g.append(svg("line", {x1: X(r.first), x2: X(r.first), y1: 3, y2: 23, stroke: "var(--ink)", "stroke-width": 2})); g.append(svg("text", {x: 208, y: 17}, r.final.toFixed(1)));
+    const who = Object.entries(r.by).map(([c, x]) => `${NAMES[c] || c}: ${x.final == null || x.final === x.first ? x.first ?? x.final : x.first + " → " + x.final}` + (x.why ? `. ${x.why}` : "")).join("\n");
+    return el("div", null, "score", el("div", null, "row", badge(r.p.from), el("span", r.p.title), lead === r.p.from ? el("span", "✓ Chosen", "pill good") : ""), g, el("p", who, "why")); }));
+}
+
+const STATUS = {solid: ["✓ Solid", "good"], uncertain: ["? Uncertain", "mid"], overturned: ["✕ Overturned", "bad"], unknown: ["Status not stated", "mid"]};
+function map(d) {
+  if (!changed("map", [d.question, d.claims, d.loose])) return; const box = $("t-Map"), sides = [el("div", null, "side"), el("div", null, "side")];
+  const q = el("div", null, "q", el("small", "The question"), el("p", d.question || "The brief has no question yet."));
+  if (!d.claims.length) return box.replaceChildren(q, el("p", d.loose ? "CLAIMS.md has text that could not be read as separate claims. You can read it under Details." : "No claims yet. They appear here when a round that established something has passed its audit.", "empty"));
+  d.claims.forEach((c, i) => { const [text, cls] = STATUS[c.status], k = el("details", null, "claim " + c.status), o = el("div", null, "open"); k.append(el("summary", null, "", el("div", null, "row", el("span", text, "pill " + cls)), el("h3", c.title)), o);
+    for (const [h, t] of [["In detail", c.text], ["How sure they are", c.confidence], ["Evidence", c.evidence], ["What would overturn it", c.overturn]]) o.append(el("small", h), el("p", t || "Not stated")); k.ontoggle = wires; sides[i % 2].append(k); });
+  const lines = svg("svg", {"aria-hidden": "true"}), m = el("div"); m.id = "map"; m.append(lines, sides[0], q, sides[1]);
+  box.replaceChildren(el("small", "Click a claim for its evidence. A solid border means they are sure, a dashed one that they are not."), m); if (d.loose) box.append(el("small", "CLAIMS.md also has text that is not a claim. You can read it under Details."));
+  wires();
+}
+function wires() {
+  const m = $("map"); if (!m || !m.offsetParent) return; const g = m.querySelector("svg"), o = m.getBoundingClientRect(), q = m.querySelector(".q").getBoundingClientRect(), mid = q.top + q.height / 2 - o.top;
+  g.replaceChildren(...[...m.querySelectorAll(".claim")].map(c => { const r = c.getBoundingClientRect(), left = r.left < q.left, x1 = (left ? r.right : r.left) - o.left, x2 = (left ? q.left : q.right) - o.left, y = r.top + Math.min(r.height / 2, 40) - o.top, h = (x1 + x2) / 2;
+    return svg("path", {d: `M${x1} ${y} C${h} ${y} ${h} ${mid} ${x2} ${mid}`, fill: "none", stroke: "var(--dim)", "stroke-width": 1.5}); }));
+}
+addEventListener("resize", wires);
+
+function jobs(xs) {
+  put("tab-Experiments", "Experiments" + (xs.length ? ` (${xs.length} waiting)` : "")); if (!changed("jobs", xs)) return;
+  $("jobs").replaceChildren(...xs.map(j => { const b = el("button", j.approved ? "Approved, runs between rounds" : "Approve and run", "main"); b.disabled = j.approved; b.onclick = () => act({do: "approve", id: j.id});
+    const f = el("details", null, "more"); f.append(el("summary", "Other files from the same round, which it may use"), el("pre", j.files)); const c = el("section", null, "sum", el("div", null, "row", el("h2", j.id), el("span", "Waiting for you", "pill mid")));
+    c.append(el("h3", "What it does, in the AIs' words"), el("p", j.about || "The script does not say."), el("p", "It runs on your computer without a sandbox. The auditors passed it, but read it first."), el("pre", j.text), f, el("div", null, "", b)); return c; }));
+}
+function results(xs) {
+  if (!changed("results", [xs, $("jobs").childElementCount])) return;
+  if (!xs.length) return $("results").replaceChildren(el("p", ($("jobs").childElementCount ? "No experiment has run yet." : "No experiments yet.") + " Results and charts appear here, drawn only from files that an experiment wrote.", "empty"));
+  $("results").replaceChildren(...xs.map(r => { const c = el("section", null, "sum", el("div", null, "row", el("h2", r.id), el("span", !r.ok ? "✕ Files were changed afterwards" : r.status === "finished" ? "✓ Finished" : "✕ Failed", "pill " + (r.ok && r.status === "finished" ? "good" : "bad")), el("small", r.seconds != null ? `ran for ${r.seconds < 90 ? r.seconds + " s" : Math.round(r.seconds / 60) + " min"}` : "")));
+    if (!r.ok) c.append(el("p", "Its files are not what the experiment wrote, so nothing is drawn from them.")); for (const g of r.charts) c.append(chart(g));
+    if (r.ok && !r.charts.length) c.append(el("p", r.odd ? "It has a chart file that could not be read." : "This experiment made no chart.", "dim")); if (r.tail) c.append(el("h3", "The end of its output"), el("pre", r.tail));
+    const f = el("details", null, "more"); f.append(el("summary", `Files (${r.files.length})`), el("pre", r.files.join("\n"))); c.append(f); return c; }));
+}
+function hover(e, text) { e.addEventListener("pointermove", v => { const t = $("tip"); t.textContent = text; t.hidden = false; t.style.left = Math.min(v.clientX + 12, innerWidth - t.offsetWidth - 8) + "px"; t.style.top = v.clientY + 14 + "px"; }); e.addEventListener("pointerleave", () => $("tip").hidden = true); }
+function chart(c) {
+  const W = 640, H = 300, L = 58, R = 16, T = 12, B = 46, COLOR = ["var(--gemini)", "var(--claude)", "var(--gpt)", "var(--ink)"], SHAPE = ["", "6 4", "2 4", "10 3 2 3"], pts = c.series.flatMap(s => s.points), nums = pts.every(p => typeof p.x === "number");
+  const cats = [...new Set(pts.map(p => p.x))]; if (nums) cats.sort((a, b) => a - b); const ys = pts.flatMap(p => [p.y, p.low ?? p.y, p.high ?? p.y]); let lo = Math.min(0, ...ys), hi = Math.max(0, ...ys); if (lo === hi) hi = lo + 1;
+  const step = (() => { const raw = (hi - lo) / 4, m = 10 ** Math.floor(Math.log10(raw)); return [1, 2, 5, 10].map(k => k * m).find(k => k >= raw); })(); lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step - 1e-9) * step;
+  const many = cats.length > 12 && nums, X = x => many ? L + 20 + (W - L - R - 40) * (x - cats[0]) / (cats.at(-1) - cats[0]) : L + (W - L - R) * (cats.indexOf(x) + .5) / cats.length, Y = y => T + (H - T - B) * (hi - y) / (hi - lo), num = v => String(+v.toPrecision(4));
+  const g = svg("svg", {viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": c.title}); g.style.maxWidth = "760px";
+  for (let i = 0; i <= Math.round((hi - lo) / step); i++) { const v = lo + i * step; g.append(svg("line", {class: "grid", x1: L, x2: W - R, y1: Y(v), y2: Y(v)}), svg("text", {class: "d", x: L - 8, y: Y(v) + 4, "text-anchor": "end"}, num(v))); }
+  cats.forEach((x, i) => { if (cats.length <= 12 || i % Math.ceil(cats.length / 10) === 0) g.append(svg("text", {class: "d", x: X(x), y: H - B + 18, "text-anchor": "middle"}, String(x).slice(0, 14))); });
+  g.append(svg("text", {class: "d", x: (L + W - R) / 2, y: H - 6, "text-anchor": "middle"}, c.x), svg("text", {class: "d", x: 12, y: (T + H - B) / 2, "text-anchor": "middle", transform: `rotate(-90 12 ${(T + H - B) / 2})`}, c.y));
+  c.series.forEach((s, i) => { const at = p => X(p.x) + (many ? 0 : (i - (c.series.length - 1) / 2) * 9), ps = nums ? [...s.points].sort((a, b) => a.x - b.x) : s.points;
+    if (nums) g.append(svg("polyline", {points: ps.map(p => at(p) + "," + Y(p.y)).join(" "), fill: "none", stroke: COLOR[i], "stroke-width": 2, "stroke-dasharray": SHAPE[i]}));
+    for (const p of ps) { if (p.low != null) g.append(svg("line", {x1: at(p), x2: at(p), y1: Y(p.low), y2: Y(p.high), stroke: COLOR[i], "stroke-width": 1.5})); g.append(svg("circle", {cx: at(p), cy: Y(p.y), r: 4.5, fill: COLOR[i], stroke: "var(--card)", "stroke-width": 2})); const hit = svg("circle", {cx: at(p), cy: Y(p.y), r: 13, fill: "transparent"}); hover(hit, `${num(p.y)}${p.low != null ? ` (${num(p.low)} to ${num(p.high)})` : ""}\n${s.name}, ${p.x}${p.n != null ? `, n = ${p.n}` : ""}`); g.append(hit); } });
+  const out = el("div", null, "", el("h3", c.title)); if (c.series.length > 1) out.append(el("div", null, "row", ...c.series.map((s, i) => { const k = svg("svg", {width: 28, height: 10}); k.append(svg("line", {x1: 0, x2: 28, y1: 5, y2: 5, stroke: COLOR[i], "stroke-width": 3, "stroke-dasharray": SHAPE[i]})); return el("span", null, "row", k, el("small", s.name)); })));
+  const t = el("table", null, "", el("tr", null, "", ...["Series", c.x || "x", c.y || "y", "Interval", "n"].map(h => el("th", h))), ...c.series.flatMap(s => s.points.map(p => el("tr", null, "", ...[s.name, String(p.x), num(p.y), p.low != null ? `${num(p.low)} to ${num(p.high)}` : "not given", p.n != null ? String(p.n) : "not given"].map(v => el("td", v)))))), more = el("details", null, "more"); more.append(el("summary", "Show the numbers"), t);
+  const lacks = [pts.some(p => p.low == null) && "intervals", pts.some(p => p.n == null) && "sample sizes"].filter(Boolean); out.append(g, el("small", [c.note, pts.some(p => p.low != null) ? "Vertical lines show the interval." : "", lacks.length ? `The file does not give all ${lacks.join(" and ")}.` : "", c.more ? "Only the first 4 series are drawn." : "", "Source: " + c.file].filter(Boolean).join(" ")), more); return out;
+}
+
 let looking = null;
 function look() { return looking ||= look1().finally(() => looking = null); }
 async function look1() {
-  let d; try { d = await api("/look?from=" + next); } catch (e) { $("state").textContent = "not connected"; problem("Lost contact with Trio. If you closed its window, double-click Trio again."); throw e; }
-  if ($("state").textContent === "not connected") problem("");
-  next = d.next; d.events.forEach(event); document.title = "Trio: " + d.study;
-  $("state").textContent = `${d.study}, ${d.round} rounds done, ` + (d.stopping ? "stopping after this step" : d.busy ? "working" : "not running");
-  $("pitch").disabled = $("run").disabled = d.busy; $("stop").disabled = !d.busy || d.stopping; $("stopnow").disabled = !d.busy;
-  $("discuss").checked = d.discuss;
-  let on = 0; for (const a of d.ais) { const c = cols[a.name]; c.on = a.on; on += a.on; c.c.classList.toggle("off", !a.on);
-    c.info.textContent = a.model + (a.on ? a.rest ? `, resting ${a.rest} min` : "" : ", off"); limits(a.name, c, a.limits, a.reading); c.b.textContent = a.on ? "Switch off" : a.name && "Switch on"; }
-  const note = [on < 2 ? "Paused: at least two AIs must be on, because no work is kept until another AI has checked it. Switch one on to continue." : "", d.why && "The last start ended with a problem:\n" + d.why].filter(Boolean).join("\n\n");
-  $("note").textContent = note; $("note").hidden = !note; jobs(d.jobs, d.busy);
+  let d; try { d = await api("/look?from=" + next); } catch (e) { lost = true; put("sentence", "Not connected"); problem("Lost contact with Trio. If you closed its window, double-click Trio again."); throw e; }
+  if (lost) { lost = false; problem(""); }
+  next = d.next; d.events.forEach(event); put("study", d.study + ", " + d.round + (d.round === 1 ? " round" : " rounds") + " finished"); $("update").hidden = !d.update;
+  $("pitch").disabled = $("run").disabled = d.busy; $("stop").disabled = !d.busy || d.stopping; $("stopnow").disabled = !d.busy; $("discuss").checked = d.discuss; top(d); jobs(d.jobs); news(d);
 }
+$("loadnew").onclick = async () => { try { await api("/do", {do: "load-new"}); } catch (e) { return problem(e.message); } $("loadnew").disabled = true; for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 500)); try { if (i > 1 && (await fetch("/", {cache: "no-store"})).ok) return location.reload(); } catch {} } problem("The new version did not answer. Double-click Trio again."); };
 $("pitch").onclick = () => act({do: "pitch"}); $("run").onclick = () => act({do: "run", rounds: +$("rounds").value || 1});
-$("discuss").onchange = e => act({do: "discuss", on: e.target.checked});
-$("limits").onclick = () => act({do: "limits"});
-$("stop").onclick = () => act({do: "stop"});
-$("stopnow").onclick = () => { if (confirm("Stop now? The step they are on is lost and starts again next time.")) act({do: "stop-now"}); };
+$("discuss").onchange = e => act({do: "discuss", on: e.target.checked}); $("limits").onclick = () => act({do: "limits"}); $("stop").onclick = () => act({do: "stop"});
+$("stopnow").onclick = () => { if (confirm("Stop now? The round is lost and starts again next time.")) act({do: "stop-now"}); };
 $("say").onsubmit = async e => { e.preventDefault(); const t = $("text").value.trim(); if (t && await act({do: "say", to: $("to").value, text: t})) $("text").value = ""; };
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("say").requestSubmit(); } };
 $("brieftext").oninput = () => { briefDirty = true; $("saved").textContent = "Not saved yet"; };
+addEventListener("beforeunload", e => { if (briefDirty) e.preventDefault(); });
 $("save").onclick = async () => { if (await act({do: "brief", text: $("brieftext").value})) { briefDirty = false; $("saved").textContent = "Saved. They use it from the next round or pitch."; } };
-show(); (async function loop() { try { await look(); } catch {} setTimeout(loop, 1000); })(); setInterval(show, 5000); })();
+noteState(); show(); (async function loop() { try { await look(); } catch {} setTimeout(loop, 1000); })(); setInterval(show, 5000);
+})();
 </script></body></html>

@@ -32,7 +32,10 @@ Double-click Trio on the Desktop, or run:
 
     python3 trio.py ui ~/trio/STUDY
 
-The page shows what each AI writes and runs, live. From it you can:
+The top of the page says in one sentence what is happening and what comes next. Under it,
+"Needs you" lists what waits for you: an experiment to approve, a question, fewer than two
+AIs on, or result files that were changed. The three columns show what each AI does in plain
+words; click a line for the exact command. From the page you can:
 - nudge all three or one of them at any time. An AI in the middle of a step is stopped,
   reads your message and carries on with the same conversation;
 - switch an AI off, at once, when its plan is running low, and on again later. If it was
@@ -40,9 +43,22 @@ The page shows what each AI writes and runs, live. From it you can:
 - pitch topics, run rounds, stop after the current step, or stop now;
 - read an experiment's script and approve it, and edit the brief.
 
-Keep the Trio window open while they work: closing it stops them. The page can be closed,
-and pressing Enter in that window opens it again. A page cannot be reloaded, because each
-link works once.
+Keep the Trio window open while they work: closing it stops them. The page can be closed or
+refreshed, and pressing Enter in that window opens it again. When a new version of Trio is
+installed the page says so, and its button loads it without stopping a running round.
+"Turn on notifications" makes Chrome tell you when something needs you or a round is
+finished, as long as the page is open.
+
+The tabs:
+- Summary: each finished round, in plain words, with what the auditors objected to;
+- Conversation: who said what to whom, and how the ideas were scored before and after the
+  discussion;
+- Research map: the question and the claims in CLAIMS.md, marked solid, uncertain or
+  overturned. If a claim states no status, high confidence counts as solid and medium or
+  low as uncertain;
+- Experiments: scripts to approve, and charts. A chart is drawn only from a chart.json that
+  an experiment wrote and nobody changed since;
+- Pitches, Brief, and Details with the raw logs.
 
 The same from a terminal:
 
@@ -58,8 +74,7 @@ Each column also shows how much of that plan is left, as reported by the company
 Reading it uses none of the plan. "Not reported" means that the tool gives no such number.
 It also shows free resets and when they expire, for tools that report them. Trio never uses one.
 
-The Conversation tab shows who said what to whom. The discussion uses up to 6 more AI
-steps per round. Switch it off on the page, or with discuss = false under [loop] in
+The discussion uses up to 6 more AI steps per round. Switch it off on the page, or with discuss = false under [loop] in
 .trio/config.toml. LOG.md shows the scores before and after it.
 
 LOG.md is the story so far and CLAIMS.md is what has been established. The full

@@ -1,0 +1,411 @@
+"""What the Trio page shows, in plain words: activity, progress, claims and charts.
+
+Everything here is worked out from what the AIs and trio.py already wrote. When it is not
+clear what something is, it is called by a neutral name instead of guessed at."""
+import datetime as dt, json, os, re, time
+
+AIS = ("claude", "gpt", "gemini")
+NAMES = {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini"}
+
+
+def cut(x, n=90):
+    x = " ".join(str(x).split())
+    return x if len(x) <= n else x[:n - 1].rstrip() + "…"
+
+
+def names(ais):
+    ais = [NAMES[a] for a in AIS if a in ais]
+    return ais[0] if len(ais) == 1 else ", ".join(ais[:-1]) + " and " + ais[-1] if ais else "nobody"
+
+
+# ---------------------------------------------------------------- activity
+
+def pick(text, *keys):
+    """The value of the first of these keys in JSON that may have been cut short."""
+    for k in keys:
+        if m := re.search(rf'"{k}": "((?:[^"\\]|\\.)*)', text):
+            try:
+                return json.loads(f'"{m[1]}"')
+            except ValueError:
+                return m[1]
+    return ""
+
+
+COMMANDS = (  # what running these programs means; the first match in this order names it
+    (r"nvidia-smi", "🖥️", "Checked the graphics card"),
+    (r"docker", "📦", "Used Docker"),
+    (r"pytest", "🧪", "Ran a test"),
+    (r"llama-(server|cli|bench)", "🧠", "Used the local model software"),
+    (r"curl|wget", "🌐", "Fetched something from the web"),
+    (r"python[\d.]*|uv", "⚙️", "Ran some Python"),
+    (r"pwd|ls|cat|head|tail|grep|rg|find|sed|nl|wc|strings|stat|diff|git|tree|file|sha256sum", "📂",
+     "Looked through files"),
+    (r"sleep", "⏳", "Waited"),
+)
+
+
+def programs(command):
+    """The programs a shell command starts, leaving out what is inside a here-document."""
+    command = re.sub(r"^\W*/bin/bash -lc\s+", "", command)
+    command = re.sub(r"<<-?\s*\W?(\w+).*?(\n\s*\1\b|$)", "", command, flags=re.S)
+    out = []
+    for part in re.split(r"&&|[;|&\n]|\$\(", command):
+        words = [w for w in part.strip(" \"'(){}").split() if not re.match(r"\w+=", w)]
+        if words and words[0] in ("sudo", "timeout", "env", "time"):
+            words = [w for w in words[1:] if not re.match(r"-|\d", w)]
+        if words:
+            out.append(os.path.basename(words[0].strip("\"'")))
+    return out
+
+
+def activity(line):
+    """(icon, label, detail) for one '> tool details' line."""
+    tool, _, rest = line[2:].partition(" ")
+    low = tool.lower()
+    path = pick(rest, "file_path", "Path", "path", "AbsolutePath", "TargetFile")
+    file = os.path.basename(path.rstrip("/"))
+    if low in ("websearch", "search_web", "web_search"):
+        q = pick(rest, "query") or ("" if rest.startswith("{") else rest.strip("'\" "))
+        if not re.match(r"https?://", q):
+            return "🔎", "Searched the web", cut(q)
+        path = q
+    if low in ("webfetch", "read_url_content", "fetch_url", "web_search"):
+        url = pick(rest, "url", "Url") or path
+        site = re.sub(r"^https?://(www\.)?|/.*$", "", url)
+        paper = re.search(r"arxiv\.org/|\.pdf\b", url)
+        return "📄" if paper else "🌐", "Opened a paper" if paper else "Opened a web page", site
+    if low in ("read", "read_file", "view_file"):
+        paper = re.search(r"arxiv|\.pdf$", path, re.I)
+        return "📄", "Read a paper" if paper else "Read a file", file
+    if low in ("write", "write_file", "write_to_file"):
+        return "✏️", "Wrote a file", file
+    if low in ("edit", "edit_file", "file_change", "multiedit", "replace_file_content"):
+        return "✏️", "Changed a file", file or (os.path.basename(m[1]) if (
+            m := re.search(r'"path": "([^"]+)"', rest)) else "")
+    if low in ("grep", "glob", "ls", "list_dir", "grep_search", "find_by_name"):
+        return "📂", "Looked through files", ""
+    if low in ("update_steps", "todo_list", "todowrite"):
+        return "📋", "Updated its to-do list", ""
+    if low in ("agent", "task"):
+        return "👥", "Gave part of the work to a helper", cut(pick(rest, "description"))
+    if low in ("bash", "run_command", "/bin/bash", "shell"):
+        said = pick(rest, "description")  # Claude says itself what a command is for
+        command = pick(rest, "command", "CommandLine") or line[2:]
+        ran = programs(command)
+        if re.search(r"-m (unittest|pytest)|python\S* (-\w )*\S*\btest_\w+\.py", command):
+            return "🧪", "Ran a test", cut(said)
+        for pattern, icon, label in COMMANDS:
+            if any(re.fullmatch(pattern, p) for p in ran):
+                return icon, label, cut(said)
+        return "⚙️", "Ran a command", cut(said)
+    return "🔧", "Used a tool", cut(tool, 40)
+
+
+HANDED_IN = (("reviews", "its reviews"), ("scores", "its final scores"), ("replies", "its answers"),
+             ("verdict", "its audit"), ("summary", "its work"), ("title", "its proposal"))
+
+
+def items(ev):
+    """One line of the feed as the page shows it: things said, and things done."""
+    if ev["who"] not in AIS:
+        return [{"say": ev["text"]}]
+    out, said = [], []
+
+    def flush():
+        if text := "\n".join(said).strip():
+            handed = next((what for key, what in HANDED_IN if re.search(
+                rf'[{{,]\s*"{key}"\s*:', text)), None) if "{" in text else None
+            out.append({"icon": "📨", "label": f"Handed in {handed}", "detail": "", "raw": text}
+                       if handed else {"say": text})
+        said.clear()
+    for line in ev["text"].split("\n"):
+        if re.match(r"> (/bin/bash |[A-Za-z_]+ [{\[]|(web_search|file_change|todo_list)\b)", line):
+            flush()
+            icon, label, detail = activity(line)
+            out.append({"icon": icon, "label": label, "detail": detail, "raw": line[2:]})
+        else:
+            said.append(line)
+    flush()
+    return out
+
+
+def todo_list(ev):
+    """An AI's own to-do list as [title, state] pairs, and whether it is complete."""
+    if "todo" in ev:
+        return ev["todo"], True
+    if ev["text"].startswith("> update_steps "):
+        found = re.findall(r'\{"status": "(\w+)", "title": "((?:[^"\\]|\\.)*)"', ev["text"])
+        return [[t, s] for s, t in found], not ev["text"].endswith("...")
+    return None, False
+
+
+# ---------------------------------------------------------------- where things stand
+
+STEPS = (("propose", "Propose"), ("critique", "Criticise"), ("discuss", "Discuss"),
+         ("work", "Work"), ("audit", "Audit"), ("fix", "Fix"), ("done", "Done"))
+
+
+class Story:
+    """Follows the feed and keeps what is going on now."""
+
+    def __init__(self):
+        self.ai = {a: {"working": False, "since": None, "doing": None, "todo": None,
+                       "whole": False, "trouble": ""} for a in AIS}
+        self.experiment = self.question = None
+        self.answered = False
+        self.waiting = ""
+        self.begin("", None)
+
+    def begin(self, part, at):
+        self.part, self.at, self.lead, self.title, self.outcome = part, at, None, "", ""
+        self.phase, self.seen, self.told = "", {}, False
+        self.waves = set()
+        for a in self.ai.values():
+            a.update(todo=None, trouble="", doing=None)
+        if part:
+            self.go("propose", at)
+
+    def go(self, phase, at):
+        step = "discuss" if phase in ("reply", "rescore") else phase
+        self.phase, self.step, self.since = phase, step, at
+        self.seen[step] = True
+        self.waves = set()
+
+    def when(self, ev):
+        if "t" in ev:
+            return ev["t"]
+        try:  # older lines have only the time of day
+            h, m = map(int, ev["at"].split(":"))
+        except (KeyError, ValueError):
+            return None
+        t = dt.datetime.now().replace(hour=h, minute=m, second=0, microsecond=0).timestamp()
+        return t if t <= time.time() + 60 else t - 86400
+
+    def add(self, ev):
+        who, text, at = ev["who"], ev["text"], self.when(ev)
+        if who in AIS:
+            a = self.ai[who]
+            todo, whole = todo_list(ev)
+            if todo:
+                a["todo"], a["whole"] = todo, whole
+            for x in items(ev):
+                if "label" in x:
+                    a["doing"] = x["label"] + (f": {x['detail']}" if x["detail"] else "")
+            return
+        if who == "you":
+            self.answered = True
+            return
+        if "step" in ev:  # trio.py says itself which step this is
+            self.told = True
+            if ev["part"] != self.part:
+                self.begin(ev["part"], at)
+                self.told = True
+            self.go(ev["step"], at)
+        elif m := re.match(r"round (\d+): proposing", text):
+            self.question = None
+            self.begin(f"Round {m[1]}", at)
+        elif m := re.match(r'round \d+: (\w+) leads "(.*)"', text, re.S):
+            self.lead, self.title = m[1], m[2]
+            self.go("work", at)
+        elif re.match(r"round \d+: blocked, \w+ is fixing", text):
+            self.go("fix", at)
+        elif m := re.match(r"round \d+: (passed|parked)", text):
+            self.outcome = m[1]
+            self.go("done", at)
+        elif re.match(r"wrote .*PITCHES\.md", text):
+            self.outcome = "pitched"
+            self.go("done", at)
+        elif m := re.match(r"they need an answer from you: (.*?)(\nReply with.*)?$", text, re.S):
+            self.question, self.answered = m[1], False
+        elif m := re.match(r"experiment (\S+): (\w+)", text):
+            self.experiment = {"id": m[1], "since": at} if m[2] == "running" else None
+        elif re.match(r"(two AIs are needed|fewer than two)", text):
+            self.waiting = text
+        elif m := re.match(r"(claude|gpt|gemini): (working|done|stopped|unavailable)(.*)", text, re.S):
+            who, what = m[1], m[2]
+            a = self.ai[who]
+            self.waiting = ""
+            if what == "working":
+                if not self.told:  # an older trio.py: the order of the lines tells the step
+                    if self.phase == "propose" and who in self.waves:
+                        self.go("critique", at)
+                    elif self.phase in ("work", "fix") and who != self.lead:
+                        self.go("audit", at)
+                self.waves.add(who)
+                a.update(working=True, since=at, todo=None, doing=None, trouble="")
+            else:
+                a.update(working=False, since=at)
+                if what != "done":
+                    a["trouble"] = (what + m[3]).strip()
+
+    def state(self, busy, on, rest, waiting_jobs=0):
+        """Everything the top of the page needs. `on`: AIs switched on, `rest`: minutes."""
+        working = [a for a in AIS if busy and self.ai[a]["working"]]
+        now, then = self.sentences(busy, on, working, waiting_jobs)
+        order = [k for k, _ in STEPS]
+        steps = []
+        for k, label in STEPS:
+            if not self.part:
+                mark = "todo"
+            elif k == self.step:
+                mark = "done" if k == "done" else "now" if busy else "stopped"
+            elif self.seen.get(k):
+                mark = "done"
+            else:
+                mark = "skipped" if order.index(k) < order.index(self.step) else "todo"
+            steps.append({"label": label, "mark": mark})
+        if self.part.startswith("Pitches"):
+            steps = [s for s in steps if s["label"] not in ("Work", "Audit", "Fix")]
+        since = self.experiment["since"] if busy and self.experiment else self.since if self.part else None
+        return {"now": now, "next": then, "steps": steps, "part": self.part, "title": self.title,
+                "who": names(working) if working else "", "since": since if busy else None,
+                "outcome": self.outcome, "ais": {a: self.line(a, busy, on, rest, working) for a in AIS}}
+
+    def sentences(self, busy, on, working, jobs):
+        lead = NAMES.get(self.lead, "The lead")
+        others = names([a for a in on if a != self.lead])
+        who = names(working)
+        if not busy:
+            if self.question:
+                return "They stopped because they have a question for you.", (
+                    "Your answer is saved. Press Run rounds to go on." if self.answered else
+                    "Answer it in the message box, then press Run rounds.")
+            if self.outcome in ("passed", "parked"):
+                return (f"{self.part} is finished. " + ("The work passed the audit and was kept."
+                        if self.outcome == "passed" else
+                        "The work did not pass the audit, so it was set aside."),
+                        "An experiment waits for your approval." if jobs else
+                        "Press Run rounds when you want them to go on.")
+            if self.outcome == "pitched":
+                return "The pitches are ready.", "Read them in the Pitches tab, then write the question in the Brief tab."
+            if self.part:
+                return (f"Nothing is running. {self.part} stopped before it was finished.",
+                        "It starts again from the beginning when you press Run rounds.")
+            return "Nothing is running.", "Press Run rounds to let them work on the question in the brief."
+        if self.experiment:
+            return (f"The experiment {self.experiment['id']} is running on your PC.",
+                    "Its results go into the study, where the AIs read them in the next round.")
+        if self.waiting:
+            return "They are waiting. " + self.waiting[0].upper() + self.waiting[1:] + ".", ""
+        return {
+            "propose": (f"{who} {'is' if len(working) == 1 else 'are'} working out, each alone, what to do."
+                        if working else "Each AI works out alone what to do.",
+                        "Then they criticise each other's ideas."),
+            "critique": ("They are criticising each other's ideas, without knowing whose they are.",
+                         "Then the best-scored idea is chosen, after a short discussion if that is on."),
+            "reply": ("The authors are answering their critics.", "Then the critics give final scores."),
+            "rescore": ("The critics are giving final scores.", "Then the best-scored idea goes ahead."),
+            "work": (f"{lead} is doing the chosen step.", f"Then {others} will try to find mistakes in it."),
+            "audit": (f"{who if working else others} {'is' if len(working or [a for a in on if a != self.lead]) == 1 else 'are'}"
+                      f" looking for mistakes in {lead}'s work.",
+                      f"If they find a serious one, {lead} has to fix it. If not, the work is kept."),
+            "fix": (f"{lead} is fixing what the auditors found.", f"Then {others} will check it again."),
+            "done": (f"{self.part} is finished.", "The next step is starting."),
+        }.get(self.phase, ("They are starting.", ""))
+
+    def line(self, a, busy, on, rest, working):
+        """What one AI is doing, in a few words."""
+        me = self.ai[a]
+        out = {"since": None, "doing": "", "done": None, "total": None, "task": ""}
+        if a not in on:
+            return out | {"text": "Switched off"}
+        if a in working:
+            text = {"propose": "Working out an idea", "critique": "Criticising the others' ideas",
+                    "reply": "Answering its critics", "rescore": "Giving final scores",
+                    "work": "Leading: doing the work", "fix": "Leading: fixing its work",
+                    "audit": f"Checking {NAMES.get(self.lead, 'the lead')}'s work"}.get(self.phase, "Working")
+            out |= {"text": text, "since": me["since"], "doing": me["doing"] or ""}
+            if me["todo"]:
+                out["task"] = next((t for t, s in me["todo"] if s == "in_progress"), "")
+                if me["whole"]:  # never a bar for a list we only have part of
+                    out |= {"done": sum(s in ("done", "completed") for _, s in me["todo"]),
+                            "total": len(me["todo"])}
+            return out
+        if rest.get(a):
+            return out | {"text": f"Resting for {rest[a]} more min after a limit or a problem"}
+        if me["trouble"] and busy:
+            return out | {"text": "Did not finish: " + cut(me["trouble"], 140)}
+        return out | {"text": f"Waiting for {names(working)}" if working else "Not working"}
+
+
+# ---------------------------------------------------------------- claims
+
+FIELDS = (("overturn", r"overturn|falsif"), ("evidence", r"evidence|source"),
+          ("confidence", r"confiden|how sure|certainty"), ("status", r"^status"), ("claim", r"^claim"))
+
+
+def claims(text):
+    """The entries of CLAIMS.md. Returns them, and whether text was left that is no entry."""
+    found, title, fields, body, loose = [], None, {}, [], False
+    key = None
+
+    def close():
+        nonlocal loose
+        if title and (fields.get("evidence") or fields.get("confidence") or fields.get("status")
+                      or fields.get("claim")):
+            found.append({"title": re.sub(r"\*\*|`", "", title), "text": fields.get("claim") or
+                          "\n".join(body).strip(), "status": status(title, fields),
+                          **{k: fields.get(k, "") for k in ("evidence", "confidence", "overturn")}})
+        elif body and any(re.search(r"\w", b) for b in body):
+            loose = True
+    for line in text.splitlines():
+        if m := re.match(r"#{1,6}\s+(.*)", line):
+            close()
+            title, fields, body, key = m[1].strip(), {}, [], None
+            continue
+        m = re.match(r"\s{0,3}[-*]?\s*\*{0,2}([A-Z][^:*]{2,40}?)(?::\*{0,2}|\*{2}:)\s*(.*)", line)
+        name = m and next((k for k, p in FIELDS if re.search(p, m[1], re.I)), None)
+        if name and title:
+            key = name
+            fields[key] = m[2].strip()
+        elif key and line.strip() and line.strip() != "---":
+            fields[key] += "\n" + line.strip()
+        elif line.strip():
+            body.append(line)
+    close()
+    if re.search(r"nothing established yet", text, re.I) and not found:
+        loose = False
+    return found, loose
+
+
+def status(title, fields):
+    """solid, uncertain, overturned or unknown, only from what the entry says itself."""
+    said = fields.get("status", "").lower()
+    if re.search(r"\b(overturned|refuted|withdrawn|retracted)\b", said or title.lower()):
+        return "overturned"
+    first = re.match(r"\W*(\w+)", said or fields.get("confidence", "").lower())
+    word = first[1] if first else ""
+    return {"solid": "solid", "established": "solid", "high": "solid", "uncertain": "uncertain",
+            "medium": "uncertain", "moderate": "uncertain", "low": "uncertain",
+            "tentative": "uncertain"}.get(word, "unknown")
+
+
+def question(brief):
+    m = re.search(r"^## Question\s*\n(.*?)(?=^## |\Z)", brief, re.S | re.M)
+    text = " ".join(m[1].split()) if m else ""
+    return "" if text.startswith("(what we want") else text
+
+
+# ---------------------------------------------------------------- charts
+
+def chart(d):
+    """A chart file as the page draws it, or None if it is not what the rules ask for."""
+    def number(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) < 1e300
+    if not isinstance(d, dict) or not isinstance(d.get("series"), list):
+        return None
+    series = []
+    for s in d["series"][:4]:
+        points = []
+        for p in s.get("points", []) if isinstance(s, dict) else []:
+            if not isinstance(p, dict) or not number(p.get("y")) or not isinstance(
+                    p.get("x"), (int, float, str)):
+                return None
+            points.append({"x": p["x"], "y": p["y"], "n": p.get("n") if number(p.get("n")) else None}
+                          | ({"low": p["low"], "high": p["high"]} if number(p.get("low"))
+                             and number(p.get("high")) else {}))
+        if points:
+            series.append({"name": cut(s.get("name", ""), 40), "points": points[:60]})
+    return {"title": cut(d.get("title", ""), 160), "x": cut(d.get("x_label", ""), 60),
+            "y": cut(d.get("y_label", ""), 60), "note": cut(d.get("note", ""), 300),
+            "more": len(d["series"]) > 4, "series": series} if series else None
