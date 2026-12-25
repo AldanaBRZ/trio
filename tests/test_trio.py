@@ -19,7 +19,7 @@ if a[1:2] == ["app-server"]:
         d = json.loads(line)
         if "id" not in d: continue
         n += 1
-        print(json.dumps({"id": d["id"], "result": {"rateLimits": {"primary": {"usedPercent": 70 if n > 2 else 0, "windowDurationMins": 10080, "resetsAt": 1800000000}, "secondary": None, "credits": {"hasCredits": True, "balance": "12000.0"}}}}), flush=True)
+        print(json.dumps({"id": d["id"], "result": {"rateLimits": {"primary": {"usedPercent": 70 if n > 2 else 0, "windowDurationMins": 10080, "resetsAt": 1800000000}, "secondary": None, "credits": {"hasCredits": True, "balance": "12000.0"}}, "rateLimitResetCredits": {"availableCount": 3, "credits": [{"status": "available", "expiresAt": None}, {"status": "available", "expiresAt": 1800100000}, {"status": "used", "expiresAt": 1}, {"status": "available", "expiresAt": 1800050000}]}}}), flush=True)
     sys.exit()
 flag = {"claude": "--resume", "gpt": "resume", "gemini": "--conversation"}[me]
 sid = a[a.index(flag) + 1] if flag in a else None
@@ -259,7 +259,7 @@ class Web(Base):
         d = self.until(lambda: (x := look()) and all(v and v.get("rows") for v in x.values()) and x)
         rows = lambda a: [(r["name"], r["left"] if r["left"] is None else round(r["left"])) for r in d[a]["rows"]]
         self.assertEqual(rows("claude"), [("5-hour", 70), ("Week", 60), ("Week, Fable", 25)])
-        self.assertEqual(rows("gpt"), [("5-hour", None), ("Week", 30)]); self.assertEqual(d["gpt"]["balance"], 12000)
+        self.assertEqual(rows("gpt"), [("5-hour", None), ("Week", 30)]); self.assertEqual(d["gpt"]["balance"], 12000); self.assertEqual(d["gpt"]["resets"], {"count": 3, "expire": [1800050000, 1800100000, None]}); self.assertIsNone(d["claude"]["resets"])
         self.assertEqual(rows("gemini"), [("5-hour", 50), ("Week", 75)])
         self.assertEqual(d["claude"]["rows"][0]["resets"] % 3600, 1200)
         self.assertFalse((self.ctl / "calls").exists())  # no model turn

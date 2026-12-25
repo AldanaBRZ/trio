@@ -962,7 +962,7 @@ def limits_claude(run):
         when = re.search(r"resets (.+)$", rest)
         rows.append({"name": label, "left": 100 - float(used),
                      "resets": claude_time(when[1]) if when else None})
-    return rows, None
+    return rows, None, None  # this tool reports no free resets
 
 
 def claude_time(text):
@@ -988,7 +988,7 @@ def limits_gemini(run):
             at = b.get("reset_time")
             rows.append({"name": label, "left": 100 * b["remaining_fraction"], "resets":
                          dt.datetime.fromisoformat(at).timestamp() if at else None})
-    return rows, None
+    return rows, None, None  # this tool reports no free resets
 
 
 def find_buckets(x):
@@ -1020,7 +1020,8 @@ def limits_gpt(run):
         p.stdin.write('{"method": "initialized"}\n')
         ask(2, "account/rateLimits/read")
         time.sleep(2)  # the first reading after a start can be out of date
-        r = ask(3, "account/rateLimits/read")["rateLimits"]
+        full = ask(3, "account/rateLimits/read")
+        r = full["rateLimits"]
     finally:
         timer.cancel()
         p.kill()
@@ -1034,7 +1035,16 @@ def limits_gpt(run):
             rows.append({"name": {300: "5-hour", 10080: "Week"}.get(mins, f"{mins} min"),
                          "left": 100 - w["usedPercent"], "resets": w.get("resetsAt")})
     c = r.get("credits") or {}
-    return rows, float(c["balance"]) if c.get("hasCredits") and c.get("balance") else None
+    balance = float(c["balance"]) if c.get("hasCredits") and c.get("balance") else None
+    free, resets = full.get("rateLimitResetCredits"), None
+    if isinstance(free, dict) and free.get("availableCount") is not None:
+        # Soonest first. None is one that does not expire. The list can be shorter than
+        # the count: the page then says that the other dates are not reported.
+        resets = {"count": free["availableCount"], "expire": sorted(
+            (x["expiresAt"] for x in free.get("credits") or []
+             if x.get("status") == "available" and "expiresAt" in x),
+            key=lambda t: (t is None, t or 0))}
+    return rows, balance, resets
 
 
 class Limits:
@@ -1060,14 +1070,14 @@ class Limits:
                                           if k not in KEYS}).stdout
         new = {"tried": time.time()}
         try:
-            rows, balance = {"claude": limits_claude, "gpt": limits_gpt,
+            rows, balance, resets = {"claude": limits_claude, "gpt": limits_gpt,
                              "gemini": limits_gemini}[ai](run)
             for i, name in enumerate(("5-hour", "Week")):
                 if not any(r["name"] == name for r in rows):
                     rows.insert(i, {"name": name, "left": None, "resets": None})
             rows.sort(key=lambda r: ("5-hour", "Week").index(r["name"])
                       if r["name"] in ("5-hour", "Week") else 2)
-            new |= {"rows": rows, "balance": balance, "at": new["tried"], "failed": False}
+            new |= {"rows": rows, "balance": balance, "resets": resets, "at": new["tried"], "failed": False}
         except Exception:
             new["failed"] = True  # the older numbers stay, with their age
         with self.guard:

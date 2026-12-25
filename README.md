@@ -56,6 +56,7 @@ The same from a terminal:
 
 Each column also shows how much of that plan is left, as reported by the company's own tool.
 Reading it uses none of the plan. "Not reported" means that the tool gives no such number.
+It also shows free resets and when they expire, for tools that report them. Trio never uses one.
 
 The Conversation tab shows who said what to whom. The discussion uses up to 6 more AI
 steps per round. Switch it off on the page, or with discuss = false under [loop] in
