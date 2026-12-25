@@ -201,6 +201,16 @@ class Loop(Base):
         self.cli("pitch"); self.assertIn("Gamma: 5.0 to 9.0", (self.d / "PITCHES.md").read_text())
         n = len(self.calls()); f.write_text(f.read_text().replace("[loop]", "[loop]\ndiscuss = false")); self.cli("pitch"); self.assertEqual(len(self.calls()) - n, 6)
 
+    def test_declined_is_never_run(self):
+        self.cli("run", "--rounds", "1"); m = self.d / ".trio"; (m / "approved-r1-pilot").touch()
+        self.assertIn("no longer waiting", self.cli("decline", "nope", ok=False))
+        self.cli("decline", "r1-pilot", "--reason", "Too slow,\nuse 10 prompts"); self.assertFalse((m / "approved-r1-pilot").exists())
+        self.assertIn("0 experiments waiting", self.cli("status")); self.assertIn("declined  r1-pilot", self.cli("jobs")); self.assertIn("no waiting experiment", self.cli("approve", "r1-pilot", ok=False))
+        f = m / "config.toml"; f.write_text(re.sub(r'(?m)^run = "ask"', 'run = "auto"', f.read_text())); self.assertIn('run = "auto"', f.read_text()); self.cli("run", "--rounds", "1")
+        self.assertFalse((self.d / "results/r1-pilot").exists()); j = self.state()["jobs"][0]; self.assertEqual((j["status"], j["reason"]), ("declined", "Too slow, use 10 prompts"))
+        log = (self.d / "LOG.md").read_text(); self.assertEqual(log.count("declined by the person"), 1)
+        for a in ("claude", "gpt", "gemini"): self.assertIn("Their reason: Too slow, use 10 prompts", (m / f"copies/{a}-propose/LOG.md").read_text())
+
     def test_messages_last_through_next_round(self):
         self.cli("say", "REMEMBER this"); self.cli("run", "--rounds", "1")
         self.assertIn("REMEMBER", (self.ctl / "task-gpt").read_text())
@@ -268,6 +278,63 @@ class Web(Base):
         d = json.loads(self.req("GET", "/look?from=-1")[1]); self.assertFalse(d["ais"][1]["on"]); self.assertEqual(d["events"][-1]["items"], [{"say": "hey"}])
         self.assertEqual(json.loads(self.req("GET", f"/look?from={d['next']}")[1])["events"], [])
         self.assertEqual(self.req("POST", "/do", {"do": "switch", "ai": "../x", "on": False})[0], 400)
+
+    def look(self): return json.loads(self.req("GET", "/look?from=-1")[1])
+
+    def test_new_study_has_no_question(self):
+        (self.d / "BRIEF.md").write_text(self.m.BRIEF); d = self.look(); self.assertFalse(d["ready"]); self.assertIn("no question yet", d["story"]["now"])
+        self.assertIn("Pitch topics", d["story"]["next"]); self.assertNotIn("Run rounds", d["story"]["now"] + d["story"]["next"])
+        code, body = self.req("POST", "/do", {"do": "run", "rounds": 1}); self.assertEqual(code, 400); self.assertIn("Pitch topics", body); self.assertNotIn("BRIEF.md", body)
+        self.assertIn("Pitch topics", self.cli("run", ok=False)); self.assertFalse((self.ctl / "calls").exists())
+
+    def test_receipt_in_a_run(self):
+        self.req("POST", "/do", {"do": "say", "to": "all", "text": "hey"}); r = self.look()["receipt"]; self.assertIn("saved", r); self.assertIn("when you start them again", r)
+        self.cli("run", "--rounds", "1"); self.assertEqual(self.look()["receipt"], "Claude, GPT and Gemini have read your last message.")
+
+    def test_decline_on_the_page(self):
+        self.cli("run", "--rounds", "1"); j = self.look()["jobs"][0]; self.assertEqual({a["by"] for a in j["audits"]}, {"claude", "gpt"})
+        self.assertEqual(self.req("POST", "/do", {"do": "decline", "id": "../x"})[0], 400); self.assertEqual(self.req("POST", "/do", {"do": "decline", "id": j["id"], "reason": "no"})[0], 200)
+        d = self.look(); self.assertEqual((d["jobs"], d["needs"]), ([], [])); self.assertEqual(json.loads(self.req("GET", "/research")[1])["declined"], [{"id": "r1-pilot", "reason": "no"}])
+        self.assertEqual(self.req("POST", "/do", {"do": "approve", "id": j["id"]})[0], 400); self.assertFalse((self.d / "results/r1-pilot").exists())
+
+    def parked(self):
+        f = self.d / ".trio/config.toml"; f.write_text(re.sub(r"(?m)^discuss = true", "discuss = false", re.sub(r"max_fixes = \d", "max_fixes = 0", f.read_text())))
+        (self.ctl / "block").touch(); self.cli("run", "--rounds", "1"); rec = json.loads((self.d / ".trio/rounds/001.json").read_text()); self.assertEqual((rec["passed"], rec["lead"]), (False, "claude")); return rec
+    def choose(self, how, words=""):
+        g = self.look()["goon"]; w = next(w for w in g["ways"] if w["how"] == how)
+        return self.req("POST", "/do", {"do": "go-on", "round": g["round"], "how": how, "words": words, "text": w["text"] + ("\n" + words if words else "")})
+    def record(self, n): return self.until(lambda: (self.d / f".trio/rounds/{n:03}.json").exists() and not self.look()["busy"] and json.loads((self.d / f".trio/rounds/{n:03}.json").read_text()), 40)
+    def main_jobs(self): return subprocess.run(["git", "-C", self.d, "ls-tree", "-r", "--name-only", "HEAD", "jobs"], text=True, capture_output=True).stdout
+
+    def test_one_more_fix(self):
+        old = self.parked(); d = self.look(); self.assertEqual([n["go"] for n in d["needs"]], ["goon"]); self.assertEqual((d["goon"]["chosen"], d["goon"]["began"]), (None, False)); self.assertEqual(self.main_jobs(), "")
+        self.assertEqual(self.req("POST", "/do", {"do": "go-on", "round": 1, "how": "fix", "text": "something else"})[0], 400)
+        self.req("POST", "/do", {"do": "switch", "ai": "claude", "on": False}); self.assertIn("Switch Claude on", self.choose("fix")[1]); self.req("POST", "/do", {"do": "switch", "ai": "claude", "on": True})
+        (self.d / "notes.md").write_text("by hand"); n = len(self.calls()); self.assertEqual(self.choose("fix", "Mind the seed")[0], 200); rec = self.record(2)
+        self.assertEqual((rec["fix_of"], rec["lead"], rec["passed"], [set(x) for x in rec["audits"]]), (1, "claude", True, [{"gpt", "gemini"}])); self.assertEqual(sorted(c["ai"] for c in self.calls()[n:]), ["claude", "gemini", "gpt"])
+        self.assertIn("jobs/pilot.sh", self.main_jobs()); self.assertEqual((self.d / "notes.md").read_text(), "by hand"); self.assertIn("Mind the seed", (self.ctl / "task-claude").read_text())
+        seen = next(json.loads(p.read_text()) for p in sorted(self.ctl.glob("seen-claude-*"), reverse=True)); self.assertIn("seed is wrong", seen["files"]["audits.json"]); self.assertNotIn("gemini", seen["files"]["audits.json"])
+        d = self.look(); self.assertIsNone(d["goon"]); self.assertEqual([s["label"] for s in d["story"]["steps"]], ["One more fix", "Audit", "Done"]); self.assertIn("one more fix of round 1", (self.d / "LOG.md").read_text())
+        self.assertEqual(old["commit"], subprocess.run(["git", "-C", self.d, "rev-parse", "round-1"], text=True, capture_output=True).stdout.strip())
+
+    def test_one_more_fix_needs_a_pass(self):
+        self.parked(); (self.ctl / "blocked").unlink(); self.choose("fix"); rec = self.record(2); self.assertEqual((rec["passed"], len(rec["audits"])), (False, 1)); self.assertEqual((self.main_jobs(), self.state()["jobs"]), ("", []))
+        d = self.look(); self.assertEqual((d["goon"]["round"], d["goon"]["chosen"]), (2, None)); self.assertEqual([(s["label"], s["mark"]) for s in d["story"]["steps"]][-2:], [("Audit", "failed"), ("Set aside", "aside")])
+
+    def test_one_more_fix_after_a_restart(self):
+        self.parked(); (self.ctl / "hang-claude").touch(); self.choose("fix"); kid = self.kid("claude"); self.assertIn("one more fix", self.look()["story"]["now"])
+        self.req("POST", "/do", {"do": "stop-now"}); self.until(lambda: not self.look()["busy"]); self.assertFalse(alive(kid)); self.assertEqual((self.state()["round"], self.main_jobs()), (1, "")); g = self.look()["goon"]; self.assertEqual((g["chosen"], g["can"]), ("fix", True))
+        (self.ctl / "hang-claude").unlink(); (self.ctl / "fail-gpt").touch(); (self.ctl / "fail-gemini").touch(); p = self.start("run", "--rounds", "1")
+        self.until(lambda: "gemini" in self.look()["story"]["ais"] and "fewer than two" in (self.d / ".trio/feed.jsonl").read_text()); self.assertEqual(self.main_jobs(), "")  # no auditor, nothing is kept
+        (self.ctl / "fail-gpt").unlink(); self.cli("on", "gpt"); self.assertEqual(p.wait(40), 0); rec = self.record(2); self.assertEqual((rec["fix_of"], rec["passed"], list(rec["audits"][0])), (1, True, ["gpt"]))
+        self.assertEqual((self.d / ".trio/messages.jsonl").read_text().count("one more fix"), 1)
+
+    def test_go_on_smaller_and_saved(self):
+        self.parked(); (self.ctl / "hang-gpt").touch(); p = self.start("pitch"); self.kid("gpt"); self.assertEqual(self.choose("smaller", "Short please")[0], 200)
+        g = self.look()["goon"]; self.assertEqual((g["chosen"], g["sent"], g["began"]), ("smaller", False, False)); self.assertFalse((self.d / ".trio/messages.jsonl").exists())  # it does not disturb what is running
+        p.send_signal(signal.SIGTERM); p.wait(30); (self.ctl / "hang-gpt").unlink(); self.assertEqual(self.choose("else")[0], 200); self.record(2)
+        msgs = (self.d / ".trio/messages.jsonl").read_text(); self.assertNotIn("smallest useful part", msgs); self.assertIn("do not build on branch round-1", msgs); self.assertIn("do not build on branch round-1", (self.ctl / "task-gemini").read_text())
+        self.cli("run", "--rounds", "1"); self.assertNotIn("do not build on branch round-1", (self.ctl / "task-gemini").read_text())
 
     def test_conversation(self):
         (self.ctl / "block").touch(); self.cli("off", "gpt")
@@ -400,6 +467,21 @@ class View(unittest.TestCase):
             self.assertEqual(view.activity(line)[1:], want, line)
         i = view.items({"who": "claude", "text": 'I will look.\n> Read {"file_path": "/x/a.py"}\n> a quote'}); self.assertEqual([x.get("say") or x["label"] for x in i], ["I will look.", "Read a file", "> a quote"])
         self.assertEqual(view.items({"who": "gpt", "text": 'Done.\n{"verdict": "pass", "checked": []}'})[0]["label"], "Handed in its audit")
+
+    def test_story_marks_and_receipt(self):
+        s = view.Story(); on = list(view.AIS); inbox = [{"to": "all"}]
+        def say(*xs, **more):
+            for x in xs: s.add({"at": "1:00", "who": "trio", "text": x} | more)
+            return s.state(True, on, {}, 0, 2)
+        marks = lambda d: {x["label"]: (x["mark"], x["note"]) for x in d["steps"]}
+        s.add({"at": "1:00", "who": "you", "text": "hi"}); self.assertIn("Claude, GPT and Gemini will get it", s.receipt(inbox, True, on))
+        say("round 1: proposing", "claude: working with m", read=0); say("gpt: got your message", read=1); self.assertEqual(s.receipt(inbox, True, on), "GPT has read your last message. Claude and Gemini will get it in a moment or with the next step."); self.assertEqual(s.receipt([], True, on), "")
+        say('round 1: claude leads "T"', "claude: working"); d = say("claude: done", "gpt: working"); self.assertIn("has to fix it", d["next"])
+        d = say("round 1: blocked, claude is fixing"); self.assertEqual((marks(d)["Audit"][0], marks(d)["Fix"]), ("failed", ("now", "1 of 2"))); self.assertIn("fix 1 of 2", d["now"])
+        say("claude: working"); d = say("claude: done", "gpt: working"); self.assertIn("has to fix it", d["next"]); self.assertEqual((marks(d)["Audit again"][0], marks(d)["Fix"]), ("now", ("back", "1 of 2 used")))
+        say("round 1: blocked, claude is fixing", "claude: working"); d = say("claude: done", "gpt: working"); self.assertIn("the work is set aside", d["next"]); self.assertNotIn("has to fix", d["next"])
+        say("round 1: parked"); m = marks(s.state(False, on, {}, 0, 2)); self.assertEqual((m["Audit"], m["Fix"], m["Set aside"][0]), (("failed", "did not pass"), ("back", "2 of 2 used"), "aside")); self.assertNotIn("Done", m)
+        say("round 2: proposing", 'round 2: gpt leads "T"', "round 2: passed"); self.assertEqual(marks(s.state(False, on, {}))["Done"][0], "done")
 
     def test_story_of_an_older_feed(self):
         s = view.Story(); on = list(view.AIS)

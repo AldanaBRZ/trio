@@ -11,6 +11,7 @@ nothing can be billed to one by accident. Python 3.11+, standard library only.
   trio.py run DIR [--rounds N]     do N rounds of propose, critique, work, audit
   trio.py jobs DIR                 list experiments waiting to run
   trio.py approve DIR JOB          run one experiment
+  trio.py decline DIR JOB          never run it (--reason "..." for the AIs to read)
   trio.py ui DIR                   the page: watch them live, nudge, start, approve
   trio.py say DIR "message"        nudge them now (--to claude for only one)
   trio.py off DIR AI               stop using claude, gpt or gemini, at once
@@ -91,6 +92,8 @@ passes work between you. The folder you are in is your own copy of the study.
   chart-NAME.json), from its own output: {"title": "...", "x_label": "...", "y_label": "...",
   "note": "...", "series": [{"name": "...", "points": [{"x": 1, "y": 0.2, "low": 0.1,
   "high": 0.3, "n": 50}]}]}. low and high are the interval, n the sample size. At most 4 series.
+- The person may decline an experiment. LOG.md then says so, and why if they gave a reason.
+  Do not hand in the same script again without dealing with that reason.
 - CLAIMS.md has one entry per claim, in this form, so that the person can see it as a card:
       ### The claim in one sentence
       - **Claim:** the details
@@ -223,15 +226,18 @@ class SwitchedOff(Unavailable):
 
 QUIT = threading.Event()  # set when the program is being closed: stops the AIs too
 FEED = None               # the study's feed file, shown by `trio.py ui`
+NO_QUESTION = ("This study has no question yet. Press Pitch topics and they will suggest some, "
+               "or write your own in the Brief tab.")
 
 
 def now():
     return dt.datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
-def say(msg):
-    print(f"[{now()}] {msg}", flush=True)
-    feed("trio", msg)
+def say(msg, **more):
+    # in one piece: several AIs report at once, and their lines must not run together
+    print(f"[{now()}] {msg}\n", end="", flush=True)
+    feed("trio", msg, **more)
 
 
 def feed(who, text, **more):
@@ -546,8 +552,24 @@ def score_changes(ranked):
     lines = ["", "Scores before and after discussion:"]
     lines += [f"- {r['proposal']['title']}: {r['first_score']:.1f} to {r['score']:.1f}"
               + (", plan adjusted" if "first_plan" in r else "") for r in ranked]
-    return lines + ["The discussion did not change which one won." if ranked[0].get("was_first")
+    return lines + ["", "The discussion did not change which one won." if ranked[0].get("was_first")
                     else "The discussion changed which one won."]
+
+
+# How the person can go on after a round that was set aside.
+GO_ON = {
+    "smaller": "Start from branch round-{n}. Do only the smallest useful part of that work, beginning "
+               "with what the auditors said must be fixed. Leave the rest for later rounds.",
+    "fix": "The work of round {n} gets one more fix, by the same lead. Fix what the auditors said must "
+           "be fixed and add nothing new. The others then check it again.",
+    "else": "Leave the work of round {n} aside. Propose something else, and do not build on branch "
+            "round-{n}."}
+
+
+def go_on_text(how, n, words="", old=None):
+    """The message that the AIs get, as the person's own words."""
+    out = ("This replaces my earlier choice. " if old and old["sent"] else "") + GO_ON[how].format(n=n)
+    return out + ("\n" + words.strip() if words.strip() else "")
 
 
 class Study:
@@ -576,6 +598,11 @@ class Study:
         self._lock.flush()
         (self.meta / "STOP").unlink(missing_ok=True)  # left over from an earlier run
         FEED = self.meta / "feed.jsonl"
+        self.state = json.loads(self.state_file.read_text())
+        for j in self.state["jobs"]:  # one that was cut off by closing the program
+            if j["status"] == "running":
+                j["status"] = "waiting"
+        self.settle()
 
     def busy(self):
         with open(self.meta / "lock", "a") as f:
@@ -749,13 +776,14 @@ class Study:
                 new, seen = self.messages()[seen:], len(self.messages())
                 text = "\n".join(m["text"] for m in new if m["to"] in ("all", ai))
                 if text:
-                    say(f"{ai}: got your message")
+                    say(f"{ai}: got your message", read=seen)
                     return "nudge", text
             return None
         while True:
             cfg, used = self.choice(ai, easy), {}
             asked = cfg["model"]
-            say(f"{ai}: working with {asked}" + (", the cheaper model" if cfg["easy"] else ""))
+            say(f"{ai}: working with {asked}" + (", the cheaper model" if cfg["easy"] else ""),
+                read=len(inbox))
             try:
                 out = ask_ai(ai, cfg, folder, task, need, self.cfg["loop"]["step_minutes"],
                              poll, used)
@@ -835,6 +863,68 @@ class Study:
             self.save()
             say("stopped, as asked")
             sys.exit(0)
+
+    # -- going on after a round that was set aside. The choice is a file, so that one made
+    # -- during a run waits for the next round, and one that was cut off is still there.
+
+    def last_record(self):
+        f = self.meta / "rounds" / f"{self.state['round']:03}.json"
+        return json.loads(f.read_text()) if f.exists() else None
+
+    def choice_made(self):
+        """What the person chose for the newest round, if it was set aside."""
+        f = self.meta / "next.json"
+        c = json.loads(f.read_text()) if f.exists() else None
+        return c if c and c["after"] == self.state["round"] else None
+
+    def go_on(self, how, words=""):
+        rec = self.last_record()
+        if how not in GO_ON or not rec or rec["passed"]:
+            raise ValueError("There is no round that was set aside to go on from.")
+        old, tmp = self.choice_made(), self.meta / "next.tmp"
+        tmp.write_text(json.dumps({"after": rec["round"], "how": how, "sent": False,
+                                   "text": go_on_text(how, rec["round"], words, old)}))
+        tmp.replace(self.meta / "next.json")
+
+    def take_choice(self):
+        """At the start of a round: hands the person's choice to the AIs, once."""
+        c = self.choice_made()
+        if c and not c["sent"]:
+            self.tell(c["text"])
+            self.arrived = len(self.messages())  # it is about this round only, not the next
+            tmp = self.meta / "next.tmp"
+            tmp.write_text(json.dumps(c | {"sent": True}))
+            tmp.replace(self.meta / "next.json")
+        return c
+
+    def one_more_fix(self, n):
+        """The same lead fixes the same work once more. The others check it as always."""
+        old = self.last_record()
+        lead, was = old["lead"], old["round"]
+        if self.is_off(lead):
+            say(f"{lead} has to be switched on for one more fix of its work")
+            return False
+        try:  # what was set aside, on top of what the study is now
+            tree = self.git("merge-tree", "--write-tree", "HEAD", old["commit"]).split()[0]
+        except subprocess.CalledProcessError:
+            say(f"the work of round {was} no longer fits the study. Choose another way to go on")
+            return False
+        say(f"round {n}: one more fix of round {was}, {lead} leads "
+            f"\"{old['proposals'][0]['proposal']['title']}\"")
+        self.step("fix")
+        best = {k: v for k, v in old["proposals"][0].items() if k in ("author", "id", "proposal", "score")}
+        best |= {"reviews": [], "asked": []}
+        audits = {f"auditor {i + 1}": v for i, v in enumerate(old["audits"][-1].values())}
+        folder = self.copy(f"{lead}-work", tree, chosen__json=best["proposal"],
+                           summary__json=old["summary"], audits__json=audits)
+        try:
+            summary = self.call(lead, folder, FIX, "summary")
+        except Unavailable:
+            return False  # the choice stays, so the next start tries it again
+        self.talk("fix", lead, list(old["audits"][-1]), summary)
+        rec = {"round": n, "proposals": [best], "audits": [], "steps": self.steps, "fix_of": was,
+               "routine": {"cheaper": False, "why": "fixes always go to the main model"}}
+        return self.judge(n, rec, best, lead, folder, summary, 0)
 
     # -- one round
 
@@ -975,6 +1065,9 @@ class Study:
         self.arrived = len(self.messages())
         self.commit("edits by hand")
         self.check_results()
+        choice = self.take_choice()
+        if choice and choice["how"] == "fix":
+            return self.one_more_fix(n)
         say(f"round {n}: proposing")
         ranked = self.propose(PROPOSE)
         best = ranked[0]
@@ -1005,6 +1098,10 @@ class Study:
             self.talk("work", lead, [a for a in AIS if a != lead], summary)
         except Unavailable:
             return True  # nothing was merged, so the round simply starts again
+        return self.judge(n, rec, best, lead, folder, summary, self.cfg["loop"]["max_fixes"])
+
+    def judge(self, n, rec, best, lead, folder, summary, fixes):
+        """The audit, with up to `fixes` tries to satisfy it. The only way into the study."""
         passed = False
 
         def audit(a):
@@ -1013,7 +1110,7 @@ class Study:
                             AUDIT, "verdict")
             self.talk("audit", a, [lead], out)
             return out
-        for attempt in range(self.cfg["loop"]["max_fixes"] + 1):
+        for attempt in range(fixes + 1):
             self.check_stop()
             commit = self.capture(folder, f"round {n}: {best['proposal']['title']}")
             diff = self.git("diff", "HEAD", commit)
@@ -1025,7 +1122,7 @@ class Study:
             rec["audits"].append(audits)
             passed = all(a["verdict"] == "pass" and not a.get("blocking")
                          for a in audits.values())
-            if passed or attempt == self.cfg["loop"]["max_fixes"]:
+            if passed or attempt == fixes:
                 break
             say(f"round {n}: blocked, {lead} is fixing")
             (folder / "_trio" / "audits.json").write_text(json.dumps(
@@ -1050,7 +1147,8 @@ class Study:
             self.state["jobs"] += [{"id": f"r{n}-{Path(f).stem}", "script": f,
                                     "commit": rec["commit"], "status": "waiting"} for f in new]
         last = rec["audits"][-1]
-        lines = [f"## Round {n}: {best['proposal']['title']} ({now()})",
+        lines = [f"## Round {n}: " + (f"one more fix of round {rec['fix_of']}: " if "fix_of" in rec
+                                      else "") + f"{best['proposal']['title']} ({now()})",
                  f"Led by {rec['lead']}, audited by {' and '.join(last)}. " + (
                      "**Passed.**" if rec["passed"] else
                      f"**Parked, not merged.** The work is on branch `round-{n}`."),
@@ -1093,6 +1191,11 @@ class Study:
         out = self.dir / "results" / job["id"]
         out.mkdir(parents=True, exist_ok=True)
         folder = self.copy(f"job-{job['id']}", job["commit"])
+        job["status"] = "running"
+        self.save()
+        if self.declined(job["id"]) is not None:  # the person said no at the last moment
+            job["status"] = "waiting"
+            return self.settle()
         say(f"experiment {job['id']}: running")
         env = {k: v for k, v in os.environ.items() if k not in KEYS} | {"TRIO_OUT": str(out)}
         start = time.time()
@@ -1124,12 +1227,46 @@ class Study:
         say(f"experiment {job['id']}: {job['status']}")
 
     def waiting(self):
-        return [j for j in self.state["jobs"] if j["status"] == "waiting"]
+        """Experiments that nobody has decided on, or that are approved and have not run."""
+        return [j for j in self.state["jobs"] if self.declined(j["id"]) is None and (
+                j["status"] == "waiting" or j["status"] == "running" and not self.busy())]
+
+    def declined(self, job):
+        """The reason the person gave for not running it, "" for none, or None if they did not."""
+        f = self.meta / f"declined-{job}"
+        return f.read_text() if f.exists() else None
+
+    def decline(self, job, reason=""):
+        """A file, so that it counts at once, also for a run that is under way."""
+        if not any(j["id"] == job for j in self.waiting()):
+            raise ValueError("That experiment is no longer waiting.")
+        tmp, f = self.meta / "declined.tmp", self.meta / f"declined-{job}"
+        tmp.write_text(" ".join(reason.split())[:2000])
+        tmp.replace(f)
+        (self.meta / f"approved-{job}").unlink(missing_ok=True)
+        now_ = json.loads(self.state_file.read_text())["jobs"]
+        if self.busy() and any(j["id"] == job and j["status"] == "running" for j in now_):
+            f.unlink()
+            raise ValueError("That experiment has already started. Stop now ends it.")
+
+    def settle(self):
+        """Write what the person declined into the record, where the AIs read it."""
+        for j in self.state["jobs"]:
+            if j["status"] == "waiting" and (why := self.declined(j["id"])) is not None:
+                j["status"], j["reason"] = "declined", why
+                self.log(f"## Experiment {j['id']}: declined by the person ({now()})\n"
+                         "It was not run, so there is no result. "
+                         + (f"Their reason: {why}" if why else "They gave no reason."))
+                self.commit(f"experiment {j['id']}: declined")
+                say(f"experiment {j['id']}: declined by you, not run")
+        self.save()
 
     def run_approved(self):
+        self.settle()
         for j in self.waiting():
             mark = self.meta / f"approved-{j['id']}"
-            if self.cfg["jobs"]["run"] == "auto" or mark.exists():
+            if self.declined(j["id"]) is None and (
+                    self.cfg["jobs"]["run"] == "auto" or mark.exists()):
                 self.run_job(j)
                 mark.unlink(missing_ok=True)
 
@@ -1430,23 +1567,29 @@ class Page:
             ended = not fresh and any(e.get("who") == "trio" and re.match(
                 f"{a}: (done|stopped|unavailable)", e["text"]) for e in events)
             self.limits.refresh(a, 20 if ended else 300)
-        jobs = []
-        for j in s.waiting():
+        jobs, waiting = [], s.waiting()
+        said = {r["round"]: r for r in self.rounds(s)} if waiting else {}
+        for j in waiting:
+            r = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None)
             text = s.git("show", f"{j['commit']}:{j['script']}")
             about = re.match(r"(?:#!.*\n)?\s*((?:#.*\n?)+)", text)
             jobs.append({"id": j["id"], "script": j["script"],
                          "approved": (s.meta / f"approved-{j['id']}").exists(), "text": text,
                          "about": re.sub(r"(?m)^#+ ?", "", about[1]).strip() if about else "",
+                         "audits": r["audits"] if r else [],
                          "files": s.git("show", "--stat", "--format=", j["commit"])})
         on = [a for a in AIS if not s.is_off(a)]
         rest = {a: max(0, round((s.state["rest"].get(a, 0) - time.time()) / 60))
                 if not (s.meta / f"wake-{a}").exists() else 0 for a in AIS}
         story = self.follow(feed_file)
         asked = [j for j in jobs if not j["approved"]]
+        ready = self.view.ready((s.dir / "BRIEF.md").read_text())
+        inbox = s.messages()
         return {"busy": busy, "stopping": busy and (s.meta / "STOP").exists(),
                 "discuss": s.option("discuss"), "cheaper": s.option("cheaper"), "round": s.state["round"],
                 "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "study": s.dir.name,
-                "story": story.state(busy, on, rest, len(asked)),
+                "story": story.state(busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready),
+                "goon": self.go_on(s, story, busy, on), "ready": ready, "receipt": story.receipt(inbox, busy, on),
                 "research": self.current(s, story, asked),
                 "needs": self.needs(s, busy, on, asked, story),
                 "update": version() != self.version, "next": start,
@@ -1455,6 +1598,30 @@ class Page:
                 "ais": [{"name": a, "on": a in on, "models": self.limits.models.get(a, []), **self.models(s, a),
                          "limits": self.limits.last.get(a), "rest": rest[a],
                          "reading": a in self.limits.going} for a in AIS]}
+
+    def go_on(self, s, story, busy, on):
+        """How to go on after the newest round, if that was set aside. None if it was not."""
+        f = s.meta / "rounds" / f"{s.state['round']:03}.json"
+        last = next((r for r in self.rounds(s) if r["round"] == s.state["round"]), None) if f.exists() else None
+        if not last or last["passed"]:
+            return None
+        n, c, k = last["round"], s.choice_made(), max(2, len(on))
+        ideas, fixes = k * (4 if s.option("discuss") else 2), s.cfg["loop"]["max_fixes"]
+        whole = f"About {ideas + k} AI steps, up to {ideas + k + fixes * k} if it has to be fixed." if fixes else f"About {ideas + k} AI steps."
+        began = story.part == f"Round {n + 1}"
+        lead = self.view.NAMES[last["lead"]]
+        return {"round": n, "next": n + 1, "began": began, "chosen": c and c["how"], "can": not began or bool(c) and not busy,
+                "sent": bool(c and c["sent"]), "ways": [
+                    {"how": h, "name": name, "what": what, "steps": steps, "no": no,
+                     "text": go_on_text(h, n, "", c)} for h, name, what, steps, no in (
+                        ("smaller", "Try again, smaller", "The next round starts from this work and does only "
+                         "its smallest useful part, beginning with what the auditors said must be fixed.", whole, ""),
+                        ("fix", "One more fix", f"{lead} gets one extra try at the same work with the auditors' last "
+                         "objections, then the others check it again. If it passes it is kept, if not it is set "
+                         "aside again.", f"About {k} AI steps.",
+                         "" if last["lead"] in on else f"Switch {lead} on first, because it did this work."),
+                        ("else", "Try something else", "The next round makes new proposals and does not build on "
+                         f"this work, which stays saved on its branch, round-{n}.", whole, ""))]}
 
     def models(self, s, a):
         """What is chosen for this AI, and any of those models that was refused."""
@@ -1500,7 +1667,11 @@ class Page:
         if story.question and not busy:
             out.append({"text": "They ask: " + story.question + (
                 "\nYour answer is saved. Press Run rounds to go on." if story.answered else
-                "\nAnswer in the message box, then press Run rounds."), "go": ""})
+                "\nAnswer in the message box, then press Run rounds."), "go": "say"})
+        g = self.go_on(s, story, busy, on)
+        if g and not busy and not g["began"] and not g["chosen"]:
+            out.append({"text": f"Round {g['round']} did not pass the audit and was set aside. "
+                                "How do you want to go on?", "go": "goon"})
         if len(on) < 2:
             out.append({"text": "At least two AIs must be on, because no work is kept until "
                                 "another AI has checked it. Switch one on to go on.", "go": ""})
@@ -1522,7 +1693,7 @@ class Page:
                 rec = json.loads(p.read_text())
                 did, last = rec["summary"], rec["audits"][-1]
                 self.records[p] = (mark, {
-                    "round": rec["round"], "lead": rec["lead"], "passed": rec["passed"],
+                    "round": rec["round"], "fix_of": rec.get("fix_of"), "lead": rec["lead"], "passed": rec["passed"],
                     "title": str(rec["proposals"][0]["proposal"]["title"]),
                     "plain": str(did.get("plain_summary") or ""),
                     "summary": str(did.get("summary") or ""),
@@ -1545,7 +1716,7 @@ class Page:
         found, loose = self.view.claims(text)
         changed = {job for job, _ in s.changed_results(self.digest)}
         results = []
-        for j in reversed([j for j in s.state["jobs"] if j["status"] != "waiting"]):
+        for j in reversed([j for j in s.state["jobs"] if j["status"] in ("finished", "failed")]):
             out, charts, odd = s.dir / "results" / j["id"], [], 0
             if j["id"] not in changed:  # nothing is drawn from files that were touched
                 for f in j.get("files", {}):
@@ -1565,7 +1736,11 @@ class Page:
                             "charts": charts, "odd": odd, "files": list(j.get("files", {})),
                             "seconds": run.get("seconds"), "exit": run.get("exit"),
                             "tail": tail if j["status"] == "failed" else ""})
+        no = [{"id": j["id"], "reason": why} for j in reversed(s.state["jobs"])
+              if (why := s.declined(j["id"])) is not None]
         return {"question": self.view.question((s.dir / "BRIEF.md").read_text()),
+                "declined": no, "running": [j["id"] for j in s.state["jobs"]
+                                            if j["status"] == "running" and s.busy()],
                 "claims": found, "loose": loose, "results": results, "rounds": self.rounds(s)}
 
     def start(self, s, *args):
@@ -1598,6 +1773,8 @@ class Page:
         elif what == "pitch":
             self.start(s, "pitch")
         elif what == "run":
+            if not self.view.ready((s.dir / "BRIEF.md").read_text()):
+                raise ValueError(NO_QUESTION)
             self.start(s, "run", "--rounds", str(min(50, max(1, int(q.get("rounds", 1))))))
         elif what == "stop" and s.busy():
             (s.meta / "STOP").touch()
@@ -1611,6 +1788,21 @@ class Page:
                 (s.meta / f"approved-{job['id']}").touch()
             else:
                 self.start(s, "approve", job["id"])
+        elif what == "go-on":
+            g = self.go_on(s, self.follow(s.meta / "feed.jsonl"), s.busy(), [a for a in AIS if not s.is_off(a)])
+            way = next((w for w in g["ways"] if w["how"] == q.get("how")), None) if g else None
+            if not way or not g["can"] or g["round"] != q.get("round"):
+                raise ValueError("That round has already been continued.")
+            if way["no"]:
+                raise ValueError(way["no"])
+            words = str(q.get("words") or "")[:4000]
+            if q.get("text") != go_on_text(way["how"], g["round"], words, s.choice_made()):
+                raise ValueError("The message has changed. Read it again before you send it.")
+            s.go_on(way["how"], words)
+            if not s.busy():
+                self.start(s, "run", "--rounds", "1")
+        elif what == "decline":
+            s.decline(str(q.get("id")), str(q.get("reason") or ""))
         elif what == "brief":
             tmp = s.meta / "brief.tmp"
             tmp.write_text(str(q["text"]))
@@ -1870,7 +2062,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("doctor")
-    for c in ("init", "pitch", "run", "jobs", "approve", "say", "status", "ui",
+    for c in ("init", "pitch", "run", "jobs", "approve", "decline", "say", "status", "ui",
               "on", "off"):
         p = sub.add_parser(c)
         p.add_argument("dir")
@@ -1878,8 +2070,10 @@ def main():
             p.add_argument("--from", dest="source")
         if c == "run":
             p.add_argument("--rounds", type=int)
-        if c in ("approve", "say"):
+        if c in ("approve", "decline", "say"):
             p.add_argument("arg")
+        if c == "decline":
+            p.add_argument("--reason", default="", help="the AIs read it in the next round")
         if c == "ui":
             p.add_argument("--no-open", action="store_true", help="only print the link")
             p.add_argument("--handed", type=int, help=argparse.SUPPRESS)
@@ -1901,6 +2095,12 @@ def main():
     if a.cmd == "say":
         s.tell(a.arg, a.to)
         print("sent" if s.busy() else "saved: they read it when you next start trio")
+    elif a.cmd == "decline":
+        try:
+            s.decline(a.arg, a.reason)
+        except ValueError as e:
+            sys.exit(str(e))
+        print(f"{a.arg} will not be run")
     elif a.cmd in ("on", "off"):
         s.switch(a.arg, a.cmd == "on")
         print(f"{a.arg} is {a.cmd}")
@@ -1921,8 +2121,9 @@ def main():
         s.commit("pitches")
         say(f"wrote {s.dir / 'PITCHES.md'}")
     elif a.cmd == "run":
-        if "(what we want to find out)" in (s.dir / "BRIEF.md").read_text():
-            sys.exit("BRIEF.md has no question yet")
+        import view
+        if not view.ready((s.dir / "BRIEF.md").read_text()):
+            sys.exit(NO_QUESTION)
         target = s.state["round"] + (a.rounds or s.cfg["loop"]["rounds"])
         while s.state["round"] < target:
             s.check_stop()
@@ -1939,7 +2140,8 @@ def main():
         s.run_job(job)
     elif a.cmd == "jobs":
         for j in s.state["jobs"]:
-            print(f"{j['status']:9} {j['id']}  {j['script']} at {j['commit'][:8]}")
+            state = "declined" if s.declined(j["id"]) is not None else j["status"]
+            print(f"{state:9} {j['id']}  {j['script']} at {j['commit'][:8]}")
     elif a.cmd == "status":
         print(f"{s.state['round']} rounds done, {len(s.waiting())} experiments waiting")
         show_status(s)

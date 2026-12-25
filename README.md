@@ -20,10 +20,13 @@ Anthropic, OpenAI or Google.
 4. **Work.** The lead does it in its own copy of the study, with the objections in hand.
 5. **Audit.** The other two try to break it.
 6. **Fix.** Blocked work goes back to the lead, twice at most.
-7. **Done.** Work that passes is merged. Work that does not is parked on its own branch.
+7. **Done.** Work that passes is merged. Work that does not is set aside on its own branch, and
+   the page asks how to go on: try again smaller, one more fix of the same work, or something
+   else. There is no way to keep work that no other AI has passed.
 
-If a step needs an experiment, the AIs write a script for it. You read it and approve it, and
-Trio runs the version that passed the audit and keeps its log.
+If a step needs an experiment, the AIs write a script for it. You read it and approve
+or decline it. Trio runs only the version that passed the audit, and keeps its log. If you decline,
+the AIs read your reason in the next round.
 
 ## What you need
 
@@ -58,10 +61,12 @@ plans offered in December 2026, so you may have to change them, there or under S
 
 - **The scene at the top** shows who works, who sleeps, who looks at whose work, and a raised
   hand when something needs you.
-- **The columns** show what each AI does in plain words, how much of its plan is left if its
-  tool reports that, and a switch. Two AIs must stay on.
-- **The message box** nudges one or all of them at any time. An AI in the middle of a step is
-  stopped, reads your message and carries on.
+- **The columns** show what each AI does in plain words, the tightest limit of its plan if
+  its tool reports that, and a switch. Two AIs must stay on.
+- **"Needs you"** comes to the top when an experiment, a question or a round that was set aside
+  waits for you.
+- **The message box** is always in view and nudges one or all of them at any time. An AI in the
+  middle of a step is stopped, reads your message and carries on. The page says who has read it.
 - **The tabs** hold a summary of each round, the conversation and scores, a map of the claims,
   experiments and their charts, pitched topics, the brief, and the raw log.
 - **Settings** has the models, the discussion step, cheaper models for routine work, and
@@ -77,6 +82,7 @@ Keep the terminal window open while they work: closing it stops them.
     python3 trio.py off ~/my-study claude                # and: on
     python3 trio.py jobs ~/my-study                      # experiments that wait for you
     python3 trio.py approve ~/my-study JOB
+    python3 trio.py decline ~/my-study JOB [--reason "..."]
     python3 trio.py status ~/my-study
 
 `LOG.md` in the study is the story so far, and `CLAIMS.md` is what has been established. The full
@@ -100,8 +106,9 @@ conversation is in `.trio/rounds/`.
 
 `python3 tests/test_trio.py` runs the whole loop, the page and its protections against small
 stand-in programs instead of the real AIs. With the real tools, only pitching topics, proposing,
-criticising, working, auditing and fixing have run so far, on one computer. Everything else has
-been tried only with stand-ins, including the discussion step, cheaper models for routine work,
+criticising, discussing, working, auditing and fixing have run so far, on one computer. Everything
+else has been tried only with stand-ins, including going on after a round that was set aside with
+"One more fix", declining an experiment, cheaper models for routine work,
 falling back when a model is refused, and approving an experiment. No finding made with Trio has been published or checked by others yet.
 
 ## License

@@ -155,11 +155,13 @@ class Story:
         self.answered = False
         self.waiting = ""
         self.step = ""
+        self.sent, self.read = 0, {}  # messages from the person, and how many each AI was given
         self.begin("", None)
 
     def begin(self, part, at):
         self.part, self.at, self.lead, self.title, self.outcome = part, at, None, "", ""
         self.phase, self.seen, self.told = "", {}, False
+        self.fixes, self.fix_of = 0, ""  # fix_of: the round whose work gets one more fix
         self.proposals = {}  # what each AI handed in as its idea for this round
         self.waves = set()
         for a in self.ai.values():
@@ -198,6 +200,7 @@ class Story:
             return
         if who == "you":
             self.answered = True
+            self.sent += 1
             return
         if "step" in ev:  # trio.py says itself which step this is
             self.told = True
@@ -208,10 +211,16 @@ class Story:
         elif m := re.match(r"round (\d+): proposing", text):
             self.question = None
             self.begin(f"Round {m[1]}", at)
+        elif m := re.match(r'round (\d+): one more fix of round (\d+), (\w+) leads "(.*)"', text, re.S):
+            self.question = None
+            self.begin(f"Round {m[1]}", at)
+            self.fix_of, self.lead, self.title = m[2], m[3], m[4]
+            self.go("fix", at)
         elif m := re.match(r'round \d+: (\w+) leads "(.*)"', text, re.S):
             self.lead, self.title = m[1], m[2]
             self.go("work", at)
         elif re.match(r"round \d+: blocked, \w+ is fixing", text):
+            self.fixes += 1
             self.go("fix", at)
         elif m := re.match(r"round \d+: (passed|parked)", text):
             self.outcome = m[1]
@@ -225,11 +234,14 @@ class Story:
             self.experiment = {"id": m[1], "since": at} if m[2] == "running" else None
         elif re.match(r"(two AIs are needed|fewer than two)", text):
             self.waiting = text
+        elif m := re.match(r"(claude|gpt|gemini): got your message", text):
+            self.read[m[1]] = ev.get("read", self.sent)
         elif m := re.match(r"(claude|gpt|gemini): (working|done|stopped|unavailable)(.*)", text, re.S):
             who, what, m3 = m[1], m[2], m[3]
             a = self.ai[who]
             self.waiting = ""
             if what == "working":
+                self.read[who] = ev.get("read", self.sent)  # messages go with every step
                 if not self.told:  # an older trio.py: the order of the lines tells the step
                     if self.phase == "propose" and who in self.waves:
                         self.go("critique", at)
@@ -245,13 +257,34 @@ class Story:
                 if what != "done":
                     a["trouble"] = (what + m[3]).strip()
 
-    def state(self, busy, on, rest, waiting_jobs=0):
+    def receipt(self, inbox, busy, on):
+        """Who has been given the last message from the person."""
+        if not inbox:
+            return ""
+        to = [a for a in on if inbox[-1]["to"] in ("all", a)]
+        have = [a for a in to if self.read.get(a, 0) >= len(inbox)]
+        rest = [a for a in to if a not in have]
+        out = f"{names(have)} {'has' if len(have) == 1 else 'have'} read your last message." if have else ""
+        if not rest:
+            return out or "Your last message is saved. It is read when that AI is on again."
+        if not busy:
+            return (out + " " if out else "Your last message is saved. ") + (
+                f"{names(rest)} will read it" if have else "They read it" if len(rest) > 1 else
+                f"{names(rest)} reads it") + " when you start them again."
+        return (out + " " if out else "") + f"{names(rest)} will get it{'' if have else ', your last message,'} in a moment or with the next step."
+
+    def state(self, busy, on, rest, waiting_jobs=0, max_fixes=2, ready=True):
         """Everything the top of the page needs. `on`: AIs switched on, `rest`: minutes."""
+        self.max_fixes, self.ready = max_fixes, ready
+        order = [k for k, _ in STEPS]
+        shown = STEPS
+        if self.fix_of:  # the fix comes first here, and there is only one
+            shown = [(k, dict(STEPS)[k]) for k in ("fix", "audit", "done")]
+            order = [k for k, _ in shown]
         working = [a for a in AIS if busy and self.ai[a]["working"]]
         now, then = self.sentences(busy, on, working, waiting_jobs)
-        order = [k for k, _ in STEPS]
         steps = []
-        for k, label in STEPS:
+        for k, label in shown:
             if not self.part:
                 mark = "todo"
             elif k == self.step:
@@ -260,7 +293,26 @@ class Story:
                 mark = "done"
             else:
                 mark = "skipped" if order.index(k) < order.index(self.step) else "todo"
-            steps.append({"label": label, "mark": mark})
+            note, used = "", f"{self.fixes} of {max_fixes} used"
+            if mark == "skipped":
+                note = "skipped"
+            elif mark == "stopped":
+                note = "stopped here"
+            elif self.fix_of and k == "fix":
+                label = "One more fix"
+            elif k == "audit" and self.step == "fix" and not self.fix_of:
+                mark, note = "failed", "found problems"
+            elif k == "audit" and self.step == "done" and self.outcome == "parked":
+                mark, note = "failed", "did not pass"
+            elif k == "audit" and mark == "now" and self.fixes:
+                label = "Audit again"
+            elif k == "fix" and mark == "now":
+                note = f"{self.fixes} of {max_fixes}"
+            elif k == "fix" and self.fixes and (self.step == "audit" or self.outcome == "parked"):
+                mark, note = "back", used
+            elif k == "done" and mark == "done" and self.outcome == "parked":
+                mark, label = "aside", "Set aside"
+            steps.append({"label": label, "mark": mark, "note": note})
         if self.part.startswith("Pitches"):
             steps = [s for s in steps if s["label"] not in ("Work", "Audit", "Fix")]
         since = self.experiment["since"] if busy and self.experiment else self.since if self.part else None
@@ -279,14 +331,20 @@ class Story:
                 return "They stopped because they have a question for you.", (
                     "Your answer is saved. Press Run rounds to go on." if self.answered else
                     "Answer it in the message box, then press Run rounds.")
+            if not self.ready and self.outcome != "pitched":
+                return ("This study has no question yet.", "Press Pitch topics and they will suggest "
+                        "some, or write your own in the Brief tab.")
             if self.outcome in ("passed", "parked"):
                 return (f"{self.part} is finished. " + ("The work passed the audit and was kept."
                         if self.outcome == "passed" else
                         "The work did not pass the audit, so it was set aside."),
                         "An experiment waits for your approval." if jobs else
-                        "Press Run rounds when you want them to go on.")
+                        "Press Run rounds when you want them to go on." if self.outcome == "passed"
+                        else "You can choose how to go on.")
             if self.outcome == "pitched":
-                return "The pitches are ready.", "Read them in the Pitches tab, then write the question in the Brief tab."
+                return "The pitches are ready.", (
+                    "Press Run rounds to start on the question in the brief." if self.ready else
+                    "Read them in the Pitches tab, then write the question in the Brief tab.")
             if self.part:
                 return (f"Nothing is running. {self.part} stopped before it was finished.",
                         "It starts again from the beginning when you press Run rounds.")
@@ -307,15 +365,23 @@ class Story:
             "work": (f"{lead} is doing the chosen step.", f"Then {others} will try to find mistakes in it."),
             "audit": (f"{who if working else others} {'is' if len(working or [a for a in on if a != self.lead]) == 1 else 'are'}"
                       f" looking for mistakes in {lead}'s work.",
-                      f"If they find a serious one, {lead} has to fix it. If not, the work is kept."),
-            "fix": (f"{lead} is fixing what the auditors found.", f"Then {others} will check it again."),
+                      f"If they find a serious one, {lead} has to fix it. If not, the work is kept."
+                      if self.fixes < self.max_fixes and not self.fix_of else
+                      "This is the last check. If they find a serious one, the work is set aside. "
+                      "If not, it is kept."),
+            "fix": (f"{lead} is giving its work from round {self.fix_of} one more fix.",
+                    f"Then {others} will check it one last time.") if self.fix_of else
+                   (f"{lead} is fixing what the auditors found, fix {self.fixes} of {self.max_fixes}.",
+                    f"Then {others} will check it " + ("again." if self.fixes < self.max_fixes
+                                                       else "one last time.")),
             "done": (f"{self.part} is finished.", "The next step is starting."),
         }.get(self.phase, ("They are starting.", ""))
 
     def line(self, a, busy, on, rest, working):
         """What one AI is doing, in a few words."""
         me = self.ai[a]
-        out = {"model": me["model"], "since": None, "doing": "", "done": None, "total": None, "task": ""}
+        out = {"model": me["model"], "since": None, "doing": "", "done": None, "total": None, "task": "",
+               "loses": ""}
         if a not in on:
             return out | {"text": "Switched off"}
         if a in working:
@@ -323,7 +389,14 @@ class Story:
                     "reply": "Answering its critics", "rescore": "Giving final scores",
                     "work": "Leading: doing the work", "fix": "Leading: fixing its work",
                     "audit": f"Checking {NAMES.get(self.lead, 'the lead')}'s work"}.get(self.phase, "Working")
-            out |= {"text": text, "since": me["since"], "doing": me["doing"] or ""}
+            out |= {"text": text, "since": me["since"], "doing": me["doing"] or "", "loses": {
+                "work": "It is doing the work of this round. That work is lost, and the round starts again.",
+                "fix": "It is fixing its work. The fix is lost, and " + (
+                    "it can be tried again at the next start." if self.fix_of else
+                    "the work of this round is set aside."),
+                "audit": "It is checking the work. Its check is lost. The work is still only kept if another "
+                         "AI that did not do it has passed it."
+            }.get(self.phase, "What it has done in this step is lost. The others go on.")}
             if me["todo"]:
                 out["task"] = next((t for t, s in me["todo"] if s == "in_progress"), "")
                 if me["whole"]:  # never a bar for a list we only have part of
@@ -398,6 +471,11 @@ def section(brief, name):
 def question(brief):
     text = section(brief, "Question")
     return "" if text.startswith("(what we want") else text
+
+
+def ready(brief):
+    """Whether the brief says what to find out, so that a round can start."""
+    return bool(brief.strip()) and "(what we want to find out)" not in brief
 
 
 def proposal(text):
