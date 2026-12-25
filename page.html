@@ -55,6 +55,7 @@ pre{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.55 "Cas
 nav{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}nav button{border-color:transparent;background:none;color:var(--dim);border-radius:99px;padding:6px 15px}nav button[aria-selected=true],nav button[aria-selected=true]:hover{background:var(--ink);color:var(--bg);font-weight:600}
 #panel{min-height:200px;padding:20px 24px}#panel>div{display:grid;gap:18px}#panel>div>*{min-width:0}
 .pill{display:inline-block;background:color-mix(in srgb,currentColor 12%,transparent);border-radius:99px;padding:1px 11px;font-size:13px;font-weight:600;white-space:nowrap}.good{color:var(--good)}.bad{color:var(--bad)}.mid{color:var(--ink)}
+.stand{border:1px solid var(--line);border-radius:14px;padding:14px 16px;background:var(--soft);max-width:980px;margin-bottom:18px}.stand h2{font-size:18px}.stand dl{display:grid;gap:8px;margin:8px 0 0}.stand dl div{display:grid;grid-template-columns:8em 1fr;gap:12px}.stand dt{color:var(--dim);font-size:14px}.stand dd{margin:0;overflow-wrap:anywhere}@media (max-width:600px){.stand dl div{grid-template-columns:1fr;gap:0}}.news{font-weight:600;margin:0 0 12px}.try{border:1px solid var(--line);border-radius:12px;padding:10px 14px}.try[open]>*+*{margin-top:8px}.try>summary{cursor:pointer;list-style-position:outside;margin-left:16px}.try .one{display:block;margin-top:4px;overflow-wrap:anywhere}.try p,.try li{overflow-wrap:anywhere}.try .new{background:var(--fill);color:#fff}.ticks{list-style:none;padding:0!important;display:grid;gap:8px}.ticks li{display:grid;grid-template-columns:18px 1fr;gap:6px}.ticks i{font-style:normal}.ticks .done i{color:var(--good)}
 .sum{display:grid;gap:8px;max-width:980px}.sum+.sum{border-top:1px solid var(--line);padding-top:20px}.sum h2{font-size:18px;letter-spacing:-.01em}.sum .big{font:400 18px/1.5 Georgia,"Iowan Old Style",serif}.sum h3{color:var(--dim);font-size:13px;font-weight:600;margin-top:4px}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .sum ul{padding-left:20px}#jobs:empty,#results:empty{display:none}#jobs .sum{max-width:none}details.more>summary{cursor:pointer;color:var(--dim);font-size:14px}details.more>summary:hover{color:var(--ink)}.feed details.more>summary{font-size:14px}
 .msg{display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px;max-width:880px}.bubble{background:color-mix(in srgb,var(--me,var(--line)) var(--tint),var(--card));border-radius:4px 16px 16px 16px;padding:11px 16px;display:grid;gap:5px}.bubble .big{font-weight:600}
@@ -362,20 +363,52 @@ function doc(id, text, none) {
   if (!changed("doc-" + id, text)) return; if (!text.trim()) return $(id).replaceChildren(el("p", none, "empty"));
   const raw = el("details", null, "more"); raw.open = !!$(id).querySelector(":scope>details[open]"); raw.append(el("summary", "Raw text"), el("pre", text)); $(id).replaceChildren(md(text), raw);
 }
-const list = (head, xs) => xs.length ? [el("h3", head), el("ul", null, "", ...xs.map(x => el("li", null, "", long(x, 300))))] : [];
+const list = (head, xs, n = 300) => xs.length ? [el("h3", head), el("ul", null, "", ...xs.map(x => el("li", null, "", long(x, n))))] : [];
+const cut = (t, n) => t.length <= n ? t : t.slice(0, n).replace(/\s+\S*$/, "") + "…", who = a => NAMES[a] || a, count = (n, one, more) => n + " " + (n === 1 ? one : more || one + "s");
+// what was on the page when the person last looked, per study, in this browser
+const seenKey = () => "seen-" + study; let before = null, beforeOf = null;
+function news(d) {
+  const now = {rounds: d.rounds.map(r => r.round), claims: d.claims.map(c => c.title), results: d.results.map(r => r.id)};
+  if (beforeOf !== study) { beforeOf = study; try { before = JSON.parse(localStorage.getItem(seenKey())); } catch { before = null; } before ||= now; }
+  const fresh = Object.fromEntries(Object.entries(now).map(([k, v]) => [k, v.filter(x => !(before[k] || []).includes(x))])); return {now, fresh};
+}
+function saw(now, rounds) { if (document.hidden) return; let old; try { old = JSON.parse(localStorage.getItem(seenKey())); } catch {} old ||= before; try { localStorage.setItem(seenKey(), JSON.stringify({rounds: [...new Set([...old.rounds, ...rounds])], claims: now.claims, results: now.results})); } catch {} }
+// three lines on the whole study, from what is already there
+function stand(d) {
+  const r = d.rounds[0], n = last ? last.needs : [], s = last && last.story, way = !r ? "No round is finished yet." : r.cut ? `Round ${r.round} was cut off before it could be checked again.` : !r.passed ? r.left.length ? `${count(r.left.length, "problem")} from round ${r.round} ${r.left.length === 1 ? "is" : "are"} not fixed yet. ${cut(r.left[0], 200)}` : `Round ${r.round} did not pass the audit.` : r.way ? cut(r.way, 220) : "Nothing that they named.";
+  const know = d.claims.length ? d.claims.slice(0, 3).map(c => c.title).join(". ") + (d.claims.length > 3 ? `. And ${d.claims.length - 3} more in the Research map.` : "") : d.loose ? "CLAIMS.md has text that is not a clear claim. You can read it under Details." : "Nothing is established yet.";
+  const next = n.length ? "Your turn: " + n[0].text : last && last.busy ? s.now + (s.next ? " " + s.next : "") : last && !last.ready ? "The study needs a question first." : "Nothing is running. Press Run rounds for the next round.";
+  return el("section", null, "stand", el("h2", "Where we stand"), el("dl", null, "", ...[["What we know", know], ["In the way", way], ["Next", next]].map(([k, v]) => el("div", null, "", el("dt", k), el("dd", v)))));
+}
+function problems(r) {
+  const objections = r.audits.flatMap(a => a.blocking.map(x => `${who(a.by)}: ${x}`)); if (!r.problems) return list("What the auditors said must be fixed", objections, 160);
+  if (!r.problems.length) return [el("p", "The auditors found no serious problem.")]; const done = r.problems.filter(p => p.fixed).length, open = r.problems.length - done;
+  return [el("h3", `${count(r.problems.length, "problem")} found, ${done} fixed, ${open} left`), el("ul", null, "ticks", ...r.problems.map(p => el("li", null, p.fixed ? "done" : "", el("i", p.fixed ? "✓" : "○"), el("div", null, "", el("small", (p.fixed ? "Fixed, says an auditor" : "Not fixed yet") + ". Found by " + who(p.by)), long(p.text, 160)))))];
+}
+function attempt(r, open, isNew, now) {
+  const c = el("details", null, "try"), mark = el("span", "New", "pill new"), minor = r.audits.flatMap(a => a.minor.map(x => `${who(a.by)}: ${x}`)); c.dataset.round = r.round; c.open = open;
+  c.append(el("summary", null, "", el("span", null, "row", el("b", "Round " + r.round), el("span", r.passed ? "✓ Passed the audit" : r.cut ? "✕ Cut off, set aside" : "✕ Set aside", "pill " + (r.passed ? "good" : "bad")), isNew ? mark : "", el("small", (r.fix_of ? `One more fix of round ${r.fix_of}: ` : "") + cut(r.title, 90))), el("span", cut(r.short, 260), "one")));
+  if (r.points.length) c.append(el("ul", null, "", ...r.points.map(p => el("li", p)))); c.append(...problems(r)); if (r.way) c.append(el("h3", "Still open"), el("p", cut(r.way, 260)));
+  const m = el("details", null, "more"); m.append(el("summary", "Full account and technical details"), el("p", `Led by ${who(r.lead)}, checked by ${r.audits.map(a => who(a.by)).join(" and ")}` + (r.fixes ? `, sent back to be fixed ${r.fixes === 1 ? "once" : r.fixes + " times"}.` : ".")), el("h3", "What they tried"), el("p", r.title));
+  if (r.plain) m.append(el("h3", "In plain words"), el("p", r.plain)); m.append(el("h3", "What the lead wrote"), long(r.summary, 600)); if (r.next && r.next !== '""') m.append(el("h3", "Still open, in full"), long(r.next, 400)); m.append(...list("Smaller points from the auditors", minor, 160));
+  if (r.routine) m.append(el("small", `The work was done by the ${r.routine.cheaper ? "cheaper" : "main"} model, because ${r.routine.why}.`)); if (r.steps.length) m.append(el("h3", "Models used"), el("p", r.steps.map(s => `${s.step}: ${NAMES[s.ai]} with ${s.model}, effort ${s.effort}${s.cheaper ? " (cheaper)" : ""}`).join("\n")));
+  c.append(m); let first = open; c.ontoggle = () => { if (first) { first = false; return; } if (c.open) { saw(now, [r.round]); before.rounds.push(r.round); mark.remove(); } }; return c;
+}
 function summary(d) {
-  if (!changed("summary", d.rounds)) return;
-  const box = $("sums"); if (!d.rounds.length) return box.replaceChildren(el("p", "No round is finished yet. When one is, you can read here what they tried, what they found, and what the auditors said.", "empty"));
+  if (!last) return;  // what is going on now is not known yet
+  const g = last && last.goon, going = g && g.began && ["fix", "smaller"].includes(g.chosen) ? g : null, line = going && last.story.now, lead = stand(d);
+  if (!changed("summary", [d.rounds, going, line, lead.outerHTML, d.results.length, study])) return;
+  const box = $("sums"), was = box.dataset.of === study ? new Set([...box.querySelectorAll("details.try[open]")].map(x => +x.dataset.round)) : null, had = new Set([...box.querySelectorAll("details.try")].map(x => +x.dataset.round)), focus = box.contains(document.activeElement) && document.activeElement.closest("details.try"); box.dataset.of = study;
+  if (!d.rounds.length) return box.replaceChildren(lead, el("p", "No round is finished yet. When one is, you can read here what they tried, what they found, and what the auditors said.", "empty"));
   const tally = cheap => { const rs = d.rounds.filter(r => r.routine && r.routine.cheaper === cheap); return `${rs.length} ${rs.length === 1 ? "round" : "rounds"}, ${rs.filter(r => r.blocked).length} blocked at the first audit`; };
-  box.replaceChildren(...(d.rounds.some(r => r.routine && r.routine.cheaper) ? [el("small", `Work done by a cheaper model: ${tally(true)}. By the main model: ${tally(false)}.`)] : []), ...d.rounds.map((r, i) => {
-    const c = el("section", null, "sum"), blocked = r.audits.flatMap(a => a.blocking.map(x => `${NAMES[a.by] || a.by}: ${x}`)), minor = r.audits.flatMap(a => a.minor.map(x => `${NAMES[a.by] || a.by}: ${x}`));
-    c.append(el("div", null, "row", el("h2", "Round " + r.round + (r.fix_of ? `, one more fix of round ${r.fix_of}` : "")), el("span", r.passed ? "✓ Passed the audit" : "✕ Did not pass, set aside", "pill " + (r.passed ? "good" : "bad")), el("small", `Led by ${NAMES[r.lead] || r.lead}, checked by ${r.audits.map(a => NAMES[a.by] || a.by).join(" and ")}` + (r.fixes ? `, sent back to be fixed ${r.fixes === 1 ? "once" : r.fixes + " times"}` : ""))));
-    c.append(el("h3", "What they tried"), el("p", r.title), el("h3", r.plain ? "What came out, in plain words" : "What came out (this round has no plain version)"), r.plain ? el("p", r.plain, "big") : long(r.summary, 600));
-    c.append(...list("What the auditors said must be fixed", blocked)); if (!blocked.length && r.passed) c.append(el("h3", "What the auditors objected to"), el("p", minor.length ? "Nothing serious. They noted smaller points." : "Nothing."));
-    if (r.next && r.next !== '""') c.append(el("h3", "Still open"), long(r.next, 400));
-    if (r.routine) c.append(el("small", `The work was done by the ${r.routine.cheaper ? "cheaper" : "main"} model, because ${r.routine.why}.`));
-    const m = el("details", null, "more"); m.append(el("summary", "Technical details")); if (r.steps.length) m.append(el("h3", "Models used"), el("p", r.steps.map(s => `${s.step}: ${NAMES[s.ai]} with ${s.model}, effort ${s.effort}${s.cheaper ? " (cheaper)" : ""}`).join("\n"))); if (r.plain) m.append(el("p", r.summary)); m.append(...list("Smaller points from the auditors", minor)); if (r.plain || minor.length || r.steps.length) c.append(m);
-    return c; }));
+  const {now, fresh} = news(d), by = Object.fromEntries(d.rounds.map(r => [r.round, r])), root = r => { let x = r; while (x.from && by[x.from] && x.from < x.round) x = by[x.from]; return x.round; }, groups = new Map(); for (const r of d.rounds) { const k = root(r); groups.has(k) ? groups.get(k).push(r) : groups.set(k, [r]); }
+  const what = [...fresh.rounds.map(n => "round " + n).reverse(), fresh.claims.length ? count(fresh.claims.length, "claim") : "", ...fresh.results.map(x => "the results of " + x)].filter(Boolean), newest = d.rounds[0].round;
+  box.replaceChildren(lead, ...(what.length ? [el("p", "New since you last looked: " + what.join(", ") + ".", "news")] : []), ...(d.rounds.some(r => r.routine && r.routine.cheaper) ? [el("small", `Work done by a cheaper model: ${tally(true)}. By the main model: ${tally(false)}.`)] : []), ...[...groups.values()].map(rs => {
+    const here = going && rs.some(r => r.round === going.round), c = el("section", null, "sum"), n = rs.length + (here ? 1 : 0), first = rs.at(-1).round, top = here ? going.next : rs[0].round;
+    if (n > 1) c.append(el("div", null, "", el("h2", cut(rs[0].title, 90)), el("small", `${n} attempts at the same step: ${n === top - first + 1 ? `rounds ${first} to ${top}` : "rounds " + [...rs.map(r => r.round).reverse(), ...(here ? [top] : [])].join(", ")}`)));
+    if (here) c.append(el("div", null, "try now", el("span", null, "row", el("b", "Round " + going.next), el("span", last.busy ? "● Now" : "Not finished", "pill " + (last.busy ? "good" : "mid")), el("small", going.chosen === "fix" ? `One more fix of round ${going.round}` : `A smaller try, from round ${going.round}`)), el("span", line, "one")));
+    c.append(...rs.map(r => attempt(r, was && had.has(r.round) ? was.has(r.round) : r.round === newest, fresh.rounds.includes(r.round), now))); return c; }));
+  saw(now, [newest]); if (focus) { const x = box.querySelector(`details.try[data-round="${focus.dataset.round}"]>summary`); if (x) x.focus({preventScroll: true}); }
 }
 
 const SAYS = {proposal: "proposes", critique: "criticises", reply: "answers", rescore: "gives a final score to", work: "reports its work to", audit: "audits the work of", fix: "answers the audit by"};
@@ -388,7 +421,7 @@ function talk(all) {
   if (!all.length) return $("msgs").replaceChildren(el("p", "Nothing here yet. The conversation appears as they pass work to each other. Rounds that began on an older version appear when they are finished.", "empty"));
   $("msgs").replaceChildren(...mine.map((m, i) => {
     const b = el("div", null, "bubble " + (NAMES[m.from] ? m.from : "")); b.append(el("div", null, "row", el("b", NAMES[m.from] || m.from), el("span", (SAYS[m.kind] || m.kind) + (m.kind === "proposal" ? "" : " " + m.to.map(x => NAMES[x] || x).join(" and ")), "dim"), el("time", m.at.slice(-5)), el("small", m.model || ""), m.score != null ? el("span", m.score + " / 10", "score-chip") : ""));
-    for (const [label, text] of m.body) { if (label === "Score out of 10") continue; if (label && text.length < 60) { b.append(el("p", null, "kv", el("small", label), el("span", text))); continue; } if (label) b.append(el("small", label)); const t = long(text); if (!label && m.kind === "proposal") t.className = "big"; b.append(t); }
+    for (const [label, text] of m.body) { if (label === "Score out of 10") continue; if (label && text.length < 60) { b.append(el("p", null, "kv", el("small", label), el("span", text))); continue; } if (label) b.append(el("small", label)); const t = long(text, label === "In plain words" ? 420 : 240); if (!label && m.kind === "proposal") t.className = "big"; b.append(t); }
     const again = i && mine[i - 1].from === m.from, row = el("div", null, "msg" + (again ? " more-of" : ""), again ? el("span") : badge(m.from), b); row.style.marginBottom = "12px"; return row; }));
 }
 // one bar per proposal: the line is the first score, the bar the final one

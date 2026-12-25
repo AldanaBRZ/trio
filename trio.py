@@ -191,8 +191,11 @@ End with only this JSON:
 {"summary": "what you did and found", "disagreements": "...", "open_problems": "...",
  "library": [{"kind": "paper" or "tool", "title": "...", "note": "what it shows or does, and
  its limits, in 1 or 2 sentences", "source": "..."}],
+ "short": "one plain sentence of at most 25 words: what came out",
+ "points": ["at most three short points, of at most 15 words each, that the person must know"],
  "plain_summary": "3 to 5 sentences for a reader outside the field: what you tried, what
- came out, what it means and what it does not. No jargon."}"""
+ came out, what it means and what it does not. No jargon."}
+The person reads "short" and "points" first, so they must not claim more than the rest."""
 
 AUDIT = """\
 Another AI did the step in _trio/chosen.json. Its account is _trio/summary.json and its
@@ -201,21 +204,27 @@ trust the account: open the files, run the code, re-derive the numbers, open the
 citations. Look for claims without evidence, bugs that would change a result, leakage,
 cherry-picking, missing controls, and scripts in jobs/ that touch anything outside the study.
 Your copy is thrown away, so report problems and do not fix them.
-Block only on things that make the work wrong, unsafe or misleading. That includes a
-plain_summary that claims more than was shown: it is what the person reads first. It also
+Block only on things that make the work wrong, unsafe or misleading. That includes a "short",
+"points" or plain_summary that claims more than was shown: the person reads those first. It also
 includes a step in stages.json marked "done" without evidence that holds, a finding from
 _trio/library.json that was used without a new check here, and an entry under "library" in the
 summary that says more than its source.
+If _trio/problems.json is there, it lists what auditors blocked on earlier, each with an id.
+Check each one yourself in this work, and give it in "earlier" as fixed or not. If one is not
+fixed and still makes the work wrong, unsafe or misleading, the verdict is "block". Do not
+repeat it in "blocking", which is for new problems only.
 End with only this JSON:
 {"verdict": "pass" or "block", "checked": ["what you actually ran or opened"],
+ "earlier": [{"id": "P1", "fixed": true or false, "why": "..."}],
  "blocking": ["..."], "minor": ["..."]}"""
 
 FIX = """\
-The auditors blocked your work. Their reports are in _trio/audits.json. Fix what is right.
+The auditors blocked your work. Their reports are in _trio/audits.json. _trio/problems.json, if
+it is there, lists every problem so far and whether an auditor found it fixed. Fix what is right.
 Where an auditor is wrong, leave the work and explain why, with evidence.
-End with only this JSON, with plain_summary and library as before, for the work as it is now:
+End with only this JSON, with the other fields as before, for the work as it is now:
 {"summary": "...", "disagreements": "...", "open_problems": "...", "library": [],
- "plain_summary": "..."}"""
+ "short": "...", "points": ["..."], "plain_summary": "..."}"""
 
 NAME = """\
 Give this research question a short name for a list: 3 to 6 plain words in sentence case that
@@ -500,11 +509,11 @@ PARTS = {
                  ("improve", "How to improve it"), ("routine", "Routine work")),
     "reply": (("replies", ""), ("plan", "New plan")),
     "rescore": (("change", "Score"), ("why", "Why"), ("routine", "Routine work")),
-    "work": (("plain_summary", "In plain words"), ("summary", "Did"), ("disagreements", "Disagrees with the critics"),
+    "work": (("short", "In one line"), ("points", "To know"), ("plain_summary", "In plain words"), ("summary", "Did"), ("disagreements", "Disagrees with the critics"),
              ("open_problems", "Still open")),
-    "audit": (("verdict", "Verdict"), ("blocking", "Must be fixed"), ("minor", "Smaller points"),
+    "audit": (("verdict", "Verdict"), ("earlier", "Earlier problems"), ("blocking", "Must be fixed"), ("minor", "Smaller points"),
               ("checked", "Checked")),
-    "fix": (("plain_summary", "In plain words"), ("summary", "Changed"), ("disagreements", "Disagrees with the auditors"),
+    "fix": (("short", "In one line"), ("points", "To know"), ("plain_summary", "In plain words"), ("summary", "Changed"), ("disagreements", "Disagrees with the auditors"),
             ("open_problems", "Still open")),
 }
 
@@ -514,6 +523,10 @@ def message(kind, who, to, data):
     body = []
     for key, label in PARTS[kind]:
         v = data.get(key)
+        if key == "earlier":
+            v = [f"{x.get('id')}: {'fixed' if x.get('fixed') is True else 'not fixed'}. {x.get('why') or ''}".strip()
+                 for x in v if isinstance(x, dict)] if isinstance(v, list) else None
+            v = v or None
         if isinstance(v, list):
             v = "\n".join("- " + (x if isinstance(x, str) else json.dumps(x)) for x in v)
         if isinstance(v, bool):
@@ -607,6 +620,22 @@ GO_ON = {
            "be fixed and add nothing new. The others then check it again.",
     "else": "Leave the work of round {n} aside. Propose something else, and do not build on branch "
             "round-{n}."}
+
+
+def problems_after(old, audits):
+    """Everything that auditors blocked on in one line of work, with what the last audit says about
+    it. Only an auditor can call a problem fixed. Without an answer it stays as it was."""
+    out = [dict(p) for p in old]
+    for p in out:
+        said = [x.get("fixed") for a in audits.values() for x in (
+            a.get("earlier") if isinstance(a.get("earlier"), list) else [])
+            if isinstance(x, dict) and x.get("id") == p["id"] and isinstance(x.get("fixed"), bool)]
+        if said:
+            p["fixed"] = all(said)
+    for by, a in audits.items():
+        out += [{"id": f"P{len(out) + i + 1}", "by": by, "text": str(b), "fixed": False}
+                for i, b in enumerate(a.get("blocking") or [])]
+    return out
 
 
 def go_on_text(how, n, words="", old=None):
@@ -1483,6 +1512,7 @@ class Study:
         best = {k: v for k, v in old["proposals"][0].items() if k in ("author", "id", "proposal", "score")}
         best |= {"reviews": [], "asked": []}
         rec = {"round": n, "proposals": [best], "audits": [], "steps": self.steps, "fix_of": was,
+               "problems": old.get("problems") or problems_after([], old["audits"][-1]),
                "routine": {"cheaper": False, "why": "fixes always go to the main model"}}
         self.step("fix")
         return self.carry({"n": n, "at": "fix", "rec": rec, "best": best, "lead": lead, "ref": ref,
@@ -1642,7 +1672,9 @@ class Study:
         say(f"round {n}: proposing")
         ranked = self.propose(PROPOSE)
         best = ranked[0]
-        rec = {"round": n, "proposals": ranked, "audits": [], "steps": self.steps}
+        rec = {"round": n, "proposals": ranked, "audits": [], "steps": self.steps, "problems": []}
+        if choice and choice["how"] == "smaller":
+            rec["from"] = choice["after"]
         if q := best["proposal"].get("needs_human"):
             self.log(f"## Round {n}: waiting for you ({now()})\n{q}")
             self.commit(f"round {n}: question for the person")
@@ -1719,10 +1751,13 @@ class Study:
             self.check_stop()
             if o["at"] == "audit":
                 diff, audits = self.git("diff", "HEAD", o["ref"]), {}
+                shown = [{"id": p["id"], "problem": p["text"], "called_fixed": p["fixed"]}
+                         for p in rec.get("problems") or []]
+                more = {"problems__json": shown} if shown else {}
 
                 def audit(a):
                     out = self.call(a, self.copy(f"{a}-audit", o["ref"], chosen__json=best["proposal"],
-                                                 summary__json=o["summary"], changes__diff=diff),
+                                                 summary__json=o["summary"], changes__diff=diff, **more),
                                     AUDIT, "verdict")
                     self.talk("audit", a, [lead], out)
                     return out
@@ -1732,6 +1767,8 @@ class Study:
                     self.step("audit")
                     audits = self.each(others(), audit)
                 rec["audits"].append(audits)
+                if "problems" in rec:  # not in a round that an older version began
+                    rec["problems"] = problems_after(rec["problems"], audits)
                 o["audits"] = audits
                 passed = all(a["verdict"] == "pass" and not a.get("blocking") for a in audits.values())
                 if passed or not o["tries"]:
@@ -1745,8 +1782,11 @@ class Study:
                                    critiques__json=[unnamed(v) for v in best["reviews"]], **extra)
                 if fix:
                     for name, data in (("summary", o["summary"]), ("audits", {
-                            f"auditor {i + 1}": v for i, v in enumerate(o["audits"].values())})):
-                        (folder / "_trio" / f"{name}.json").write_text(json.dumps(data, indent=1))
+                            f"auditor {i + 1}": v for i, v in enumerate(o["audits"].values())}),
+                            ("problems", [{k: p[k] for k in ("id", "text", "fixed")}
+                                          for p in rec.get("problems") or []])):
+                        if data:
+                            (folder / "_trio" / f"{name}.json").write_text(json.dumps(data, indent=1))
             # Written down only after the first try, so that a clean start gets no such note.
             write_json(self.meta / "open.json", o | {"begun": True})
             self.phase, easy = o["at"], not fix and o["easy"]  # a fix is always for the main model
@@ -2481,7 +2521,10 @@ class Page:
 
     def rounds(self, s):
         """A summary of each finished round, newest first."""
-        out = []
+        out, asked = [], {}
+        for m in s.messages():  # before records named the round they go on from, only these did
+            if got := re.search(r"(?:^|\. )Start from branch round-(\d+)\.", m["text"]):
+                asked[int(got[1]) + 1] = int(got[1])
         for p in sorted((s.meta / "rounds").glob("*.json"), reverse=True)[:50]:
             mark = p.stat().st_mtime_ns
             if self.records.get(p, (None,))[0] != mark:
@@ -2490,7 +2533,12 @@ class Page:
                 self.records[p] = (mark, {
                     "round": rec["round"], "fix_of": rec.get("fix_of"), "lead": rec["lead"], "passed": rec["passed"],
                     "title": str(rec["proposals"][0]["proposal"]["title"]),
-                    "plain": str(did.get("plain_summary") or ""),
+                    "plain": str(did.get("plain_summary") or ""), "from": rec.get("fix_of") or rec.get("from")
+                    or (asked.get(rec["round"]) if "problems" not in rec else None),
+                    **self.view.short(did), "problems": rec.get("problems"), "cut": bool(rec.get("cut")),
+                    "left": [self.view.sentence(t) for t in (
+                        [p["text"] for p in rec["problems"] if not p["fixed"]] if "problems" in rec else
+                        [str(b) for v in last.values() for b in v.get("blocking") or []])],
                     "summary": str(did.get("summary") or ""),
                     "next": did.get("open_problems") if isinstance(did.get("open_problems"), str)
                     else json.dumps(did.get("open_problems") or ""),
@@ -2540,6 +2588,10 @@ class Page:
 
     def start(self, s, *args):
         with self.guard:
+            if self.child and not s.busy():  # one that has just handed in needs a moment to end
+                end = time.time() + 2
+                while self.child.poll() is None and time.time() < end:
+                    time.sleep(0.05)
             if s.busy() or (self.child and self.child.poll() is None):
                 raise ValueError("They are already working.")
             self.why = ""

@@ -438,6 +438,25 @@ FIELDS = (("overturn", r"overturn|falsif"), ("evidence", r"evidence|source"),
           ("confidence", r"confiden|how sure|certainty"), ("status", r"^status"), ("claim", r"^claim"))
 
 
+def sentence(text):
+    """The first sentence of a text, without the marks of Markdown."""
+    text = " ".join(re.sub(r"\*\*|`|^[-*#]+ ", "", text.strip(), flags=re.M).split())
+    m = re.match(r".{12,}?[.!?](?=\s+[A-Z(\"'“]|$)", text)
+    return m[0] if m else text
+
+
+def short(did):
+    """The line and the points that the person reads first. A line that is missing or too long is
+    replaced by the first sentence of the plain text."""
+    line, points = did.get("short"), did.get("points")
+    line = " ".join(line.split()) if isinstance(line, str) else ""
+    if not line or len(line.split()) > 40 or len(line) > 260:
+        line = sentence(line or str(did.get("plain_summary") or did.get("summary") or ""))
+    points = [" ".join(p.split()) for p in points if isinstance(p, str) and p.strip()] if isinstance(points, list) else []
+    return {"short": line, "points": [p for p in points if len(p.split()) <= 25 and len(p) <= 180][:3],
+            "way": sentence(did["open_problems"]) if isinstance(did.get("open_problems"), str) else ""}
+
+
 def claims(text):
     """The entries of CLAIMS.md. Returns them, and whether text was left that is no entry."""
     found, title, fields, body, loose = [], None, {}, [], False

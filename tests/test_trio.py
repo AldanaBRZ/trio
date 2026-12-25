@@ -69,6 +69,9 @@ elif "Try to break it" in task and (ctl / "block").exists() and ((ctl / "always"
 elif "Try to break it" in task: r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []}
 else:
     Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho in $(date +%s%N) $TRIO_OUT >> $FAKE/jobs; while [ -e $FAKE/slow ]; do sleep .1; done; echo out $(date +%s%N) $TRIO_OUT >> $FAKE/jobs\necho 42 > $TRIO_OUT/n\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
+if "verdict" in r and (ctl / "earlier").exists() and Path("_trio/problems.json").exists():
+    r["earlier"] = json.loads((ctl / "earlier").read_text()).get(me, [])
+if "summary" in r and (ctl / "short").exists(): r |= json.loads((ctl / "short").read_text())
 if "summary" in r and (ctl / "shelf").exists():
     Path("src").mkdir(exist_ok=True); Path("src/tool.py").write_text("print(1)\n")
     r["library"] = [{"kind": "paper", "title": "On checks", "note": "Checks help.", "source": "https://example.org/p"}, {"kind": "tool", "title": "Counter", "note": "Counts.", "source": "src/tool.py"}, {"kind": "tool", "title": "Outside", "note": "n", "source": "/etc/hostname"}, {"kind": "tool", "title": "Up", "note": "n", "source": "../../state.json"}, {"kind": "claim", "title": "No"}, "odd"]
@@ -638,6 +641,30 @@ class Many(Web):
         self.assertEqual(self.req("POST", "/do", {"do": "limits-now"})[0], 200); d = self.until(lambda: (h := self.home()["limits"]) and all(x["now"] and not x["reading"] for x in h.values()) and h); self.assertEqual({a: [r["name"] for r in x["now"]["rows"]][:2] for a, x in d.items()}, {a: ["5-hour", "Week"] for a in ("claude", "gpt", "gemini")})
         l = json.loads(self.req("GET", "/look?from=0")[1])["ais"]; self.assertEqual({a["name"]: a["limits"]["at"] for a in l}, {a: x["now"]["at"] for a, x in d.items()})  # one reading for both pages
 
+    def test_many_only_an_auditor_ticks(self):
+        f, P = self.m.problems_after, lambda *x: [(p["id"], p["fixed"]) for p in x[0]]
+        one = f([], {"gpt": {"blocking": ["a", "b"]}, "gemini": {"blocking": ["c"]}}); self.assertEqual([(p["id"], p["by"], p["text"], p["fixed"]) for p in one], [("P1", "gpt", "a", False), ("P2", "gpt", "b", False), ("P3", "gemini", "c", False)])
+        e = lambda **k: [{"id": a, "fixed": b} for a, b in k.items()]
+        two = f(one, {"gpt": {"earlier": e(P1=True, P3=True)}, "gemini": {"earlier": e(P3=False), "blocking": ["d"]}}); self.assertEqual(P(two), [("P1", True), ("P2", False), ("P3", False), ("P4", False)])  # fixed, unanswered, one says no, new
+        self.assertEqual(P(f(two, {"gpt": {"earlier": e(P1=False, P2="yes", P9=True)}, "gemini": {"earlier": "odd"}})), [("P1", False), ("P2", False), ("P3", False), ("P4", False)]); self.assertEqual(P(f(two, {"gpt": {}})), P(two)); self.assertEqual([p["fixed"] for p in one], [False] * 3)
+
+    def test_many_problems_through_a_round(self):
+        self.fast(); (self.ctl / "block").touch(); (self.ctl / "earlier").write_text(json.dumps({"gpt": [{"id": "P1", "fixed": True, "why": "ran it"}]})); (self.ctl / "short").write_text(json.dumps({"short": "It works on a tiny case.", "points": ["one", 3, "two", "three", "four"], "open_problems": "The seed is a guess. More later."}))
+        self.at(self.d, "run", "--rounds", "1"); r = json.loads((self.d / ".trio/rounds/001.json").read_text()); self.assertEqual((r["passed"], [(p["id"], p["by"], p["text"], p["fixed"]) for p in r["problems"]]), (True, [("P1", "gemini", "seed is wrong", True)]))
+        t = self.d / ".trio/copies"; got = json.loads((t / "gpt-audit/_trio/problems.json").read_text()); self.assertEqual(got, [{"id": "P1", "problem": "seed is wrong", "called_fixed": False}]); self.assertEqual(json.loads((t / "claude-work/_trio/problems.json").read_text()), [{"id": "P1", "text": "seed is wrong", "fixed": False}])
+        d = json.loads(self.req("GET", "/research")[1])["rounds"][0]; self.assertEqual((d["short"], d["points"], d["way"], d["left"], d["from"]), ("It works on a tiny case.", ["one", "two", "three"], "The seed is a guess.", [], None)); self.assertIn("P1: fixed. ran it", self.req("GET", "/talk")[1])
+
+    def test_many_attempts_belong_together(self):
+        self.fast(); f = self.d / ".trio/config.toml"; f.write_text(re.sub(r"max_fixes = \d", "max_fixes = 0", f.read_text())); (self.ctl / "block").touch(); (self.ctl / "always").touch(); look = lambda: {r["round"]: r for r in json.loads(self.req("GET", "/research")[1])["rounds"]}
+        self.at(self.d, "run", "--rounds", "1"); self.assertEqual(self.choose("fix")[0], 200); self.record(2); r = look(); self.assertEqual((r[1]["from"], r[2]["from"], len(r[1]["left"]), len(r[2]["left"])), (None, 1, 2, 4))  # nobody called them fixed
+        (self.ctl / "always").unlink(); self.assertEqual(self.choose("smaller")[0], 200); self.record(3); r = look(); self.assertEqual((r[3]["from"], r[3]["passed"], r[3]["problems"]), (2, True, [])); self.at(self.d, "run", "--rounds", "1"); self.assertEqual(look()[4]["from"], None)
+
+    def test_many_old_rounds_in_the_summary(self):
+        self.fast(); f = self.d / ".trio/config.toml"; f.write_text(re.sub(r"max_fixes = \d", "max_fixes = 0", f.read_text())); (self.ctl / "block").touch(); (self.ctl / "always").touch(); self.at(self.d, "run", "--rounds", "2"); g = [self.d / f".trio/rounds/{n:03}.json" for n in (1, 2)]
+        for p in g: r = json.loads(p.read_text()); [r.pop(k, None) for k in ("problems", "from", "cut")]; r["summary"] = {"summary": "s", "plain_summary": "Nothing was measured yet. The check waits.", "open_problems": ["odd"]}; p.write_text(json.dumps(r))
+        (self.d / ".trio/messages.jsonl").write_text(json.dumps({"at": "x", "to": "all", "text": "This replaces my earlier choice. Start from branch round-1. Do only"}) + "\n"); a, b = json.loads(self.req("GET", "/research")[1])["rounds"]
+        self.assertEqual((a["problems"], a["from"], b["from"], a["short"], a["points"], a["way"], a["left"]), (None, 1, None, "Nothing was measured yet.", [], "", ["seed is wrong"] * 2)); self.assertEqual(self.choose("fix")[0], 200); self.record(3); r = json.loads((self.d / ".trio/rounds/003.json").read_text()); self.assertEqual([p["id"] for p in r["problems"]], ["P1", "P2", "P3", "P4"])
+
     def test_many_old_single_study(self):
         self.two_jobs(); shutil.rmtree(self.t / "home"); (self.t / "home").mkdir(); self.plan({"gpt": 0}); f = self.d / ".trio/state.json"; s = json.loads(f.read_text()); s["jobs"][0]["status"] = "running"; f.write_text(json.dumps(s))  # an older version was closed during an experiment
         (self.d / "results/r1-pilot").mkdir(parents=True); (self.d / "results/r1-pilot/half").write_text("x"); (self.d / ".trio/approved-r1-pilot").touch(); c = self.d / ".trio/config.toml"; c.write_text(re.sub(r"(?m)^card_mb.*\n", "", c.read_text()))
@@ -746,6 +773,11 @@ class View(unittest.TestCase):
         s = view.Story()
         for w, t in (("trio", "round 1: proposing"), ("gpt", '{"title": "T", "plan": "p", "plain": "easy"}'), ("trio", 'round 1: gpt leads "T"'), ("gpt", '{"title": "no", "plan": "x"}')): s.add({"at": "1:00", "who": w, "text": t})
         self.assertEqual((s.title, s.proposals["gpt"]["plain"]), ("T", "easy")); s.add({"at": "1:00", "who": "trio", "text": "round 2: proposing"}); self.assertEqual(s.proposals, {})
+
+    def test_story_short_lines(self):
+        s = view.short; self.assertEqual(view.sentence("**Done.** It is version 1.5 of it. Next."), "Done. It is version 1.5 of it."); self.assertEqual(view.sentence("no end at all"), "no end at all")
+        self.assertEqual(s({"short": "word " * 41 + ". More.", "plain_summary": "p"})["short"], ("word " * 41).strip() + " ."); self.assertEqual(s({"short": ["x"], "points": "x", "plain_summary": "First one is this here. Second."}), {"short": "First one is this here.", "points": [], "way": ""})
+        self.assertEqual(s({"short": "ok", "points": ["w " * 30, "fine", "", None]})["points"], ["fine"]); self.assertEqual(s({})["short"], "")
 
     def test_claims_and_charts(self):
         got, loose = view.claims("# Claims\n\nAbout these.\n\n### A is true\n- **Claim:** more\n  words\n- **Status:** solid\n- **Evidence:** results/x\n- **Confidence:** Low, one run\n- **What would overturn it:** B\n\n### C\n- **Evidence:** y\n- **Confidence:** Medium\n\n## Old\n- **Status:** overturned by D\n- **Evidence:** z\n\n### Odd\n- **Evidence:** q\n\n### Loose\nJust text.\n")
