@@ -10,6 +10,17 @@ import json, os, subprocess, sys, time
 from pathlib import Path
 me = {"claude": "claude", "codex": "gpt", "agy": "gemini"}[Path(sys.argv[0]).name]
 a, ctl = sys.argv, Path(os.environ["FAKE"])
+if (ctl / "nolimits").exists() and ("/usage" in a or "usage" in a or "app-server" in a): sys.exit(1)
+if "/usage" in a: print(json.dumps({"result": "x\n\nCurrent session: 30% used · 90m of 5h · resets Jan 5, 4:20pm (America/New_York)\nCurrent week (all models): 40% used · resets Jan 8, 3pm (America/New_York)\nCurrent week (Fable): 75% used\n"})); sys.exit()
+if a[1:2] == ["usage"]: print(json.dumps({"buckets": [{"id": "3p-5h", "remaining_fraction": 1}, {"id": "gemini-weekly", "remaining_fraction": 0.75, "reset_time": "2027-01-15T12:00:00Z"}, {"id": "gemini-5h", "remaining_fraction": 0.5}]})); sys.exit()
+if a[1:2] == ["app-server"]:
+    n = 0
+    for line in sys.stdin:
+        d = json.loads(line)
+        if "id" not in d: continue
+        n += 1
+        print(json.dumps({"id": d["id"], "result": {"rateLimits": {"primary": {"usedPercent": 70 if n > 2 else 0, "windowDurationMins": 10080, "resetsAt": 1800000000}, "secondary": None, "credits": {"hasCredits": True, "balance": "12000.0"}}}}), flush=True)
+    sys.exit()
 flag = {"claude": "--resume", "gpt": "resume", "gemini": "--conversation"}[me]
 sid = a[a.index(flag) + 1] if flag in a else None
 with open(ctl / "calls", "a") as f: f.write(json.dumps({"ai": me, "resume": sid, "argv": a}) + "\n")
@@ -183,6 +194,18 @@ class Web(Base):
         d = json.loads(self.req("GET", "/look?from=-1")[1]); self.assertFalse(d["ais"][1]["on"]); self.assertEqual(d["events"][-1]["text"], "hey")
         self.assertEqual(json.loads(self.req("GET", f"/look?from={d['next']}")[1])["events"], [])
         self.assertEqual(self.req("POST", "/do", {"do": "switch", "ai": "../x", "on": False})[0], 400)
+
+    def test_limits(self):
+        look = lambda: {a["name"]: a["limits"] for a in json.loads(self.req("GET", "/look?from=-1")[1])["ais"]}
+        d = self.until(lambda: (x := look()) and all(v and v.get("rows") for v in x.values()) and x)
+        rows = lambda a: [(r["name"], r["left"] if r["left"] is None else round(r["left"])) for r in d[a]["rows"]]
+        self.assertEqual(rows("claude"), [("5-hour", 70), ("Week", 60), ("Week, Fable", 25)])
+        self.assertEqual(rows("gpt"), [("5-hour", None), ("Week", 30)]); self.assertEqual(d["gpt"]["balance"], 12000)
+        self.assertEqual(rows("gemini"), [("5-hour", 50), ("Week", 75)])
+        self.assertEqual(d["claude"]["rows"][0]["resets"] % 3600, 1200)
+        self.assertFalse((self.ctl / "calls").exists())  # no model turn
+        (self.ctl / "nolimits").touch(); time.sleep(5.1); self.req("POST", "/do", {"do": "limits"})
+        d2 = self.until(lambda: (x := look()) and all(v["failed"] for v in x.values()) and x); self.assertEqual(d2["gpt"]["rows"], d["gpt"]["rows"])
 
     def test_run_approve_stop_now(self):
         look = lambda: json.loads(self.req("GET", "/look?from=-1")[1])

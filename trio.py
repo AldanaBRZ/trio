@@ -20,7 +20,7 @@ To stop cleanly after the current step, create a file called STOP in DIR/.trio.
 """
 import argparse, concurrent.futures as cf, datetime as dt, fcntl, hashlib, hmac
 import http.server, json, os, re, secrets, shutil, signal, subprocess, sys, tempfile
-import threading, time, tomllib, urllib.parse
+import threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
 
 CONFIG = """\
@@ -729,6 +729,134 @@ def show_status(s):
                              f"resting for {round(left)} more min" if left > 0 else "on"))
 
 
+# ---------------------------------------------------------------- what is left of each plan
+
+# Each tool's own report of its limits. None of these uses a model turn.
+
+def limits_claude(run):
+    text = json.loads(run(["claude", "-p", "/usage", "--output-format", "json",
+                           "--setting-sources", "user", "--strict-mcp-config"]))["result"]
+    rows = []
+    for name, used, rest in re.findall(r"^Current (session|week[^:]*): ([\d.]+)% used(.*)$",
+                                       text, re.M):
+        only = re.search(r"\((?!all models)(.+)\)", name)
+        label = "5-hour" if name == "session" else f"Week, {only[1]}" if only else "Week"
+        when = re.search(r"resets (.+)$", rest)
+        rows.append({"name": label, "left": 100 - float(used),
+                     "resets": claude_time(when[1]) if when else None})
+    return rows, None
+
+
+def claude_time(text):
+    """'Jan 8, 3pm (America/New_York)' as a timestamp, or the text itself if it looks new."""
+    m = re.fullmatch(r"(\w{3}) (\d+), (\d+)(?::(\d+))?(am|pm) \((.+)\)", text.strip())
+    try:
+        zone = zoneinfo.ZoneInfo(m[6])
+        today = dt.datetime.now(zone)
+        when = dt.datetime.strptime(f"{today.year} {m[1]} {m[2]} {m[3]}:{m[4] or '00'}{m[5]}",
+                                    "%Y %b %d %I:%M%p").replace(tzinfo=zone)
+        if when < today - dt.timedelta(days=180):  # it is December and the reset in January
+            when = when.replace(year=today.year + 1)
+        return when.timestamp()
+    except (TypeError, ValueError, zoneinfo.ZoneInfoNotFoundError):
+        return text
+
+
+def limits_gemini(run):
+    rows = []
+    for b in find_buckets(json.loads(run(["agy", "usage", "--json"]))):
+        label = {"gemini-5h": "5-hour", "gemini-weekly": "Week"}.get(b.get("id"))
+        if label and isinstance(b.get("remaining_fraction"), (int, float)):
+            at = b.get("reset_time")
+            rows.append({"name": label, "left": 100 * b["remaining_fraction"], "resets":
+                         dt.datetime.fromisoformat(at).timestamp() if at else None})
+    return rows, None
+
+
+def find_buckets(x):
+    """Every object with an id and a remaining_fraction, wherever the report puts it."""
+    if isinstance(x, dict):
+        if "remaining_fraction" in x:
+            return [x]
+        x = list(x.values())
+    return [b for y in x for b in find_buckets(y)] if isinstance(x, list) else []
+
+
+def limits_gpt(run):
+    p = subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, text=True,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd="/",
+                         env={k: v for k, v in os.environ.items() if k not in KEYS})
+    timer = threading.Timer(40, p.kill)
+    timer.start()
+
+    def ask(n, method, params=None):
+        p.stdin.write(json.dumps({"id": n, "method": method, "params": params}) + "\n")
+        p.stdin.flush()
+        for line in p.stdout:
+            d = json.loads(line)
+            if d.get("id") == n:
+                return d["result"]
+        raise ValueError("no answer")
+    try:
+        ask(1, "initialize", {"clientInfo": {"name": "trio", "title": "Trio", "version": "1"}})
+        p.stdin.write('{"method": "initialized"}\n')
+        ask(2, "account/rateLimits/read")
+        time.sleep(2)  # the first reading after a start can be out of date
+        r = ask(3, "account/rateLimits/read")["rateLimits"]
+    finally:
+        timer.cancel()
+        p.kill()
+        p.wait()
+        p.stdin.close()
+        p.stdout.close()
+    rows = []
+    for w in (r.get("primary"), r.get("secondary")):
+        if w and w.get("usedPercent") is not None:
+            mins = w.get("windowDurationMins")
+            rows.append({"name": {300: "5-hour", 10080: "Week"}.get(mins, f"{mins} min"),
+                         "left": 100 - w["usedPercent"], "resets": w.get("resetsAt")})
+    c = r.get("credits") or {}
+    return rows, float(c["balance"]) if c.get("hasCredits") and c.get("balance") else None
+
+
+class Limits:
+    """The last reading for each AI. Kept in memory and read again when asked."""
+
+    def __init__(self):
+        self.last, self.going, self.guard = {}, set(), threading.Lock()
+
+    def refresh(self, ai, age=0):
+        """Read again in the background, unless the last reading is younger than `age`."""
+        with self.guard:
+            if ai in self.going or time.time() - self.last.get(ai, {}).get("tried", 0) < age:
+                return
+            self.going.add(ai)
+        threading.Thread(target=self.read, args=(ai,), daemon=True).start()
+
+    def read(self, ai):
+        def run(cmd):
+            with tempfile.TemporaryDirectory() as t:
+                return subprocess.run(cmd, cwd=t, text=True, capture_output=True, timeout=40,
+                                      stdin=subprocess.DEVNULL, check=True, env={
+                                          k: v for k, v in os.environ.items()
+                                          if k not in KEYS}).stdout
+        new = {"tried": time.time()}
+        try:
+            rows, balance = {"claude": limits_claude, "gpt": limits_gpt,
+                             "gemini": limits_gemini}[ai](run)
+            for i, name in enumerate(("5-hour", "Week")):
+                if not any(r["name"] == name for r in rows):
+                    rows.insert(i, {"name": name, "left": None, "resets": None})
+            rows.sort(key=lambda r: ("5-hour", "Week").index(r["name"])
+                      if r["name"] in ("5-hour", "Week") else 2)
+            new |= {"rows": rows, "balance": balance, "at": new["tried"], "failed": False}
+        except Exception:
+            new["failed"] = True  # the older numbers stay, with their age
+        with self.guard:
+            self.last[ai] = self.last.get(ai, {}) | new
+            self.going.discard(ai)
+
+
 DOCS = {"LOG": "LOG.md", "CLAIMS": "CLAIMS.md", "PITCHES": "PITCHES.md", "BRIEF": "BRIEF.md"}
 
 
@@ -738,6 +866,7 @@ class Page:
 
     def __init__(self, path):
         self.path, self.child, self.why = path, None, ""
+        self.limits = Limits()
         self.guard = threading.Lock()
 
     def study(self):
@@ -750,7 +879,7 @@ class Page:
             if self.child.returncode > 0:
                 self.why = (s.meta / "run.log").read_text(errors="replace").strip()[-600:]
             self.child = None
-        events = []
+        events, fresh = [], True
         if feed_file.exists():
             with open(feed_file, "rb") as f:
                 size = f.seek(0, 2)
@@ -767,6 +896,10 @@ class Page:
                     pass  # the first line can be cut in half
         else:
             start = 0
+        for a in AIS:
+            ended = not fresh and any(e.get("who") == "trio" and re.match(
+                f"{a}: (done|stopped|unavailable)", e["text"]) for e in events)
+            self.limits.refresh(a, 20 if ended else 300)
         jobs = []
         for j in s.waiting():
             jobs.append({"id": j["id"], "script": j["script"],
@@ -777,6 +910,7 @@ class Page:
                 "round": s.state["round"], "rounds": s.cfg["loop"]["rounds"], "jobs": jobs,
                 "study": s.dir.name, "events": events, "next": start, "ais": [
                     {"name": a, "model": s.cfg["ai"][a]["model"], "on": not s.is_off(a),
+                     "limits": self.limits.last.get(a), "reading": a in self.limits.going,
                      "rest": max(0, round((s.state["rest"].get(a, 0) - time.time()) / 60))
                      if not (s.meta / f"wake-{a}").exists() else 0} for a in AIS]}
 
@@ -800,6 +934,9 @@ class Page:
             s.tell(text, to)
         elif what == "switch" and q.get("ai") in AIS:
             s.switch(q["ai"], bool(q.get("on")))
+        elif what == "limits":
+            for a in AIS:
+                self.limits.refresh(a, 5)
         elif what == "pitch":
             self.start(s, "pitch")
         elif what == "run":

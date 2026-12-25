@@ -52,6 +52,9 @@ The same from a terminal:
     python3 trio.py jobs ~/trio/STUDY
     python3 trio.py approve ~/trio/STUDY JOB
 
+Each column also shows how much of that plan is left, as reported by the company's own tool.
+Reading it uses none of the plan. "Not reported" means that the tool gives no such number.
+
 LOG.md is the story so far and CLAIMS.md is what has been established. The full
 conversation is in .trio/rounds/. Models, limits and whether experiments wait for you are
 in .trio/config.toml. Tests: python3 tests/test_trio.py
