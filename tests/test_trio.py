@@ -55,7 +55,10 @@ step = "audit" if Path("_trio/changes.diff").exists() else "fix" if Path("_trio/
 if (ctl / f"limit-{step}").exists(): (ctl / f"limit-{step}").unlink(); Path("half").write_text("x"); sys.exit("You've hit your 5-hour limit")
 if (ctl / ("hang-" + me)).exists() and not sid and "PLEASE" not in task:
     k = subprocess.Popen(["sleep", "300"]); (ctl / ("kid-" + me)).write_text(str(k.pid)); time.sleep(300)
-if "Give your two best" in task:
+if "short name for a list" in task:
+    if (ctl / f"mute-{me}").exists(): sys.exit("plan limit")
+    r = {"name": (ctl / "name").read_text() if (ctl / "name").exists() else '"Checks in small models."'}
+elif "Give your two best" in task:
     if (ctl / f"mute-{me}").exists(): sys.exit("plan limit")
     r = {"ideas": [{"title": f"Idea {i} of {me}", "question": "Is it so?", "why": "w", "prior": "https://example.org/x", "first": "f"} for i in range(3)] + ["odd"]}
 elif "single most valuable" in task or "research question in AI" in task: r = {"title": {"claude": "Alpha", "gpt": "Beta", "gemini": "Gamma"}[me], "plan": "p", "why": "w", "could_fail_because": "c", "needs_human": None}
@@ -506,7 +509,7 @@ class Many(Web):
 
     def test_many_home_and_new_study(self):
         h = self.home(); self.assertEqual([s["name"] for s in h["studies"]], ["study", "b", "c"]); self.assertEqual(self.req("GET", "/home", key=None)[0], 403); self.assertEqual(self.req("GET", "/look?from=-1&study=nope")[0], 500)
-        for bad in ({}, {"name": "//"}, {"name": "STUDY"}): self.assertEqual(self.req("POST", "/do", {"do": "new-study", **bad})[0], 400)
+        for bad in ({"name": "//"}, {"name": "STUDY"}): self.assertEqual(self.req("POST", "/do", {"do": "new-study", **bad})[0], 400)
         self.assertEqual(self.req("POST", "/do", {"do": "new-study", "name": "Fresh ../idea", "question": "Does it work?"})[0], 200); s = self.one("Fresh ../idea"); self.assertEqual((s["question"], s["needs"], s["busy"]), ("Does it work?", [], False)); d = self.t / "home/studies/fresh-idea"; self.assertTrue((d / ".git").exists())
         self.assertEqual(self.req("POST", "/do", {"do": "switch", "ai": "gpt", "on": False, "study": s["id"]})[0], 200); self.assertTrue((d / ".trio/off-gpt").exists()); self.assertFalse((self.d / ".trio/off-gpt").exists())
         shutil.move(self.ds[2], self.t / "gone"); self.assertTrue(self.one("c")["missing"]); self.req("POST", "/do", {"do": "forget", "study": self.ids["c"]}); self.assertEqual(len(self.home()["studies"]), 3); self.assertTrue((self.t / "gone/BRIEF.md").exists())
@@ -607,6 +610,33 @@ class Many(Web):
     def test_many_missed_scout_runs_at_the_next_start(self):
         self.m.write_json(self.m.home() / "scout.json", {"on": True, "day": 2, "last": "2020-01-01"}); p = subprocess.Popen([sys.executable, "-u", SRC, "ui", self.d, "--no-open"], env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: (p.poll() is None and p.kill(), p.stdin.close(), p.wait())); self.assertEqual(len(self.until(lambda: self.m.scout_plan()["ideas"], 40)), 6); time.sleep(1); self.assertEqual(len(self.m.scout_plan()["ideas"]), 6); p.terminate(); p.wait(20)
+
+    def names(self): return {Path(x["path"]).name: x["name"] for x in self.m.studies()}
+    def ask(self, d, q): (d / "BRIEF.md").write_text(f"## Question\n{q}\n")
+    def new(self, **x): self.assertEqual(self.req("POST", "/do", {"do": "new-study", **x})[0], 200)
+    def named(self): h = self.srv.house; h.name_studies(); [p.wait(30) for p in h.namers.values()]; h.name_studies(); return self.names()
+
+    def test_many_names_are_chosen(self):
+        self.assertEqual(self.named()["b"], "b"); self.ask(self.ds[1], "Do small models check?"); self.new(question="Is a much longer question about small models cut at some point, or not?"); self.new()
+        self.assertEqual({k: v for k, v in self.names().items() if k not in "abc"} | {"study": 0}, {"study": 0, "is-a-much-longer-question-about-small": "Is a much longer question about small", "new-study": "New study"})
+        n = self.named(); self.assertEqual({n["b"], n["is-a-much-longer-question-about-small"]}, {"Checks in small models", "Checks in small models 2"}); self.assertEqual((n["study"], n["new-study"], n["c"]), ("study", "New study", "c"))
+        c = [x for x in self.calls()]; self.assertEqual(len(c), 2); self.assertNotIn("fable", str([x["argv"] for x in c])); self.assertEqual(self.named(), n); self.assertEqual(len(self.calls()), 2); self.assertTrue(self.ds[1].exists())  # one try each, and no folder moves
+        self.ask(self.t / "home/studies/new-study", "Now there is one?"); self.assertEqual(self.named()["new-study"], "Checks in small models 3"); self.new(); self.assertIn("new-study-2", self.names())
+
+    def test_many_names_without_an_ai(self):
+        for a in ("claude", "gpt", "gemini"): (self.ctl / f"mute-{a}").touch()
+        self.ask(self.ds[1], "Do small models check, or do they only sound surer than before?"); self.assertEqual(self.named()["b"], "Do small models check, or do they"); (self.ctl / "name").write_text("<b>x</b> y"); [(self.ctl / f"mute-{a}").unlink() for a in ("claude", "gpt", "gemini")]
+        self.ask(self.ds[2], "Why?"); self.assertEqual(self.named()["c"], "Why"); self.assertEqual([self.m.good_name(x) for x in ("One", "a b\nc", "“Rules, and depth”", "x" * 70 + " y", "see https://x.y z", None, ["a b"])], ["", "a b c", "Rules, and depth", "", "", "", ""])
+
+    def test_many_typed_names_stay(self):
+        self.new(name="tone", question="Does tone matter?"); self.assertEqual(self.named()["tone"], "tone"); post = lambda **x: self.req("POST", "/do", {"do": "rename", **x})[0]; i = self.ids["b"]
+        self.assertEqual([post(id=i, name=" "), post(id="no", name="x"), post(id=i, name="TONE")], [400] * 3); self.assertEqual(post(id=i, name="  My  own name "), 200); self.assertEqual(post(id=i, name="My own name"), 200); self.ask(self.ds[1], "What is it?"); self.assertEqual(self.named()["b"], "My own name"); self.assertEqual(self.calls() if (self.ctl / "calls").exists() else [], [])
+        self.m.rename(str(self.ds[1]), "From an AI", auto=True); srv = self.m.make_server(str(self.d), ports=(0,))[0]; srv.server_close(); self.assertIn("My own name", [x["name"] for x in srv.house.look()["studies"]]); self.assertEqual(json.loads(self.req("GET", f"/look?from=0&study={i}")[1])["name"], "My own name")
+        (self.m.home() / "library.jsonl").write_text(json.dumps({"id": "1", "kind": "paper", "path": str(self.ds[1]), "study": "b"}) + "\n"); self.assertEqual(self.home()["library"][0]["study"], "My own name")
+
+    def test_many_left_on_the_home_page(self):
+        self.assertEqual(self.req("POST", "/do", {"do": "limits-now"})[0], 200); d = self.until(lambda: (h := self.home()["limits"]) and all(x["now"] and not x["reading"] for x in h.values()) and h); self.assertEqual({a: [r["name"] for r in x["now"]["rows"]][:2] for a, x in d.items()}, {a: ["5-hour", "Week"] for a in ("claude", "gpt", "gemini")})
+        l = json.loads(self.req("GET", "/look?from=0")[1])["ais"]; self.assertEqual({a["name"]: a["limits"]["at"] for a in l}, {a: x["now"]["at"] for a, x in d.items()})  # one reading for both pages
 
     def test_many_old_single_study(self):
         self.two_jobs(); shutil.rmtree(self.t / "home"); (self.t / "home").mkdir(); self.plan({"gpt": 0}); f = self.d / ".trio/state.json"; s = json.loads(f.read_text()); s["jobs"][0]["status"] = "running"; f.write_text(json.dumps(s))  # an older version was closed during an experiment

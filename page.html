@@ -86,17 +86,17 @@ html{scroll-padding:16px 0 118px}textarea::placeholder{color:var(--dim);opacity:
 #goon:empty{display:none}#goon{border:2px solid var(--accent);border-radius:14px;padding:16px 18px;display:grid;gap:12px;max-width:980px}#goon.quiet{border:1px solid var(--line);padding:10px 16px}#goon fieldset{border:0;padding:0;margin:0;display:grid;gap:10px}#goon label.way{display:grid;grid-template-columns:auto 1fr;gap:10px;cursor:pointer}#goon label.way small{display:block}#goon input[type=radio]{accent-color:var(--fill);width:16px;height:16px;margin:4px 0 0}#goon textarea,.no textarea{width:100%;min-height:58px;resize:vertical}#goon h2{font-size:18px}
 .no{display:grid;gap:8px;background:var(--soft);border-radius:12px;padding:12px 14px}#runwhy{max-width:22em}
 @media (max-width:1150px){.limits div:not(.free,.line){grid-template-columns:4.8em 1fr}.limits div:not(.free,.line) progress{grid-column:2}.limits div:not(.free,.line) progress+span{grid-column:2}.limits .free{grid-template-columns:4.8em 1fr}.limits div:not(.free,.line){row-gap:0}.head{padding:12px 12px 4px;gap:8px}}
-.home .st{display:none!important}#controls{display:contents}#home{display:grid;gap:14px}#home[hidden]{display:none}#studies{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:14px}
-.study{display:grid;gap:10px;align-content:start}.study h2{font-size:18px}.study .ask{font:400 15px/1.42 Georgia,"Iowan Old Style",serif;text-wrap:pretty}.study dl{display:grid;gap:8px;margin:0}.study dt{font-size:13px;color:var(--dim)}.study dd{margin:0}.study .row{justify-content:space-between}.study>button{justify-self:start;margin-top:auto}
+.home .st{display:none!important}#controls{display:contents}#home{display:grid;gap:14px}#home[hidden]{display:none}#studies{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:14px}.study:only-child dl{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px 20px}#study{overflow-wrap:anywhere}
+.study{display:grid;gap:10px;align-content:start}.study h2{font-size:18px}.study .ask{font:400 15px/1.42 Georgia,"Iowan Old Style",serif;text-wrap:pretty}.study dl{display:grid;gap:8px;margin:0}.study dt{font-size:13px;color:var(--dim)}.study dd{margin:0}.study .row{justify-content:space-between}.study>button{justify-self:start;margin-top:auto}.study .acts{justify-content:flex-start;margin-top:auto}
 #new,#plan{display:grid;gap:12px;max-width:none;width:100%}#plan h2{font-size:18px}#plan h3{margin-bottom:6px}#scout,#library{display:grid;gap:10px;align-content:start}#scout h2,#library h2{font-size:18px}#shelf ul{list-style:none;padding:0;display:grid;gap:12px;margin-top:8px}#shelf li{display:grid;gap:3px;overflow-wrap:anywhere}#shelf li button{justify-self:start}#ideas{display:grid;gap:8px}#ideas details>*{margin-top:6px;overflow-wrap:anywhere}
-.fields{display:grid;gap:8px}.fields label{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;justify-content:space-between}.fields input{width:76px}#sharelist small{width:172px}#home{align-items:start}#studies{grid-column:1/-1}@media (min-width:1001px){#home:not([hidden]){grid-template-columns:1fr 1fr}}.fields .row{align-items:center}
+.fields{display:grid;gap:8px}.fields label{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;justify-content:space-between}.fields input{width:76px}#sharelist small{width:172px}#home{align-items:start}#rest{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:14px;align-items:start}#library{grid-column:1/-1}@media (min-width:1001px){#home:not([hidden]){grid-template-columns:minmax(0,1fr) 380px;grid-template-rows:auto 1fr}#plan{grid-column:2;grid-row:1/3}#studies,#rest{grid-column:1}}#plan p{margin:0}.head2{justify-content:space-between}#keeps{display:grid;gap:16px}#keeps section{display:grid;gap:8px}#keeps section .row{align-items:center}#keeps h3{margin:0;font-size:15px}.left{display:grid;gap:8px;font-size:13px}.left div{display:grid;grid-template-columns:auto 1fr;gap:3px 10px}.left div>span:nth-child(2){text-align:right}.left .bar{grid-column:1/-1;position:relative;display:flex;align-items:center;height:13px}.left .bar i{position:absolute;top:0;bottom:0;width:2px;background:var(--ink)}.left .low progress::-webkit-progress-value{background:var(--warnline)}.left .free>span:nth-child(2){text-align:left}.left .free{grid-template-columns:5.8em 1fr}.left a{color:inherit}.left small{font-size:13px}.left .under{grid-column:1/-1;font-weight:600}.fields .row{align-items:center}
 #new#new label{display:grid;gap:4px}#new textarea,#new input{width:100%}#new h2{font-size:18px}
 @media (max-width:1000px){#map{grid-template-columns:1fr}#map svg{display:none}.q{order:-1}#top{grid-template-columns:1fr}#research{grid-template-columns:1fr 1fr;gap:12px 28px}}
 @media (max-width:760px){body{padding:12px}#cols,#now,#research{grid-template-columns:1fr}#scene{grid-column:1;grid-row:auto}.scene{margin:auto}#now h2{font-size:24px}.feed{height:200px}#say textarea{order:-2;flex-basis:calc(100% - 110px)}#say .main{order:-1}#say select{padding:3px 8px}#receipt{flex:1 1 0;min-width:0;padding:0;line-height:1.35}#needs li{flex-wrap:wrap}.score{grid-template-columns:1fr}}
 @media (max-width:560px){#steps{flex-wrap:wrap;gap:8px}#steps li{flex:1 0 22%}#steps li::before{display:none}}
 @media (prefers-reduced-motion:reduce){.party{display:none}*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
-<header><h1><svg id="mark" width="34" height="32" viewBox="0 0 34 32" aria-hidden="true"><circle cx="17" cy="11" r="9" fill="var(--claude)"/><circle cx="11" cy="21" r="9" fill="var(--gpt)"/><circle cx="23" cy="21" r="9" fill="var(--gemini)"/></svg>Trio <small id="study"></small></h1><button id="all" class="st" hidden>All studies</button>
+<header><h1><svg id="mark" width="34" height="32" viewBox="0 0 34 32" aria-hidden="true"><circle cx="17" cy="11" r="9" fill="var(--claude)"/><circle cx="11" cy="21" r="9" fill="var(--gpt)"/><circle cx="23" cy="21" r="9" fill="var(--gemini)"/></svg>Trio <small id="study"></small></h1><button id="rename" class="st" aria-label="Rename this study">Rename</button><button id="all" class="st" hidden>All studies</button>
 <span id="controls" class="st"><small id="runwhy" hidden>Run rounds needs a question first</small><button id="run" class="main" aria-describedby="runwhy">Run rounds</button><input id="rounds" type="number" min="1" max="50" value="1" aria-label="How many rounds">
 <button id="pitch">Pitch topics</button><button id="stop" hidden>Stop after this step</button><button id="stopnow" hidden>Stop now</button></span>
 <details id="settings" class="st"><summary>Settings</summary><div>
@@ -105,7 +105,7 @@ html{scroll-padding:16px 0 118px}textarea::placeholder{color:var(--dim);opacity:
 <button id="notify">Turn on notifications</button><button type="button" id="limits">Refresh what is left</button><div id="models"><span class="label">Models</span></div></div></details></header>
 <div id="update" class="card row" hidden><span>A new version of Trio is installed. Loading it does not stop a running round.</span><button id="loadnew" class="main">Load it</button></div>
 <div id="alert" class="card" role="alert" hidden></div>
-<div id="home" hidden><div id="studies"></div><form id="new" class="card"><h2>New study</h2><label>Name<input id="newname" maxlength="60" autocomplete="off" required></label><label>What do you want to find out? You can leave this empty and let them propose topics.<textarea id="newask" rows="3"></textarea></label><div class="row"><button class="main">Make this study</button><small>Nothing starts yet. You start its first round yourself.</small></div></form><form id="plan" class="card"><h2>Your limits</h2><p>Keep this much of each plan for yourself. When less is left, no new round starts until you decide.</p><div id="keeps" class="fields"></div><div id="shares"><h3>Shares of the studies</h3><div id="sharelist" class="fields"></div><small id="sharenote"></small></div><div class="row"><button class="main" value="save">Save</button><button value="turns" id="turns">Just take turns</button><small id="plansaved" role="status"></small></div></form><section id="scout" class="card"><h2>Scout</h2><p>Once a week the cheaper models look for new topics. You get a list of ideas. It never starts a study.</p><div class="row"><label class="row"><input type="checkbox" id="scouton">Look every</label><select id="scoutday" aria-label="Day of the week"></select><button id="looknow">Look now</button></div><small id="scoutsays" role="status"></small><div id="ideas"></div></section><section id="library" class="card"><h2>Library</h2><p>What each study leaves for the others. They get it as information, not as evidence: a finding needs a new check in the study that uses it.</p><div id="shelf"></div></section></div>
+<div id="home" hidden><div id="studies"></div><form id="plan" class="card"><div class="row head2"><h2>What is left</h2><button type="button" id="readnow">Read again</button></div><p>You can keep a part of each plan for yourself. It is the line on each bar. When less is left, no new round starts until you decide.</p><div id="keeps"></div><div id="shares"><h3>Shares of the studies</h3><div id="sharelist" class="fields"></div><small id="sharenote"></small></div><div class="row"><button class="main" value="save">Save</button><button value="turns" id="turns">Give all the same turns</button><small id="plansaved" role="status"></small></div></form><div id="rest"><form id="new" class="card"><h2>New study</h2><label>Name (optional)<input id="newname" maxlength="60" autocomplete="off" aria-describedby="namehint"></label><small id="namehint">Leave it empty and Trio chooses one from your question.</small><label>What do you want to find out? You can leave this empty and let them propose topics.<textarea id="newask" rows="3"></textarea></label><div class="row"><button class="main">Make this study</button><small>Nothing starts yet. You start its first round yourself.</small></div></form><section id="scout" class="card"><h2>Scout</h2><p>Once a week the cheaper models look for new topics. You get a list of ideas. It never starts a study.</p><div class="row"><label class="row"><input type="checkbox" id="scouton">Look every</label><select id="scoutday" aria-label="Day of the week"></select><button id="looknow">Look now</button></div><small id="scoutsays" role="status"></small><div id="ideas"></div></section><section id="library" class="card"><h2>Library</h2><p>What each study leaves for the others. They get it as information, not as evidence: a finding needs a new check in the study that uses it.</p><div id="shelf"></div></section></div></div>
 <div id="top" class="st"><section id="hero" class="card" aria-label="This round, right now"><div id="now"><div id="words"><h2 id="sentence" role="status">Connecting…</h2><p id="then"></p><div id="trying"></div></div><div id="scene"></div><ol id="steps" aria-label="Steps of this round"></ol></div></section>
 <section id="research" class="card" aria-label="Current research"><div><span class="label">The question</span><p id="ask"></p><details class="more"><summary id="moreabout"></summary><div id="about"></div></details></div>
 <div><div id="project"><span class="label">Whole project</span><ol id="stages"></ol></div><small id="facts"></small></div></section></div>
@@ -119,7 +119,7 @@ html{scroll-padding:16px 0 118px}textarea::placeholder{color:var(--dim);opacity:
 <div id="t-Experiments"><div id="jobs"></div><div id="results"></div></div>
 <div id="t-Pitches"><div id="pitches"></div></div>
 <div id="t-Brief"><textarea aria-label="Research brief" id="brieftext"></textarea><p><button id="save">Save brief</button> <span id="saved"></span></p></div>
-<div id="t-Details"><h3>What trio.py did</h3><pre id="progress"></pre><h3>LOG.md</h3><div id="log"></div><h3>CLAIMS.md</h3><div id="claimstext"></div></div>
+<div id="t-Details"><h3>Folder</h3><p id="folder"></p><h3>What trio.py did</h3><pre id="progress"></pre><h3>LOG.md</h3><div id="log"></div><h3>CLAIMS.md</h3><div id="claimstext"></div></div>
 </div>
 <form id="say" class="card st"><select id="to" aria-label="Who gets the message"><option value="all">To all three</option><option value="claude">To Claude</option><option value="gpt">To GPT</option><option value="gemini">To Gemini</option></select>
 <textarea id="text" aria-label="Message" placeholder="Tell them something, or ask for a change" title="Enter sends, Shift+Enter starts a new line"></textarea><button class="main">Send</button><small id="receipt" role="status" hidden></small></form>
@@ -203,12 +203,14 @@ function models(a, c, x) {
 }
 
 const open = a => { try { return localStorage.getItem("limits-" + a) === "all"; } catch { return cols[a].all; } };
-function limits(name, c, d, reading) {
+// everything that is known about one plan. With keep: the part that the person keeps, as a line on the bar
+function allLimits(name, d, reading, keep) {
   const out = [];
   for (const r of d && d.rows || []) {
     const row = el("div"), known = r.left !== null; row.append(el("span", r.name));
     if (known && r.left < 20) row.className = "low";
-    if (known) { const p = el("progress"); p.max = 100; p.value = r.left; p.setAttribute("aria-label", r.name + " left"); row.append(p, el("span", null, "", el("b", (r.left < 20 ? "Low: " : "") + Math.round(r.left) + "% left"), el("small", r.resets ? " resets " + clock(r.resets) : ""))); }
+    if (known) { const p = el("progress"); p.max = 100; p.value = r.left; p.setAttribute("aria-label", r.name + " left"); const text = el("span", null, "", el("b", (r.left < 20 ? "Low: " : "") + Math.round(r.left) + "% left"), el("small", r.resets ? " resets " + clock(r.resets) : ""));
+      if (keep === undefined) row.append(p, text); else { const bar = el("span", null, "bar", p), kept = keep > 0 && ["5-hour", "Week"].includes(r.name); if (kept) { const m = el("i"); m.style.left = `min(${keep}%, 100% - 2px)`; bar.append(m); } row.append(text, bar); if (kept && r.left < keep) row.append(el("span", `Below the ${keep}% you keep`, "under")); } }
     else row.append(el("span", "not reported"));
     out.push(row);
   }
@@ -229,7 +231,10 @@ function limits(name, c, d, reading) {
   }
   const mins = d && d.at ? Math.floor((Date.now() / 1000 - d.at) / 60) : null;
   out.push(el("small", (mins === null ? reading || !d ? "Reading what is left..." : "What is left: not reported" : mins < 1 ? "Read just now" : `Read ${mins} min ago`) + (d && d.failed && mins !== null ? ". The last try failed" : "")));
-  const all = open(name), known = (d && d.rows || []).filter(r => r.left !== null).sort((x, y) => x.left - y.left), box = [];
+  return out;
+}
+function limits(name, c, d, reading) {
+  const out = allLimits(name, d, reading), all = open(name), known = (d && d.rows || []).filter(r => r.left !== null).sort((x, y) => x.left - y.left), box = [];
   if (all || !known.length) box.push(...out); else {
     const [r, ...others] = known, row = el("div", null, "line" + (r.left < 20 ? " low" : "")), p = el("progress"), low = others.filter(x => x.left < 20), soon = d.resets && d.resets.expire.filter(t => t && t * 1000 - Date.now() < 86400000) || [];
     p.max = 100; p.value = r.left; p.setAttribute("aria-label", r.name + " left"); row.append(el("span", r.name), p, el("b", (r.left < 20 ? "Low: " : "") + Math.round(r.left) + "% left")); box.push(row);
@@ -252,7 +257,7 @@ function top(d) {
     else if (x.note) li.append(el("small", x.note)); return li; }));
   const some = d.needs.length > 0; if (some !== ($("needs").nextElementSibling === $("top"))) $("top")[some ? "before" : "after"]($("needs")); $("needs").classList.toggle("some", some); put("needshead", d.needs.length ? "Needs you" : "Nothing needs you right now");
   if (changed("needs", d.needs)) $("needslist").replaceChildren(...d.needs.map(n => { const li = el("li", null, "", el("span", n.text)); if (n.ask) li.append(asks(n)); if (n.go) { const b = el("button", n.go === "say" ? "Answer" : "Read and decide", "main"); b.onclick = () => { if (n.go === "say") return $("text").focus(); tab = n.go === "goon" ? "Summary" : n.go; show(); $("tabs").scrollIntoView({block: "start"}); $("panel").focus({preventScroll: true}); }; li.append(b); } return li; }));
-  document.title = (d.needs.length ? `(${d.needs.length}) ` : "") + "Trio: " + (d.busy ? s.part || "working" : "not running");
+  document.title = (d.needs.length ? `(${d.needs.length}) ` : "") + d.name + ": " + (d.busy ? s.part || "working" : "not running") + " - Trio";
   for (const a of d.ais) {
     const c = cols[a.name], x = s.ais[a.name]; c.on = a.on; c.c.classList.toggle("off", !a.on); c.c.classList.toggle("on", !!x.since); models(a, c, x); put2(c.b, a.on ? "Switch off" : "Switch on");
     const bits = [el("b", x.text)]; if (x.since) bits.push(el("small", "for " + ago(x.since) + (x.doing ? ". Last: " + x.doing : "")));
@@ -484,7 +489,7 @@ addEventListener("hashchange", () => location.reload());
 $("all").onclick = () => go("all");
 let house = null, knew = null;
 function homeView(d) {
-  if (!changed("home", d)) return; if ($("needs").nextElementSibling !== $("home")) $("home").before($("needs")); put("study", ""); document.title = "Trio: all studies"; $("update").hidden = !d.update;
+  left(d); if (!changed("home", {...d, limits: null})) return; if ($("needs").nextElementSibling !== $("home")) $("home").before($("needs")); put("study", ""); document.title = "Trio: all studies"; $("update").hidden = !d.update;
   const needs = d.studies.flatMap(s => s.needs.map(n => ({...n, id: s.id, name: s.name}))); $("needs").classList.toggle("some", needs.length > 0); put("needshead", needs.length ? "Needs you" : "Nothing needs you");
   if (needs.length) document.title = `(${needs.length}) ` + document.title;
   $("needslist").replaceChildren(...needs.map(n => { const b = el("button", n.go === "say" ? "Answer" : n.go ? "Read and decide" : "Open", "main"); b.setAttribute("aria-label", b.textContent + ": " + n.name); b.onclick = () => go(n.id, n.go); return el("li", null, "", el("span", null, "", el("b", n.name + ": "), n.text), n.ask ? asks(n, {study: n.id}) : b); }));
@@ -493,10 +498,12 @@ function homeView(d) {
   const at = document.activeElement && document.activeElement.dataset.study;
   $("studies").replaceChildren(...d.studies.map(s => { const c = el("section", null, "card study", el("div", null, "row", el("h2", s.name), el("span", s.missing ? "✕ Not found" : s.paused ? "Paused" : s.needs.length ? "Needs you" : s.working ? "● Working" : s.waits ? "Waiting" : s.busy ? "Between steps" : "Not running", "pill " + (s.missing ? "bad" : s.working && !s.needs.length ? "good" : "mid"))));
     c.setAttribute("aria-label", s.name); if (s.missing) { const b = el("button", "Take it off this list"); b.onclick = () => act({do: "forget", study: s.id}); c.append(el("p", "Its folder is not there: " + s.path + ". Nothing is deleted when you take it off this list."), b); return c; }
-    const rows = [["Now", s.now + (s.next ? " " + s.next : "")], ["Stage", s.stage ? `${s.stage} (${s.done} of ${s.of} stages done)` : s.of ? `${s.done} of ${s.of} stages done` : "No stages yet"], ["So far", s.facts]], b = el("button", "Open"); b.dataset.study = s.id; b.setAttribute("aria-label", "Open " + s.name); b.onclick = () => go(s.id);
-    c.append(el("p", s.question || "No question yet.", "ask"), el("dl", null, "", ...rows.map(([k, v]) => el("div", null, "", el("dt", k), el("dd", v)))), b); return c; }));
+    const rows = [["Now", s.now + (s.next ? " " + s.next : "")], ["Stage", s.stage ? `${s.stage} (${s.done} of ${s.of} stages done)` : s.of ? `${s.done} of ${s.of} stages done` : "No stages yet"], ["So far", s.facts]], b = el("button", "Open"); b.dataset.study = s.id; b.setAttribute("aria-label", "Open " + s.name); b.onclick = () => go(s.id); const re = el("button", "Rename"); re.setAttribute("aria-label", "Rename " + s.name); re.dataset.study = "re" + s.id; re.onclick = () => rename(s.id, s.name);
+    c.append(el("p", s.question || "No question yet.", "ask"), el("dl", null, "", ...rows.map(([k, v]) => el("div", null, "", el("dt", k), el("dd", v)))), el("div", null, "row acts", b, re)); return c; }));
   if (at) { const b = [...$("studies").querySelectorAll("button")].find(x => x.dataset.study === at); if (b) b.focus({preventScroll: true}); }
 }
+async function rename(id, name) { const x = prompt("A name for this study. Its folder stays as it is.", name); if (x !== null && x.trim() && x.trim() !== name) await act({do: "rename", id, name: x}); }
+$("rename").onclick = () => last && rename(study, last.name);
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]; $("scoutday").append(...DAYS.map((d, i) => { const o = el("option", d); o.value = i; return o; }));
 function scoutCard(p) {
   if (!changed("scout", p)) return; $("scouton").checked = p.on; $("scoutday").value = p.day; $("looknow").disabled = p.busy; put("looknow", p.busy ? "Looking…" : "Look now");
@@ -514,12 +521,15 @@ function shelf(xs) {
     return el("li", null, "", x.title ? el("b", x.title) : "", x.note ? el("p", x.note) : "", el("small", [x.study + ", round " + x.round, k === "paper" || k === "tool" ? x.source : "", k === "mistake" ? (x.fixed ? "found by an auditor, then fixed" : "found by an auditor, that round did not pass") : x.audited ? "passed its audit" : "not audited"].filter(Boolean).join(" · ")), b); }))); return d; }));
 }
 // how much Trio may use, and how the studies share it
+const plans = {}; for (const a in NAMES) { const box = el("div", null, "left"), i = el("input"); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.dataset.id = a; plans[a] = {box, i}; $("keeps").append(el("section", null, a, el("div", null, "row", badge(a), el("h3", NAMES[a])), box, el("div", null, "fields", el("label", null, "", el("span", "Keep for yourself"), el("span", null, "row", i, "%"))))); i.setAttribute("aria-label", `Keep for yourself, ${NAMES[a]}, percent`); }
+$("readnow").onclick = () => act({do: "limits-now"});
+function left(d) { for (const a in NAMES) { const x = d.limits[a], rows = allLimits(a, x.now, x.reading, d.plan.keep[a]); if (changed("left" + a, rows.map(r => r.outerHTML))) plans[a].box.replaceChildren(...rows); } }
 function limitsForm(p) {
   if ($("plan").contains(document.activeElement) && document.activeElement.localName === "input" || !changed("plan", p)) return;
   const field = (name, value, note, id) => { const i = el("input"); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = value; i.dataset.id = id; return el("label", null, "", el("span", name), el("span", null, "row", i, "%", el("small", note))); };
-  $("keeps").replaceChildren(...Object.keys(NAMES).map(a => field(NAMES[a], p.keep[a], "", a)));
-  $("shares").hidden = p.shares.length < 2; $("sharelist").replaceChildren(...p.shares.map(s => field(s.name, s.share, s.used === null ? "" : `had ${s.used}% of the last 7 days`, s.id)));
-  put("sharenote", p.set ? "The study that is furthest below its share works next. If only one study wants to work, it goes on without waiting." : "Now they simply take turns. Save shares to change that.");
+  for (const a in NAMES) plans[a].i.value = p.keep[a];
+  $("shares").hidden = p.shares.length < 2; $("turns").hidden = !p.set || p.shares.length < 2; $("sharelist").replaceChildren(...p.shares.map(s => field(s.name, s.share, s.used === null ? "" : `had ${s.used}% of the last 7 days`, s.id)));
+  put("sharenote", p.set ? "The study that is furthest below its share works next. If only one study wants to work, it goes on without waiting." : "Now they simply take turns. Save shares to give a study more or less.");
 }
 $("plan").onsubmit = async e => { e.preventDefault(); const read = id => Object.fromEntries([...$(id).querySelectorAll("input")].map(i => [i.dataset.id, +i.value])); document.activeElement.blur(); if (await act({do: "plan", keep: read("keeps"), shares: e.submitter && e.submitter.value === "turns" || $("shares").hidden ? {} : read("sharelist")})) { put("plansaved", "Saved."); setTimeout(() => put("plansaved", ""), 4000); } };
 async function choose() {
@@ -529,13 +539,13 @@ async function choose() {
   let where = ""; try { where = sessionStorage.getItem("go"); sessionStorage.removeItem("go"); } catch {} if (where) { if (where !== "say") tab = where === "goon" ? "Summary" : where; show(); setTimeout(() => where === "say" ? $("text").focus() : $("tabs").scrollIntoView({block: "start"}), 300); }
 }
 function others(d) { const n = d.studies.filter(s => s.id !== study && s.needs.length).length; put("all", "All studies" + (n ? ` (${n} more ${n > 1 ? "need" : "needs"} you)` : "")); }
-$("new").onsubmit = async e => { e.preventDefault(); const name = $("newname").value; if (!await act({do: "new-study", name, question: $("newask").value})) return; $("new").reset(); const d = await api("/home"), s = d.studies.find(s => s.name === name.trim().replace(/\s+/g, " ")); if (s) go(s.id, "Brief"); };
+$("new").onsubmit = async e => { e.preventDefault(); const name = $("newname").value, had = new Set((await api("/home")).studies.map(s => s.id)); if (!await act({do: "new-study", name, question: $("newask").value})) return; $("new").reset(); const d = await api("/home"), s = d.studies.find(s => !had.has(s.id)); if (s) go(s.id, "Brief"); };
 let looking = null, turns = 0;
 function look() { return looking ||= look1().finally(() => looking = null); }
 async function look1() {
   let d; try { if (house === null) await choose(); if (house) { homeView(await api("/home")); if (lost) { lost = false; problem(""); } return; } if (many && ++turns % 5 === 0) others(await api("/home")); d = await api("/look?from=" + next); } catch (e) { lost = true; put("sentence", "Not connected"); problem("Lost contact with Trio. If you closed its window, double-click Trio again."); throw e; }
   if (lost) { lost = false; problem(""); }
-  next = d.next; d.events.forEach(event); put("study", d.name); $("update").hidden = !d.update;
+  next = d.next; d.events.forEach(event); put("study", d.name); put("folder", d.folder); $("update").hidden = !d.update;
   $("pitch").disabled = d.busy; $("run").disabled = d.busy || !d.ready; $("runwhy").hidden = d.busy || d.ready; $("rounds").disabled = !d.ready; $("run").classList.toggle("main", d.ready); $("pitch").classList.toggle("main", !d.ready); $("receipt").hidden = !d.receipt; put("receipt", d.receipt); goOn(d.goon, d.busy); $("stop").disabled = !d.busy || d.stopping; $("stopnow").disabled = !d.busy; for (const k of ["run", "rounds", "pitch"]) $(k).hidden = d.busy; for (const k of ["stop", "stopnow"]) $(k).hidden = !d.busy; $("discuss").checked = d.discuss; $("cheaper").checked = d.cheaper; top(d); jobs(d.jobs); news(d);
 }
 $("loadnew").onclick = async () => { try { await api("/do", {do: "load-new"}); } catch (e) { return problem(e.message); } $("loadnew").disabled = true; for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 500)); try { if (i > 1 && (await fetch("/", {cache: "no-store"})).ok) return location.reload(); } catch {} } problem("The new version did not answer. Double-click Trio again."); };

@@ -94,6 +94,9 @@ stops other programs. An experiment's results go into its study before its next 
   goes on from the same step, also after a restart. Such a round is not a failed one.
 - **The stop rule.** After two failed audits in a row, a study stops and asks how to go on. You can
   also pause it.
+- **Names.** Each study has a name of its own, apart from its folder. If you leave it empty, a cheaper
+  model chooses one from the question. Rename is on its card. A name you typed is never replaced.
+- **What is left** of each plan is on the home page, with the part that you keep.
 - **The library.** When a round ends, Trio passes on what other studies can use: papers, tools and a
   plain finding from rounds that passed, and the auditors' objections from all rounds. Each entry
   names its study, round and source, and says whether it was audited. The AIs of other studies get

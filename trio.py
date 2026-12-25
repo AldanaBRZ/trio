@@ -217,6 +217,16 @@ End with only this JSON, with plain_summary and library as before, for the work 
 {"summary": "...", "disagreements": "...", "open_problems": "...", "library": [],
  "plain_summary": "..."}"""
 
+NAME = """\
+Give this research question a short name for a list: 3 to 6 plain words in sentence case that
+say what is looked at. No quotes, no full stop, and not the words "study" or "research". Do not
+search or open anything. The question:
+
+{}
+
+End with only this JSON:
+{{"name": "..."}}"""
+
 SCOUT = """\
 Look for new research topics in AI safety that a single person can study on the hardware in
 BRIEF.md without paid APIs. Search recent papers and posts, and open the closest prior work.
@@ -628,14 +638,89 @@ def read_json(f, other=None):
 
 
 def studies():
-    """The studies on the home page, as [{"path", "name"}]."""
-    return read_json(home() / "studies.json", [])
+    """The studies on the home page, as [{"path", "name", "auto"}]. With "auto", nobody chose the
+    name, so it changes once there is a question."""
+    made = str(studies_folder().resolve())
+    return [{"auto": x["name"] == Path(x["path"]).name and str(Path(x["path"]).parent) != made} | x
+            for x in read_json(home() / "studies.json", [])]
 
 
-def remember(path, name=None):
-    path, known = str(Path(path).expanduser().resolve()), studies()
-    if not any(x["path"] == path for x in known):
-        write_json(home() / "studies.json", known + [{"path": path, "name": name or Path(path).name}])
+def studies_folder():
+    return Path(os.environ.get("TRIO_HOME") or HERE) / "studies"
+
+
+@contextlib.contextmanager
+def study_list():
+    """The list of studies, to change it. Only one program at a time can."""
+    home().mkdir(parents=True, exist_ok=True)
+    with open(home() / "studies.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        known = studies()
+        yield known
+        write_json(home() / "studies.json", known)
+
+
+def free_name(name, known):
+    """The name, with a number if another study has it."""
+    taken, n, new = {x["name"].lower() for x in known}, 2, name
+    while new.lower() in taken:
+        new, n = f"{name} {n}", n + 1
+    return new
+
+
+def remember(path, name=None, auto=None):
+    path = str(Path(path).expanduser().resolve())
+    with study_list() as known:
+        if not any(x["path"] == path for x in known):
+            known.append({"path": path, "name": free_name(name or Path(path).name, known),
+                          "auto": not name if auto is None else auto})
+
+
+def rename(path, name, auto=False):
+    """Give a study another name. The folder stays as it is. An automatic name (auto) never
+    replaces one that a person chose."""
+    with study_list() as known:
+        me = next((x for x in known if x["path"] == path), None)
+        if not me or auto and not me["auto"]:
+            return
+        others = [x for x in known if x is not me]
+        if not auto and free_name(name, others) != name:
+            raise ValueError("There is already a study with that name.")
+        me |= {"name": free_name(name, others), "auto": False}
+
+
+def first_words(question):
+    words = question.split()
+    while len(words) > 7 or len(" ".join(words)) > 60 and len(words) > 1:
+        words.pop()
+    return " ".join(words)[:60].rstrip(" ,.;:?!")
+
+
+def good_name(x):
+    """The name that an AI gave, if it can be used as one."""
+    x = " ".join(str(x or "").split()).strip("\"'“”‘’. ")
+    return x if 2 <= len(x.split()) <= 7 and len(x) <= 60 and re.fullmatch(r"[\w ,:'’()&/+-]+", x) else ""
+
+
+def choose_name(s, question):
+    """One short step of a cheaper model. If none answers: the first words of the question."""
+    on = [a for a in AIS if not s.is_off(a) and s.state["rest"].get(a, 0) <= time.time()]
+    low, rows = {x["ai"] for x in too_low(on)}, readings(on)
+    left = {a: min([r["left"] for r in rows.get(a, []) if r["left"] is not None], default=0) for a in on}
+    for a in sorted((a for a in on if a not in low), key=lambda a: -left[a]):
+        cfg, began = s.choice(a, True), time.time()
+        if not cfg["easy"]:
+            continue
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                (Path(d) / "_trio").mkdir()
+                if name := good_name(ask_ai(a, cfg, Path(d), NAME.format(question[:2000]), "name", 3)["name"]):
+                    return name
+        except Unavailable as e:
+            print(f"{a}: {e}")
+        finally:
+            note_use(path=str(s.dir), ai=a, s=round(time.time() - began, 1))
+    return first_words(question)
 
 
 def locked(f):
@@ -832,7 +917,8 @@ def library():
     for x in f.read_text().splitlines() if f.exists() else []:
         x = json.loads(x)
         out[x["id"]] = out.get(x["id"], {}) | x  # a later line can only take an entry out
-    return [x for x in out.values() if not x.get("out")]
+    names = {x["path"]: x["name"] for x in studies()}  # a study can have a new name by now
+    return [x | {"study": names.get(x["path"], x["study"])} for x in out.values() if not x.get("out")]
 
 
 def add_to_library(path, study, rec, show):
@@ -955,8 +1041,11 @@ class Study:
         self.state = json.loads(self.state_file.read_text())
         self.inbox = self.meta / "messages.jsonl"
         self.part = f"Pitches, {now()}"  # the heading for what is said now
-        self.name = next((x["name"] for x in studies() if x["path"] == str(self.dir)), self.dir.name)
         self.line, self.kids = None, []
+
+    @property
+    def name(self):
+        return next((x["name"] for x in studies() if x["path"] == str(self.dir)), self.dir.name)
 
     def lock(self):
         """Only one run, pitch or approve at a time. The lock ends with the program."""
@@ -2241,7 +2330,7 @@ class Page:
         inbox = s.messages()
         return {"busy": busy, "stopping": busy and (s.meta / "STOP").exists(),
                 "discuss": s.option("discuss"), "cheaper": s.option("cheaper"), "round": s.state["round"],
-                "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "study": s.dir.name,
+                "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "folder": str(s.dir),
                 "name": s.name, "story": story.state(busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready,
                                                          [i | {"id": j["id"]} for j, i in runs],
                                                          (s.meta / "open.json").exists(), s.paused()),
@@ -2532,7 +2621,7 @@ class Page:
             raise ValueError("That cannot be done right now.")
 
 
-HOUSE = ("new-study", "forget", "plan", "scout", "drop-idea", "look-now", "library-out")
+HOUSE = ("limits-now", "new-study", "rename", "forget", "plan", "scout", "drop-idea", "look-now", "library-out")
 
 
 class Home:
@@ -2540,7 +2629,7 @@ class Home:
 
     def __init__(self, path):
         self.path, self.limits, self.pages, self.guard = path, Limits(), {}, threading.Lock()
-        self.version, self.looker, self.trouble = version(), None, ""
+        self.version, self.looker, self.trouble, self.namers = version(), None, "", {}
         if path:
             remember(path)
 
@@ -2557,7 +2646,10 @@ class Home:
         raise ValueError("That study is not in the list.")
 
     def look(self):
+        for a in AIS:
+            self.limits.refresh(a, 300)
         return {"studies": [self.page(x["id"]).card(x) for x in self.listed()],
+                "limits": {a: {"now": self.limits.last.get(a), "reading": a in self.limits.going} for a in AIS},
                 "plan": self.plan(), "library": self.library(), "scout": self.scout(),
                 "update": version() != self.version}
 
@@ -2586,13 +2678,29 @@ class Home:
                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 
     def watch(self):
-        """Starts the scout on its day. At most one try an hour, if it could not start."""
+        """Starts the scout on its day, with at most one try an hour if it could not start. And
+        looks for studies that can get a name."""
+        again = 0
         while True:
             with contextlib.suppress(Exception):
-                if scout_due():
+                self.name_studies()
+            with contextlib.suppress(Exception):
+                if time.time() > again and scout_due():
                     self.look_for_topics()
-                    time.sleep(3600)
-            time.sleep(20)
+                    again = time.time() + 3600
+            time.sleep(3)
+
+    def name_studies(self):
+        """A study that nobody named gets a name once it has a question. One try each."""
+        import view
+        for x in studies():
+            f = Path(x["path"]) / "BRIEF.md"
+            if x["auto"] and x["path"] not in self.namers and f.exists() and view.question(f.read_text()):
+                self.namers[x["path"]] = subprocess.Popen(
+                    [sys.executable, os.path.abspath(__file__), "name", x["path"]], stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        for p in self.namers.values():
+            p.poll()
 
     def set_scout(self, q):
         p = scout_plan()
@@ -2635,6 +2743,9 @@ class Home:
             self.set_plan(q)
         elif q["do"] in ("scout", "drop-idea"):
             self.set_scout(q)
+        elif q["do"] == "limits-now":
+            for a in AIS:
+                self.limits.refresh(a, 5)
         elif q["do"] == "look-now":
             self.look_for_topics()
         elif q["do"] == "library-out":
@@ -2642,25 +2753,38 @@ class Home:
                 raise ValueError("That entry is not in the library.")
             append(home() / "library.jsonl", {"id": q["id"], "out": True})
         elif q["do"] == "forget":
-            left = [x for x in self.listed() if x["id"] != q.get("study")]
-            write_json(home() / "studies.json", [{"path": x["path"], "name": x["name"]} for x in left])
+            gone = {x["path"] for x in self.listed() if x["id"] == q.get("study")}
+            with study_list() as known:
+                known[:] = [x for x in known if x["path"] not in gone]
+        elif q["do"] == "rename":
+            name = " ".join(str(q.get("name") or "").split())[:60]
+            path = next((x["path"] for x in self.listed() if x["id"] == q.get("id")), None)
+            if not name or not path:
+                raise ValueError("Give the study a name.")
+            rename(path, name)
         else:
             self.new(" ".join(str(q.get("name") or "").split())[:60], str(q.get("question") or "").strip())
 
     def new(self, name, question):
+        auto = not name  # then a cheaper model chooses one from the question
+        name = name or first_words(" ".join(question.split())) or "New study"
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-        if not slug:
-            raise ValueError("Give the study a name.")
-        if any(x["name"].lower() == name.lower() for x in studies()):
+        if not slug and not auto:
+            raise ValueError("Give the study a name with letters or numbers.")
+        if not auto and free_name(name, studies()) != name:
             raise ValueError("There is already a study with that name.")
-        d = Path(os.environ.get("TRIO_HOME") or HERE) / "studies" / slug
+        first = d = studies_folder() / (slug or "new-study")
+        n = 2
+        while auto and d.exists():
+            d, n = first.with_name(f"{first.name}-{n}"), n + 1
         if d.exists():
             raise ValueError(f"There is already a folder {d}.")
-        remember(d, name)
+        remember(d, name, auto)
         p = subprocess.run([sys.executable, os.path.abspath(__file__), "init", str(d)],
                            capture_output=True, text=True, timeout=60)
         if p.returncode:
-            write_json(home() / "studies.json", [x for x in studies() if x["path"] != str(d.resolve())])
+            with study_list() as known:
+                known[:] = [x for x in known if x["path"] != str(d.resolve())]
             raise ValueError("The study could not be made: " + (p.stdout + p.stderr).strip()[-300:])
         if question:
             f = d / "BRIEF.md"
@@ -2954,7 +3078,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("doctor")
     sub.add_parser("scout")
-    for c in ("init", "pitch", "run", "jobs", "approve", "decline", "say", "status", "ui",
+    for c in ("name", "init", "pitch", "run", "jobs", "approve", "decline", "say", "status", "ui",
               "on", "off"):
         p = sub.add_parser(c)
         p.add_argument("dir", **({"nargs": "?"} if c == "ui" else {}))
@@ -3000,6 +3124,10 @@ def main():
     elif a.cmd in ("on", "off"):
         s.switch(a.arg, a.cmd == "on")
         print(f"{a.arg} is {a.cmd}")
+    elif a.cmd == "name":
+        import view
+        if q := view.question((s.dir / "BRIEF.md").read_text()):
+            rename(str(s.dir), choose_name(s, " ".join(q.split())), auto=True)
     elif a.cmd == "ui":
         ui(a.dir, a.handed, a.no_open)
     elif a.cmd == "pitch":
