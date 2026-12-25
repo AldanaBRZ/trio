@@ -154,11 +154,13 @@ class Story:
         self.experiment = self.question = None
         self.answered = False
         self.waiting = ""
+        self.step = ""
         self.begin("", None)
 
     def begin(self, part, at):
         self.part, self.at, self.lead, self.title, self.outcome = part, at, None, "", ""
         self.phase, self.seen, self.told = "", {}, False
+        self.proposals = {}  # what each AI handed in as its idea for this round
         self.waves = set()
         for a in self.ai.values():
             a.update(todo=None, trouble="", doing=None)
@@ -185,6 +187,8 @@ class Story:
         who, text, at = ev["who"], ev["text"], self.when(ev)
         if who in AIS:
             a = self.ai[who]
+            if self.step == "propose" and (idea := proposal(ev["text"])):
+                self.proposals[who] = idea
             todo, whole = todo_list(ev)
             if todo:
                 a["todo"], a["whole"] = todo, whole
@@ -380,10 +384,70 @@ def status(title, fields):
             "tentative": "uncertain"}.get(word, "unknown")
 
 
+def section(brief, name):
+    """The text under a heading of BRIEF.md, on one line."""
+    m = re.search(rf"^## {name}\s*\n(.*?)(?=^## |\Z)", brief, re.S | re.M | re.I)
+    return " ".join(m[1].split()) if m else ""
+
+
 def question(brief):
-    m = re.search(r"^## Question\s*\n(.*?)(?=^## |\Z)", brief, re.S | re.M)
-    text = " ".join(m[1].split()) if m else ""
+    text = section(brief, "Question")
     return "" if text.startswith("(what we want") else text
+
+
+def proposal(text):
+    """The idea an AI handed in, if this text ends with one."""
+    for m in reversed(list(re.finditer(r"\{", text))[:200]):
+        try:
+            d, _ = json.JSONDecoder().raw_decode(text[m.start():])
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("title") and d.get("plan"):
+            return {k: str(d.get(k) or "") for k in ("title", "plain", "why", "plan")}
+    return None
+
+
+def stages(brief, recorded, good):
+    """The steps of the brief's "Order of work", with the status that stages.json records.
+    `good` holds the result files that are still what an experiment wrote: a pilot or a main
+    run counts as done only with those. Returns the steps and a note on where they come from."""
+    steps = [x.strip(" .") for x in re.split(r"(?:^|\s)\d{1,2}[.)]\s+", section(brief, "Order of work"))[1:]]
+    out = [{"name": cut(x, 60), "status": "not started", "evidence": "", "doubt": ""} for x in steps]
+    if not out:
+        return [], ""
+
+    def plain(x):
+        return re.sub(r"\W+", " ", str(x).lower()).strip()
+    try:
+        entries = json.loads(recorded) if recorded.strip() else None
+    except ValueError:
+        entries = "unreadable"
+    if not isinstance(entries, list):
+        out[0]["status"] = "in progress"
+        return out, "Taken from the brief. " + ("Nobody has recorded progress yet." if entries is None
+                                               else "stages.json could not be read.")
+    odd = 0
+    for e in entries:
+        n = e.get("step") if isinstance(e, dict) else None
+        if not isinstance(n, int) or not 1 <= n <= len(out) or e.get("status") not in (
+                "not started", "in progress", "done") or plain(e.get("name")) != plain(steps[n - 1]):
+            odd += 1
+            continue
+        x = out[n - 1]
+        x["status"], x["evidence"] = e["status"], str(e.get("evidence") or "")
+        if x["status"] != "done":
+            continue
+        paths = [p.rstrip("./") for p in re.findall(r"results/[\w./-]+", x["evidence"])]
+        measured = re.search(r"\b(pilot|run|experiment)\b", steps[n - 1], re.I)
+        if not x["evidence"].strip():
+            x["doubt"] = "Recorded as done, but without evidence."
+        elif (measured and not paths) or not all(
+                p in good or any(g.startswith(p + "/") for g in good) for p in paths):
+            x["doubt"] = "Recorded as done, but no unchanged result file supports it."
+        if x["doubt"]:
+            x["status"] = "in progress"
+    return out, "Recorded by the AIs and checked by the auditors." + (
+        " Some entries do not match the brief and are left out." if odd else "")
 
 
 # ---------------------------------------------------------------- charts

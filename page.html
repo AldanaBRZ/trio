@@ -12,14 +12,18 @@ button{cursor:pointer}button:hover:not(:disabled){border-color:var(--dim)}button
 h1,h2,h3,p,ol,ul{margin:0}h1{font-size:18px}h2{font-size:16px}h3{font-size:15px}
 p,li,h2,h3,summary{overflow-wrap:anywhere}p{white-space:pre-wrap}.dim,small{color:var(--dim)}small{font-size:13px}
 header{display:flex;flex-wrap:wrap;gap:8px;align-items:center}header h1{margin-right:auto}#rounds{width:4em}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
-#now h2{font-size:21px;line-height:1.35}#now>p{color:var(--dim)}
-#steps{display:flex;list-style:none;padding:0;margin-top:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:11px 16px}
+#now h2{font-size:20px;line-height:1.35}#now>p{color:var(--dim)}
+#steps{display:flex;list-style:none;padding:4px 0 0;margin:6px 0 0}
 #steps li{flex:1;min-width:0;text-align:center;position:relative;font-size:14px;color:var(--dim);padding:0 2px}
 #steps li::before{content:"";position:absolute;top:13px;left:-50%;width:100%;height:2px;background:var(--line)}#steps li:first-child::before{display:none}
 #steps i{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;width:28px;height:28px;margin:0 auto 4px;border-radius:50%;font-style:normal;background:var(--card);border:2px solid var(--line)}
 #steps .done i{border-color:var(--good);color:var(--good)}#steps .now i{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 0 0 4px var(--soft)}#steps .stopped i{border-color:var(--warnline)}
 #steps .now,#steps .stopped{color:var(--ink);font-weight:600}#steps small{display:block;font-weight:400}
+#research{display:grid;gap:5px}#research h3{font-size:14px}#ask{font-size:16px}#about,#trying .more[open]{display:grid;gap:4px}#about{padding-top:6px}#trying{margin-top:6px}#trying .more p{margin-bottom:6px}
+.line{display:grid;grid-template-columns:7.5em minmax(0,1fr);align-items:center}.line>b{font-size:13px;color:var(--dim)}
+#stages{display:flex;flex-wrap:wrap;gap:5px;list-style:none;padding:0;font-size:13px}#stages li{background:var(--soft);border-radius:4px;padding:2px 9px;color:var(--dim)}#stages .done{color:var(--good)}#stages .now{color:var(--ink);font-weight:600;box-shadow:inset 0 0 0 1.5px var(--ink)}
+#needs:not(.some){padding:7px 16px}#needs:not(.some) h2{font-size:14px;font-weight:500;color:var(--dim)}#needs:not(.some) ul{display:none}
 #needs.some{background:var(--warn);border-color:var(--warnline)}#needs ul{list-style:none;padding:0;display:grid;gap:8px;margin-top:6px}#needs li{display:flex;gap:10px;align-items:start;justify-content:space-between;white-space:pre-wrap}
 #alert{border-color:var(--bad)}
 #cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
@@ -27,7 +31,7 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center}header h1{margin-r
 .claude{--me:var(--claude)}.gpt{--me:var(--gpt)}.gemini{--me:var(--gemini)}.ai.claude,.ai.gpt,.ai.gemini{border-top-color:var(--me)}.ai.off>:not(.head){opacity:.55}
 .head{display:flex;gap:8px;align-items:center;padding:10px 14px 0}.head small{margin-right:auto}
 .dot{display:inline-flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px;border-radius:50%;border:2px solid var(--me,var(--line));font-size:12px;font-weight:700}
-.doing{padding:6px 14px 10px;min-height:76px}.doing b{display:block}progress{width:100%;height:8px;accent-color:var(--accent)}
+.doing{padding:4px 14px 8px;min-height:62px}.doing b{display:block}progress{width:100%;height:8px;accent-color:var(--accent)}
 .limits{padding:8px 14px;border-top:1px solid var(--line);font-size:13px}.limits div{display:grid;grid-template-columns:6.2em minmax(30px,1fr) auto;gap:8px;align-items:center}.limits .free{grid-template-columns:6.2em 1fr}.limits .low{font-weight:600}.limits .low progress{accent-color:var(--warnline)}.limits a,.open a{color:inherit}
 .feed{border-top:1px solid var(--line);overflow-y:auto;padding:10px 14px;height:260px;flex:1 0 260px}.feed>*{margin-bottom:7px}
 .feed details:not(.more)>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:1.6em 1fr auto;gap:2px}.feed summary::-webkit-details-marker{display:none}.feed summary:hover .lab{text-decoration:underline}
@@ -60,7 +64,8 @@ table{border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid var(
 <button id="notify">Turn on notifications</button></header>
 <div id="update" class="card row" hidden><span>A new version of Trio is installed. Loading it does not stop a running round.</span><button id="loadnew" class="main">Load it</button></div>
 <div id="alert" class="card" role="alert" hidden></div>
-<section id="now" class="card" aria-label="Right now"><h2 id="sentence" role="status">Connecting…</h2><p id="then"></p><p id="chosen" hidden></p><ol id="steps"></ol></section>
+<section id="research" class="card" aria-label="Current research"><h3>Current research <small id="facts"></small></h3><p id="ask"></p><div id="project" class="line"><b>Whole project</b><ol id="stages"></ol></div><details class="more"><summary id="moreabout"></summary><div id="about"></div></details></section>
+<section id="now" class="card" aria-label="Right now"><h2 id="sentence" role="status">Connecting…</h2><p id="then"></p><div id="trying"></div><div class="line"><b>This round</b><ol id="steps"></ol></div></section>
 <section id="needs" class="card"><h2 id="needshead">Nothing needs you</h2><ul id="needslist"></ul></section>
 <div id="cols"></div>
 <form id="say"><select id="to" aria-label="Who gets the message"><option value="all">To all three</option><option value="claude">To Claude</option><option value="gpt">To GPT</option><option value="gemini">To Gemini</option></select>
@@ -156,8 +161,7 @@ function limits(name, c, d, reading) {
 }
 
 function top(d) {
-  const s = d.story; put("sentence", (d.stopping ? "Stopping after this step. " : "") + s.now); put("then", s.next);
-  put("chosen", s.title ? `${s.part}: “${s.title}”` : s.part); $("chosen").hidden = !s.part;
+  const s = d.story; put("sentence", (d.stopping ? "Stopping after this step. " : "") + s.now); put("then", s.next); research(d.research, d.busy);
   const time = s.since ? ago(s.since) : "", mark = {done: "✓", now: "●", stopped: "‖", skipped: "–", todo: ""};
   if (changed("steps", [s.steps, s.who, time])) $("steps").replaceChildren(...s.steps.map((x, i) => {
     const li = el("li", null, x.mark, el("i", mark[x.mark] || String(i + 1)), x.label);
@@ -174,6 +178,15 @@ function top(d) {
     if (changed("d" + a.name, bits.map(b => b.outerHTML))) c.doing.replaceChildren(...bits);
     limits(a.name, c, a.limits, a.reading);
   }
+}
+function research(r, busy) {
+  if (!changed("research", [r, busy])) return; put("facts", r.facts); put("ask", r.plain || r.question || "No question yet. Press Pitch topics to get ideas, or write one in the Brief tab.");
+  const icon = {done: "✓ ", "in progress": "◐ ", "not started": "○ "}, has = r.stages.length > 0; $("project").hidden = !has; $("moreabout").parentElement.hidden = !has && !r.plain; put("moreabout", [r.plain && "The exact question", has && "how far each stage is"].filter(Boolean).join(", and ").replace(/^h/, "H"));
+  $("stages").replaceChildren(...r.stages.map((x, i) => { const li = el("li", icon[x.status] + (i + 1) + ". " + x.name, x.status === "done" ? "done" : x.status === "in progress" ? "now" : ""); li.title = x.status; return li; }));
+  $("about").replaceChildren(...(r.plain ? [el("p", r.question)] : []), ...r.stages.map((x, i) => el("p", `${i + 1}. ${x.name}: ${x.status}` + (x.doubt ? ". " + x.doubt : "") + (x.evidence ? `. Evidence given: ${x.evidence}` : ""))), ...(has ? [el("small", r.note)] : []));
+  const p = r.proposal, out = []; if (r.title) { out.push(el("p", (busy ? r.round + " tries this: " : r.round + " tried this: ") + (p && p.plain || r.title)));
+    if (p) { const m = el("details", null, "more"); m.append(el("summary", "Why, and the plan as first proposed (technical)")); if (p.plain) m.append(el("p", r.title)); for (const [h, t] of [["Why", p.why], ["Plan", p.plan]]) if (t) m.append(el("small", h), el("p", t)); out.push(m); } }
+  $("trying").replaceChildren(...out);
 }
 const put2 = (e, t) => { if (e.textContent !== t) e.textContent = t; };
 
@@ -300,7 +313,7 @@ function look() { return looking ||= look1().finally(() => looking = null); }
 async function look1() {
   let d; try { d = await api("/look?from=" + next); } catch (e) { lost = true; put("sentence", "Not connected"); problem("Lost contact with Trio. If you closed its window, double-click Trio again."); throw e; }
   if (lost) { lost = false; problem(""); }
-  next = d.next; d.events.forEach(event); put("study", d.study + ", " + d.round + (d.round === 1 ? " round" : " rounds") + " finished"); $("update").hidden = !d.update;
+  next = d.next; d.events.forEach(event); put("study", d.study); $("update").hidden = !d.update;
   $("pitch").disabled = $("run").disabled = d.busy; $("stop").disabled = !d.busy || d.stopping; $("stopnow").disabled = !d.busy; $("discuss").checked = d.discuss; top(d); jobs(d.jobs); news(d);
 }
 $("loadnew").onclick = async () => { try { await api("/do", {do: "load-new"}); } catch (e) { return problem(e.message); } $("loadnew").disabled = true; for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 500)); try { if (i > 1 && (await fetch("/", {cache: "no-store"})).ok) return location.reload(); } catch {} } problem("The new version did not answer. Double-click Trio again."); };

@@ -353,6 +353,20 @@ class View(unittest.TestCase):
         # a list that was cut short gives the current task but no made-up progress
         s = view.Story(); say = s.add; say({"at": "1:00", "who": "trio", "text": "gemini: working"}); say({"at": "1:00", "who": "gemini", "text": '> update_steps {"steps": [{"status": "in_progress", "title": "A"}, {"status": "pen...'}); x = s.state(True, on, {})["ais"]["gemini"]; self.assertEqual((x["task"], x["total"]), ("A", None))
 
+    def test_current_research(self):
+        b = "## Question\nq\n## In plain words\nEasy\none.\n## Order of work\n1. Read. 2. Build it,\n(3 parts). 3. A pilot. 4. Main run.\n## Limits\n1. no\n"
+        self.assertEqual(view.section(b, "In plain words"), "Easy one."); self.assertEqual(view.stages("## Question\nq", "[]", set()), ([], ""))
+        st = lambda text, good=(): [x["status"] for x in view.stages(b, text, set(good))[0]]; e = lambda n, name, status, ev="": {"step": n, "name": name, "status": status, "evidence": ev}
+        self.assertEqual([x["name"] for x in view.stages(b, "", set())[0]], ["Read", "Build it, (3 parts)", "A pilot", "Main run"])
+        first = ["in progress"] + ["not started"] * 3; self.assertEqual((st(""), st("{oops"), st('{"a": 1}')), (first, first, first)); self.assertIn("Taken from the brief", view.stages(b, "", set())[1])
+        r = json.dumps([e(1, "read.", "done", "DESIGN.md"), e(2, "Build it, (3 parts)", "done"), e(3, "A pilot", "done", "see results/r2-p/."), e(4, "Main run", "done", "it ran")])
+        self.assertEqual(st(r, ["results/r2-p/out"]), ["done", "in progress", "done", "in progress"]); self.assertEqual(st(r)[2], "in progress"); self.assertEqual(st(r, ["results/r2-pilot/out"])[2], "in progress")
+        got, note = view.stages(b, json.dumps([e(1, "Other", "done", "x"), e(9, "z", "done"), 5, e(2, "Build it (3 parts)", "in progress")]), set()); self.assertEqual(got[0]["status"], "not started"); self.assertEqual(got[1]["status"], "in progress"); self.assertIn("left out", note)
+        self.assertEqual(view.proposal('Done {x} \n{"title": "T", "plan": "a {b}", "why": "w"}'), {"title": "T", "plan": "a {b}", "why": "w", "plain": ""}); self.assertIsNone(view.proposal('{"title": "T"'))
+        s = view.Story()
+        for w, t in (("trio", "round 1: proposing"), ("gpt", '{"title": "T", "plan": "p", "plain": "easy"}'), ("trio", 'round 1: gpt leads "T"'), ("gpt", '{"title": "no", "plan": "x"}')): s.add({"at": "1:00", "who": w, "text": t})
+        self.assertEqual((s.title, s.proposals["gpt"]["plain"]), ("T", "easy")); s.add({"at": "1:00", "who": "trio", "text": "round 2: proposing"}); self.assertEqual(s.proposals, {})
+
     def test_claims_and_charts(self):
         got, loose = view.claims("# Claims\n\nAbout these.\n\n### A is true\n- **Claim:** more\n  words\n- **Status:** solid\n- **Evidence:** results/x\n- **Confidence:** Low, one run\n- **What would overturn it:** B\n\n### C\n- **Evidence:** y\n- **Confidence:** Medium\n\n## Old\n- **Status:** overturned by D\n- **Evidence:** z\n\n### Odd\n- **Evidence:** q\n\n### Loose\nJust text.\n")
         self.assertEqual([(c["title"], c["status"]) for c in got], [("A is true", "solid"), ("C", "uncertain"), ("Old", "overturned"), ("Odd", "unknown")]); self.assertEqual((got[0]["overturn"], got[0]["text"]), ("B", "more\nwords")); self.assertTrue(loose)

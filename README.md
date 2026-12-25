@@ -32,7 +32,11 @@ Double-click Trio on the Desktop, or run:
 
     python3 trio.py ui ~/trio/STUDY
 
-The top of the page says in one sentence what is happening and what comes next. Under it,
+"Current research" shows the question and the stages of the whole project. The question is
+taken from "## In plain words" in BRIEF.md if it has that, and the stages from its "## Order
+of work". The AIs record progress in stages.json, and the auditors block a "done" without
+evidence. A pilot or main run shows as done only with unchanged files in results/. Below it,
+one sentence says what is happening and what comes next in this round. Under that,
 "Needs you" lists what waits for you: an experiment to approve, a question, fewer than two
 AIs on, or result files that were changed. The three columns show what each AI does in plain
 words; click a line for the exact command. From the page you can:
