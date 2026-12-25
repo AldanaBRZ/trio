@@ -349,6 +349,8 @@ def read_event(ai, d, got):
             name = str(d["message"].get("model") or "")
             if name and not name.startswith("<") and not d.get("parent_tool_use_id"):
                 got["model"] = name  # what really answered: it can be the fallback
+                if name not in got.setdefault("models", []):
+                    got["models"].append(name)  # one step can be passed on to another model
             return "\n".join(c["text"] if c["type"] == "text" else
                              f"> {c['name']} {short(c['input'])}"
                              for c in d["message"]["content"] if c["type"] in ("text", "tool_use"))
@@ -479,6 +481,8 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
                 raise Unavailable(f"{e.filename} is not installed")
             if used is not None and got.get("model"):
                 used["model"] = got["model"]
+                used["models"] = list(dict.fromkeys(
+                    used.get("models", []) + (got.get("models") or [got["model"]])))
             if cut and cut[0] == "off":
                 raise SwitchedOff("you switched it off")
             if cut:
@@ -1327,7 +1331,7 @@ class Study:
                 raise
             finally:
                 note_use(path=str(self.dir), ai=ai, s=round(time.time() - began, 1))
-        really = used.get("model") or asked
+        really = " and then ".join(used.get("models") or [asked])
         self.used[ai] = really
         self.steps.append({"step": self.phase, "ai": ai, "model": really, "asked": asked,
                            "effort": cfg["effort"], "cheaper": cfg["easy"]})
@@ -2373,7 +2377,8 @@ class Page:
                 "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "folder": str(s.dir),
                 "name": s.name, "story": story.state(busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready,
                                                          [i | {"id": j["id"]} for j, i in runs],
-                                                         (s.meta / "open.json").exists(), s.paused()),
+                                                         (s.meta / "open.json").exists(), s.paused(),
+                                                         s.option("discuss")),
                 "goon": self.go_on(s, story, busy, on), "ready": ready, "receipt": story.receipt(inbox, busy, on),
                 "research": self.current(s, story, asked),
                 "needs": self.needs(s, busy, on, asked, story),
@@ -2412,12 +2417,12 @@ class Page:
         asked, runs = s.waiting(), [i | {"id": j["id"]} for j, i in s.running()]
         ready = self.view.ready((s.dir / "BRIEF.md").read_text())
         st = story.state(busy, on, {}, len(asked), s.cfg["loop"]["max_fixes"], ready, runs,
-                         (s.meta / "open.json").exists(), s.paused())
+                         (s.meta / "open.json").exists(), s.paused(), s.option("discuss"))
         r = self.current(s, story, asked)
         stage = next((x["name"] for x in r["stages"] if x["status"] == "in progress"), "")
         return {"id": about["id"], "name": s.name, "question": r["plain"] or r["question"], "stage": stage,
                 "done": sum(x["status"] == "done" for x in r["stages"]), "of": len(r["stages"]),
-                "facts": r["facts"], "now": st["now"], "next": st["next"], "busy": busy,
+                "facts": r["facts"], "now": st["now"], "next": st["next"], "ends": st["ends"], "busy": busy,
                 "working": bool(busy and st["who"]) or any(i["status"] == "running" for i in runs),
                 "paused": s.paused() and not busy, "waits": bool(runs) or busy and st["now"].startswith("This study waits"),
                 "needs": self.needs(s, busy, on, asked, story)}

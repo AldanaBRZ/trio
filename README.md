@@ -99,6 +99,7 @@ stops other programs. An experiment's results go into its study before its next 
 - **What is left** of each plan is on the home page, with the part that you keep.
 - **The Summary tab** starts with where the study stands. Then comes one line per round, with attempts
   at the same step together. A problem gets a tick only when an auditor called it fixed.
+- **The end time** of a round is worked out from the lengths of earlier steps in the same study.
 - **The library.** When a round ends, Trio passes on what other studies can use: papers, tools and a
   plain finding from rounds that passed, and the auditors' objections from all rounds. Each entry
   names its study, round and source, and says whether it was audited. The AIs of other studies get

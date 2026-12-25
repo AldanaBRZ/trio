@@ -774,6 +774,20 @@ class View(unittest.TestCase):
         for w, t in (("trio", "round 1: proposing"), ("gpt", '{"title": "T", "plan": "p", "plain": "easy"}'), ("trio", 'round 1: gpt leads "T"'), ("gpt", '{"title": "no", "plan": "x"}')): s.add({"at": "1:00", "who": w, "text": t})
         self.assertEqual((s.title, s.proposals["gpt"]["plain"]), ("T", "easy")); s.add({"at": "1:00", "who": "trio", "text": "round 2: proposing"}); self.assertEqual(s.proposals, {})
 
+    def test_story_end_time(self):
+        s = view.Story(); T = [time.time() - 90000]; feed = lambda text, after=0, **k: (T.__setitem__(0, T[0] + after * 60), s.add({"who": "trio", "t": T[0], "text": text} | k)); mins = lambda e: tuple(round((e[k] - T[0]) / 60) for k in ("about", "slow")); st = lambda n, w, after: feed(n, after, step=w, part=n)
+        def round_(n, *steps, fixes=0):
+            for w, m in steps: st(f"Round {n}", w, 0); feed("claude: working with m"); feed("claude: done with m", m)
+        A = [("propose", 6), ("critique", 5), ("work", 20), ("audit", 8)]; round_(1, *A); feed("round 1: blocked, claude is fixing"); round_(1, ("fix", 30), ("audit", 6)); feed("round 1: parked")
+        st("Round 2", "propose", 0); feed("claude: working with m"); self.assertEqual(s.ends(["claude"], 1, False, T[0]), {"none": "No estimate yet."}); feed("claude: done with m", 8); round_(2, *A[1:]); feed("round 2: blocked, claude is fixing"); round_(2, ("fix", 40), ("audit", 6)); feed("round 2: passed")
+        st("Round 3", "propose", 0); feed("claude: working with m"); self.assertEqual(mins(s.ends(["claude"], 1, False, T[0])), (8 + 5 + 20 + 8 + 40 + 8, 8 + 5 + 20 + 8 + 40 + 8)); self.assertEqual(mins(s.ends(["claude"], 0, False, T[0])), (41, 41)); self.assertEqual(s.ends(["claude"], 1, True, T[0]), {"none": "No estimate yet."}); self.assertIsNone(s.ends([], 1, False))
+        self.assertIn("longer than any", s.ends(["claude"], 1, False, T[0] + 9 * 60)["none"]); n = len(s.took["propose"]); feed("claude: unavailable, resting it. x", 50); round_(3, *A[1:2]); self.assertEqual(len(s.took["propose"]), n)  # a step that was cut off says nothing
+        feed('round 4: one more fix of round 3, claude leads "x"'); st("Round 4", "fix", 0); feed("claude: working with m"); self.assertEqual(mins(s.ends(["claude"], 2, True, T[0] + 60)), (48, 48))
+
+    def test_story_every_model_that_answered(self):
+        import trio; got = {"session": None}; ev = lambda m, **k: trio.read_event("claude", {"type": "assistant", "message": {"model": m, "content": []}} | k, got)
+        ev("m-1"); ev("m-1"); ev("helper", parent_tool_use_id="x"); ev("m-2"); self.assertEqual((got["models"], got["model"]), (["m-1", "m-2"], "m-2"))
+
     def test_story_short_lines(self):
         s = view.short; self.assertEqual(view.sentence("**Done.** It is version 1.5 of it. Next."), "Done. It is version 1.5 of it."); self.assertEqual(view.sentence("no end at all"), "no end at all")
         self.assertEqual(s({"short": "word " * 41 + ". More.", "plain_summary": "p"})["short"], ("word " * 41).strip() + " ."); self.assertEqual(s({"short": ["x"], "points": "x", "plain_summary": "First one is this here. Second."}), {"short": "First one is this here.", "points": [], "way": ""})

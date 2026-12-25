@@ -156,6 +156,7 @@ class Story:
         self.waiting = ""
         self.step = ""
         self.sent, self.read = 0, {}  # messages from the person, and how many each AI was given
+        self.took, self.fixed, self.odd = {}, [], False  # lengths of earlier steps, and fixes per round
         self.begin("", None)
 
     def begin(self, part, at):
@@ -170,6 +171,10 @@ class Story:
             self.go("propose", at)
 
     def go(self, phase, at):
+        if at and self.phase and self.phase != "done" and self.since and not self.odd:
+            if at > self.since:  # only steps that went through in one go say how long one takes
+                self.took.setdefault(self.phase, []).append(at - self.since)
+        self.odd = False
         step = "discuss" if phase in ("reply", "rescore") else phase
         self.phase, self.step, self.since = phase, step, at
         self.seen[step] = True
@@ -224,6 +229,8 @@ class Story:
             self.go("fix", at)
         elif m := re.match(r"round \d+: (passed|parked)", text):
             self.outcome = m[1]
+            if not self.fix_of:
+                self.fixed.append(self.fixes)
             self.go("done", at)
         elif re.match(r"wrote .*PITCHES\.md", text):
             self.outcome = "pitched"
@@ -233,11 +240,13 @@ class Story:
         elif m := re.match(r"experiment (\S+): (\w+)", text):
             pass  # experiments are followed by their own files
         elif m := re.match(r"round \d+: goes on from the (\w+), led by (\w+)", text):
-            self.lead = m[2]
+            self.lead, self.odd = m[2], True
             self.go(m[1], at)
+            self.odd = True
         elif re.match(r"(two AIs are needed|fewer than two|waiting, because|round \d+: waiting for|"
                       r"waiting for (its turn|the experiment))", text):
             self.waiting = text
+            self.odd = True
         elif m := re.match(r"(claude|gpt|gemini): got your message", text):
             self.read[m[1]] = ev.get("read", self.sent)
         elif m := re.match(r"(claude|gpt|gemini): (working|done|stopped|unavailable)(.*)", text, re.S):
@@ -259,6 +268,7 @@ class Story:
                 if what == "done" and m3:
                     a["model"] = m3.removeprefix(" with ")
                 if what != "done":
+                    self.odd = True
                     a["trouble"] = (what + m[3]).strip()
 
     def receipt(self, inbox, busy, on):
@@ -278,7 +288,7 @@ class Story:
         return (out + " " if out else "") + f"{names(rest)} will get it{'' if have else ', your last message,'} in a moment or with the next step."
 
     def state(self, busy, on, rest, waiting_jobs=0, max_fixes=2, ready=True,
-              runs=(), opened=False, paused=False):
+              runs=(), opened=False, paused=False, discuss=True):
         """Everything the top of the page needs. `on`: AIs switched on, `rest`: minutes."""
         self.max_fixes, self.ready, self.opened, self.paused = max_fixes, ready, opened, paused
         self.experiment = next(iter(sorted(runs, key=lambda i: i["status"] != "running")), None)
@@ -323,11 +333,40 @@ class Story:
         if self.part.startswith("Pitches"):
             steps = [s for s in steps if s["label"] not in ("Work", "Audit", "Fix")]
         since = self.experiment["at"] if alone else self.since if self.part else None
-        return {"now": now, "next": then, "steps": steps, "part": self.part, "title": self.title,
+        return {"now": now, "next": then, "ends": self.ends(working, max_fixes, discuss), "steps": steps, "part": self.part, "title": self.title,
                 "who": names(working) if working else "", "since": since if busy or alone else None,
                 "outcome": self.outcome, "phase": self.phase if self.part else "",
                 "lead": self.lead, "ideas": sorted(self.proposals), "experiment": bool(
                     alone and self.experiment["status"] == "running"), "ais": {a: self.line(a, busy, on, rest, working) for a in AIS}}
+
+    def ends(self, working, max_fixes, discuss, now=None):
+        """When this round ends, from the lengths of earlier steps in this study: as usual, and if
+        every step is as slow as the slowest so far and all fixes are needed. Else why not."""
+        if not working or not self.part.startswith("Round") or self.phase in ("", "done"):
+            return None
+        first = ["propose", "critique"] + (["reply", "rescore"] if discuss else []) + ["work", "audit"]
+        if self.fix_of:
+            first = ["fix", "audit"]
+        left = 0 if self.fix_of else max_fixes - self.fixes  # fixes that can still follow
+        if self.phase in first and not self.fixes:
+            rest = first[first.index(self.phase) + 1:]
+        else:
+            rest = ["audit"] if self.phase == "fix" else []
+        usual = sorted(self.fixed)[len(self.fixed) // 2] if self.fixed else 0
+        more = min(left, max(0, usual - self.fixes))
+        need = {self.phase, *rest} | ({"fix", "audit"} if left else set())
+        if any(len(self.took.get(k, [])) < 2 for k in need):
+            return {"none": "No estimate yet."}
+        now = now or time.time()
+        gone, mine = now - self.since, sorted(self.took[self.phase])
+        longer = [t for t in mine if t > gone]
+        if not longer:
+            return {"none": "No estimate: this step already takes longer than any before."}
+        mid = lambda k: sorted(self.took[k])[len(self.took[k]) // 2]
+        top = lambda k: max(self.took[k])
+        about = max(mid(self.phase), longer[0]) - gone + sum(map(mid, rest)) + more * (mid("fix") + mid("audit") if left else 0)
+        slow = top(self.phase) - gone + sum(map(top, rest)) + left * (top("fix") + top("audit") if left else 0)
+        return {"about": round(now + about), "slow": round(now + max(about, slow))}
 
     def sentences(self, busy, on, working, jobs):
         lead = NAMES.get(self.lead, "The lead")
