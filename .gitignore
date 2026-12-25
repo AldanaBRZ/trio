@@ -1,0 +1,25 @@
+# Studies and everything Trio writes while it works
+.trio/
+_trio/
+study*/
+studies/
+results/
+reference/
+*.log
+*.jsonl
+STOP
+
+# Saved older versions
+old-*/
+
+# Private notes and secrets
+BRIEF*.md
+brief-*.md
+!examples/brief.md
+.env*
+*.pem
+*.key
+
+__pycache__/
+*.pyc
+.venv/
