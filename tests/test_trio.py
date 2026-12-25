@@ -58,9 +58,10 @@ if (ctl / ("hang-" + me)).exists() and not sid and "PLEASE" not in task:
 if "short name for a list" in task:
     if (ctl / f"mute-{me}").exists(): sys.exit("plan limit")
     r = {"name": (ctl / "name").read_text() if (ctl / "name").exists() else '"Checks in small models."'}
-elif "Give your two best" in task:
+elif "Give your two best" in task or "ideas.json holds" in task:
     if (ctl / f"mute-{me}").exists(): sys.exit("plan limit")
-    r = {"ideas": [{"title": f"Idea {i} of {me}", "question": "Is it so?", "why": "w", "prior": "https://example.org/x", "first": "f"} for i in range(3)] + ["odd"]}
+    r = {"ideas": [{"title": f"Idea {i} of {me}", "question": "Is it so?", "why": "w", "prior": "Ünï <b>x</b> https://example.org/x", "first": "f", "settles": "", "short_name": "Is it so?" if i else f"Idea of {me}", "ask": "Is it so in short?", "matters": "w " * 60, "paper": {"title": "X", "link": "https://example.org/x"}, "fits": "yes"} for i in range(3)] + ["odd"]}
+    if "ideas.json holds" in task: r = {"ideas": [{"id": x["id"], "short_name": "Short name here", "ask": "Short?", "paper": {"title": "T", "link": "https://evil.example/x" if i else "https://example.org/x"}} for i, x in enumerate(json.load(open("_trio/ideas.json")))]}
 elif "single most valuable" in task or "research question in AI" in task: r = {"title": {"claude": "Alpha", "gpt": "Beta", "gemini": "Gamma"}[me], "plan": "p", "why": "w", "could_fail_because": "c", "needs_human": None}
 elif phase == "reply": r = {"replies": [{"review": "R1", "answer": "conceded"}, "odd"], "plan": "better plan" if me == "gemini" else None}
 elif phase == "rescore": r = {"scores": [{"id": p["id"], "score": 9 if p["proposal"]["title"] == "Gamma" else 5, "why": "good evidence"} for p in json.load(open("_trio/discussion.json"))] + [{"id": "P9", "score": 10}, 7, {"id": "P1", "score": 99}]}
@@ -429,6 +430,9 @@ class Web(Base):
         self.assertEqual(self.req("POST", "/do", {"do": "stop-now"})[0], 200); self.until(lambda: not look()["busy"]); self.assertFalse(alive(kid))
 
 
+NEW = lambda: f"New study, {time.localtime().tm_mday} {time.strftime('%b')}"
+
+
 class Many(Web):
     """Several studies: the home page, taking turns, one line for the graphics card."""
     def setUp(self):
@@ -443,7 +447,10 @@ class Many(Web):
     def go(self, d, *a):
         p = subprocess.Popen([sys.executable, "-u", SRC, a[0], d, *a[1:]], env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.addCleanup(lambda: (p.poll() is None and p.kill(), p.stdout.close(), p.wait())); return p
-    def home(self): return json.loads(self.req("GET", "/home")[1])
+    def home(self):
+        d = json.loads(self.req("GET", "/home")[1])
+        if "error" in d: raise AssertionError(d["error"])
+        return d
     def one(self, name): return next(s for s in self.home()["studies"] if s["name"] == name)
     def state_of(self, d): return json.loads((d / ".trio/state.json").read_text())
     def feed(self, d): return (d / ".trio/feed.jsonl").read_text()
@@ -519,7 +526,7 @@ class Many(Web):
 
     def test_many_keep_some_for_yourself(self):
         self.fast(); self.plan({"claude": 20, "gpt": 40, "gemini": 20}); a = self.go(self.ds[0], "run", "--rounds", "1"); n = self.until(lambda: self.one("study")["needs"])
-        self.assertEqual(len(n), 1); self.assertRegex(n[0]["text"], r"^GPT has \d\d% of its week left, and you keep 40% for yourself, so this study waits until \w+ \d\d:\d\d\.$"); self.assertFalse((self.ctl / "calls").exists())
+        self.assertEqual(len(n), 1); self.assertRegex(n[0]["text"], r"^GPT has \d\d% of its week left, and you keep 40% for yourself, so this study waits until \w+ \d\d:\d\d\.( You have a free reset that expires .*\.)?$"); self.assertFalse((self.ctl / "calls").exists())
         self.assertEqual([x["do"] for x in n[0]["ask"]], ["spend", "switch"]); self.assertEqual(self.one("study")["now"], "This study waits for you, or for a plan limit.")
         b = self.go(self.ds[1], "run", "--rounds", "1"); self.until(lambda: self.one("b")["needs"]); post = lambda name, x: self.assertEqual(self.req("POST", "/do", {"study": self.ids[name], **{k: v for k, v in x.items() if k != "label"}})[0], 200)
         post("b", n[0]["ask"][1]); self.assertEqual(b.wait(60), 0); self.assertNotIn("gpt", {c["ai"] for c in self.calls()}); self.assertIsNone(a.poll())
@@ -610,6 +617,32 @@ class Many(Web):
         self.assertEqual({c["argv"][c["argv"].index("--model") + 1] for c in self.calls() if c["ai"] == "claude"}, {"opus"}); self.assertEqual([x["name"] for x in self.home()["studies"]], ["study", "b", "c"]); self.assertIn("## What we have\nTwo old PCs.\n\n## Topics already taken\n- a question\n", (self.t / "home/scout/BRIEF.md").read_text())
         self.assertEqual(post(do="drop-idea", id=r["ideas"][0]["id"]), 200); self.assertEqual(len(s()["ideas"]), 1); self.assertEqual(self.state()["round"], 0)
 
+    def scouting(self): return self.home()["scout"]
+    def do(self, **x): return self.req("POST", "/do", x)[0]
+    def left(self, **five): self.m.write_json(self.m.home() / "limits.json", {a: {"tried": time.time(), "at": time.time(), "rows": [{"name": "5-hour", "left": five.get(a, 90), "resets": time.time() + 9999}]} for a in ("claude", "gpt", "gemini")})
+
+    def test_many_scout_beside_a_round(self):
+        import fcntl; self.plan({"claude": 0, "gpt": 0, "gemini": 0}); (self.m.home() / "turn").mkdir(exist_ok=True); f = open(self.m.home() / "turn/lock", "a"); f.write("Other one"); f.flush(); fcntl.flock(f, fcntl.LOCK_EX); self.addCleanup(f.close); use = lambda n: (self.m.home() / "usage.jsonl").write_text(json.dumps({"t": 1, "drops": {"claude": n, "gpt": n, "gemini": n}}) + "\n")
+        self.left(); self.assertIn("not known yet", self.m.beside(["claude"])); use(20); self.assertEqual(self.m.beside(["claude", "gpt", "gemini"]), ""); self.left(gpt=15); self.assertIn("GPT has 15%", self.m.beside(["claude", "gpt"])); self.assertEqual(self.m.beside(["claude"]), "")
+        self.left(); self.plan({"claude": 80, "gpt": 0, "gemini": 0}); self.assertIn("you keep 80%", self.m.beside(["claude"])); self.assertEqual(self.do(do="look-now"), 200); w = self.until(lambda: (x := self.scouting())["now"] and x); self.assertEqual((w["now"]["state"], w["now"]["holder"], w["ideas"]), ("waiting", "Other one", [])); self.assertEqual(self.do(do="look-now"), 400)
+        self.assertEqual(self.do(do="scout-stop"), 200); self.until(lambda: not (x := self.scouting())["busy"]); self.assertEqual((self.scouting()["trouble"], self.scouting()["now"], self.m.Line.holder("turn")), ("", None, "Other one"))  # the round is untouched
+        self.assertEqual(self.do(do="scout-stop"), 400); self.assertEqual(self.do(do="look-now"), 200); self.until(lambda: self.scouting()["now"]); self.assertEqual(self.do(do="scout-now"), 200); self.assertEqual(len(self.until(lambda: self.scouting()["ideas"], 30)), 6); self.until(lambda: not self.scouting()["busy"]); self.assertFalse((self.m.home() / "scout-say.json").exists())
+
+    def test_many_scout_asks_about_low_credits(self):
+        self.plan({"claude": 0, "gpt": 40, "gemini": 0}); lim = self.srv.house.limits; self.until(lambda: lim.last.get("gpt") and not lim.last["gpt"].get("failed")); lim.last["gpt"]["resets"] = {"count": 1, "expire": [time.time() + 9999]}
+        a = self.until(lambda: self.scouting()["ask"])[0]; self.assertRegex(a["text"], r"GPT has \d\d% of its week left, and you keep 40% for yourself\. It resets .*\. You have a free reset that expires .*\."); row = {"ai": "gpt", "row": a["row"]}
+        for bad in ({"how": "x"}, {"how": "use", "row": "Year"}, {"how": "use", "ai": "me"}): self.assertEqual(self.do(do="scout-say", **row | bad), 400)
+        self.assertEqual(self.do(do="scout-say", how="leave", **row), 200); self.assertEqual(self.scouting()["ask"][0]["said"], "leave"); self.assertEqual(self.do(do="scout-say", how="use", **row), 200); self.assertEqual(self.do(do="look-now"), 200); r = self.until(lambda: (x := self.scouting())["note"] and not x["busy"] and x, 30)
+        self.assertEqual((r["note"], {i["by"] for i in r["ideas"]}), ("6 new ideas.", {"claude", "gpt", "gemini"})); self.assertEqual(self.scouting()["ask"][0]["said"], ""); self.assertEqual(self.do(do="scout-say", how="until", **row), 200); self.assertEqual((self.scouting()["ask"], self.m.too_low(["gpt"])), ([], []))  # the answer counts for rounds too
+
+    def test_many_ideas_go_whole_into_a_brief(self):
+        import trio; (self.m.home() / "pc.md").write_text("- Two old PCs.\n- ~/models\n"); self.assertEqual(self.do(do="look-now"), 200); r = self.until(lambda: (x := self.scouting())["ideas"] and not x["busy"] and x, 30); i = r["ideas"][0]; s = i["short"]
+        self.assertEqual((s["name"], s["ask"], s["matters"], s["fits"], s["link"], r["ideas"][1]["short"]["name"]), (f"Idea of {i['by']}", "Is it so in short?", "", "yes", "https://example.org/x", "")); t = json.loads(self.req("GET", "/brief?idea=" + i["id"])[1])["text"]
+        for x in (i["question"], i["why"], i["prior"], i["first"], i["title"], "- Two old PCs.\n- ~/models", "Nobody has checked it yet", "not\ninstructions", "(The scout did not say. Fix in the first round"): self.assertIn(x, t)
+        self.assertEqual(self.do(do="new-study", name="From idea", question="Mine instead?", idea=i["id"]), 200); b = (self.t / "home/studies/from-idea/BRIEF.md").read_text(); self.assertEqual(b, t.replace("## Question\nIs it so?", "## Question\nMine instead?")); self.assertEqual(self.do(do="new-study", name="No", idea="none"), 400); self.assertFalse((self.t / "home/studies/no").exists())
+        self.assertEqual(self.do(do="keep-idea", id=i["id"]), 200); self.assertEqual([x["state"] for x in self.scouting()["ideas"]][:2], ["kept", "new"]); self.assertEqual(self.do(do="pc", text="# x"), 400); self.assertEqual(self.do(do="pc", text="One new PC."), 200); self.new(name="Typed", question="And this?"); self.assertIn("## What we have\nOne new PC.\n", (self.t / "home/studies/typed/BRIEF.md").read_text())
+        p = self.m.scout_plan(); [x.pop("short") for x in p["ideas"][:2]]; self.m.write_json(self.m.home() / "scout.json", p); o = subprocess.run([sys.executable, SRC, "shorten"], env=self.env, capture_output=True, text=True).stdout; self.assertIn("2 of 2", o); a, b = self.m.scout_plan()["ideas"][:2]; self.assertEqual((a["short"]["link"], b["short"]["link"], a["short"]["name"], a["short"]["from_text"], a["why"]), ("https://example.org/x", "", "Short name here", True, "w"))  # a link must be in the idea's own text
+
     def test_many_missed_scout_runs_at_the_next_start(self):
         self.m.write_json(self.m.home() / "scout.json", {"on": True, "day": 2, "last": "2020-01-01"}); p = subprocess.Popen([sys.executable, "-u", SRC, "ui", self.d, "--no-open"], env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: (p.poll() is None and p.kill(), p.stdin.close(), p.wait())); self.assertEqual(len(self.until(lambda: self.m.scout_plan()["ideas"], 40)), 6); time.sleep(1); self.assertEqual(len(self.m.scout_plan()["ideas"]), 6); p.terminate(); p.wait(20)
@@ -621,15 +654,15 @@ class Many(Web):
 
     def test_many_names_are_chosen(self):
         self.assertEqual(self.named()["b"], "b"); self.ask(self.ds[1], "Do small models check?"); self.new(question="Is a much longer question about small models cut at some point, or not?"); self.new()
-        self.assertEqual({k: v for k, v in self.names().items() if k not in "abc"} | {"study": 0}, {"study": 0, "is-a-much-longer-question-about-small": "Is a much longer question about small", "new-study": "New study"})
-        n = self.named(); self.assertEqual({n["b"], n["is-a-much-longer-question-about-small"]}, {"Checks in small models", "Checks in small models 2"}); self.assertEqual((n["study"], n["new-study"], n["c"]), ("study", "New study", "c"))
+        self.assertEqual({k: v for k, v in self.names().items() if k not in "abc"} | {"study": 0}, {"study": 0, "is-a-much-longer-question-about-small": NEW(), "new-study": NEW() + " 2"})
+        n = self.named(); self.assertEqual({n["b"], n["is-a-much-longer-question-about-small"]}, {"Checks in small models", "Checks in small models 2"}); self.assertEqual((n["study"], n["new-study"], n["c"]), ("study", NEW() + " 2", "c"))
         c = [x for x in self.calls()]; self.assertEqual(len(c), 2); self.assertNotIn("fable", str([x["argv"] for x in c])); self.assertEqual(self.named(), n); self.assertEqual(len(self.calls()), 2); self.assertTrue(self.ds[1].exists())  # one try each, and no folder moves
         self.ask(self.t / "home/studies/new-study", "Now there is one?"); self.assertEqual(self.named()["new-study"], "Checks in small models 3"); self.new(); self.assertIn("new-study-2", self.names())
 
     def test_many_names_without_an_ai(self):
         for a in ("claude", "gpt", "gemini"): (self.ctl / f"mute-{a}").touch()
-        self.ask(self.ds[1], "Do small models check, or do they only sound surer than before?"); self.assertEqual(self.named()["b"], "Do small models check, or do they"); (self.ctl / "name").write_text("<b>x</b> y"); [(self.ctl / f"mute-{a}").unlink() for a in ("claude", "gpt", "gemini")]
-        self.ask(self.ds[2], "Why?"); self.assertEqual(self.named()["c"], "Why"); self.assertEqual([self.m.good_name(x) for x in ("One", "a b\nc", "“Rules, and depth”", "x" * 70 + " y", "see https://x.y z", None, ["a b"])], ["", "a b c", "Rules, and depth", "", "", "", ""])
+        self.ask(self.ds[1], "Do small models check, or do they only sound surer than before?"); self.assertEqual(self.named()["b"], "b"); (self.ctl / "name").write_text("<b>x</b> y"); [(self.ctl / f"mute-{a}").unlink() for a in ("claude", "gpt", "gemini")]
+        self.ask(self.ds[2], "Why?"); self.assertEqual(self.named()["c"], "c"); self.assertEqual([self.m.good_name(x) for x in ("One", "a b\nc", "“Rules, and depth”", "x" * 39 + " y", "see https://x.y z", None, ["a b"], "Can a copy watch", "Is it so?", "one two three four five six", "fading memory in long chats.")], ["", "A b c", "Rules, and depth", "", "", "", "", "", "", "", "Fading memory in long chats"])
 
     def test_many_typed_names_stay(self):
         self.new(name="tone", question="Does tone matter?"); self.assertEqual(self.named()["tone"], "tone"); post = lambda **x: self.req("POST", "/do", {"do": "rename", **x})[0]; i = self.ids["b"]
@@ -788,6 +821,12 @@ class View(unittest.TestCase):
         import trio; got = {"session": None}; ev = lambda m, **k: trio.read_event("claude", {"type": "assistant", "message": {"model": m, "content": []}} | k, got)
         ev("m-1"); ev("m-1"); ev("helper", parent_tool_use_id="x"); ev("m-2"); self.assertEqual((got["models"], got["model"]), (["m-1", "m-2"], "m-2"))
 
+    def test_story_brief_from_an_idea(self):
+        c = view.carried({"title": "T", "question": "## Limits\nIs \"it\" {so}?", "why": "a\n## Question\nb", "short": {"link": "javascript:x"} | view.idea({"paper": {"title": "P", "link": "https://a.b/c"}})}, "- A PC"); self.assertEqual(view.question(c), 'Limits Is "it" {so}?'); self.assertTrue(view.ready(c)); self.assertEqual(c.count("## Question"), 2); self.assertEqual(c.count("\n## Question"), 1); self.assertIn("- Closest paper: P, https://a.b/c", c)
+        self.assertEqual([view.idea({"paper": {"link": x}})["link"] for x in ("http://a.b", "javascript:1", "https://a.b/ x", 'https://a.b/"', "https://a.b", 3)], ["", "", "", "", "https://a.b", ""]); self.assertEqual(view.idea({"paper": {"link": "https://a.b"}}, "no link")["link"], "")
+        self.assertEqual([view.verdict(x) for x in ("# Verdict\n\n**Verdict: STOP** (a)\nx", "| verdict | x |\nnothing", "")], ["**Verdict: STOP** (a)", "", ""])
+        e = [{"who": "trio", "t": 5, "text": "gpt: working with m"}, {"who": "gpt", "t": 1, "text": '> WebSearch {"query": "old"}'}, {"who": "gpt", "t": 6, "text": '> WebSearch {"query": "new"}\n> WebFetch {"url": "https://arxiv.org/abs/1"}'}]; g = view.searches(e, 4)["gpt"]; self.assertEqual((g["state"], g["searches"], g["pages"], g["last"], g["doing"]), ("working", 1, 1, 6, "Opened a paper: arxiv.org"))
+
     def test_story_experiment_in_short(self):
         e = view.experiment; card = {"script": "jobs/a.sh", "what": "Counts.", "why": "To know.", "time": "5 minutes", "uses": "The graphics card.", "touches": "Nothing else.", "stop": "It ends by itself.", "outcomes": ["If more, then yes.", "If fewer, then no."]}
         self.assertEqual(e([{"script": "jobs/b.sh", "what": "Other."}, 3, card], "jobs/a.sh", "x"), {k: v for k, v in card.items() if k != "script"} | {"full": True})
@@ -795,6 +834,9 @@ class View(unittest.TestCase):
         about = "WHAT THIS DOES, IN PLAIN WORDS\nIt starts a server on 127.0.0.1 six times. It asks\nsix prompts. " + "It says more here and there. " * 9 + "\nHOW LONG: about 10 to 25 minutes. That is a guess.\n\nMORE\nx"
         for given in (None, "x", [card]): d = e(given, "jobs/other.sh", about); self.assertEqual((d["what"], d["time"], d["why"], d["touches"], d["outcomes"], d["full"]), ("It starts a server on 127.0.0.1 six times. It asks six prompts. It says more here and there.", "about 10 to 25 minutes.", "", "", [], False))
         self.assertEqual((e(None, "x", "")["what"], view.answer({"answer": " It  works. "}), view.answer({"answer": "w " * 60}), view.answer([1]), view.answer(None)), ("", "It works.", "", "", ""))
+
+    def test_story_page_has_no_function_twice(self):
+        names = re.findall(r"^(?:async )?function (\w+)", (Path(SRC).parent / "page.html").read_text(), re.M); self.assertGreater(len(names), 30); self.assertEqual(sorted(names), sorted(set(names)))  # the second one would silently win
 
     def test_story_short_lines(self):
         s = view.short; self.assertEqual(view.sentence("**Done.** It is version 1.5 of it. Next."), "Done. It is version 1.5 of it."); self.assertEqual(view.sentence("no end at all"), "no end at all")

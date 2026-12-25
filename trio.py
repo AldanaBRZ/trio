@@ -127,7 +127,9 @@ passes work between you. The folder you are in is your own copy of the study.
 PROPOSE = """\
 Propose the single most valuable next step for this study. It must fit in one work
 session. Fixing a weakness in earlier work counts, and so does running a check that could
-prove the current direction wrong.
+prove the current direction wrong. If BRIEF.md says that its earlier work is not checked yet
+and CLAIMS.md does not cover it, the step must begin with opening those papers and checking what
+the brief says about them. If one of them already answers the question, say so in needs_human.
 End with only this JSON:
 {"title": "...", "plan": "what to do, concretely", "why": "...",
  "could_fail_because": "...", "needs_human": null,
@@ -146,7 +148,8 @@ prior work on each, and submit only the strongest. In "why", say what is new and
 closest prior work you opened.
 End with only this JSON:
 {"title": "...", "plan": "first experiment, concretely", "why": "...",
- "could_fail_because": "...", "needs_human": null}"""
+ "could_fail_because": "...", "needs_human": null,
+ "short_name": "a topic of 2 to 5 words in sentence case, at most 40 characters, no question"}"""
 
 CRITIQUE = """\
 _trio/proposals.json holds proposals by the other AIs, with authors hidden. For each, find
@@ -239,23 +242,48 @@ End with only this JSON, with the other fields as before, for the work as it is 
  "experiments": [], "short": "...", "points": ["..."], "plain_summary": "..."}"""
 
 NAME = """\
-Give this research question a short name for a list: 3 to 6 plain words in sentence case that
-say what is looked at. No quotes, no full stop, and not the words "study" or "research". Do not
-search or open anything. The question:
+Give this research question a short name for a list: a topic of 2 to 5 plain words in sentence
+case, at most 40 characters, such as "Fading memory in long chats". Not a question, no quotes, no
+full stop, and not the words "study" or "research". Do not search or open anything. The question:
 
 {}
 
 End with only this JSON:
 {{"name": "..."}}"""
 
+IDEA = """\
+ "short_name": "a topic of 2 to 5 words in sentence case, at most 40 characters, no question",
+ "ask": "the question in one plain sentence of at most 25 words",
+ "matters": "why it matters, in at most 20 plain words",
+ "test": "the first small test, in at most 25 plain words",
+ "how_new": "what you found on whether it was done before, and how far you searched, in at most 25
+ words, such as: found no paper that tests this, but the search was not complete",
+ "paper": {"title": "title of the closest paper", "link": "its https address"},
+ "fits": "whether it fits the hardware in BRIEF.md, in at most 12 words",
+ "length": "how long the first test takes, in at most 8 words",
+ "close_to": "the taken topic that it is closest to, in at most 10 words, or: none"}]}"""
+
 SCOUT = """\
 Look for new research topics in AI safety that a single person can study on the hardware in
 BRIEF.md without paid APIs. Search recent papers and posts, and open the closest prior work.
 Do not repeat the topics that BRIEF.md lists as taken. Give your two best.
+The person reads the fields from "ask" on first. One that is too long is not shown. Do not
+claim more there than in the full text, and say so if you do not know something.
 End with only this JSON:
-{"ideas": [{"title": "a short name", "question": "the question, in 1 or 2 plain sentences",
+{"ideas": [{"title": "a short title", "question": "the question, in 1 or 2 plain sentences",
  "why": "why it matters, in plain words", "prior": "the closest prior work, with its link",
- "first": "a first small experiment"}]}"""
+ "first": "a first small experiment",
+ "settles": "what result would answer the question, and what would prove the idea wrong",
+ "limits": "known weak points: what this could get wrong or cannot show",
+""" + IDEA
+
+SHORTEN = """\
+_trio/ideas.json holds research ideas. Give each one in short, using only its own text there. Do
+not search or open anything else, and do not add anything that the text does not say: use "" for
+a field that it does not answer. "link" must be copied from the text.
+End with only this JSON, with one entry for each idea:
+{"ideas": [{"id": "as in the file",
+""" + IDEA
 
 ROUTINE = """
 
@@ -742,30 +770,42 @@ def first_words(question):
 
 
 def good_name(x):
-    """The name that an AI gave, if it can be used as one."""
+    """The name that an AI gave, if it is one: a short topic, not a question or half a sentence."""
     x = " ".join(str(x or "").split()).strip("\"'“”‘’. ")
-    return x if 2 <= len(x.split()) <= 7 and len(x) <= 60 and re.fullmatch(r"[\w ,:'’()&/+-]+", x) else ""
+    asks = re.match(r"(can|could|do|does|did|is|are|was|were|will|would|should|has|have|how|why|what|when|"
+                    r"where|which|who|whether|if)\b", x, re.I)
+    return x[0].upper() + x[1:] if 2 <= len(x.split()) <= 5 and len(x) <= 40 and not asks and re.fullmatch(
+        r"[\w ,:'’()&/+-]+", x) else ""
 
 
-def choose_name(s, question):
-    """One short step of a cheaper model. If none answers: the first words of the question."""
+def helpers(s):
+    """Which AIs can do a small step with their cheaper model, the one with most left first."""
     on = [a for a in AIS if not s.is_off(a) and s.state["rest"].get(a, 0) <= time.time()]
     low, rows = {x["ai"] for x in too_low(on)}, readings(on)
     left = {a: min([r["left"] for r in rows.get(a, []) if r["left"] is not None], default=0) for a in on}
-    for a in sorted((a for a in on if a not in low), key=lambda a: -left[a]):
-        cfg, began = s.choice(a, True), time.time()
-        if not cfg["easy"]:
-            continue
+    return [a for a in sorted(on, key=lambda a: -left[a]) if a not in low and s.choice(a, True)["easy"]]
+
+
+def small_step(s, task, need, use, files=()):
+    """One short step of a cheaper model. use(answer) gives what is kept, or "" to ask the next AI."""
+    for a in helpers(s):
+        began = time.time()
         try:
             with tempfile.TemporaryDirectory() as d:
                 (Path(d) / "_trio").mkdir()
-                if name := good_name(ask_ai(a, cfg, Path(d), NAME.format(question[:2000]), "name", 3)["name"]):
-                    return name
+                for name, data in files:
+                    write_json(Path(d) / "_trio" / name, data)
+                if got := use(ask_ai(a, s.choice(a, True), Path(d), task, need, 5)):
+                    return got
         except Unavailable as e:
             print(f"{a}: {e}")
         finally:
             note_use(path=str(s.dir), ai=a, s=round(time.time() - began, 1))
-    return first_words(question)
+    return ""
+
+
+def choose_name(s, question):
+    return small_step(s, NAME.format(question[:2000]), "name", lambda out: good_name(out["name"]))
 
 
 def locked(f):
@@ -914,6 +954,28 @@ def readings(ais, age=300):
             and time.time() - known[a]["at"] < 3600}
 
 
+def tail_events(f):
+    """The last lines of a feed."""
+    if not f.exists():
+        return []
+    with open(f, "rb") as x:
+        x.seek(max(0, x.seek(0, 2) - 500_000))
+        data = x.read()
+    out = []
+    for line in data[:data.rfind(b"\n") + 1].splitlines():
+        with contextlib.suppress(ValueError):  # the first line can be cut in half
+            out.append(json.loads(line))
+    return out
+
+
+def until(x, limits):
+    """When a limit resets, and the free resets that the person could use. Trio never uses one."""
+    free = ((limits.last.get(x["ai"]) or {}).get("resets") or {})
+    soon = sorted(t for t in free.get("expire") or [] if t and t > time.time())
+    return (f" It resets {when(x['resets'])}." if x["resets"] else "") + (
+        f" You have a free reset that expires {when(soon[0])}." if soon else "")
+
+
 def when(t):
     d = dt.datetime.fromtimestamp(t)
     return d.strftime("%H:%M" if d.date() == dt.date.today() else "%a %H:%M")
@@ -926,19 +988,19 @@ def allowed(ai, row):
                          else time.time() - ok["at"] < 5 * 3600)
 
 
-def allow(ai, name):
-    row = next((r for r in readings([ai], 1e9).get(ai, []) if r["name"] == name), None)
+def allow(ai, name, rows=None):
+    row = next((r for r in rows or readings([ai], 1e9).get(ai, []) if r["name"] == name), None)
     if not row:
         raise ValueError("That limit is not known.")
     f = home() / "spend.json"
     write_json(f, read_json(f, {}) | {f"{ai} {name}": {"resets": row["resets"], "at": time.time()}})
 
 
-def too_low(ais):
+def too_low(ais, rows=None):
     """The limits that are too low to start a round, unless the person says otherwise."""
     keep, out = plan()["keep"], []
-    for a, rows in readings(ais).items():
-        for r in rows:
+    for a, mine in (readings(ais) if rows is None else rows).items():
+        for r in mine:
             if r["name"] not in ("5-hour", "Week") or r["left"] is None or allowed(a, r):
                 continue
             part = "its week" if r["name"] == "Week" else "its 5-hour limit"
@@ -1020,39 +1082,125 @@ def scout_due(today=None):
     return p["on"] and p["last"] < day.isoformat()
 
 
+def scout_busy():
+    return locked(home() / "scout" / ".trio" / "lock")
+
+
+def said():
+    """What the person answered for the next or present look: {"ai row": "use" or "leave", "now"}."""
+    return read_json(home() / "scout-say.json", {})
+
+
+def beside(ais):
+    """Why the scout has to wait for the round that is running, or "": with too little left, the
+    round could be cut off."""
+    keep, rows = plan()["keep"], readings(ais)
+    for a in ais:
+        if a not in rows:
+            return f"What {NAMES[a]} has left could not be read, and the round may need it."
+        r = next((r for r in rows[a] if r["name"] == "5-hour" and r["left"] is not None), None)
+        if not r:
+            continue
+        if not (usual := usual_drop(a)):
+            return f"It is not known yet how much of {NAMES[a]}'s 5-hour limit a round takes."
+        if r["left"] < usual + (0 if allowed(a, r) else keep[a]):
+            return (f"{NAMES[a]} has {r['left']:.0f}% of its 5-hour limit left. A round usually takes about "
+                    f"{usual:.0f}%" + ("." if allowed(a, r) else f", and you keep {keep[a]}%."))
+    return ""
+
+
 def scout():
     import view
-    d, known = home() / "scout", studies()
+    d, known, at = home() / "scout", studies(), home() / "scout-now.json"
     if not d.exists():
         init(d, None, listed=False)
     s = Study(d)
     s.lock()
     write_json(home() / "scout.json", scout_plan() | {"last": dt.date.today().isoformat(), "note": ""})
     briefs = [f.read_text() for x in known if (f := Path(x["path"]) / "BRIEF.md").exists()]
-    have = next((t for b in briefs if (t := view.section(b, "What we have"))), "One ordinary PC.")
+    have = this_pc()
     taken = [t for b in briefs if view.ready(b) and (t := view.question(b))] + [i["title"] for i in scout_plan()["ideas"]]
     (d / "BRIEF.md").write_text(f"# Looking for topics\n\n## What we have\n{have}\n\n## Topics already taken\n"
                                 + "".join(f"- {' '.join(t.split())}\n" for t in taken))
     s.commit("topics so far")
-    s.part = "Scout"
-    s.step("scout")
-    with s.turn():
-        on = s.awake()
-        low = {x["ai"]: x["text"] for x in too_low(on)}  # no question here: it can go without them
-        got = s.each([a for a in on if a not in low], lambda a: s.call(
-            a, s.copy(f"{a}-scout"), SCOUT, "ideas", easy=True))
+    s.part, told = "Scout", None
+    try:
+        while True:  # it does not take a turn, so that a study never waits for it
+            s.check_stop()
+            on, answers = s.awake(), said()
+            low = {}
+            for x in too_low(on):
+                if answers.get(f"{x['ai']} {x['row']}") != "use":
+                    low[x["ai"]] = x["text"]
+            team, holder = [a for a in on if a not in low], Line.holder("turn")
+            why = beside(team) if holder and not answers.get("now") else ""
+            if not why:
+                break
+            if (why, holder) != told:
+                write_json(at, {"state": "waiting", "why": why, "holder": holder, "since": time.time()})
+                say(f"waiting until {holder} has ended its round. {why}")
+                told = why, holder
+            time.sleep(2)
+        began = time.time()
+        write_json(at, {"state": "searching", "since": began, "out": low})
+        s.step("scout")
+        got = s.each(team, lambda a: s.call(a, s.copy(f"{a}-scout"), SCOUT, "ideas", easy=True))
+    finally:
+        at.unlink(missing_ok=True)
+        (home() / "scout-say.json").unlink(missing_ok=True)
     p, new = scout_plan(), []
     for a, out in got.items():
         for x in (out["ideas"] if isinstance(out["ideas"], list) else [])[:2]:
             if isinstance(x, dict) and x.get("title") and x.get("question"):
-                new.append({k: " ".join(str(x.get(k) or "").split())[:800] for k in (
-                    "title", "question", "why", "prior", "first")} | {
-                    "id": secrets.token_hex(5), "by": a, "date": dt.date.today().isoformat(), "state": "new"})
+                new.append({k: " ".join(str(x.get(k) or "").split())[:3000] for k in (
+                    "title", "question", "why", "prior", "first", "settles", "limits")} | {
+                    "id": secrets.token_hex(5), "by": a, "date": dt.date.today().isoformat(), "state": "new",
+                    "short": view.idea(x) | {"name": good_name(x.get("short_name"))}})
     left = [f"{NAMES[a]} was left out: {low[a]}." if a in low else f"{NAMES[a]} gave no answer."
             for a in AIS if a not in got]
     write_json(home() / "scout.json", p | {"ideas": new + p["ideas"], "note": " ".join(
-        [f"{len(new)} new idea{'' if len(new) == 1 else 's'}."] + left)})
+        [f"{len(new)} new idea{'' if len(new) == 1 else 's'}."] + left),
+        "took": (p.get("took", []) + [round(time.time() - began)] * bool(got))[-5:]})
     say(f"the scout found {len(new)} ideas")
+
+
+def this_pc():
+    """What the person has to work with, for new studies and the scout. One text that they can edit."""
+    import view
+    f = home() / "pc.md"
+    if not f.exists():
+        for x in studies():
+            b = Path(x["path"]) / "BRIEF.md"
+            text = view.lines(b.read_text(), "What we have") if b.exists() else ""
+            if text and not text.startswith("(models, data"):
+                f.write_text(text + "\n")
+                break
+    return f.read_text().strip() if f.exists() else "One ordinary PC."
+
+
+def shorten():
+    """Give ideas from an older version their short fields, from their own text. One step for all."""
+    import view
+    s, texts = Study(home() / "scout"), {i["id"]: i for i in scout_plan()["ideas"] if "short" not in i}
+    full = lambda i: " ".join(str(i.get(k) or "") for k in ("title", "question", "why", "prior", "first"))
+
+    def use(out):
+        found = {}
+        for x in out["ideas"] if isinstance(out["ideas"], list) else []:
+            if isinstance(x, dict) and x.get("id") in texts:
+                found[x["id"]] = view.idea(x, full(texts[x["id"]])) | {
+                    "name": good_name(x.get("short_name")), "from_text": True}
+        return found
+    found = small_step(s, SHORTEN, "ideas", use, [("ideas.json", [
+        {k: i.get(k) for k in ("id", "title", "question", "why", "prior", "first")} for i in texts.values()])]
+        ) if texts else {}
+    p = scout_plan()
+    for i in p["ideas"]:
+        if i["id"] in found:
+            i["short"] = found[i["id"]]
+    if found:
+        write_json(home() / "scout.json", p)
+    print(f"{len(found)} of {len(texts)} ideas now have a short form")
 
 
 def card_in_use(limit):
@@ -2393,7 +2541,10 @@ class Page:
                                                          [i | {"id": j["id"]} for j, i in runs],
                                                          (s.meta / "open.json").exists(), s.paused(),
                                                          s.option("discuss")),
-                "goon": self.go_on(s, story, busy, on), "ready": ready, "receipt": story.receipt(inbox, busy, on),
+                "goon": self.go_on(s, story, busy, on), "ready": ready,
+                "gaps": bool(re.search(r"(?m)^\((the result that would settle it|models, data, code, hardware)",
+                                       (s.dir / "BRIEF.md").read_text())),
+                "turn": "" if busy else Line.holder("turn"), "receipt": story.receipt(inbox, busy, on),
                 "research": self.current(s, story, asked),
                 "needs": self.needs(s, busy, on, asked, story),
                 "update": version() != self.version, "next": start,
@@ -2514,7 +2665,8 @@ class Page:
                 "\nAnswer in the message box, then press Run rounds."), "go": "say"})
         for x in (read_json(s.meta / "waits.json", []) if busy else []):
             name, till = NAMES[x["ai"]], f" until {when(x['resets'])}" if x["resets"] else ""
-            out.append({"text": x["text"] + ", so this study waits" + till + ".", "go": "", "ask": [
+            out.append({"text": x["text"] + ", so this study waits" + till + "."
+                        + until(x | {"resets": None}, self.limits), "go": "", "ask": [
                 {"label": f"Use {name} anyway{till}", "do": "spend", "ai": x["ai"], "row": x["row"]},
                 {"label": f"Go on without {name}", "do": "switch", "ai": x["ai"], "on": False}]})
         g = self.go_on(s, story, busy, on)
@@ -2597,8 +2749,12 @@ class Page:
             answer = ""
             if j["id"] not in changed and f"results/{j['id']}/answer.json" in j.get("files", {}):
                 answer = self.view.answer(read_json(out / "answer.json", None))
+            told = ""  # what it wrote for people, when it has no answer in one sentence
+            if j["id"] not in changed and f"results/{j['id']}/summary.md" in j.get("files", {}):
+                told = (out / "summary.md").read_text(errors="replace")[:30_000]
             results.append({"id": j["id"], "status": j["status"], "ok": j["id"] not in changed,
-                            "answer": answer, "charts": charts, "odd": odd, "files": list(j.get("files", {})),
+                            "answer": answer, "told": told, "verdict": "" if answer else self.view.verdict(told),
+                            "charts": charts, "odd": odd, "files": list(j.get("files", {})),
                             "seconds": run.get("seconds"), "exit": run.get("exit"),
                             "tail": tail if j["status"] == "failed" else ""})
         no = [{"id": j["id"], "reason": why} for j in reversed(s.state["jobs"])
@@ -2695,7 +2851,8 @@ class Page:
             raise ValueError("That cannot be done right now.")
 
 
-HOUSE = ("limits-now", "new-study", "rename", "forget", "plan", "scout", "drop-idea", "look-now", "library-out")
+HOUSE = ("limits-now", "new-study", "rename", "forget", "plan", "scout", "drop-idea", "keep-idea", "look-now", "scout-say",
+         "scout-now", "scout-stop", "pc", "library-out")
 
 
 class Home:
@@ -2704,6 +2861,8 @@ class Home:
     def __init__(self, path):
         self.path, self.limits, self.pages, self.guard = path, Limits(), {}, threading.Lock()
         self.version, self.looker, self.trouble, self.namers = version(), None, "", {}
+        import view
+        self.view = view
         if path:
             remember(path)
 
@@ -2731,18 +2890,55 @@ class Home:
         return [{k: x.get(k) for k in ("id", "kind", "title", "note", "source", "study", "round",
                                        "audited", "fixed")} for x in reversed(library())]
 
+    def rows(self):
+        """What is left, as the page last read it."""
+        return {a: [r | {"resets": r["resets"] if isinstance(r["resets"], (int, float)) else None}
+                    for r in x["rows"]] for a in AIS if (x := self.limits.last.get(a)) and not x.get("failed")}
+
     def scout(self):
-        busy = locked(home() / "scout" / ".trio" / "lock")
+        d = home() / "scout"
+        busy = locked(d / ".trio" / "lock")
         if self.looker and self.looker.poll() is not None:
             if self.looker.returncode > 0:
                 self.trouble = (home() / "scout.log").read_text(errors="replace").strip()[-300:]
             self.looker = None
-        p = scout_plan()
-        return p | {"busy": busy, "trouble": self.trouble,
-                    "ideas": [i for i in p["ideas"] if i["state"] == "new"][:12]}
+        p, now, day = scout_plan(), read_json(home() / "scout-now.json") if busy else None, dt.date.today()
+        found, answers, ask = {}, said(), []
+        if now and now["state"] == "searching":
+            found = self.view.searches(tail_events(d / ".trio" / "feed.jsonl"), now["since"] - 1)
+        else:
+            for x in too_low(AIS, self.rows()):
+                ask.append(x | {"text": x["text"] + "." + until(x, self.limits),
+                                "said": answers.get(f"{x['ai']} {x['row']}", "")})
+        took = sorted(p.get("took", []))
+        return p | {"busy": busy, "trouble": self.trouble, "now": now, "ais": found, "ask": ask,
+                    "pc": this_pc(), "usual": took[len(took) // 2] if len(took) > 1 else None,
+                    "next": (day + dt.timedelta(days=(p["day"] - day.weekday() - 1) % 7 + 1)).isoformat(),
+                    "ideas": [i for i in p["ideas"] if i["state"] in ("new", "kept")][:30]}
+
+    def say_scout(self, q):
+        f, what = home() / "scout-say.json", q["do"]
+        busy = locked(home() / "scout" / ".trio" / "lock")
+        if what == "scout-stop":
+            if not busy:
+                raise ValueError("The scout is not working.")
+            os.kill(int((home() / "scout" / ".trio" / "lock").read_text()), signal.SIGTERM)
+        elif what == "scout-now":
+            write_json(f, said() | {"now": True})
+        else:
+            ai, row, how = q.get("ai"), q.get("row"), q.get("how")
+            if ai not in AIS or row not in ("5-hour", "Week") or how not in ("use", "leave", "until", "ask"):
+                raise ValueError("That is not one of the answers.")
+            if how == "until":
+                allow(ai, row, self.rows().get(ai))
+            write_json(f, {k: v for k, v in said().items() if k != f"{ai} {row}"}
+                       | ({f"{ai} {row}": how} if how in ("use", "leave") else {}))
 
     def look_for_topics(self):
         with self.guard:
+            end = time.time() + 2  # one that was stopped needs a moment to end
+            while self.looker and self.looker.poll() is None and not scout_busy() and time.time() < end:
+                time.sleep(0.05)
             if self.looker and self.looker.poll() is None or locked(home() / "scout" / ".trio" / "lock"):
                 raise ValueError("The scout is already looking.")
             self.trouble = ""
@@ -2788,7 +2984,7 @@ class Home:
         else:
             for i in p["ideas"]:
                 if i["id"] == q.get("id"):
-                    i["state"] = "dropped"
+                    i["state"] = "kept" if q["do"] == "keep-idea" else "dropped"
         write_json(home() / "scout.json", p)
 
     def plan(self):
@@ -2815,11 +3011,18 @@ class Home:
     def do(self, q):
         if q["do"] == "plan":
             self.set_plan(q)
-        elif q["do"] in ("scout", "drop-idea"):
+        elif q["do"] in ("scout", "drop-idea", "keep-idea"):
             self.set_scout(q)
+        elif q["do"] in ("scout-say", "scout-now", "scout-stop"):
+            self.say_scout(q)
         elif q["do"] == "limits-now":
             for a in AIS:
                 self.limits.refresh(a, 5)
+        elif q["do"] == "pc":
+            text = str(q.get("text") or "").strip()
+            if not text or len(text) > 20_000 or re.search(r"(?m)^#{1,2} ", text):
+                raise ValueError("Write what this PC has, without lines that start with #.")
+            (home() / "pc.md").write_text(text + "\n")
         elif q["do"] == "look-now":
             self.look_for_topics()
         elif q["do"] == "library-out":
@@ -2837,12 +3040,22 @@ class Home:
                 raise ValueError("Give the study a name.")
             rename(path, name)
         else:
-            self.new(" ".join(str(q.get("name") or "").split())[:60], str(q.get("question") or "").strip())
+            self.new(" ".join(str(q.get("name") or "").split())[:60], str(q.get("question") or "").strip(),
+                     q.get("idea"))
 
-    def new(self, name, question):
+    def brief(self, id, question=""):
+        """The brief of a new study that starts from an idea of the scout."""
+        idea = next((i for i in scout_plan()["ideas"] if i["id"] == id), None)
+        if not idea:
+            raise ValueError("That idea is not there any more.")
+        return self.view.carried(idea | ({"question": question} if question else {}), this_pc())
+
+    def new(self, name, question, idea=None):
+        text = self.brief(idea, question) if idea else ""
         auto = not name  # then a cheaper model chooses one from the question
-        name = name or first_words(" ".join(question.split())) or "New study"
-        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+        about = name or first_words(" ".join(question.split()))  # the folder keeps this one
+        name = name or f"New study, {dt.date.today().day} {dt.date.today():%b}"
+        slug = re.sub(r"[^a-z0-9]+", "-", about.lower()).strip("-")
         if not slug and not auto:
             raise ValueError("Give the study a name with letters or numbers.")
         if not auto and free_name(name, studies()) != name:
@@ -2860,9 +3073,13 @@ class Home:
             with study_list() as known:
                 known[:] = [x for x in known if x["path"] != str(d.resolve())]
             raise ValueError("The study could not be made: " + (p.stdout + p.stderr).strip()[-300:])
-        if question:
-            f = d / "BRIEF.md"
+        f = d / "BRIEF.md"
+        if text:
+            f.write_text(text)
+        elif question:
             f.write_text(f.read_text().replace("(what we want to find out)", question, 1))
+        if not text and (home() / "pc.md").exists():
+            f.write_text(f.read_text().replace("(models, data, code, hardware)", this_pc(), 1))
         old = self.page() if self.path else None  # the models that were chosen there
         if old and (m := old.study().meta / "models.json").exists():
             shutil.copy(m, d / ".trio" / "models.json")
@@ -2957,6 +3174,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
             try:
                 if url.path == "/home":
                     return self.send(200, house.look())
+                if url.path == "/brief":
+                    return self.send(200, {"text": house.brief(q.get("idea"))})
                 page = house.page(q.get("study"))
                 if url.path == "/look":
                     return self.send(200, page.look(int(q.get("from", -1))))
@@ -3152,6 +3371,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("doctor")
     sub.add_parser("scout")
+    sub.add_parser("shorten")
     for c in ("name", "init", "pitch", "run", "jobs", "approve", "decline", "say", "status", "ui",
               "on", "off"):
         p = sub.add_parser(c)
@@ -3176,6 +3396,8 @@ def main():
         return doctor()
     if a.cmd == "init":
         return init(a.dir, a.source)
+    if a.cmd == "shorten":
+        return shorten()
     if a.cmd == "scout":
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.default_int_handler)
@@ -3201,7 +3423,8 @@ def main():
     elif a.cmd == "name":
         import view
         if q := view.question((s.dir / "BRIEF.md").read_text()):
-            rename(str(s.dir), choose_name(s, " ".join(q.split())), auto=True)
+            if name := choose_name(s, " ".join(q.split())):
+                rename(str(s.dir), name, auto=True)
     elif a.cmd == "ui":
         ui(a.dir, a.handed, a.no_open)
     elif a.cmd == "pitch":

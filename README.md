@@ -95,7 +95,13 @@ stops other programs. An experiment's results go into its study before its next 
 - **The stop rule.** After two failed audits in a row, a study stops and asks how to go on. You can
   also pause it.
 - **Names.** Each study has a name of its own, apart from its folder. If you leave it empty, a cheaper
-  model chooses one from the question. Rename is on its card. A name you typed is never replaced.
+  model suggests a topic of two to five words from the question. Until then it is called "New study"
+  and the date. Rename is on its card. A name you typed is never replaced.
+- **Run rounds.** In one round they agree on one step, do it, and check it. "How many in a row" is the
+  number of rounds before it stops by itself. Experiments still wait for your approval. If another study
+  has the turn, this one waits in line.
+- **The brief** is shown as text, with an Edit button. Trio asks before a round starts with a brief that
+  still has empty parts from the template.
 - **What is left** of each plan is on the home page, with the part that you keep.
 - **The Summary tab** starts with where the study stands. Then comes one line per round, with attempts
   at the same step together. A problem gets a tick only when an auditor called it fixed.
@@ -107,8 +113,15 @@ stops other programs. An experiment's results go into its study before its next 
   names its study, round and source, and says whether it was audited. The AIs of other studies get
   a copy. A finding needs a new check in the study that uses it. You can take entries out.
 - **The scout** is off until you turn it on. Then the cheaper models look for new topics once a
-  week, on the day you choose, or at the next start if Trio was closed. It gives you a list of
-  ideas that nobody has checked yet. It never starts a study.
+  week, on the day you choose, or at the next start if Trio was closed. Its card says whether it waits,
+  searches or has ideas, what each AI does, and when something last happened. It works beside a round
+  if every AI it uses has enough left for both. Otherwise it waits and says why. If an AI is low, it asks
+  whether to use it. Without an answer it goes ahead without that AI. It never uses a free reset.
+- **Ideas** come as short cards, with the full text one click away and a table to compare them. Nobody
+  has checked them yet. Start a study puts all that the scout found into the new brief, marked as
+  material to check, and shows you the brief first. It never starts a study by itself.
+  `trio.py shorten` makes short forms for ideas from an older version.
+- **What this PC has** is one text for all new studies and for the scout. Leave out private names.
 
 ## From a terminal
 
