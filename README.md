@@ -26,15 +26,35 @@ Open `claude`, `codex` and `agy` once each and sign in with your subscription, t
 
 ## Use
 
+Double-click Trio on the Desktop, or run:
+
+    python3 trio.py ui ~/trio/STUDY
+
+The page shows what each AI writes and runs, live. From it you can:
+- nudge all three or one of them at any time. An AI in the middle of a step is stopped,
+  reads your message and carries on with the same conversation;
+- switch an AI off, at once, when its plan is running low, and on again later. If it was
+  leading a step, that step is lost and the round starts again. Two must stay on;
+- pitch topics, run rounds, stop after the current step, or stop now;
+- read an experiment's script and approve it, and edit the brief.
+
+Keep the Trio window open while they work: closing it stops them. The page can be closed,
+and pressing Enter in that window opens it again. A page cannot be reloaded, because each
+link works once.
+
+The same from a terminal:
+
     python3 trio.py init ~/trio/STUDY [--from REPO]
-    (write the question in ~/trio/STUDY/BRIEF.md)
+    python3 trio.py pitch ~/trio/STUDY
     python3 trio.py run ~/trio/STUDY --rounds 3
+    python3 trio.py say ~/trio/STUDY "message" [--to claude]
+    python3 trio.py off ~/trio/STUDY claude        (and: on)
     python3 trio.py jobs ~/trio/STUDY
     python3 trio.py approve ~/trio/STUDY JOB
 
 LOG.md is the story so far and CLAIMS.md is what has been established. The full
-conversation is in .trio/rounds/. `trio.py say` sends all three a message. Models, limits
-and whether experiments wait for you are in .trio/config.toml.
+conversation is in .trio/rounds/. Models, limits and whether experiments wait for you are
+in .trio/config.toml. Tests: python3 tests/test_trio.py
 
 ## Good to know
 - When one AI hits its plan limit, the other two carry on. With only one left, it waits.

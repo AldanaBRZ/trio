@@ -11,12 +11,16 @@ nothing can be billed to one by accident. Python 3.11+, standard library only.
   trio.py run DIR [--rounds N]     do N rounds of propose, critique, work, audit
   trio.py jobs DIR                 list experiments waiting to run
   trio.py approve DIR JOB          run one experiment
-  trio.py say DIR "message"        tell all three something, from the next round
+  trio.py ui DIR                   the page: watch them live, nudge, start, approve
+  trio.py say DIR "message"        nudge them now (--to claude for only one)
+  trio.py off DIR AI               stop using claude, gpt or gemini, at once
+  trio.py on DIR AI                use it again
   trio.py status DIR               where things stand
 To stop cleanly after the current step, create a file called STOP in DIR/.trio.
 """
-import argparse, concurrent.futures as cf, datetime as dt, hashlib, json, os
-import re, shutil, subprocess, sys, tempfile, time, tomllib
+import argparse, concurrent.futures as cf, datetime as dt, fcntl, hashlib, hmac
+import http.server, json, os, re, secrets, shutil, signal, subprocess, sys, tempfile
+import threading, time, tomllib, urllib.parse
 from pathlib import Path
 
 CONFIG = """\
@@ -143,51 +147,165 @@ class Unavailable(Exception):
     """This AI could not give a usable answer right now."""
 
 
+class SwitchedOff(Unavailable):
+    """The person switched this AI off."""
+
+
+QUIT = threading.Event()  # set when the program is being closed: stops the AIs too
+FEED = None               # the study's feed file, shown by `trio.py ui`
+
+
 def now():
     return dt.datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
 def say(msg):
     print(f"[{now()}] {msg}", flush=True)
+    feed("trio", msg)
+
+
+def feed(who, text):
+    if FEED and text.strip():
+        append(FEED, {"at": now()[-5:], "who": who, "text": text.strip()})
+
+
+def append(path, obj):
+    """Add one JSON line in a single write, so that lines never mix."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.write(fd, (json.dumps(obj) + "\n").encode())
+    finally:
+        os.close(fd)
 
 
 # ---------------------------------------------------------------- talking to the AIs
 
-def command(ai, cfg, last):
-    """The command line for one unattended step, limited to the current folder."""
-    ask = "Read _trio/TASK.md and carry it out. Finish with the JSON it asks for."
+ASK = "Read _trio/TASK.md and carry it out. Finish with the JSON it asks for."
+NUDGE = """\
+You were interrupted by a message from the person you work for:
+{}
+Take it into account, then carry on with the task in _trio/TASK.md from where you were.
+Finish with the JSON it asks for."""
+
+
+def command(ai, cfg, last, prompt=ASK, session=None):
+    """The command line for one unattended step, limited to the current folder.
+    With `session`, it carries on that conversation instead of starting a new one."""
     m, e = cfg["model"], cfg["effort"]
     if ai == "claude":
         settings = {"sandbox": {"enabled": True, "failIfUnavailable": True,
                                 "autoAllowBashIfSandboxed": True,
                                 "allowUnsandboxedCommands": False}}
-        cmd = ["claude", "-p", ask, "--model", m, "--effort", e, "--output-format", "json",
+        cmd = ["claude", "-p", prompt, "--model", m, "--effort", e,
+               "--output-format", "stream-json", "--verbose",
                "--permission-mode", "acceptEdits", "--permission-prompts", "none",
                "--allowedTools", "WebSearch,WebFetch", "--setting-sources", "user",
                "--strict-mcp-config", "--settings", json.dumps(settings)]
+        cmd += ["--resume", session] if session else []
         return cmd + (["--fallback-model", cfg["fallback"]] if cfg.get("fallback") else [])
     if ai == "gpt":
         return ["codex", "exec", "-m", m, "--effort", e, "-s", "workspace-write",
-                "--web-search", "live", "--skip-git-repo-check", "--ephemeral",
-                "-o", str(last), ask]
-    return ["agy", "-p", ask, "--model", m, "--effort", e, "--sandbox",
-            "--output-format", "json"]
+                "--web-search", "live", "--skip-git-repo-check", "--json",
+                "-o", str(last), *(["resume", session] if session else []), prompt]
+    # --no-server: otherwise the work goes on in a shared server after agy is stopped
+    return ["agy", "-p", prompt, "--model", m, "--effort", e, "--sandbox", "--no-server",
+            "--output-format", "stream-json", *(["--conversation", session] if session else [])]
 
 
-def reply_text(ai, proc, last):
-    if ai == "gpt":
-        return last.read_text() if last.exists() else ""
-    try:
-        d = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        return proc.stdout
+def short(x, n=400):
+    x = x if isinstance(x, str) else json.dumps(x, ensure_ascii=False)
+    x = " ".join(x.split())
+    return x if len(x) <= n else x[:n] + "..."
+
+
+def read_event(ai, d, got):
+    """Take what matters from one line of a tool's output. Returns text to show, or None."""
+    kind = d.get("type") or d.get("event")
     if ai == "claude":
-        if d.get("is_error"):
-            raise Unavailable(str(d.get("result"))[:300])
-        return d.get("result") or ""
-    if d.get("status") != "SUCCESS":
-        raise Unavailable(str(d.get("error") or d.get("status"))[:300])
-    return d.get("response") or ""
+        got["session"] = d.get("session_id") or got["session"]
+        if kind == "result":
+            got["reply"] = d.get("result") or ""
+            got["error"] = str(d.get("result") or d.get("subtype")) if d.get("is_error") else ""
+        elif kind == "assistant":
+            return "\n".join(c["text"] if c["type"] == "text" else
+                             f"> {c['name']} {short(c['input'])}"
+                             for c in d["message"]["content"] if c["type"] in ("text", "tool_use"))
+    elif ai == "gpt":
+        item = d.get("item") or {}
+        if kind == "thread.started":
+            got["session"] = d["thread_id"]
+        elif kind in ("error", "turn.failed"):
+            got["error"] = str(d.get("message") or d.get("error"))
+        elif kind == "turn.completed":
+            got["error"] = ""  # earlier errors were retried
+        elif item.get("type") == "agent_message" and kind == "item.completed":
+            return item["text"]
+        elif item.get("type") == "command_execution" and kind == "item.started":
+            return "> " + short(item["command"])
+        elif item.get("type") in ("web_search", "file_change") and kind == "item.completed":
+            return f"> {item['type']} " + short(item.get("query") or item.get("changes") or "")
+    else:
+        if kind == "init":
+            got["session"] = d["conversation_id"]
+        elif kind == "result":
+            res = d["result"]
+            got["reply"] = res.get("response") or ""
+            if res.get("status") != "SUCCESS":
+                got["error"] = str(res.get("error") or res.get("status"))
+        elif kind == "step_update":
+            u = d["step_update"]
+            got["part"] += u.get("text_delta") or ""
+            if u.get("tool_name") and u["state"] == "ACTIVE":
+                return f"> {u['tool_name']} " + short((u.get("tool_info") or {}).get("parameters"))
+            if u["state"] == "DONE":
+                text, got["part"] = got["part"], ""
+                return text
+    return None
+
+
+def run_cli(ai, cmd, folder, env, minutes, last, poll):
+    """Run one step, writing what the AI does to the feed. `poll` can cut it short.
+    Returns what was read from the output, the exit code, and what poll() returned."""
+    got = {"session": None, "reply": "", "error": "", "part": ""}
+
+    def read(stream):
+        for line in stream:
+            try:
+                feed(ai, read_event(ai, json.loads(line), got) or "")
+            except (ValueError, KeyError, TypeError, AttributeError):
+                pass  # an unknown line only means less to watch
+
+    with tempfile.TemporaryFile("w+") as err:
+        p = subprocess.Popen(cmd, cwd=folder, env=env, text=True, errors="replace",
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
+                             start_new_session=True)
+        reader = threading.Thread(target=read, args=(p.stdout,), daemon=True)
+        reader.start()
+        end, cut = time.time() + minutes * 60, None
+        try:
+            while p.poll() is None:
+                if QUIT.is_set():
+                    raise SwitchedOff("trio was stopped")
+                if time.time() > end:
+                    raise Unavailable(f"took longer than {minutes} minutes")
+                # A message waits until there is a conversation to go back to.
+                if cut := poll(bool(got["session"])):
+                    break
+                time.sleep(0.5)
+        finally:
+            for sig in (signal.SIGINT, signal.SIGKILL):  # also ends what the AI started
+                try:
+                    os.killpg(p.pid, sig)
+                    p.wait(10)
+                except (ProcessLookupError, subprocess.TimeoutExpired):
+                    pass
+        reader.join(10)
+        if ai == "gpt":
+            got["reply"] = last.read_text() if last.exists() else ""
+        if p.returncode and not got["error"]:
+            err.seek(0)
+            got["error"] = err.read().strip()[-300:] or "failed"
+    return got, cut
 
 
 def last_json(text):
@@ -202,28 +320,38 @@ def last_json(text):
     return found
 
 
-def ask_ai(ai, cfg, folder, task, need, minutes):
-    """Give one AI a task in its folder. Returns its closing JSON, which has key `need`."""
-    (folder / "_trio" / "TASK.md").write_text(RULES + "\n# Your task\n" + task + "\n")
+def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None):
+    """Give one AI a task in its folder. Returns its closing JSON, which has key `need`.
+    poll() may return ("off", "") to stop it, or ("nudge", text) to tell it something."""
+    todo = folder / "_trio" / "TASK.md"
+    todo.write_text(RULES + "\n# Your task\n" + task + "\n")
     env = {k: v for k, v in os.environ.items() if k not in KEYS}
+    prompt, session, tries = ASK, None, 0
     with tempfile.TemporaryDirectory() as tmp:
-        for _ in range(2):  # a second try covers a reply without the JSON
-            last = Path(tmp) / "last.txt"
+        last = Path(tmp) / "last.txt"
+        while tries < 2:  # a second try covers a reply without the JSON
             last.unlink(missing_ok=True)
             try:
-                p = subprocess.run(command(ai, cfg, last), cwd=folder, env=env, text=True,
-                                   stdin=subprocess.DEVNULL, capture_output=True,
-                                   timeout=minutes * 60)
-            except subprocess.TimeoutExpired:
-                raise Unavailable(f"took longer than {minutes} minutes")
+                got, cut = run_cli(ai, command(ai, cfg, last, prompt, session), folder, env,
+                                   minutes, last, poll)
             except FileNotFoundError as e:
                 raise Unavailable(f"{e.filename} is not installed")
-            text = reply_text(ai, p, last)
-            if p.returncode:
-                raise Unavailable((p.stderr or p.stdout or "failed").strip()[-300:])
-            out = last_json(text)
+            if cut and cut[0] == "off":
+                raise SwitchedOff("you switched it off")
+            if cut:
+                with open(todo, "a") as f:  # so that a fresh start knows it too
+                    f.write(f"\nMessage from the person you work for:\n{cut[1]}\n")
+                prompt, session = NUDGE.format(cut[1]), got["session"]
+                continue
+            if got["error"]:
+                if not session:
+                    raise Unavailable(got["error"][-300:])
+                prompt, session = ASK, None  # could not go back to it: start the step again
+                continue
+            out = last_json(got["reply"])
             if out and need in out:
                 return out
+            prompt, session, tries = ASK, None, tries + 1
     raise Unavailable("answered without the JSON that was asked for")
 
 
@@ -238,6 +366,51 @@ class Study:
         self.cfg = tomllib.loads((self.meta / "config.toml").read_text())
         self.state_file = self.meta / "state.json"
         self.state = json.loads(self.state_file.read_text())
+        self.inbox = self.meta / "messages.jsonl"
+
+    def lock(self):
+        """Only one run, pitch or approve at a time. The lock ends with the program."""
+        global FEED
+        self._lock = open(self.meta / "lock", "a")
+        try:
+            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("trio is already working on this study. See it with: trio.py ui")
+        self._lock.truncate(0)
+        self._lock.write(str(os.getpid()))
+        self._lock.flush()
+        (self.meta / "STOP").unlink(missing_ok=True)  # left over from an earlier run
+        FEED = self.meta / "feed.jsonl"
+
+    def busy(self):
+        with open(self.meta / "lock", "a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return False
+            except BlockingIOError:
+                return True
+
+    # -- the person's controls. Files, so that they reach a run that is under way.
+
+    def tell(self, text, to="all"):
+        append(self.inbox, {"at": now(), "to": to, "text": text})
+        append(self.meta / "feed.jsonl",
+               {"at": now()[-5:], "who": "you", "to": to, "text": text})
+
+    def messages(self):
+        if not self.inbox.exists():
+            return []
+        return [json.loads(x) for x in self.inbox.read_text().splitlines()]
+
+    def is_off(self, ai):
+        return (self.meta / f"off-{ai}").exists()
+
+    def switch(self, ai, on):
+        if on:
+            (self.meta / f"off-{ai}").unlink(missing_ok=True)
+            (self.meta / f"wake-{ai}").touch()  # also ends a rest after a plan limit
+        else:
+            (self.meta / f"off-{ai}").touch()
 
     def save(self):
         tmp = self.state_file.with_suffix(".tmp")
@@ -295,14 +468,31 @@ class Study:
     # -- calling the AIs
 
     def call(self, ai, folder, task, need):
-        note = self.state.get("messages") or []
+        inbox = self.messages()
+        seen = len(inbox)
+        note = [m["text"] for m in inbox[self.state.get("read", 0):] if m["to"] in ("all", ai)]
         if note:
             task += "\n\nMessages from the person you work for:\n" + "\n".join(
                 f"- {m}" for m in note)
+
+        def poll(can_nudge):
+            nonlocal seen
+            if self.is_off(ai):
+                return "off", ""
+            if can_nudge:
+                new, seen = self.messages()[seen:], len(self.messages())
+                text = "\n".join(m["text"] for m in new if m["to"] in ("all", ai))
+                if text:
+                    say(f"{ai}: got your message")
+                    return "nudge", text
+            return None
         say(f"{ai}: working")
         try:
             out = ask_ai(ai, self.cfg["ai"][ai], folder, task, need,
-                         self.cfg["loop"]["step_minutes"])
+                         self.cfg["loop"]["step_minutes"], poll)
+        except SwitchedOff as e:
+            say(f"{ai}: stopped, {e}")
+            raise
         except Unavailable as e:
             say(f"{ai}: unavailable, resting it. {e}")
             self.state["rest"][ai] = time.time() + self.cfg["loop"]["rest_minutes"] * 60
@@ -311,28 +501,46 @@ class Study:
         return out
 
     def awake(self):
-        return [a for a in AIS if self.state["rest"].get(a, 0) <= time.time()]
+        for a in AIS:
+            if (self.meta / f"wake-{a}").exists():
+                (self.meta / f"wake-{a}").unlink()
+                self.state["rest"].pop(a, None)
+        return [a for a in AIS if not self.is_off(a)
+                and self.state["rest"].get(a, 0) <= time.time()]
 
     def team(self):
         """The AIs that can work now. Waits until there are two: one alone has no auditor."""
-        while len(self.awake()) < 2:
+        told = None
+        while len(awake := self.awake()) < 2:
             self.check_stop()
-            wait = sorted(self.state["rest"].get(a, 0) for a in AIS)[1] - time.time()
-            say(f"fewer than two AIs available, waiting {max(1, round(wait / 60))} min")
-            self.save()
-            time.sleep(min(max(wait, 1), 300))
-        return self.awake()
+            on = [a for a in AIS if not self.is_off(a)]
+            if len(on) < 2:
+                msg = "two AIs are needed, so that one checks the other. Switch one on to go on"
+            else:
+                until = sorted(self.state["rest"].get(a, 0) for a in on)[1]
+                msg = ("fewer than two AIs available, waiting until "
+                       + dt.datetime.fromtimestamp(until).strftime("%H:%M"))
+            if msg != told:
+                say(msg)
+                self.save()
+                told = msg
+            time.sleep(2)
+        return awake
 
     def each(self, ais, fn):
         """Run fn(ai) for several AIs at once, leaving out the ones that fail."""
         out = {}
         with cf.ThreadPoolExecutor() as pool:
             futures = {a: pool.submit(fn, a) for a in ais}
-            for a, f in futures.items():
-                try:
-                    out[a] = f.result()
-                except Unavailable:
-                    pass
+            try:
+                for a, f in futures.items():
+                    try:
+                        out[a] = f.result()
+                    except Unavailable:
+                        pass
+            except BaseException:
+                QUIT.set()  # closing the program must not leave the AIs working
+                raise
         self.save()
         return out
 
@@ -375,6 +583,8 @@ class Study:
 
     def round(self):
         n = self.state["round"] + 1
+        # Messages stay in view for the round they arrive in and the whole next one.
+        self.arrived = len(self.messages())
         self.commit("edits by hand")
         self.check_results()
         say(f"round {n}: proposing")
@@ -447,7 +657,7 @@ class Study:
         self.commit(f"round {n}: log")
         self.state["round"] = n
         self.state["led"][rec["lead"]] = self.state["led"].get(rec["lead"], 0) + 1
-        self.state["messages"] = []
+        self.state["read"] = self.arrived
         self.save()
         say(f"round {n}: {'passed' if rec['passed'] else 'parked'}")
 
@@ -500,8 +710,234 @@ class Study:
     def waiting(self):
         return [j for j in self.state["jobs"] if j["status"] == "waiting"]
 
+    def run_approved(self):
+        for j in self.waiting():
+            mark = self.meta / f"approved-{j['id']}"
+            if self.cfg["jobs"]["run"] == "auto" or mark.exists():
+                self.run_job(j)
+                mark.unlink(missing_ok=True)
+
 
 # ---------------------------------------------------------------- commands
+
+def show_status(s):
+    rest = json.loads(s.state_file.read_text())["rest"]
+    print("working now" if s.busy() else "nothing is running (start with trio.py pitch or run)")
+    for a in AIS:
+        left = (rest.get(a, 0) - time.time()) / 60
+        print(f"  {a:7} " + ("off" if s.is_off(a) else
+                             f"resting for {round(left)} more min" if left > 0 else "on"))
+
+
+DOCS = {"LOG": "LOG.md", "CLAIMS": "CLAIMS.md", "PITCHES": "PITCHES.md", "BRIEF": "BRIEF.md"}
+
+
+class Page:
+    """What the page can see and do. The program doing the research owns state.json, so
+    everything asked for here goes through files of its own or a new trio.py process."""
+
+    def __init__(self, path):
+        self.path, self.child, self.why = path, None, ""
+        self.guard = threading.Lock()
+
+    def study(self):
+        return Study(self.path)  # read afresh: the working program changes it
+
+    def look(self, start):
+        s = self.study()
+        busy, feed_file = s.busy(), s.meta / "feed.jsonl"
+        if self.child and self.child.poll() is not None:
+            if self.child.returncode > 0:
+                self.why = (s.meta / "run.log").read_text(errors="replace").strip()[-600:]
+            self.child = None
+        events = []
+        if feed_file.exists():
+            with open(feed_file, "rb") as f:
+                size = f.seek(0, 2)
+                fresh = start < 0 or start > size
+                start = max(0, size - 300_000) if fresh else start
+                f.seek(start)
+                data = f.read(1_000_000)
+                data = data[:data.rfind(b"\n") + 1]
+                start += len(data)
+            for line in data.splitlines():
+                try:
+                    events.append(json.loads(line))
+                except ValueError:
+                    pass  # the first line can be cut in half
+        else:
+            start = 0
+        jobs = []
+        for j in s.waiting():
+            jobs.append({"id": j["id"], "script": j["script"],
+                         "approved": (s.meta / f"approved-{j['id']}").exists(),
+                         "text": s.git("show", f"{j['commit']}:{j['script']}"),
+                         "files": s.git("show", "--stat", "--format=", j["commit"])})
+        return {"busy": busy, "stopping": busy and (s.meta / "STOP").exists(), "why": self.why,
+                "round": s.state["round"], "rounds": s.cfg["loop"]["rounds"], "jobs": jobs,
+                "study": s.dir.name, "events": events, "next": start, "ais": [
+                    {"name": a, "model": s.cfg["ai"][a]["model"], "on": not s.is_off(a),
+                     "rest": max(0, round((s.state["rest"].get(a, 0) - time.time()) / 60))
+                     if not (s.meta / f"wake-{a}").exists() else 0} for a in AIS]}
+
+    def start(self, s, *args):
+        with self.guard:
+            if s.busy() or (self.child and self.child.poll() is None):
+                raise ValueError("They are already working.")
+            self.why = ""
+            with open(s.meta / "run.log", "w") as log:
+                self.child = subprocess.Popen(
+                    [sys.executable, "-u", os.path.abspath(__file__), args[0], str(s.dir),
+                     *args[1:]], stdin=subprocess.DEVNULL, stdout=log,
+                    stderr=subprocess.STDOUT, start_new_session=True)
+
+    def do(self, q):
+        s, what = self.study(), q.get("do")
+        if what == "say":
+            text, to = str(q.get("text", "")).strip(), q.get("to")
+            if not text or to not in ("all", *AIS):
+                raise ValueError("Nothing to send.")
+            s.tell(text, to)
+        elif what == "switch" and q.get("ai") in AIS:
+            s.switch(q["ai"], bool(q.get("on")))
+        elif what == "pitch":
+            self.start(s, "pitch")
+        elif what == "run":
+            self.start(s, "run", "--rounds", str(min(50, max(1, int(q.get("rounds", 1))))))
+        elif what == "stop" and s.busy():
+            (s.meta / "STOP").touch()
+        elif what == "stop-now" and s.busy():
+            os.kill(int((s.meta / "lock").read_text()), signal.SIGTERM)
+        elif what == "approve":
+            job = next((j for j in s.waiting() if j["id"] == q.get("id")), None)
+            if not job:
+                raise ValueError("That experiment is no longer waiting.")
+            if s.busy():  # the working program picks it up between rounds
+                (s.meta / f"approved-{job['id']}").touch()
+            else:
+                self.start(s, "approve", job["id"])
+        elif what == "brief":
+            tmp = s.meta / "brief.tmp"
+            tmp.write_text(str(q["text"]))
+            tmp.replace(s.dir / "BRIEF.md")
+        else:
+            raise ValueError("That cannot be done right now.")
+
+
+def make_server(path):
+    """The page's server, on this computer only. Returns it and a function that makes a
+    link. A link works once. The page it opens holds the key that every request needs, and
+    the key is kept in memory only: the AIs can read files here, so it must not be in one."""
+    page, key, links = Page(path), secrets.token_urlsafe(32), set()
+    html = (Path(__file__).resolve().parent / "page.html").read_text(encoding="utf-8")
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def send(self, code, body, kind="application/json", nonce=""):
+            data = (body if isinstance(body, str) else json.dumps(body)).encode()
+            self.send_response(code)
+            for k, v in (("Content-Type", kind + "; charset=utf-8"),
+                         ("Content-Length", str(len(data))), ("Cache-Control", "no-store"),
+                         ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
+                         ("Content-Security-Policy", "default-src 'none'; connect-src 'self'; "
+                          f"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+                          "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")):
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def allowed(self):
+            port = self.server.server_port
+            if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                self.send(403, {"error": "wrong host"})
+            elif not hmac.compare_digest(self.headers.get("X-Trio-Key", "").encode(),
+                                         key.encode()):
+                self.send(403, {"error": "no key"})
+            else:
+                return True
+            return False
+
+        def do_GET(self):
+            url = urllib.parse.urlsplit(self.path)
+            q = dict(urllib.parse.parse_qsl(url.query))
+            port = self.server.server_port
+            if url.path == "/open":
+                if (self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}")
+                        or q.get("link") not in links):
+                    return self.send(403, "This link was already used. Press Enter in the Trio "
+                                     "window, or double-click Trio again.", "text/plain")
+                links.discard(q["link"])
+                nonce = secrets.token_urlsafe(16)
+                return self.send(200, html.replace("{{NONCE}}", nonce).replace("{{KEY}}", key),
+                                 "text/html", nonce)
+            if not self.allowed():
+                return None
+            try:
+                if url.path == "/look":
+                    return self.send(200, page.look(int(q.get("from", -1))))
+                if url.path == "/doc" and q.get("name") in DOCS:
+                    p = page.study().dir / DOCS[q["name"]]
+                    return self.send(200, {"text": p.read_text() if p.exists() else ""})
+            except Exception as e:
+                return self.send(500, {"error": str(e)})
+            return self.send(404, {"error": "not found"})
+
+        def do_POST(self):
+            if not self.allowed():
+                return None
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if size > 1_000_000:
+                    raise ValueError("Too long.")
+                page.do(json.loads(self.rfile.read(size)))
+                return self.send(200, {})
+            except Exception as e:
+                return self.send(400, {"error": str(e)})
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+
+    def link():
+        links.clear()
+        links.add(code := secrets.token_urlsafe(24))
+        return f"http://127.0.0.1:{server.server_port}/open?link={code}"
+    return server, link, page
+
+
+def find_chrome():
+    """Chrome on the Windows side. The default browser is not used, by the person's wish."""
+    for base in ("Program Files", "Program Files (x86)", "Users/*/AppData/Local"):
+        for exe in Path("/mnt/c").glob(base + "/Google/Chrome/Application/chrome.exe"):
+            return str(exe)
+    return None
+
+
+def ui(path):
+    Study(path)  # stops here with a clear message if it is not a study
+    server, link, page = make_server(path)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        while True:
+            url, chrome = link(), find_chrome()
+            if chrome:
+                subprocess.Popen([chrome, url], cwd="/mnt/c", stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                print("Trio is open in Chrome.")
+            else:
+                print(f"Chrome was not found. Open this link in a browser, it works once:\n{url}")
+            print("Keep this window open while they work: closing it stops them.\n"
+                  "You can close the page itself at any time.\n"
+                  "Press Enter here to open the page again.", flush=True)
+            if not sys.stdin.readline():
+                threading.Event().wait()
+    finally:
+        server.shutdown()
+        if page.child and page.child.poll() is None:
+            page.child.terminate()
+            page.child.wait(30)
+
 
 def init(path, source):
     d = Path(path).expanduser().resolve()
@@ -521,7 +957,7 @@ def init(path, source):
     (d / ".trio").mkdir()
     (d / ".trio" / "config.toml").write_text(CONFIG)
     (d / ".trio" / "state.json").write_text(json.dumps(
-        {"round": 0, "led": {}, "rest": {}, "jobs": [], "messages": []}))
+        {"round": 0, "led": {}, "rest": {}, "jobs": [], "read": 0}))
     for name, text in (("BRIEF.md", BRIEF), ("LOG.md", "# Log\n\n"),
                        ("CLAIMS.md", "# Claims\n\nNothing established yet.\n")):
         if not (d / name).exists():
@@ -560,7 +996,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("doctor")
-    for c in ("init", "pitch", "run", "jobs", "approve", "say", "status"):
+    for c in ("init", "pitch", "run", "jobs", "approve", "say", "status", "ui",
+              "on", "off"):
         p = sub.add_parser(c)
         p.add_argument("dir")
         if c == "init":
@@ -569,15 +1006,29 @@ def main():
             p.add_argument("--rounds", type=int)
         if c in ("approve", "say"):
             p.add_argument("arg")
+        if c in ("on", "off"):
+            p.add_argument("arg", choices=AIS)
+        if c == "say":
+            p.add_argument("--to", choices=AIS, default="all")
     a = ap.parse_args()
     if a.cmd == "doctor":
         return doctor()
     if a.cmd == "init":
         return init(a.dir, a.source)
     s = Study(a.dir)
+    if a.cmd in ("run", "pitch", "approve"):
+        s.lock()
+    if a.cmd in ("run", "pitch", "approve", "ui"):
+        for sig in (signal.SIGTERM, signal.SIGHUP):  # closing the terminal counts as Ctrl-C
+            signal.signal(sig, signal.default_int_handler)
     if a.cmd == "say":
-        s.state["messages"].append(a.arg)
-        s.save()
+        s.tell(a.arg, a.to)
+        print("sent" if s.busy() else "saved: they read it when you next start trio")
+    elif a.cmd in ("on", "off"):
+        s.switch(a.arg, a.cmd == "on")
+        print(f"{a.arg} is {a.cmd}")
+    elif a.cmd == "ui":
+        ui(a.dir)
     elif a.cmd == "pitch":
         s.commit("edits by hand")
         out = ["# Pitches\n"]
@@ -597,16 +1048,12 @@ def main():
         target = s.state["round"] + (a.rounds or s.cfg["loop"]["rounds"])
         while s.state["round"] < target:
             s.check_stop()
-            if s.cfg["jobs"]["run"] == "auto":
-                for j in s.waiting():
-                    s.run_job(j)
+            s.run_approved()
             if not s.round():
                 break
+        s.run_approved()
         for j in s.waiting():
-            if s.cfg["jobs"]["run"] == "auto":
-                s.run_job(j)
-            else:
-                say(f"experiment {j['id']} waits for: trio.py approve {a.dir} {j['id']}")
+            say(f"experiment {j['id']} waits for your approval")
     elif a.cmd == "approve":
         job = next((j for j in s.waiting() if j["id"] == a.arg), None)
         if not job:
@@ -617,12 +1064,13 @@ def main():
             print(f"{j['status']:9} {j['id']}  {j['script']} at {j['commit'][:8]}")
     elif a.cmd == "status":
         print(f"{s.state['round']} rounds done, {len(s.waiting())} experiments waiting")
-        for k, v in s.state["rest"].items():
-            if v > time.time():
-                print(f"{k} is resting for {round((v - time.time()) / 60)} more min")
+        show_status(s)
         print((s.dir / "CLAIMS.md").read_text())
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit("closed. Unfinished steps start again next time")
