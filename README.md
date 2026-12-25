@@ -50,6 +50,10 @@ words; click a line for the exact command. From the page you can:
 Keep the Trio window open while they work: closing it stops them. The page can be closed or
 refreshed, and pressing Enter in that window opens it again. When a new version of Trio is
 installed the page says so, and its button loads it without stopping a running round.
+
+The drawing at the top shows only what is really happening: who works, who sleeps (switched off or
+resting), who looks at whose work, and a raised hand when something needs you. Models, the discussion
+step, cheaper work and notifications are under Settings.
 "Turn on notifications" makes Chrome tell you when something needs you or a round is
 finished, as long as the page is open.
 

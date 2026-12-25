@@ -266,7 +266,9 @@ class Story:
         since = self.experiment["since"] if busy and self.experiment else self.since if self.part else None
         return {"now": now, "next": then, "steps": steps, "part": self.part, "title": self.title,
                 "who": names(working) if working else "", "since": since if busy else None,
-                "outcome": self.outcome, "ais": {a: self.line(a, busy, on, rest, working) for a in AIS}}
+                "outcome": self.outcome, "phase": self.phase if self.part else "",
+                "lead": self.lead, "ideas": sorted(self.proposals), "experiment": bool(
+                    busy and self.experiment), "ais": {a: self.line(a, busy, on, rest, working) for a in AIS}}
 
     def sentences(self, busy, on, working, jobs):
         lead = NAMES.get(self.lead, "The lead")
