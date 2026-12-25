@@ -29,8 +29,8 @@ CONFIG = """\
 # Strongest model each plan offers, and a cheaper one for routine work. A choice made on the
 # page is kept in models.json next to this file, and goes before what is written here.
 [ai.claude]
-model = "fable"            # change this if your plan does not have it
-fallback = "opus"          # used when Fable is busy
+model = "opus"             # the newest Opus that Claude Code offers
+fallback = "fable"         # used when Opus is busy
 effort = "xhigh"
 easy_model = "opus"
 easy_effort = "medium"

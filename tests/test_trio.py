@@ -285,7 +285,7 @@ class Web(Base):
         self.assertEqual(d["gpt"]["models"][0]["efforts"], ["low", "medium", "xhigh"]); self.assertEqual((d["gpt"]["using"], d["gpt"]["using_easy"], d["claude"]["using_easy"]), ("gpt-6.3-astra", "gpt-6.1-terra", "opus")); self.assertFalse((self.ctl / "calls").exists())
         q = {"do": "models", "ai": "gpt", "model": "gpt-6.1-terra", "effort": "low", "easy_model": "gpt-6.1-terra", "easy_effort": "medium"}
         for bad in ({"model": "secret"}, {"model": "x; rm"}, {"effort": "ultra"}, {"effort": None}, {"ai": "../x"}): self.assertEqual(self.req("POST", "/do", q | bad)[0], 400, bad)
-        self.assertEqual(self.req("POST", "/do", q)[0], 200); self.assertEqual((look()["gpt"]["using"], look()["claude"]["using"]), ("gpt-6.1-terra", "fable"))
+        self.assertEqual(self.req("POST", "/do", q)[0], 200); self.assertEqual((look()["gpt"]["using"], look()["claude"]["using"]), ("gpt-6.1-terra", "opus"))
         self.req("POST", "/do", {"do": "cheaper", "on": False}); self.assertFalse(json.loads(self.req("GET", "/look?from=-1")[1])["cheaper"])
         (self.ctl / "refuse-gpt-6.1-terra").touch(); self.cli("run", "--rounds", "1"); x = look()["gpt"]; self.assertEqual(x["using"], "gpt-6.3-astra"); self.assertIn("does not exist", x["refused"]["gpt-6.1-terra"])
         time.sleep(0.1); self.req("POST", "/do", q); x = look()["gpt"]; self.assertEqual((x["using"], x["refused"]), ("gpt-6.1-terra", {}))  # choosing again tries it again
@@ -680,7 +680,7 @@ class Models(Base):
 
     def test_routine_work_goes_to_the_cheaper_model(self):
         rec, by = self.go("block"); self.assertEqual((rec["routine"]["cheaper"], by["work"]["model"], by["work"]["effort"]), (True, "gemini-4-hydrogen", "medium"))
-        self.assertEqual({s["model"] for s in rec["steps"] if s["step"] != "work"}, {"fable", "gpt-6.3-astra", "gemini-4-neon"})  # all judging stays with the main models
+        self.assertEqual({s["model"] for s in rec["steps"] if s["step"] != "work"}, {"opus", "gpt-6.3-astra", "gemini-4-neon"})  # all judging stays with the main models
         self.assertIn("undoing a change to CLAIMS.md", (self.d / ".trio/feed.jsonl").read_text()); self.assertIn("Nothing established", (self.d / "CLAIMS.md").read_text())
         log = (self.d / "LOG.md").read_text(); self.assertIn("Done with the cheaper model", log); self.assertNotIn("hydrogen", log)
         for f in self.ctl.glob("seen-*"): self.assertNotRegex(json.dumps(json.loads(f.read_text())["files"]), "hydrogen|astra|neon|fable")
