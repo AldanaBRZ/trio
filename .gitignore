@@ -3,6 +3,7 @@
 _trio/
 study*/
 studies/
+.home/
 results/
 reference/
 *.log

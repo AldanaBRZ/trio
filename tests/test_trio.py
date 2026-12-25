@@ -30,6 +30,7 @@ flag = {"claude": "--resume", "gpt": "resume", "gemini": "--conversation"}[me]
 sid = a[a.index(flag) + 1] if flag in a else None
 with open(ctl / "calls", "a") as f: f.write(json.dumps({"ai": me, "resume": sid, "argv": a}) + "\n")
 if any(k.endswith("API_KEY") for k in os.environ): sys.exit("key leaked")
+import atexit; t0 = time.time(); atexit.register(lambda: open(ctl / "spans", "a").write(json.dumps([os.getcwd(), t0, time.time()]) + "\n"))
 def out(d): print(json.dumps(d), flush=True)
 s = sid or me + "-1"
 if sid and (ctl / "noresume").exists(): print("no such session", file=sys.stderr); sys.exit(1)
@@ -59,7 +60,7 @@ elif "Score 0-10" in task: r = {"reviews": [{"id": p["id"], "score": 5, "stronge
 elif "Try to break it" in task and (ctl / "block").exists() and me == "gemini" and not (ctl / "blocked").exists(): (ctl / "blocked").touch(); r = {"verdict": "block", "checked": ["ran it"], "blocking": ["seed is wrong"], "minor": []}
 elif "Try to break it" in task: r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []}
 else:
-    Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho 42 > $TRIO_OUT/n\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
+    Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho in $(date +%s%N) $TRIO_OUT >> $FAKE/jobs; while [ -e $FAKE/slow ]; do sleep .1; done; echo out $(date +%s%N) $TRIO_OUT >> $FAKE/jobs\necho 42 > $TRIO_OUT/n\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
 if (ctl / "routine").exists():
     if "title" in r: r["routine"] = True
     for x in r.get("reviews", []) + r.get("scores", []):
@@ -87,7 +88,8 @@ class Base(unittest.TestCase):
         for n in ("claude", "codex", "agy"):
             (self.t / "bin" / n).write_text(FAKE); (self.t / "bin" / n).chmod(0o755)
         self.env = os.environ | {"PATH": f"{self.t}/bin:{os.environ['PATH']}",
-                                 "FAKE": str(self.t / "ctl"), "OPENAI_API_KEY": "x"}
+                                 "FAKE": str(self.t / "ctl"), "OPENAI_API_KEY": "x", "TRIO_HOME": str(self.t / "home")}
+        (self.t / "bin/nvidia-smi").write_text('#!/bin/sh\ncat "$FAKE/card" 2>/dev/null || echo "900, 3"\n'); (self.t / "bin/nvidia-smi").chmod(0o755)
         self.d, self.ctl = self.t / "study", self.t / "ctl"
         self.cli("init"); (self.d / "BRIEF.md").write_text("a question")
 
@@ -202,9 +204,9 @@ class Loop(Base):
         n = len(self.calls()); f.write_text(f.read_text().replace("[loop]", "[loop]\ndiscuss = false")); self.cli("pitch"); self.assertEqual(len(self.calls()) - n, 6)
 
     def test_declined_is_never_run(self):
-        self.cli("run", "--rounds", "1"); m = self.d / ".trio"; (m / "approved-r1-pilot").touch()
+        self.cli("run", "--rounds", "1"); m = self.d / ".trio"
         self.assertIn("no longer waiting", self.cli("decline", "nope", ok=False))
-        self.cli("decline", "r1-pilot", "--reason", "Too slow,\nuse 10 prompts"); self.assertFalse((m / "approved-r1-pilot").exists())
+        self.cli("decline", "r1-pilot", "--reason", "Too slow,\nuse 10 prompts")
         self.assertIn("0 experiments waiting", self.cli("status")); self.assertIn("declined  r1-pilot", self.cli("jobs")); self.assertIn("no waiting experiment", self.cli("approve", "r1-pilot", ok=False))
         f = m / "config.toml"; f.write_text(re.sub(r'(?m)^run = "ask"', 'run = "auto"', f.read_text())); self.assertIn('run = "auto"', f.read_text()); self.cli("run", "--rounds", "1")
         self.assertFalse((self.d / "results/r1-pilot").exists()); j = self.state()["jobs"][0]; self.assertEqual((j["status"], j["reason"]), ("declined", "Too slow, use 10 prompts"))
@@ -409,6 +411,101 @@ class Web(Base):
         (self.ctl / "hang-gpt").touch(); self.until(lambda: self.req("POST", "/do", {"do": "pitch"})[0] == 200); kid = self.kid("gpt")
         self.assertEqual(self.req("POST", "/do", {"do": "run", "rounds": 1})[0], 400)
         self.assertEqual(self.req("POST", "/do", {"do": "stop-now"})[0], 200); self.until(lambda: not look()["busy"]); self.assertFalse(alive(kid))
+
+
+class Many(Web):
+    """Several studies: the home page, taking turns, one line for the graphics card."""
+    def setUp(self):
+        super().setUp(); self.ds = [self.d, self.t / "b", self.t / "c"]
+        for d in self.ds[1:]: self.at(d, "init"); (d / "BRIEF.md").write_text("another question")
+        self.ids = {x["name"]: x["id"] for x in self.home()["studies"]}
+
+    def at(self, d, cmd, *a, ok=True):
+        p = subprocess.run([sys.executable, SRC, cmd, d, *a], env=self.env, text=True, capture_output=True, timeout=60)
+        if ok: self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p.stdout + p.stderr
+    def go(self, d, *a):
+        p = subprocess.Popen([sys.executable, "-u", SRC, a[0], d, *a[1:]], env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(lambda: (p.poll() is None and p.kill(), p.stdout.close(), p.wait())); return p
+    def home(self): return json.loads(self.req("GET", "/home")[1])
+    def one(self, name): return next(s for s in self.home()["studies"] if s["name"] == name)
+    def state_of(self, d): return json.loads((d / ".trio/state.json").read_text())
+    def feed(self, d): return (d / ".trio/feed.jsonl").read_text()
+    def fast(self):
+        for d in self.ds: f = d / ".trio/config.toml"; f.write_text(re.sub(r"(?m)^discuss = true", "discuss = false", f.read_text()))
+    def two_jobs(self):
+        self.fast()
+        for p in [self.go(d, "run", "--rounds", "1") for d in self.ds[:2]]: self.assertEqual(p.wait(60), 0)
+
+    def test_many_take_turns(self):
+        self.fast(); ps = []
+        for d in self.ds: ps.append(self.go(d, "run", "--rounds", "2")); time.sleep(0.4)
+        for p in ps: self.assertEqual(p.wait(60), 0, p.stdout.read())
+        spans = sorted((json.loads(x) for x in (self.ctl / "spans").read_text().splitlines()), key=lambda x: x[1]); who = [next(d.name for d in self.ds if x[0].startswith(str(d) + "/")) for x in spans]
+        for (a, x), (b, y) in zip(zip(who, spans), zip(who[1:], spans[1:])):
+            if a != b: self.assertLessEqual(max(s[2] for w, s in zip(who, spans) if w == a and s[1] <= x[1]), y[1])
+        turns = [w for i, w in enumerate(who) if not i or who[i - 1] != w]; self.assertEqual(turns, ["study", "b", "c"] * 2)
+        self.assertIn("waiting for its turn. study is working", self.feed(self.ds[1])); self.assertEqual([self.state_of(d)["round"] for d in self.ds], [2] * 3)
+
+    def test_many_closed_in_line_and_at_work(self):
+        self.fast(); (self.ctl / "hang-gpt").touch(); a = self.go(self.ds[0], "run", "--rounds", "1"); kid = self.kid("gpt")
+        b = self.go(self.ds[1], "run", "--rounds", "1"); c = self.go(self.ds[2], "run", "--rounds", "1"); line = self.t / "home/turn"
+        self.until(lambda: len(list(line.glob("*.wait"))) == 2); s = self.one("b"); self.assertEqual((s["now"], s["working"], s["busy"]), ("This study waits for its turn.", False, True)); self.assertIn("study is working", s["next"])
+        b.kill(); b.wait(); (self.ctl / "hang-gpt").unlink(); a.kill(); a.wait(); self.assertEqual(c.wait(60), 0)  # cut off without a goodbye
+        self.assertEqual(self.state_of(self.ds[2])["round"], 1); os.kill(kid, 9) if alive(kid) else None
+        self.at(self.ds[1], "run", "--rounds", "1"); self.assertEqual(self.state_of(self.ds[1])["round"], 1); self.assertEqual(list(line.glob("*.wait")), [])
+
+    def test_many_resting_study_gives_its_turn_away(self):
+        self.fast(); f = self.ds[0] / ".trio/state.json"; s = json.loads(f.read_text()); s["rest"] = {"claude": time.time() + 900, "gpt": time.time() + 900}; f.write_text(json.dumps(s))
+        a = self.go(self.ds[0], "run", "--rounds", "1"); self.until(lambda: "two AIs" in self.feed(self.ds[0]) if (self.ds[0] / ".trio/feed.jsonl").exists() else None)
+        self.at(self.ds[1], "run", "--rounds", "1"); self.assertIsNone(a.poll()); self.at(self.ds[0], "on", "gpt"); self.at(self.ds[0], "on", "claude"); self.assertEqual(a.wait(60), 0)
+
+    def test_many_two_approvals_one_card(self):
+        self.two_jobs(); (self.ctl / "slow").touch(); codes = []
+        ts = [threading.Thread(target=lambda n=n: codes.append(self.req("POST", "/do", {"do": "approve", "id": "r1-pilot", "study": self.ids[n]})[0])) for n in ("study", "b")]
+        [t.start() for t in ts]; [t.join() for t in ts]; self.assertEqual(codes, [200, 200])
+        self.until(lambda: (self.ctl / "jobs").exists()); time.sleep(1.5); self.assertEqual((self.ctl / "jobs").read_text().count("in "), 1)
+        now = sorted(self.one(n)["now"] for n in ("study", "b")); self.assertEqual(now, ["The experiment r1-pilot is running on your PC.", "The experiment r1-pilot waits for the graphics card."])
+        (self.ds[2] / "BRIEF.md").write_text("another question"); self.at(self.ds[2], "run", "--rounds", "1")  # the AIs work meanwhile
+        self.assertEqual((self.ctl / "jobs").read_text().count("out "), 0); (self.ctl / "slow").unlink()
+        self.until(lambda: all((d / "results/r1-pilot/n").exists() and self.state_of(d)["jobs"][0]["status"] == "finished" for d in self.ds[:2]))
+        self.assertEqual([x.split()[0] for x in (self.ctl / "jobs").read_text().splitlines()], ["in", "out"] * 2)
+        self.assertEqual([x["needs"] for x in self.home()["studies"][:2]], [[], []])
+        for d in self.ds[:2]: self.assertEqual(self.go(d, "run", "--rounds", "1").wait(60), 0)
+
+    def test_many_own_experiment_comes_before_the_next_round(self):
+        self.two_jobs(); (self.ctl / "slow").touch(); self.req("POST", "/do", {"do": "approve", "id": "r1-pilot"}); self.until(lambda: (self.ctl / "jobs").exists())
+        self.assertEqual(self.req("POST", "/do", {"do": "approve", "id": "r1-pilot"})[0], 400); self.assertEqual(self.req("POST", "/do", {"do": "decline", "id": "r1-pilot"})[0], 400)
+        a = self.go(self.ds[0], "run", "--rounds", "1"); self.until(lambda: "belong in the next round" in self.feed(self.ds[0])); self.assertEqual(self.go(self.ds[1], "run", "--rounds", "1").wait(60), 0)
+        self.assertEqual(self.state_of(self.ds[0])["round"], 1); (self.ctl / "slow").unlink(); self.assertEqual(a.wait(60), 0); self.assertEqual(self.state_of(self.ds[0])["round"], 2)
+        self.assertTrue((self.ds[0] / ".trio/copies/claude-propose/results/r1-pilot/n").exists())  # they saw the results
+
+    def test_many_cut_off_experiment_starts_again(self):
+        self.two_jobs(); (self.ctl / "slow").touch(); p = self.go(self.ds[0], "approve", "r1-pilot"); self.until(lambda: (self.ctl / "jobs").exists()); p.kill(); p.wait()
+        q = self.go(self.ds[1], "approve", "r1-pilot"); self.until(lambda: "comes first" in self.feed(self.ds[1])); time.sleep(1); self.assertEqual((self.ctl / "jobs").read_text().count("in "), 1); q.terminate(); q.wait()  # its script still has the card
+        look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); j = look()["jobs"]; self.assertEqual((len(j), j[0]["run"]), (1, None)); (self.ctl / "slow").unlink()
+        self.assertEqual(self.req("POST", "/do", {"do": "approve", "id": "r1-pilot"})[0], 200); self.until(lambda: (self.ds[0] / "results/r1-pilot/n").exists() and not look()["jobs"])
+        (self.ctl / "slow").touch(); self.req("POST", "/do", {"do": "approve", "id": "r1-pilot", "study": self.ids["b"]}); self.until(lambda: self.one("b")["working"])
+        self.assertEqual(self.req("POST", "/do", {"do": "stop-job", "id": "r1-pilot", "study": self.ids["b"]})[0], 200); self.until(lambda: self.one("b")["needs"]); self.assertFalse((self.ds[1] / "results").exists()); (self.ctl / "slow").unlink()
+
+    def test_many_card_in_use_by_someone_else(self):
+        self.two_jobs(); (self.ctl / "card").write_text("18200, 97\n"); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); self.req("POST", "/do", {"do": "approve", "id": "r1-pilot"})
+        r = self.until(lambda: (j := look()["jobs"]) and j[0]["run"] and j[0]["run"]["why"] and j[0]["run"]); self.assertEqual((r["status"], r["why"], r["other"]), ("waiting", "another program is using the graphics card (18 GB, 97% busy)", True)); self.assertFalse((self.ctl / "jobs").exists())
+        self.assertEqual(self.req("POST", "/do", {"do": "decline", "id": "r1-pilot", "reason": "later"})[0], 200); self.until(lambda: not look()["jobs"]); time.sleep(2.5); self.assertFalse((self.ctl / "jobs").exists())
+        b = self.ids["b"]; self.req("POST", "/do", {"do": "approve", "id": "r1-pilot", "study": b}); self.until(lambda: "another program" in self.one("b")["next"].lower()); self.assertEqual(self.req("POST", "/do", {"do": "go-job", "id": "r1-pilot", "study": b})[0], 200); self.until(lambda: (self.ds[1] / "results/r1-pilot/n").exists())
+
+    def test_many_home_and_new_study(self):
+        h = self.home(); self.assertEqual([s["name"] for s in h["studies"]], ["study", "b", "c"]); self.assertEqual(self.req("GET", "/home", key=None)[0], 403); self.assertEqual(self.req("GET", "/look?from=-1&study=nope")[0], 500)
+        for bad in ({}, {"name": "//"}, {"name": "STUDY"}): self.assertEqual(self.req("POST", "/do", {"do": "new-study", **bad})[0], 400)
+        self.assertEqual(self.req("POST", "/do", {"do": "new-study", "name": "Fresh ../idea", "question": "Does it work?"})[0], 200); s = self.one("Fresh ../idea"); self.assertEqual((s["question"], s["needs"], s["busy"]), ("Does it work?", [], False)); d = self.t / "home/studies/fresh-idea"; self.assertTrue((d / ".git").exists())
+        self.assertEqual(self.req("POST", "/do", {"do": "switch", "ai": "gpt", "on": False, "study": s["id"]})[0], 200); self.assertTrue((d / ".trio/off-gpt").exists()); self.assertFalse((self.d / ".trio/off-gpt").exists())
+        shutil.move(self.ds[2], self.t / "gone"); self.assertTrue(self.one("c")["missing"]); self.req("POST", "/do", {"do": "forget", "study": self.ids["c"]}); self.assertEqual(len(self.home()["studies"]), 3); self.assertTrue((self.t / "gone/BRIEF.md").exists())
+
+    def test_many_old_single_study(self):
+        self.two_jobs(); shutil.rmtree(self.t / "home"); f = self.d / ".trio/state.json"; s = json.loads(f.read_text()); s["jobs"][0]["status"] = "running"; f.write_text(json.dumps(s))  # an older version was closed during an experiment
+        (self.d / "results/r1-pilot").mkdir(parents=True); (self.d / "results/r1-pilot/half").write_text("x"); (self.d / ".trio/approved-r1-pilot").touch(); c = self.d / ".trio/config.toml"; c.write_text(re.sub(r"(?m)^card_mb.*\n", "", c.read_text()))
+        srv, link, page = self.m.make_server(str(self.d), ports=(0,)); srv.server_close(); h = srv.house.look()["studies"]; self.assertEqual([x["name"] for x in h], ["study"]); self.assertEqual(len(h[0]["needs"]), 1); self.assertFalse((self.ctl / "jobs").exists())
+        self.cli("approve", "r1-pilot"); self.assertEqual((self.d / "results/r1-pilot/n").read_text(), "42\n"); self.assertEqual(len(list((self.d / "results").glob("r1-pilot-unfinished-*/half"))), 1); self.cli("run", "--rounds", "1")
 
 
 class Models(Base):

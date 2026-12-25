@@ -160,7 +160,7 @@ class Story:
 
     def begin(self, part, at):
         self.part, self.at, self.lead, self.title, self.outcome = part, at, None, "", ""
-        self.phase, self.seen, self.told = "", {}, False
+        self.phase, self.seen, self.told, self.waiting = "", {}, False, ""
         self.fixes, self.fix_of = 0, ""  # fix_of: the round whose work gets one more fix
         self.proposals = {}  # what each AI handed in as its idea for this round
         self.waves = set()
@@ -231,8 +231,8 @@ class Story:
         elif m := re.match(r"they need an answer from you: (.*?)(\nReply with.*)?$", text, re.S):
             self.question, self.answered = m[1], False
         elif m := re.match(r"experiment (\S+): (\w+)", text):
-            self.experiment = {"id": m[1], "since": at} if m[2] == "running" else None
-        elif re.match(r"(two AIs are needed|fewer than two)", text):
+            pass  # experiments are followed by their own files
+        elif re.match(r"(two AIs are needed|fewer than two|waiting for (its turn|the experiment))", text):
             self.waiting = text
         elif m := re.match(r"(claude|gpt|gemini): got your message", text):
             self.read[m[1]] = ev.get("read", self.sent)
@@ -273,9 +273,12 @@ class Story:
                 f"{names(rest)} reads it") + " when you start them again."
         return (out + " " if out else "") + f"{names(rest)} will get it{'' if have else ', your last message,'} in a moment or with the next step."
 
-    def state(self, busy, on, rest, waiting_jobs=0, max_fixes=2, ready=True):
+    def state(self, busy, on, rest, waiting_jobs=0, max_fixes=2, ready=True,
+              runs=()):
         """Everything the top of the page needs. `on`: AIs switched on, `rest`: minutes."""
         self.max_fixes, self.ready = max_fixes, ready
+        self.experiment = next(iter(sorted(runs, key=lambda i: i["status"] != "running")), None)
+        alone = self.experiment and (not busy or self.waiting)  # no round is going on beside it
         order = [k for k, _ in STEPS]
         shown = STEPS
         if self.fix_of:  # the fix comes first here, and there is only one
@@ -315,17 +318,24 @@ class Story:
             steps.append({"label": label, "mark": mark, "note": note})
         if self.part.startswith("Pitches"):
             steps = [s for s in steps if s["label"] not in ("Work", "Audit", "Fix")]
-        since = self.experiment["since"] if busy and self.experiment else self.since if self.part else None
+        since = self.experiment["at"] if alone else self.since if self.part else None
         return {"now": now, "next": then, "steps": steps, "part": self.part, "title": self.title,
-                "who": names(working) if working else "", "since": since if busy else None,
+                "who": names(working) if working else "", "since": since if busy or alone else None,
                 "outcome": self.outcome, "phase": self.phase if self.part else "",
                 "lead": self.lead, "ideas": sorted(self.proposals), "experiment": bool(
-                    busy and self.experiment), "ais": {a: self.line(a, busy, on, rest, working) for a in AIS}}
+                    alone and self.experiment["status"] == "running"), "ais": {a: self.line(a, busy, on, rest, working) for a in AIS}}
 
     def sentences(self, busy, on, working, jobs):
         lead = NAMES.get(self.lead, "The lead")
         others = names([a for a in on if a != self.lead])
         who = names(working)
+        if self.experiment and (not busy or self.waiting):
+            x = self.experiment
+            if x["status"] == "running":
+                return (f"The experiment {x['id']} is running on your PC.",
+                        "Its results go into the study before the next round. Other studies can work meanwhile.")
+            return (f"The experiment {x['id']} waits for the graphics card.",
+                    (x["why"][0].upper() + x["why"][1:] + ". " if x["why"] else "") + "It starts by itself.")
         if not busy:
             if self.question:
                 return "They stopped because they have a question for you.", (
@@ -349,9 +359,9 @@ class Story:
                 return (f"Nothing is running. {self.part} stopped before it was finished.",
                         "It starts again from the beginning when you press Run rounds.")
             return "Nothing is running.", "Press Run rounds to let them work on the question in the brief."
-        if self.experiment:
-            return (f"The experiment {self.experiment['id']} is running on your PC.",
-                    "Its results go into the study, where the AIs read them in the next round.")
+        if self.waiting.startswith("waiting for its turn"):
+            return "This study waits for its turn.", self.waiting.split(". ", 1)[-1] + (
+                " now. One study works at a time, one round each.")
         if self.waiting:
             return "They are waiting. " + self.waiting[0].upper() + self.waiting[1:] + ".", ""
         return {

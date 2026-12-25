@@ -12,7 +12,7 @@ nothing can be billed to one by accident. Python 3.11+, standard library only.
   trio.py jobs DIR                 list experiments waiting to run
   trio.py approve DIR JOB          run one experiment
   trio.py decline DIR JOB          never run it (--reason "..." for the AIs to read)
-  trio.py ui DIR                   the page: watch them live, nudge, start, approve
+  trio.py ui [DIR]                 the page: watch them live, nudge, start, approve
   trio.py say DIR "message"        nudge them now (--to claude for only one)
   trio.py off DIR AI               stop using claude, gpt or gemini, at once
   trio.py on DIR AI                use it again
@@ -58,6 +58,7 @@ rest_minutes = 60          # how long to leave an AI alone after it fails or hit
 #   "auto"  run as soon as the auditors have passed the code
 run = "ask"
 hours = 12                 # time limit for one experiment
+card_mb = 5000             # with more than this in use by other programs, an experiment waits
 """
 
 BRIEF = """\
@@ -572,6 +573,129 @@ def go_on_text(how, n, words="", old=None):
     return out + ("\n" + words.strip() if words.strip() else "")
 
 
+# ---------------------------------------------------------------- several studies
+
+def home():
+    """Where Trio keeps what belongs to all studies: the list of them, and who is next."""
+    d = Path(os.environ.get("TRIO_HOME") or HERE / ".home")
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def write_json(f, data):
+    tmp = f.with_name(f"{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    tmp.replace(f)
+
+
+def read_json(f, other=None):
+    try:
+        return json.loads(f.read_text())
+    except (OSError, ValueError):
+        return other
+
+
+def studies():
+    """The studies on the home page, as [{"path", "name"}]."""
+    return read_json(home() / "studies.json", [])
+
+
+def remember(path, name=None):
+    path, known = str(Path(path).expanduser().resolve()), studies()
+    if not any(x["path"] == path for x in known):
+        write_json(home() / "studies.json", known + [{"path": path, "name": name or Path(path).name}])
+
+
+def locked(f):
+    """Whether a running program holds this file. The hold ends with the program."""
+    if not f.exists():
+        return False
+    with open(f, "a") as x:
+        try:
+            fcntl.flock(x, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return False
+        except BlockingIOError:
+            return True
+
+
+class Line:
+    """A line for something that all studies share, one at a time, first come first served.
+    Everything is a file that a program holds, so one that is closed leaves the line."""
+
+    def __init__(self, what, who):
+        self.dir, self.who, self.ticket, self.held = home() / what, who, None, None
+        self.dir.mkdir(exist_ok=True)
+
+    def join(self):
+        name = f"{time.time_ns():020}-{os.getpid()}"
+        self.hold, tmp = open(self.dir / f"{name}.new", "w"), self.dir / f"{name}.new"
+        fcntl.flock(self.hold, fcntl.LOCK_EX)  # held before the others can see it
+        self.ticket = self.dir / f"{name}.wait"
+        tmp.rename(self.ticket)
+
+    def take(self):
+        """True once it is this one's turn."""
+        if self.held:
+            return True
+        if not self.ticket:
+            self.join()
+        for t in sorted(self.dir.glob("*.wait")):
+            if t == self.ticket:
+                break
+            if locked(t):
+                return False
+            t.unlink(missing_ok=True)  # its program is gone
+        f = open(self.dir / "lock", "a")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            f.close()
+            return False
+        f.truncate(0)
+        f.write(self.who)
+        f.flush()
+        self.held = f
+        self.drop()
+        return True
+
+    def drop(self):
+        if self.ticket:
+            self.ticket.unlink(missing_ok=True)
+            self.hold.close()
+            self.ticket = None
+
+    def leave(self):
+        self.drop()
+        if self.held:
+            self.held.close()
+            self.held = None
+
+    @staticmethod
+    def holder(what):
+        """The study that has it now, or ""."""
+        f = home() / what / "lock"
+        return f.read_text() if locked(f) else ""
+
+
+def card_in_use(limit):
+    """What keeps the graphics card busy, or "". Under WSL the tool names no programs, so this
+    goes by memory and load: it cannot say who it is, and never stops anything."""
+    seen = []
+    for i in range(3):
+        try:
+            out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,utilization.gpu",
+                                  "--format=csv,noheader,nounits"], capture_output=True, text=True,
+                                 timeout=20, check=True).stdout
+            seen.append([int(x) for x in out.splitlines()[0].split(",")])
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            return ""  # no such card or tool: nothing to wait for
+        if seen[-1][0] <= limit and seen[-1][1] < 60:
+            return ""
+        time.sleep(0.7)
+    mb, load = seen[-1]
+    return f"another program is using the graphics card ({mb / 1000:.0f} GB, {load}% busy)"
+
+
 class Study:
     def __init__(self, path):
         self.dir = Path(path).expanduser().resolve()
@@ -584,14 +708,23 @@ class Study:
         self.state = json.loads(self.state_file.read_text())
         self.inbox = self.meta / "messages.jsonl"
         self.part = f"Pitches, {now()}"  # the heading for what is said now
+        self.name = next((x["name"] for x in studies() if x["path"] == str(self.dir)), self.dir.name)
+        self.line, self.kids = None, []
 
     def lock(self):
         """Only one run, pitch or approve at a time. The lock ends with the program."""
         global FEED
-        self._lock = open(self.meta / "lock", "a")
-        try:
-            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        end = time.time() + 3  # an experiment that hands in its results takes a moment
+        while True:
+            self._lock = open(self.meta / "lock", "a")
+            try:
+                fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                self._lock.close()
+                if time.time() < end:
+                    time.sleep(0.2)
+                    continue
             sys.exit("trio is already working on this study. See it with: trio.py ui")
         self._lock.truncate(0)
         self._lock.write(str(os.getpid()))
@@ -605,12 +738,28 @@ class Study:
         self.settle()
 
     def busy(self):
-        with open(self.meta / "lock", "a") as f:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return False
-            except BlockingIOError:
-                return True
+        return locked(self.meta / "lock")
+
+    # -- one study works at a time
+
+    @contextlib.contextmanager
+    def turn(self):
+        self.line = Line("turn", self.name)
+        try:
+            self.wait_turn()
+            yield
+        finally:
+            self.line.leave()
+
+    def wait_turn(self):
+        told = None
+        while not self.line.take():
+            self.check_stop()
+            msg = f"waiting for its turn. {Line.holder('turn') or 'Another study'} is working"
+            if msg != told:
+                say(msg)
+                told = msg
+            time.sleep(1)
 
     # -- the person's controls. Files, so that they reach a run that is under way.
 
@@ -837,7 +986,11 @@ class Study:
                 say(msg)
                 self.save()
                 told = msg
+                if self.line:
+                    self.line.leave()  # another study can use the time
             time.sleep(2)
+        if self.line and not self.line.held:
+            self.wait_turn()
         return awake
 
     def each(self, ais, fn):
@@ -1186,50 +1339,128 @@ class Study:
             sys.exit(f"{f} is no longer what {job} produced. Restore it with "
                      f"`git checkout` before going on.")
 
+    # An experiment runs in a program of its own, so that the AIs can go on with another study.
+    # That program writes only below .trio/. What came out goes into the study between rounds.
+
+    def job_now(self, id):
+        """What is known about an experiment that was started and is not in the record yet."""
+        info = read_json(self.meta / "jobs" / f"{id}.json")
+        return info and info | {"live": locked(self.meta / "jobs" / f"{id}.lock")}
+
+    def running(self):
+        """Experiments that run now, or wait for the graphics card."""
+        return [(j, i) for j in self.state["jobs"] if j["status"] == "waiting"
+                and (i := self.job_now(j["id"])) and i["live"]]
+
     def run_job(self, job):
         """Run an audited script from the exact commit the auditors passed."""
-        out = self.dir / "results" / job["id"]
-        out.mkdir(parents=True, exist_ok=True)
-        folder = self.copy(f"job-{job['id']}", job["commit"])
-        job["status"] = "running"
-        self.save()
-        if self.declined(job["id"]) is not None:  # the person said no at the last moment
-            job["status"] = "waiting"
-            return self.settle()
-        say(f"experiment {job['id']}: running")
-        env = {k: v for k, v in os.environ.items() if k not in KEYS} | {"TRIO_OUT": str(out)}
-        start = time.time()
-        with open(out / "output.log", "w") as f:
-            p = subprocess.Popen(["bash", job["script"]], cwd=folder, env=env, stdout=f,
-                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                 start_new_session=True)
-            try:
-                code = p.wait(timeout=self.cfg["jobs"]["hours"] * 3600)
-            except subprocess.TimeoutExpired:
-                code = "stopped at the time limit"
-            finally:
-                if p.poll() is None:
-                    os.killpg(p.pid, 9)
+        global FEED
+        id, d, out = job["id"], self.meta / "jobs", self.meta / "running" / job["id"]
+        FEED = self.meta / "feed.jsonl"
+        d.mkdir(exist_ok=True)
+        lock = open(d / f"{id}.lock", "a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(f"{id} has already started")
+        if (self.job_now(id) or {}).get("status") in ("finished", "failed"):
+            sys.exit(f"{id} has already run")
+        lock.truncate(0)
+        lock.write(str(os.getpid()))
+        lock.flush()
+        line, said, info = Line("card", self.name), None, {"status": "waiting"}
+
+        def note(**more):
+            info.update(more)
+            write_json(d / f"{id}.json", info)
+        note(why="", at=time.time())
+        done = False
+        try:
+            while True:
+                if self.declined(id) is not None:
+                    return
+                other = ""
+                if not line.take():
+                    why = f"an experiment of {Line.holder('card') or 'another study'} comes first"
+                else:
+                    why = other = "" if (d / f"{id}.go").exists() else card_in_use(
+                        self.cfg["jobs"].get("card_mb", 5000))
+                    if not why:
+                        break
+                note(why=why, other=bool(other))
+                if re.sub(r"\(.*", "", why) != said:
+                    said = re.sub(r"\(.*", "", why)
+                    say(f"experiment {id}: waiting, {why}")
+                time.sleep(2)
+            note(status="running", why="", at=time.time())
+            if self.declined(id) is not None:  # the person said no at the last moment
+                return
+            shutil.rmtree(out, ignore_errors=True)
+            out.mkdir(parents=True)
+            folder = self.copy(f"job-{id}", job["commit"])
+            say(f"experiment {id}: running")
+            env = {k: v for k, v in os.environ.items() if k not in KEYS} | {"TRIO_OUT": str(out)}
+            start = time.time()
+            with open(out / "output.log", "w") as f:
+                p = subprocess.Popen(["bash", job["script"]], cwd=folder, env=env, stdout=f,
+                                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                     start_new_session=True,
+                                     # so the card stays taken even if this program is killed
+                                     pass_fds=(line.held.fileno(),))
+                try:
+                    code = p.wait(timeout=self.cfg["jobs"]["hours"] * 3600)
+                except subprocess.TimeoutExpired:
+                    code = "stopped at the time limit"
+                finally:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(p.pid, 9)  # also what the script left behind
                     p.wait()
-        (out / "run.json").write_text(json.dumps(
-            {"script": job["script"], "commit": job["commit"], "exit": code,
-             "started": dt.datetime.fromtimestamp(start).isoformat(timespec="seconds"),
-             "seconds": round(time.time() - start)}, indent=1))
-        job["status"] = "finished" if code == 0 else "failed"
-        job["files"] = {str(p.relative_to(self.dir)): hashlib.sha256(p.read_bytes()).hexdigest()
-                        for p in sorted(out.rglob("*")) if p.is_file()}
-        self.log(f"## Experiment {job['id']}: {job['status']} ({now()})\n"
-                 f"Exit {code}. Output is in results/{job['id']}/.")
+            (out / "run.json").write_text(json.dumps(
+                {"script": job["script"], "commit": job["commit"], "exit": code,
+                 "started": dt.datetime.fromtimestamp(start).isoformat(timespec="seconds"),
+                 "seconds": round(time.time() - start)}, indent=1))
+            note(exit=code, files={
+                f"results/{id}/{p.relative_to(out)}": hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(out.rglob("*")) if p.is_file()},
+                status="finished" if code == 0 else "failed")
+            done = True
+            say(f"experiment {id}: {info['status']}")
+        finally:
+            line.leave()
+            if not done:  # it can be started again, from the beginning
+                (d / f"{id}.json").unlink(missing_ok=True)
+                shutil.rmtree(out, ignore_errors=True)
+                if self.declined(id) is None:
+                    say(f"experiment {id}: stopped before it was finished, nothing was kept")
+            (d / f"{id}.go").unlink(missing_ok=True)
+            lock.close()
+        if not self.busy():  # otherwise the working program takes the results in, between rounds
+            with contextlib.suppress(SystemExit):
+                self.lock()  # takes them in
+                self._lock.close()
+
+    def take_in(self, j, info):
+        """Put the results of an experiment into the study and its record."""
+        out, to = self.meta / "running" / j["id"], self.dir / "results" / j["id"]
+        if out.exists():
+            if to.exists():  # left by an experiment that was cut off in an older version
+                to.rename(to.with_name(f"{j['id']}-unfinished-{int(time.time())}"))
+            to.parent.mkdir(exist_ok=True)
+            shutil.move(out, to)
+        j["status"], j["files"] = info["status"], info["files"]
+        self.log(f"## Experiment {j['id']}: {j['status']} ({now()})\n"
+                 f"Exit {info['exit']}. Output is in results/{j['id']}/.")
         # -f: a repo's .gitignore must not hide results from the auditors
-        self.git("add", "-f", "--", f"results/{job['id']}")
-        self.commit(f"experiment {job['id']}: {job['status']}")
+        self.git("add", "-f", "--", f"results/{j['id']}")
+        self.commit(f"experiment {j['id']}: {j['status']}")
         self.save()
-        say(f"experiment {job['id']}: {job['status']}")
+        (self.meta / "jobs" / f"{j['id']}.json").unlink(missing_ok=True)
 
     def waiting(self):
-        """Experiments that nobody has decided on, or that are approved and have not run."""
-        return [j for j in self.state["jobs"] if self.declined(j["id"]) is None and (
-                j["status"] == "waiting" or j["status"] == "running" and not self.busy())]
+        """Experiments that nobody has decided on."""
+        return [j for j in self.state["jobs"] if j["status"] in ("waiting", "running")
+                and self.declined(j["id"]) is None and not (
+                    (i := self.job_now(j["id"])) and (i["live"] or i["status"] in ("finished", "failed")))]
 
     def declined(self, job):
         """The reason the person gave for not running it, "" for none, or None if they did not."""
@@ -1238,21 +1469,28 @@ class Study:
 
     def decline(self, job, reason=""):
         """A file, so that it counts at once, also for a run that is under way."""
-        if not any(j["id"] == job for j in self.waiting()):
+        i = self.job_now(job)
+        if not any(j["id"] == job for j in self.waiting()) and not (i and i["live"] and i["status"] == "waiting"):
             raise ValueError("That experiment is no longer waiting.")
         tmp, f = self.meta / "declined.tmp", self.meta / f"declined-{job}"
         tmp.write_text(" ".join(reason.split())[:2000])
         tmp.replace(f)
-        (self.meta / f"approved-{job}").unlink(missing_ok=True)
-        now_ = json.loads(self.state_file.read_text())["jobs"]
-        if self.busy() and any(j["id"] == job and j["status"] == "running" for j in now_):
+        if (i := self.job_now(job)) and i["live"] and i["status"] == "running":
             f.unlink()
-            raise ValueError("That experiment has already started. Stop now ends it.")
+            raise ValueError("That experiment has already started. You can still stop it.")
 
     def settle(self):
-        """Write what the person declined into the record, where the AIs read it."""
+        """Between rounds: take in what experiments wrote and what the person declined."""
         for j in self.state["jobs"]:
-            if j["status"] == "waiting" and (why := self.declined(j["id"])) is not None:
+            if j["status"] != "waiting":
+                continue
+            info = self.job_now(j["id"])
+            if info and not info["live"]:
+                if info["status"] in ("finished", "failed"):
+                    self.take_in(j, info)
+                    continue
+                (self.meta / "jobs" / f"{j['id']}.json").unlink(missing_ok=True)  # it was cut off
+            if (why := self.declined(j["id"])) is not None:
                 j["status"], j["reason"] = "declined", why
                 self.log(f"## Experiment {j['id']}: declined by the person ({now()})\n"
                          "It was not run, so there is no result. "
@@ -1261,14 +1499,25 @@ class Study:
                 say(f"experiment {j['id']}: declined by you, not run")
         self.save()
 
-    def run_approved(self):
+    def between_rounds(self):
+        """Take in results. An experiment of this study that still runs belongs before its next
+        round, so wait for it, without holding up the other studies."""
+        told = False
         self.settle()
-        for j in self.waiting():
-            mark = self.meta / f"approved-{j['id']}"
-            if self.declined(j["id"]) is None and (
-                    self.cfg["jobs"]["run"] == "auto" or mark.exists()):
-                self.run_job(j)
-                mark.unlink(missing_ok=True)
+        if self.cfg["jobs"]["run"] == "auto":
+            for j in self.waiting():
+                (self.meta / "jobs").mkdir(exist_ok=True)
+                self.kids.append(subprocess.Popen(
+                    [sys.executable, "-u", os.path.abspath(__file__), "approve", str(self.dir), j["id"]],
+                    stdin=subprocess.DEVNULL, start_new_session=True, stderr=subprocess.STDOUT,
+                    stdout=open(self.meta / "jobs" / f"{j['id']}.log", "w")))
+        while any(k.poll() is None for k in self.kids) or self.running():
+            self.check_stop()
+            if not told and (now_ := self.running()):
+                say(f"waiting for the experiment {now_[0][0]['id']}, because its results belong in the next round")
+                told = True
+            time.sleep(0.5)
+        self.settle()
 
 
 # ---------------------------------------------------------------- commands
@@ -1503,11 +1752,12 @@ class Page:
     """What the page can see and do. The program doing the research owns state.json, so
     everything asked for here goes through files of its own or a new trio.py process."""
 
-    def __init__(self, path):
+    def __init__(self, path, limits=None):
         import view
         self.view = view
         self.path, self.child, self.why = path, None, ""
-        self.limits = Limits()
+        self.kids = {}  # experiments started from the page, by their name
+        self.limits = limits or Limits()
         self.guard = threading.Lock()
         self.version = version()
         self.story, self.told = view.Story(), 0  # how much of the feed the story has read
@@ -1542,10 +1792,7 @@ class Page:
     def look(self, start):
         s = self.study()
         busy, feed_file = s.busy(), s.meta / "feed.jsonl"
-        if self.child and self.child.poll() is not None:
-            if self.child.returncode > 0:
-                self.why = (s.meta / "run.log").read_text(errors="replace").strip()[-600:]
-            self.child = None
+        self.reap(s)
         events, fresh = [], True
         if feed_file.exists():
             with open(feed_file, "rb") as f:
@@ -1567,14 +1814,16 @@ class Page:
             ended = not fresh and any(e.get("who") == "trio" and re.match(
                 f"{a}: (done|stopped|unavailable)", e["text"]) for e in events)
             self.limits.refresh(a, 20 if ended else 300)
-        jobs, waiting = [], s.waiting()
+        runs = s.running()
+        jobs, waiting = [], [(j, i) for j, i in runs] + [(j, None) for j in s.waiting()]
         said = {r["round"]: r for r in self.rounds(s)} if waiting else {}
-        for j in waiting:
+        for j, i in waiting:
             r = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None)
             text = s.git("show", f"{j['commit']}:{j['script']}")
             about = re.match(r"(?:#!.*\n)?\s*((?:#.*\n?)+)", text)
             jobs.append({"id": j["id"], "script": j["script"],
-                         "approved": (s.meta / f"approved-{j['id']}").exists(), "text": text,
+                         "run": i and {"status": i["status"], "why": i["why"], "other": i.get("other"),
+                                       "at": i["at"]}, "text": text,
                          "about": re.sub(r"(?m)^#+ ?", "", about[1]).strip() if about else "",
                          "audits": r["audits"] if r else [],
                          "files": s.git("show", "--stat", "--format=", j["commit"])})
@@ -1582,13 +1831,14 @@ class Page:
         rest = {a: max(0, round((s.state["rest"].get(a, 0) - time.time()) / 60))
                 if not (s.meta / f"wake-{a}").exists() else 0 for a in AIS}
         story = self.follow(feed_file)
-        asked = [j for j in jobs if not j["approved"]]
+        asked = [j for j in jobs if not j["run"]]
         ready = self.view.ready((s.dir / "BRIEF.md").read_text())
         inbox = s.messages()
         return {"busy": busy, "stopping": busy and (s.meta / "STOP").exists(),
                 "discuss": s.option("discuss"), "cheaper": s.option("cheaper"), "round": s.state["round"],
                 "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "study": s.dir.name,
-                "story": story.state(busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready),
+                "name": s.name, "story": story.state(busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready,
+                                                         [i | {"id": j["id"]} for j, i in runs]),
                 "goon": self.go_on(s, story, busy, on), "ready": ready, "receipt": story.receipt(inbox, busy, on),
                 "research": self.current(s, story, asked),
                 "needs": self.needs(s, busy, on, asked, story),
@@ -1598,6 +1848,43 @@ class Page:
                 "ais": [{"name": a, "on": a in on, "models": self.limits.models.get(a, []), **self.models(s, a),
                          "limits": self.limits.last.get(a), "rest": rest[a],
                          "reading": a in self.limits.going} for a in AIS]}
+
+    def reap(self, s):
+        """What this page started and what has ended since."""
+        if self.child and self.child.poll() is not None:
+            if self.child.returncode > 0:
+                self.why = (s.meta / "run.log").read_text(errors="replace").strip()[-600:]
+            self.child = None
+        for k, p in list(self.kids.items()):
+            if p.poll() is not None:
+                if p.returncode > 0 and s.declined(k) is None:
+                    f = s.meta / "jobs" / f"{k}.log"
+                    text = f.read_text(errors="replace").strip()[-600:] if f.exists() else ""
+                    if text and "closed. Unfinished" not in text:
+                        self.why = f"The experiment {k} did not run:\n{text}"
+                self.kids.pop(k, None)
+
+    def card(self, about):
+        """This study on the home page: its question, its stage, what happens now, what it needs."""
+        try:
+            s = self.study()
+        except (SystemExit, OSError, ValueError):  # its folder was moved, or a disk is not there
+            return {"id": about["id"], "name": about["name"], "path": about["path"], "missing": True,
+                    "needs": []}
+        busy, story = s.busy(), self.follow(s.meta / "feed.jsonl")
+        self.reap(s)
+        on = [a for a in AIS if not s.is_off(a)]
+        asked, runs = s.waiting(), [i | {"id": j["id"]} for j, i in s.running()]
+        ready = self.view.ready((s.dir / "BRIEF.md").read_text())
+        st = story.state(busy, on, {}, len(asked), s.cfg["loop"]["max_fixes"], ready, runs)
+        r = self.current(s, story, asked)
+        stage = next((x["name"] for x in r["stages"] if x["status"] == "in progress"), "")
+        return {"id": about["id"], "name": s.name, "question": r["plain"] or r["question"], "stage": stage,
+                "done": sum(x["status"] == "done" for x in r["stages"]), "of": len(r["stages"]),
+                "facts": r["facts"], "now": st["now"], "next": st["next"], "busy": busy,
+                "working": bool(busy and st["who"]) or any(i["status"] == "running" for i in runs),
+                "waits": bool(runs) or busy and st["now"].startswith("This study waits"),
+                "needs": self.needs(s, busy, on, asked, story)}
 
     def go_on(self, s, story, busy, on):
         """How to go on after the newest round, if that was set aside. None if it was not."""
@@ -1739,8 +2026,8 @@ class Page:
         no = [{"id": j["id"], "reason": why} for j in reversed(s.state["jobs"])
               if (why := s.declined(j["id"])) is not None]
         return {"question": self.view.question((s.dir / "BRIEF.md").read_text()),
-                "declined": no, "running": [j["id"] for j in s.state["jobs"]
-                                            if j["status"] == "running" and s.busy()],
+                "declined": no, "running": [j["id"] for j in s.state["jobs"] if j["status"] == "waiting" and (
+                    i := s.job_now(j["id"])) and i["status"] in ("finished", "failed")],
                 "claims": found, "loose": loose, "results": results, "rounds": self.rounds(s)}
 
     def start(self, s, *args):
@@ -1784,10 +2071,19 @@ class Page:
             job = next((j for j in s.waiting() if j["id"] == q.get("id")), None)
             if not job:
                 raise ValueError("That experiment is no longer waiting.")
-            if s.busy():  # the working program picks it up between rounds
-                (s.meta / f"approved-{job['id']}").touch()
+            (s.meta / "jobs").mkdir(exist_ok=True)
+            with self.guard, open(s.meta / "jobs" / f"{job['id']}.log", "w") as log:
+                self.kids[job["id"]] = subprocess.Popen(
+                    [sys.executable, "-u", os.path.abspath(__file__), "approve", str(s.dir), job["id"]],
+                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        elif what in ("stop-job", "go-job"):
+            j = next((j for j, _ in s.running() if j["id"] == q.get("id")), None)
+            if not j:
+                raise ValueError("That experiment is not running.")
+            if what == "go-job":
+                (s.meta / "jobs" / f"{j['id']}.go").touch()
             else:
-                self.start(s, "approve", job["id"])
+                os.kill(int((s.meta / "jobs" / f"{j['id']}.lock").read_text()), signal.SIGTERM)
         elif what == "go-on":
             g = self.go_on(s, self.follow(s.meta / "feed.jsonl"), s.busy(), [a for a in AIS if not s.is_off(a)])
             way = next((w for w in g["ways"] if w["how"] == q.get("how")), None) if g else None
@@ -1809,6 +2105,66 @@ class Page:
             tmp.replace(s.dir / "BRIEF.md")
         else:
             raise ValueError("That cannot be done right now.")
+
+
+class Home:
+    """All studies on this page. `path` is the one it was opened for, if any."""
+
+    def __init__(self, path):
+        self.path, self.limits, self.pages, self.guard = path, Limits(), {}, threading.Lock()
+        self.version = version()
+        if path:
+            remember(path)
+
+    def listed(self):
+        return [x | {"id": hashlib.sha256(x["path"].encode()).hexdigest()[:10]} for x in studies()]
+
+    def page(self, id=None):
+        """The page of one study, by its id. Without one: the study it was opened for."""
+        here = str(Path(self.path).expanduser().resolve()) if self.path else None
+        for x in self.listed():
+            if x["id"] == id if id else x["path"] == here:
+                with self.guard:
+                    return self.pages.setdefault(x["path"], Page(x["path"], self.limits))
+        raise ValueError("That study is not in the list.")
+
+    def look(self):
+        return {"studies": [self.page(x["id"]).card(x) for x in self.listed()],
+                "turn": Line.holder("turn"), "card": Line.holder("card"),
+                "update": version() != self.version}
+
+    def do(self, q):
+        if q["do"] == "forget":
+            left = [x for x in self.listed() if x["id"] != q.get("study")]
+            write_json(home() / "studies.json", [{"path": x["path"], "name": x["name"]} for x in left])
+        else:
+            self.new(" ".join(str(q.get("name") or "").split())[:60], str(q.get("question") or "").strip())
+
+    def new(self, name, question):
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+        if not slug:
+            raise ValueError("Give the study a name.")
+        if any(x["name"].lower() == name.lower() for x in studies()):
+            raise ValueError("There is already a study with that name.")
+        d = Path(os.environ.get("TRIO_HOME") or HERE) / "studies" / slug
+        if d.exists():
+            raise ValueError(f"There is already a folder {d}.")
+        remember(d, name)
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), "init", str(d)],
+                           capture_output=True, text=True, timeout=60)
+        if p.returncode:
+            write_json(home() / "studies.json", [x for x in studies() if x["path"] != str(d.resolve())])
+            raise ValueError("The study could not be made: " + (p.stdout + p.stderr).strip()[-300:])
+        if question:
+            f = d / "BRIEF.md"
+            f.write_text(f.read_text().replace("(what we want to find out)", question, 1))
+        old = self.page() if self.path else None  # the models that were chosen there
+        if old and (m := old.study().meta / "models.json").exists():
+            shutil.copy(m, d / ".trio" / "models.json")
+
+    def children(self):
+        return [(path, k, c) for path, p in self.pages.items()
+                for k, c in [("", p.child), *p.kids.items()] if c and c.poll() is None]
 
 
 HOST = "trio.localhost"  # a name of its own, so that the cookie goes to no other local page
@@ -1838,7 +2194,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
     page survives a refresh; every request for data also needs the key inside the page.
     Both are only ever in memory: the AIs can read files here. `handed` is what an earlier
     version of this program passed on when it loaded this one."""
-    page, links = Page(path), set()
+    house, links = Home(path), set()
+    page = house.page() if path else None
     key, ticket = handed["secrets"] if handed else (secrets.token_urlsafe(32),
                                                     secrets.token_urlsafe(32))
     html = (HERE / "page.html").read_text(encoding="utf-8")
@@ -1892,6 +2249,9 @@ def make_server(path, handed=None, ports=PORTS, options=()):
             if not self.allowed():
                 return None
             try:
+                if url.path == "/home":
+                    return self.send(200, house.look())
+                page = house.page(q.get("study"))
                 if url.path == "/look":
                     return self.send(200, page.look(int(q.get("from", -1))))
                 if url.path == "/talk":
@@ -1918,7 +2278,10 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     self.send(200, {})
                     threading.Timer(0.3, load_new).start()
                     return None
-                page.do(q)
+                if q.get("do") in ("new-study", "forget"):
+                    house.do(q)
+                else:
+                    house.page(q.get("study")).do(q)
                 return self.send(200, {})
             except Exception as e:
                 return self.send(400, {"error": str(e)})
@@ -1928,8 +2291,18 @@ def make_server(path, handed=None, ports=PORTS, options=()):
         server.socket.close()
         server.socket = socket.socket(fileno=handed["socket"])
         server.named()
-        page.child = Child(handed["child"]) if handed["child"] else None
-        page.why = handed["why"]
+        if handed.get("child") and page:  # from a version that knew one study
+            page.child = Child(handed["child"])
+        if page:
+            page.why = handed.get("why", "")
+        ids = {x["path"]: x["id"] for x in house.listed()}
+        for where, k, pid in handed.get("children", []):
+            if where in ids:
+                p = house.page(ids[where])
+                if k:
+                    p.kids[k] = Child(pid)
+                else:
+                    p.child = Child(pid)
     else:
         for port in ports:
             try:
@@ -1949,20 +2322,22 @@ def make_server(path, handed=None, ports=PORTS, options=()):
 
     def load_new():
         """Become the new version. The address, the open page and a running round all stay."""
-        child = page.child.pid if page.child and page.child.poll() is None else None
+        children = [(path_, k, c.pid) for path_, k, c in house.children()]
         os.set_inheritable(server.socket.fileno(), True)
         r, w = os.pipe()  # a pipe, because files and the environment can be read by others
         os.write(w, json.dumps({"secrets": [key, ticket], "socket": server.socket.fileno(),
-                                "child": child, "why": page.why}).encode())
+                                "children": children, "why": page.why if page else ""}).encode())
         os.close(w)
         os.set_inheritable(r, True)
-        os.execv(sys.executable, [sys.executable, "-u", str(HERE / "trio.py"), "ui", str(path),
+        os.execv(sys.executable, [sys.executable, "-u", str(HERE / "trio.py"), "ui",
+                                  *([str(path)] if path else []),
                                   "--handed", str(r), *options])
 
     def link():
         links.clear()
         links.add(code := secrets.token_urlsafe(24))
         return f"http://{HOST}:{server.server_port}/open?link={code}"
+    server.house = house
     return server, link, page
 
 
@@ -1975,7 +2350,8 @@ def find_chrome():
 
 
 def ui(path, handed=None, no_open=False):
-    Study(path)  # stops here with a clear message if it is not a study
+    if path:
+        Study(path)  # stops here with a clear message if it is not a study
     if handed is not None:
         with os.fdopen(handed) as f:
             handed = json.load(f)
@@ -2000,9 +2376,11 @@ def ui(path, handed=None, no_open=False):
                 threading.Event().wait()
     finally:
         server.shutdown()
-        if page.child and page.child.poll() is None:
-            page.child.terminate()
-            page.child.wait(30)
+        kids = [c for _, _, c in server.house.children()]
+        for c in kids:
+            c.terminate()
+        for c in kids:
+            c.wait(30)
 
 
 def init(path, source):
@@ -2031,6 +2409,7 @@ def init(path, source):
     with open(d / ".git" / "info" / "exclude", "a") as f:
         f.write("\n.trio/\n_trio/\n__pycache__/\n")
     Study(d).commit("start the study")
+    remember(d)
     say(f"created {d}\nNext: write the question in {d / 'BRIEF.md'}")
 
 
@@ -2065,7 +2444,7 @@ def main():
     for c in ("init", "pitch", "run", "jobs", "approve", "decline", "say", "status", "ui",
               "on", "off"):
         p = sub.add_parser(c)
-        p.add_argument("dir")
+        p.add_argument("dir", **({"nargs": "?"} if c == "ui" else {}))
         if c == "init":
             p.add_argument("--from", dest="source")
         if c == "run":
@@ -2086,8 +2465,8 @@ def main():
         return doctor()
     if a.cmd == "init":
         return init(a.dir, a.source)
-    s = Study(a.dir)
-    if a.cmd in ("run", "pitch", "approve"):
+    s = Study(a.dir) if a.dir else None  # only the page works without one
+    if a.cmd in ("run", "pitch"):
         s.lock()
     if a.cmd in ("run", "pitch", "approve", "ui"):
         for sig in (signal.SIGTERM, signal.SIGHUP):  # closing the terminal counts as Ctrl-C
@@ -2108,7 +2487,8 @@ def main():
         ui(a.dir, a.handed, a.no_open)
     elif a.cmd == "pitch":
         s.commit("edits by hand")
-        ranked = s.propose(PITCH)
+        with s.turn():
+            ranked = s.propose(PITCH)
         out = ["# Pitches\n", *score_changes(ranked), ""]
         for r in ranked:
             p = r["proposal"]
@@ -2125,12 +2505,22 @@ def main():
         if not view.ready((s.dir / "BRIEF.md").read_text()):
             sys.exit(NO_QUESTION)
         target = s.state["round"] + (a.rounds or s.cfg["loop"]["rounds"])
-        while s.state["round"] < target:
-            s.check_stop()
-            s.run_approved()
-            if not s.round():
-                break
-        s.run_approved()
+        try:
+            while s.state["round"] < target:
+                s.check_stop()
+                s.between_rounds()
+                with s.turn():
+                    going = s.round()
+                if not going:
+                    break
+            if s.cfg["jobs"]["run"] == "auto":
+                s.between_rounds()
+            s.settle()
+        finally:
+            for k in s.kids:
+                if k.poll() is None:
+                    k.terminate()
+                    k.wait(30)
         for j in s.waiting():
             say(f"experiment {j['id']} waits for your approval")
     elif a.cmd == "approve":
@@ -2140,7 +2530,9 @@ def main():
         s.run_job(job)
     elif a.cmd == "jobs":
         for j in s.state["jobs"]:
-            state = "declined" if s.declined(j["id"]) is not None else j["status"]
+            i = s.job_now(j["id"]) or {}
+            state = ("declined" if s.declined(j["id"]) is not None else
+                     "running" if i.get("live") else j["status"])
             print(f"{state:9} {j['id']}  {j['script']} at {j['commit'][:8]}")
     elif a.cmd == "status":
         print(f"{s.state['round']} rounds done, {len(s.waiting())} experiments waiting")

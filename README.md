@@ -74,6 +74,17 @@ plans offered in December 2026, so you may have to change them, there or under S
 
 Keep the terminal window open while they work: closing it stops them.
 
+## Several studies
+
+**All studies** shows a card for each study, one "Needs you" list for all of them, and a form for
+a new study. With only one study, the page opens it directly.
+
+One study works at a time, one round each: when a round ends, the next study that you started
+takes over. A study that waits for you, or for a plan limit, does not hold up the others.
+Approved experiments run beside that, one after another, because they share the graphics card.
+If another program is using the card, the experiment waits and the page says so. Trio never
+stops other programs. An experiment's results go into its study before its next round.
+
 ## From a terminal
 
     python3 trio.py pitch ~/my-study                     # let them propose questions
@@ -109,7 +120,7 @@ stand-in programs instead of the real AIs. With the real tools, only pitching to
 criticising, discussing, working, auditing and fixing have run so far, on one computer. Everything
 else has been tried only with stand-ins, including going on after a round that was set aside with
 "One more fix", declining an experiment, cheaper models for routine work,
-falling back when a model is refused, and approving an experiment. No finding made with Trio has been published or checked by others yet.
+falling back when a model is refused, approving an experiment, and several studies at once. No finding made with Trio has been published or checked by others yet.
 
 ## License
 
