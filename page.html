@@ -26,19 +26,21 @@ nav{display:flex;flex-wrap:wrap;gap:4px}nav button[aria-selected=true]{border-co
 #panel{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;min-height:180px;max-height:60vh;overflow-y:auto}
 pre{margin:0 0 8px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 ui-monospace,Consolas,monospace}
 #brief textarea{width:100%;height:42vh;font:13px/1.5 ui-monospace,Consolas,monospace}
+.msg{border-left:3px solid var(--line);padding:2px 0 2px 12px;margin:0 0 18px;max-width:80ch}.msg.from-claude{border-color:var(--claude)}.msg.from-gpt{border-color:var(--gpt)}.msg.from-gemini{border-color:var(--gemini)}.msg p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}.msg .part{color:var(--dim)}
 .job{border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:12px}.job pre{background:var(--bg);padding:8px;border-radius:6px}
 @media (max-width:800px){#cols{grid-template-columns:1fr}.col{height:40vh}#say{flex-wrap:wrap}#say textarea{flex-basis:100%}}
 </style></head><body>
 <header><h1>Trio</h1><span id="state" role="status">connecting</span>
 <button id="limits">Refresh what is left</button><button id="pitch">Pitch topics</button>
 <button id="run">Run rounds</button><input id="rounds" type="number" min="1" max="50" value="3" aria-label="How many rounds">
+<label title="Authors answer their critics, who may then change their scores. Uses up to 6 more AI steps per round."><input type="checkbox" id="discuss"> Discussion step</label>
 <button id="stop">Stop after this step</button><button id="stopnow">Stop now</button></header>
 <div id="alert" class="note" role="alert" hidden></div><div id="note" class="note" hidden></div>
 <div id="cols"></div>
 <form id="say"><select id="to" aria-label="Who gets the message"><option value="all">To all three</option><option value="claude">To Claude</option><option value="gpt">To GPT</option><option value="gemini">To Gemini</option></select>
 <textarea id="text" aria-label="Message" placeholder="Nudge them. Enter sends, Shift+Enter starts a new line."></textarea><button>Send</button></form>
 <nav role="tablist" id="tabs"></nav>
-<div id="panel" role="tabpanel"><div id="progress"></div><div id="jobs" hidden></div><pre id="doc" hidden></pre>
+<div id="panel" role="tabpanel"><div id="progress"></div><div id="talk" hidden><p><select id="part" aria-label="Which round"></select></p><div id="msgs"></div></div><div id="jobs" hidden></div><pre id="doc" hidden></pre>
 <div id="brief" hidden><textarea aria-label="Research brief" id="brieftext"></textarea><p><button id="save">Save brief</button> <span id="saved"></span></p></div></div>
 <script nonce="{{NONCE}}">
 (() => { "use strict";
@@ -46,7 +48,7 @@ history.replaceState(null, "", "/");
 const KEY = "{{KEY}}", NAMES = {claude: "Claude", gpt: "GPT", gemini: "Gemini"}, $ = id => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 let next = -1, tab = "Progress", jobsSeen = "", briefDirty = false, cols = {};
-const TABS = ["Progress", "Experiments", "LOG", "CLAIMS", "PITCHES", "BRIEF"];
+const TABS = ["Progress", "Conversation", "Experiments", "LOG", "CLAIMS", "PITCHES", "BRIEF"];
 
 async function api(path, body) {
   const r = await fetch(path, {method: body ? "POST" : "GET", headers: {"X-Trio-Key": KEY}, body: body && JSON.stringify(body)});
@@ -76,13 +78,29 @@ function event(e) {
 }
 async function show() {
   for (const t of TABS) $("tab-" + t).setAttribute("aria-selected", t === tab);
-  $("progress").hidden = tab !== "Progress"; $("jobs").hidden = tab !== "Experiments"; $("brief").hidden = tab !== "BRIEF";
+  $("progress").hidden = tab !== "Progress"; $("jobs").hidden = tab !== "Experiments"; $("talk").hidden = tab !== "Conversation"; $("brief").hidden = tab !== "BRIEF";
   $("doc").hidden = !["LOG", "CLAIMS", "PITCHES"].includes(tab);
+  if (tab === "Conversation") try { talk((await api("/talk")).messages); } catch (e) { problem(e.message); }
   const t = tab; if (!$("doc").hidden || (t === "BRIEF" && !briefDirty)) try {
     const d = await api("/doc?name=" + t); if (t !== tab) return;
     if (t === "BRIEF") { if (!briefDirty && $("brieftext").value !== d.text) $("brieftext").value = d.text; }
     else { const x = d.text || "Nothing here yet."; if ($("doc").textContent !== x) $("doc").textContent = x; }
   } catch (e) { problem(e.message); }
+}
+const SAYS = {proposal: "proposes", critique: "criticises", reply: "answers", rescore: "gives a final score to", work: "reports its work to", audit: "audits the work of", fix: "answers the audit by"};
+let talkSeen = "", follow = true;
+$("part").onchange = () => { follow = $("part").selectedIndex === $("part").options.length - 1; talkSeen = ""; show(); };
+function talk(list) {
+  const parts = [...new Set(list.map(m => m.part))], now = follow || !parts.includes($("part").value) ? parts.at(-1) : $("part").value;
+  const sig = now + list.length + parts.length; if (sig === talkSeen) return; talkSeen = sig;
+  $("part").replaceChildren(...parts.map(p => el("option", p))); $("part").hidden = !parts.length; if (now) $("part").value = now;
+  $("msgs").replaceChildren(); if (!list.length) $("msgs").append(el("p", "Nothing here yet. The conversation appears as they pass work to each other."));
+  for (const m of list.filter(m => m.part === now)) {
+    const d = el("div", null, "msg"); if (NAMES[m.from]) d.classList.add("from-" + m.from);
+    d.append(el("b", `${NAMES[m.from] || m.from} ${SAYS[m.kind] || m.kind}${m.kind === "proposal" ? "" : " " + m.to.map(x => NAMES[x] || x).join(" and ")} `), el("time", m.at.slice(-5)));
+    for (const [label, text] of m.body) { const p = el("p"); if (label) p.append(el("span", label + ": ", "part")); p.append((text.startsWith("- ") ? "\n" : "") + text); if (!label) p.style.fontWeight = 600; d.append(p); }
+    $("msgs").append(d);
+  }
 }
 function jobs(list, busy) {
   $("tab-Experiments").textContent = "Experiments" + (list.length ? ` (${list.length} waiting)` : "");
@@ -116,12 +134,14 @@ async function look1() {
   next = d.next; d.events.forEach(event); document.title = "Trio: " + d.study;
   $("state").textContent = `${d.study}, ${d.round} rounds done, ` + (d.stopping ? "stopping after this step" : d.busy ? "working" : "not running");
   $("pitch").disabled = $("run").disabled = d.busy; $("stop").disabled = !d.busy || d.stopping; $("stopnow").disabled = !d.busy;
+  $("discuss").checked = d.discuss;
   let on = 0; for (const a of d.ais) { const c = cols[a.name]; c.on = a.on; on += a.on; c.c.classList.toggle("off", !a.on);
     c.info.textContent = a.model + (a.on ? a.rest ? `, resting ${a.rest} min` : "" : ", off"); limits(c, a.limits, a.reading); c.b.textContent = a.on ? "Switch off" : a.name && "Switch on"; }
   const note = [on < 2 ? "Paused: at least two AIs must be on, because no work is kept until another AI has checked it. Switch one on to continue." : "", d.why && "The last start ended with a problem:\n" + d.why].filter(Boolean).join("\n\n");
   $("note").textContent = note; $("note").hidden = !note; jobs(d.jobs, d.busy);
 }
 $("pitch").onclick = () => act({do: "pitch"}); $("run").onclick = () => act({do: "run", rounds: +$("rounds").value || 1});
+$("discuss").onchange = e => act({do: "discuss", on: e.target.checked});
 $("limits").onclick = () => act({do: "limits"});
 $("stop").onclick = () => act({do: "stop"});
 $("stopnow").onclick = () => { if (confirm("Stop now? The step they are on is lost and starts again next time.")) act({do: "stop-now"}); };

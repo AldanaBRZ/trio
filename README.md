@@ -5,7 +5,9 @@ around, using each company's own command-line tool and your subscription sign-in
 
 One round:
 1. All three propose the next step alone, then attack each other's proposals without
-   knowing who wrote what. The best-scored one goes ahead, led by its author.
+   knowing who wrote what. Then a short discussion: authors answer their critics and may
+   adjust their plan, and critics may change their scores. The best-scored one goes ahead,
+   led by its author.
 2. The lead does the work in its own copy of the study, with the objections in hand.
 3. The other two try to break it. Blocked work goes back to be fixed, twice at most.
 4. Work that passes is merged. Work that does not is parked on its own branch.
@@ -54,6 +56,10 @@ The same from a terminal:
 
 Each column also shows how much of that plan is left, as reported by the company's own tool.
 Reading it uses none of the plan. "Not reported" means that the tool gives no such number.
+
+The Conversation tab shows who said what to whom. The discussion uses up to 6 more AI
+steps per round. Switch it off on the page, or with discuss = false under [loop] in
+.trio/config.toml. LOG.md shows the scores before and after it.
 
 LOG.md is the story so far and CLAIMS.md is what has been established. The full
 conversation is in .trio/rounds/. Models, limits and whether experiments wait for you are

@@ -40,10 +40,16 @@ print("not json", flush=True); out({"type": "odd", "item": 3, "step_update": Non
 text("hello from " + me)
 task = Path("_trio/TASK.md").read_text()
 (ctl / ("task-" + me)).write_text(task)
+phase = "reply" if "Answer each objection" in task else "rescore" if "final score, 0 to 10" in task else "other"
+(ctl / f"seen-{me}-{time.time_ns()}").write_text(json.dumps({"ai": me, "phase": phase, "files": {p.name: p.read_text() for p in Path("_trio").iterdir()}, "tree": sorted(str(p) for p in Path(".").rglob("*"))}))
+if (ctl / f"fail-{me}-{phase}").exists(): sys.exit("plan limit")
 if (ctl / ("hang-" + me)).exists() and not sid and "PLEASE" not in task:
     k = subprocess.Popen(["sleep", "300"]); (ctl / ("kid-" + me)).write_text(str(k.pid)); time.sleep(300)
-if "single most valuable" in task or "research question in AI" in task: r = {"title": "T " + me, "plan": "p", "why": "w", "could_fail_because": "c", "needs_human": None}
+if "single most valuable" in task or "research question in AI" in task: r = {"title": {"claude": "Alpha", "gpt": "Beta", "gemini": "Gamma"}[me], "plan": "p", "why": "w", "could_fail_because": "c", "needs_human": None}
+elif phase == "reply": r = {"replies": [{"review": "R1", "answer": "conceded"}, "odd"], "plan": "better plan" if me == "gemini" else None}
+elif phase == "rescore": r = {"scores": [{"id": p["id"], "score": 9 if p["proposal"]["title"] == "Gamma" else 5, "why": "good evidence"} for p in json.load(open("_trio/discussion.json"))] + [{"id": "P9", "score": 10}, 7, {"id": "P1", "score": 99}]}
 elif "Score 0-10" in task: r = {"reviews": [{"id": p["id"], "score": 5, "strongest_objection": "o"} for p in json.load(open("_trio/proposals.json"))]}
+elif "Try to break it" in task and (ctl / "block").exists() and me == "gemini" and not (ctl / "blocked").exists(): (ctl / "blocked").touch(); r = {"verdict": "block", "checked": ["ran it"], "blocking": ["seed is wrong"], "minor": []}
 elif "Try to break it" in task: r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []}
 else:
     Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("echo 42 > $TRIO_OUT/n\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it"}
@@ -129,7 +135,7 @@ class Loop(Base):
     def test_nudge_when_resume_fails(self):
         (self.ctl / "hang-gpt").touch(); (self.ctl / "noresume").touch(); p = self.start("pitch"); self.kid("gpt")
         self.cli("say", "PLEASE look", "--to", "gpt"); self.assertEqual(p.wait(30), 0)
-        self.assertIn("T gpt", (self.d / "PITCHES.md").read_text())
+        self.assertIn("Beta", (self.d / "PITCHES.md").read_text())
 
     def test_off_midstep_and_second_run_refused(self):
         (self.ctl / "hang-claude").touch(); p = self.start("run", "--rounds", "1"); kid = self.kid("claude")
@@ -150,6 +156,38 @@ class Loop(Base):
         for a in ("claude", "gpt", "gemini"): (self.ctl / f"hang-{a}").touch()
         p = self.start("run"); kids = [self.kid(a) for a in ("claude", "gpt", "gemini")]
         p.send_signal(signal.SIGHUP); p.wait(30); self.until(lambda: not any(map(alive, kids)))
+
+    def rec(self, n=1): return json.loads((self.d / f".trio/rounds/{n:03}.json").read_text())
+
+    def test_discussion_decides_and_hides_names(self):
+        self.cli("run", "--rounds", "1"); rec = self.rec(); top = rec["proposals"][0]
+        self.assertEqual((rec["lead"], top["first_score"], top["score"]), ("gemini", 5, 9))
+        self.assertEqual((top["first_plan"], top["proposal"]["plan"]), ("p", "better plan"))
+        log = (self.d / "LOG.md").read_text(); self.assertIn("Gamma: 5.0 to 9.0, plan adjusted", log); self.assertIn("changed which one won", log)
+        seen = [json.loads(p.read_text()) for p in self.ctl.glob("seen-*")]; phases = [x["phase"] for x in seen]
+        self.assertEqual((phases.count("reply"), phases.count("rescore")), (3, 3))
+        for x in seen:
+            for name, text in x["files"].items():
+                if name != "TASK.md":
+                    for ai in ("claude", "gpt", "gemini"): self.assertNotIn(ai, text.lower(), name)
+            self.assertFalse([p for p in x["tree"] if "talk.jsonl" in p or ".trio" in p])
+        chosen = [json.loads(x["files"]["chosen.json"])["plan"] for x in seen if "chosen.json" in x["files"]]; self.assertEqual(chosen, ["better plan"] * 3)
+        self.assertTrue(any("replies.json" in x["files"] for x in seen))
+
+    def test_discussion_with_one_missing(self):
+        (self.ctl / "fail-gemini-reply").touch(); (self.ctl / "fail-gpt-rescore").touch(); self.cli("run", "--rounds", "1"); by = {r["author"]: r for r in self.rec()["proposals"]}
+        self.assertEqual((by["gemini"]["score"], by["gemini"]["proposal"]["plan"]), (5, "p")); self.assertNotIn("replies", by["gemini"])
+        self.assertTrue(all("why_final" not in v for r in by.values() for v in r["reviews"] if v["by"] == "gpt"))
+        self.assertEqual((self.state()["round"], self.state()["rest"]), (1, {}))
+
+    def test_discussion_with_all_missing(self):
+        for a in ("claude", "gpt", "gemini"): (self.ctl / f"fail-{a}-reply").touch()
+        self.cli("run", "--rounds", "1"); self.assertEqual(self.rec()["lead"], "claude"); self.assertIn("did not change which", (self.d / "LOG.md").read_text())
+
+    def test_discussion_default_and_off(self):
+        f = self.d / ".trio/config.toml"; f.write_text("\n".join(x for x in f.read_text().splitlines() if not x.startswith("discuss")))
+        self.cli("pitch"); self.assertIn("Gamma: 5.0 to 9.0", (self.d / "PITCHES.md").read_text())
+        n = len(self.calls()); f.write_text(f.read_text().replace("[loop]", "[loop]\ndiscuss = false")); self.cli("pitch"); self.assertEqual(len(self.calls()) - n, 6)
 
     def test_messages_last_through_next_round(self):
         self.cli("say", "REMEMBER this"); self.cli("run", "--rounds", "1")
@@ -194,6 +232,27 @@ class Web(Base):
         d = json.loads(self.req("GET", "/look?from=-1")[1]); self.assertFalse(d["ais"][1]["on"]); self.assertEqual(d["events"][-1]["text"], "hey")
         self.assertEqual(json.loads(self.req("GET", f"/look?from={d['next']}")[1])["events"], [])
         self.assertEqual(self.req("POST", "/do", {"do": "switch", "ai": "../x", "on": False})[0], 400)
+
+    def test_conversation(self):
+        (self.ctl / "block").touch(); self.cli("off", "gpt")
+        self.cli("run", "--rounds", "1")
+        get = lambda: json.loads(self.req("GET", "/talk")[1])["messages"]
+        self.assertEqual(self.req("GET", "/talk", key="bad")[0], 403)
+        live = get(); lead = json.loads((self.d / ".trio/rounds/001.json").read_text())["lead"]
+        kinds = [m["kind"] for m in live]
+        self.assertEqual((kinds.count("reply"), kinds.count("rescore"), lead), (2, 2, "gemini")); self.assertEqual(kinds[:4], ["proposal"] * 2 + ["critique"] * 2)
+        self.assertEqual({m["part"] for m in live}, {"Round 1"})
+        for m in live:
+            if m["kind"] == "critique": self.assertEqual({m["from"], *m["to"]}, {"claude", "gemini"})
+        self.assertEqual(kinds[8:], ["work", "audit"]); self.assertIn("5 to 9", str(live))
+        # A round from before the conversation was recorded is rebuilt from its record.
+        (self.d / ".trio/talk.jsonl").unlink(); old = get()
+        self.assertEqual(sorted(m["kind"] for m in old), sorted(kinds))
+        self.assertEqual(json.loads(self.req("GET", "/look?from=-1")[1])["discuss"], True)
+        self.req("POST", "/do", {"do": "discuss", "on": False}); self.assertIn("discuss = false", (self.d / ".trio/config.toml").read_text())
+        (self.d / ".trio/talk.jsonl").unlink(missing_ok=True); self.cli("run", "--rounds", "1")
+        new = [m["kind"] for m in get() if m["part"] == "Round 2"]; self.assertEqual(new, ["proposal"] * 2 + ["critique"] * 2 + ["work", "audit", "fix", "audit"])
+        self.assertEqual(old[-1]["kind"], "audit"); self.assertEqual(old[-1]["to"], [lead])
 
     def test_limits(self):
         look = lambda: {a["name"]: a["limits"] for a in json.loads(self.req("GET", "/look?from=-1")[1])["ais"]}
