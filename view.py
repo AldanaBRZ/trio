@@ -232,7 +232,11 @@ class Story:
             self.question, self.answered = m[1], False
         elif m := re.match(r"experiment (\S+): (\w+)", text):
             pass  # experiments are followed by their own files
-        elif re.match(r"(two AIs are needed|fewer than two|waiting for (its turn|the experiment))", text):
+        elif m := re.match(r"round \d+: goes on from the (\w+), led by (\w+)", text):
+            self.lead = m[2]
+            self.go(m[1], at)
+        elif re.match(r"(two AIs are needed|fewer than two|waiting, because|round \d+: waiting for|"
+                      r"waiting for (its turn|the experiment))", text):
             self.waiting = text
         elif m := re.match(r"(claude|gpt|gemini): got your message", text):
             self.read[m[1]] = ev.get("read", self.sent)
@@ -274,9 +278,9 @@ class Story:
         return (out + " " if out else "") + f"{names(rest)} will get it{'' if have else ', your last message,'} in a moment or with the next step."
 
     def state(self, busy, on, rest, waiting_jobs=0, max_fixes=2, ready=True,
-              runs=()):
+              runs=(), opened=False, paused=False):
         """Everything the top of the page needs. `on`: AIs switched on, `rest`: minutes."""
-        self.max_fixes, self.ready = max_fixes, ready
+        self.max_fixes, self.ready, self.opened, self.paused = max_fixes, ready, opened, paused
         self.experiment = next(iter(sorted(runs, key=lambda i: i["status"] != "running")), None)
         alone = self.experiment and (not busy or self.waiting)  # no round is going on beside it
         order = [k for k, _ in STEPS]
@@ -337,6 +341,8 @@ class Story:
             return (f"The experiment {x['id']} waits for the graphics card.",
                     (x["why"][0].upper() + x["why"][1:] + ". " if x["why"] else "") + "It starts by itself.")
         if not busy:
+            if self.paused:
+                return "This study is paused.", "Nothing starts until you choose how to go on, in the Summary tab."
             if self.question:
                 return "They stopped because they have a question for you.", (
                     "Your answer is saved. Press Run rounds to go on." if self.answered else
@@ -357,11 +363,17 @@ class Story:
                     "Read them in the Pitches tab, then write the question in the Brief tab.")
             if self.part:
                 return (f"Nothing is running. {self.part} stopped before it was finished.",
-                        "It starts again from the beginning when you press Run rounds.")
+                        ("It goes on from the same step" if self.opened else "It starts again from the beginning")
+                        + " when you press Run rounds.")
             return "Nothing is running.", "Press Run rounds to let them work on the question in the brief."
         if self.waiting.startswith("waiting for its turn"):
             return "This study waits for its turn.", self.waiting.split(". ", 1)[-1] + (
                 " now. One study works at a time, one round each.")
+        if self.waiting.startswith("waiting, because"):
+            return "This study waits for you, or for a plan limit.", self.waiting[17:] + "."
+        if m := re.match(r"round \d+: waiting for (\w+) until (.+?)\. ", self.waiting):
+            return (f"{self.part} waits for {NAMES[m[1]]}, whose plan limit is used up.",
+                    f"It goes on from this step at about {m[2]}. Nothing is lost.")
         if self.waiting:
             return "They are waiting. " + self.waiting[0].upper() + self.waiting[1:] + ".", ""
         return {

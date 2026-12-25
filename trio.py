@@ -558,6 +558,16 @@ def score_changes(ranked):
 
 
 # How the person can go on after a round that was set aside.
+CUT_OFF = """
+
+An earlier try at this step was cut off. What it left is still in this folder. Look at it first,
+and do not trust that any of it is finished or right."""
+
+
+def is_limit(error):
+    return "time limit" not in error and bool(re.search(r"\blimit|quota|exhausted|too many requests|\b429\b", error, re.I))
+
+
 GO_ON = {
     "smaller": "Start from branch round-{n}. Do only the smallest useful part of that work, beginning "
                "with what the auditors said must be fixed. Leave the rest for later rounds.",
@@ -622,14 +632,17 @@ class Line:
     """A line for something that all studies share, one at a time, first come first served.
     Everything is a file that a program holds, so one that is closed leaves the line."""
 
-    def __init__(self, what, who):
+    def __init__(self, what, who, key="", rank=None):
         self.dir, self.who, self.ticket, self.held = home() / what, who, None, None
+        self.key, self.rank = key, rank  # rank(key): who goes first, the lowest
         self.dir.mkdir(exist_ok=True)
 
     def join(self):
         name = f"{time.time_ns():020}-{os.getpid()}"
         self.hold, tmp = open(self.dir / f"{name}.new", "w"), self.dir / f"{name}.new"
         fcntl.flock(self.hold, fcntl.LOCK_EX)  # held before the others can see it
+        self.hold.write(self.key)
+        self.hold.flush()
         self.ticket = self.dir / f"{name}.wait"
         tmp.rename(self.ticket)
 
@@ -639,12 +652,16 @@ class Line:
             return True
         if not self.ticket:
             self.join()
+        live = []
         for t in sorted(self.dir.glob("*.wait")):
-            if t == self.ticket:
-                break
-            if locked(t):
-                return False
-            t.unlink(missing_ok=True)  # its program is gone
+            if t == self.ticket or locked(t):
+                live.append(t)
+            else:
+                t.unlink(missing_ok=True)  # its program is gone
+        if self.rank:
+            live.sort(key=lambda t: self.rank(t.read_text()))  # keeps the order between equals
+        if live[0] != self.ticket:
+            return False
         f = open(self.dir / "lock", "a")
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -675,6 +692,112 @@ class Line:
         """The study that has it now, or ""."""
         f = home() / what / "lock"
         return f.read_text() if locked(f) else ""
+
+
+# What the person keeps for their own use, and how the studies share the rest, is in plan.json.
+# Shares go by the time that the AIs worked for each study in the last seven days, because the
+# plans' own percentages also contain what the person used.
+NAMES = {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini"}
+KEEP = 20
+
+
+def plan():
+    p = read_json(home() / "plan.json", {})
+    return {"keep": {a: p.get("keep", {}).get(a, KEEP) for a in AIS}, "shares": p.get("shares", {})}
+
+
+def note_use(**what):
+    with open(home() / "usage.jsonl", "a") as f:
+        f.write(json.dumps({"t": time.time()} | what) + "\n")
+
+
+def usage():
+    f = home() / "usage.jsonl"
+    return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+
+
+def used_by():
+    """Seconds that the AIs worked for each study in the last seven days."""
+    out = {}
+    for x in usage():
+        if "path" in x and x["t"] > time.time() - 7 * 86400:
+            out[x["path"]] = out.get(x["path"], 0) + x["s"]
+    return out
+
+
+def turn_rank(path):
+    """The study that is furthest below its share goes first. Without shares: in order."""
+    shares = plan()["shares"]
+    if not shares:
+        return 0
+    share = shares.get(path, 10)
+    return used_by().get(path, 0) / share if share else float("inf")
+
+
+def usual_drop(ai):
+    """How much of its 5-hour limit one round usually takes, from the last few rounds."""
+    drops = sorted([x["drops"][ai] for x in usage() if ai in x.get("drops", {})][-5:])
+    return min(60, drops[len(drops) // 2]) if drops else 0
+
+
+def readings(ais, age=300):
+    """What is left of each plan, by the tools' own output, shared by all studies."""
+    f = home() / "limits.json"
+    known = read_json(f, {})
+    old = [a for a in ais if time.time() - known.get(a, {}).get("tried", 0) > age]
+    if old:
+        lim = Limits()
+        lim.listed = {a: time.time() for a in AIS}  # no need for the list of models
+        with cf.ThreadPoolExecutor() as pool:
+            list(pool.map(lim.read, old))
+        known = read_json(f, {})
+        for a in old:
+            got = lim.last[a]
+            known[a] = {"tried": got["tried"], **({"at": got["at"], "rows": [r | {"resets": r["resets"] if isinstance(
+                r["resets"], (int, float)) else None} for r in got["rows"]]} if not got["failed"]
+                        else {k: known.get(a, {}).get(k) for k in ("at", "rows")})}
+        write_json(f, known)
+    return {a: known[a]["rows"] for a in ais if known[a].get("rows")
+            and time.time() - known[a]["at"] < 3600}
+
+
+def when(t):
+    d = dt.datetime.fromtimestamp(t)
+    return d.strftime("%H:%M" if d.date() == dt.date.today() else "%a %H:%M")
+
+
+def allowed(ai, row):
+    """Whether the person said to use this limit anyway, until it resets."""
+    ok = read_json(home() / "spend.json", {}).get(f"{ai} {row['name']}")
+    return bool(ok) and (abs(ok["resets"] - row["resets"]) < 3600 if ok["resets"] and row["resets"]
+                         else time.time() - ok["at"] < 5 * 3600)
+
+
+def allow(ai, name):
+    row = next((r for r in readings([ai], 1e9).get(ai, []) if r["name"] == name), None)
+    if not row:
+        raise ValueError("That limit is not known.")
+    f = home() / "spend.json"
+    write_json(f, read_json(f, {}) | {f"{ai} {name}": {"resets": row["resets"], "at": time.time()}})
+
+
+def too_low(ais):
+    """The limits that are too low to start a round, unless the person says otherwise."""
+    keep, out = plan()["keep"], []
+    for a, rows in readings(ais).items():
+        for r in rows:
+            if r["name"] not in ("5-hour", "Week") or r["left"] is None or allowed(a, r):
+                continue
+            part = "its week" if r["name"] == "Week" else "its 5-hour limit"
+            text, usual = f"{NAMES[a]} has {r['left']:.0f}% of {part} left", usual_drop(a)
+            if r["left"] < keep[a]:
+                text += f", and you keep {keep[a]}% for yourself"
+            elif r["name"] == "5-hour" and r["left"] < usual:
+                text += f", and a round usually takes about {usual:.0f}%"
+            else:
+                continue
+            out.append({"ai": a, "row": r["name"], "text": text, "resets": r["resets"]})
+    return out
 
 
 def card_in_use(limit):
@@ -744,7 +867,7 @@ class Study:
 
     @contextlib.contextmanager
     def turn(self):
-        self.line = Line("turn", self.name)
+        self.line = Line("turn", self.name, str(self.dir), turn_rank)
         try:
             self.wait_turn()
             yield
@@ -929,7 +1052,7 @@ class Study:
                     return "nudge", text
             return None
         while True:
-            cfg, used = self.choice(ai, easy), {}
+            cfg, used, began = self.choice(ai, easy), {}, time.time()
             asked = cfg["model"]
             say(f"{ai}: working with {asked}" + (", the cheaper model" if cfg["easy"] else ""),
                 read=len(inbox))
@@ -951,8 +1074,10 @@ class Study:
                         continue
                 say(f"{ai}: unavailable{', resting it' if rest else ''}. {e}")
                 if rest:
-                    self.state["rest"][ai] = time.time() + self.cfg["loop"]["rest_minutes"] * 60
+                    self.state["rest"][ai] = self.rest_until(ai, str(e))
                 raise
+            finally:
+                note_use(path=str(self.dir), ai=ai, s=round(time.time() - began, 1))
         really = used.get("model") or asked
         self.used[ai] = really
         self.steps.append({"step": self.phase, "ai": ai, "model": really, "asked": asked,
@@ -970,28 +1095,59 @@ class Study:
         return [a for a in AIS if not self.is_off(a)
                 and self.state["rest"].get(a, 0) <= time.time()]
 
-    def team(self):
-        """The AIs that can work now. Waits until there are two: one alone has no auditor."""
+    def hold(self, ready, why):
+        """Wait until ready() gives something. Meanwhile another study can use the time."""
         told = None
-        while len(awake := self.awake()) < 2:
+        while not (out := ready()):
             self.check_stop()
-            on = [a for a in AIS if not self.is_off(a)]
-            if len(on) < 2:
-                msg = "two AIs are needed, so that one checks the other. Switch one on to go on"
-            else:
-                until = sorted(self.state["rest"].get(a, 0) for a in on)[1]
-                msg = ("fewer than two AIs available, waiting until "
-                       + dt.datetime.fromtimestamp(until).strftime("%H:%M"))
+            msg = why()
             if msg != told:
                 say(msg)
                 self.save()
                 told = msg
                 if self.line:
-                    self.line.leave()  # another study can use the time
+                    self.line.leave()
             time.sleep(2)
         if self.line and not self.line.held:
             self.wait_turn()
-        return awake
+        return out
+
+    def team(self):
+        """The AIs that can work now. Waits until there are two: one alone has no auditor."""
+        def why():
+            on = [a for a in AIS if not self.is_off(a)]
+            if len(on) < 2:
+                return "two AIs are needed, so that one checks the other. Switch one on to go on"
+            until = sorted(self.state["rest"].get(a, 0) for a in on)[1]
+            return f"fewer than two AIs available, waiting until {when(until)}"
+        return self.hold(lambda: a if len(a := self.awake()) >= 2 else None, why)
+
+    def budget(self):
+        """Before a round: is enough left of every plan? If not, the person decides."""
+        low, f = [], self.meta / "waits.json"
+
+        def ready():
+            low[:] = too_low(self.awake())
+            if low != read_json(f, []):
+                write_json(f, low)
+            return not low
+        try:
+            self.hold(ready, lambda: "waiting, because " + "; ".join(x["text"] for x in low))
+        finally:
+            f.unlink(missing_ok=True)
+
+    def rest_until(self, ai, error):
+        """When to try this AI again after it failed."""
+        if m := re.search(r"resets (?:at )?([^\n]+?\))", error):
+            t = claude_time(m[1])
+            if isinstance(t, float) and t > time.time():
+                return t + 60
+        if is_limit(error):
+            full = [r["resets"] for r in readings([ai], 0).get(ai, []) if r["left"] is not None
+                    and r["left"] < 2 and isinstance(r["resets"], (int, float))]
+            if full and max(full) > time.time():
+                return max(full) + 60
+        return time.time() + self.cfg["loop"]["rest_minutes"] * 60
 
     def each(self, ais, fn):
         """Run fn(ai) for several AIs at once, leaving out the ones that fail."""
@@ -1030,6 +1186,44 @@ class Study:
         c = json.loads(f.read_text()) if f.exists() else None
         return c if c and c["after"] == self.state["round"] else None
 
+    def was_cut(self, rec):
+        """Set aside because the lead could not go on, and not because of the auditors."""
+        return not rec["passed"] and rec.get("cut", "fix_of" not in rec and len(  # older records
+            rec["audits"]) <= self.cfg["loop"]["max_fixes"])
+
+    def failures(self):
+        """The newest rounds that failed their audit one after another. Cut-off ones do not count."""
+        out = []
+        for n in range(self.state["round"], 0, -1):
+            rec = read_json(self.meta / "rounds" / f"{n:03}.json")
+            if not rec or rec["passed"]:
+                break
+            if not self.was_cut(rec):
+                out.append(n)
+        return out[::-1]
+
+    def held_up(self):
+        """Why no new round may start before the person chooses, or ""."""
+        rec = self.last_record()
+        if not rec or rec["passed"]:
+            return ""
+        if c := self.choice_made():
+            return "This study is paused. Choose how to go on first." if c["how"] == "pause" else ""
+        if self.was_cut(rec) or len(f := self.failures()) < 2:
+            return ""
+        return (f"Rounds {f[-2]} and {f[-1]} did not pass the audit, so this study has stopped. "
+                "Choose how to go on first.")
+
+    def paused(self):
+        c = self.choice_made()
+        return bool(c and c["how"] == "pause")
+
+    def pause(self):
+        rec = self.last_record()
+        if not rec or rec["passed"]:
+            raise ValueError("There is no round that was set aside to go on from.")
+        write_json(self.meta / "next.json", {"after": rec["round"], "how": "pause", "sent": False, "text": ""})
+
     def go_on(self, how, words=""):
         rec = self.last_record()
         if how not in GO_ON or not rec or rec["passed"]:
@@ -1057,27 +1251,19 @@ class Study:
         if self.is_off(lead):
             say(f"{lead} has to be switched on for one more fix of its work")
             return False
-        try:  # what was set aside, on top of what the study is now
-            tree = self.git("merge-tree", "--write-tree", "HEAD", old["commit"]).split()[0]
-        except subprocess.CalledProcessError:
+        ref = self.refit(old["commit"])
+        if not ref:
             say(f"the work of round {was} no longer fits the study. Choose another way to go on")
             return False
         say(f"round {n}: one more fix of round {was}, {lead} leads "
             f"\"{old['proposals'][0]['proposal']['title']}\"")
-        self.step("fix")
         best = {k: v for k, v in old["proposals"][0].items() if k in ("author", "id", "proposal", "score")}
         best |= {"reviews": [], "asked": []}
-        audits = {f"auditor {i + 1}": v for i, v in enumerate(old["audits"][-1].values())}
-        folder = self.copy(f"{lead}-work", tree, chosen__json=best["proposal"],
-                           summary__json=old["summary"], audits__json=audits)
-        try:
-            summary = self.call(lead, folder, FIX, "summary")
-        except Unavailable:
-            return False  # the choice stays, so the next start tries it again
-        self.talk("fix", lead, list(old["audits"][-1]), summary)
         rec = {"round": n, "proposals": [best], "audits": [], "steps": self.steps, "fix_of": was,
                "routine": {"cheaper": False, "why": "fixes always go to the main model"}}
-        return self.judge(n, rec, best, lead, folder, summary, 0)
+        self.step("fix")
+        return self.carry({"n": n, "at": "fix", "rec": rec, "best": best, "lead": lead, "ref": ref,
+                           "summary": old["summary"], "audits": old["audits"][-1], "tries": 0})
 
     # -- one round
 
@@ -1218,6 +1404,15 @@ class Study:
         self.arrived = len(self.messages())
         self.commit("edits by hand")
         self.check_results()
+        o = read_json(self.meta / "open.json")
+        if o and o["n"] == n:
+            self.arrived = o["arrived"]
+            merged = o["at"] == "finish" and not self.git("rev-list", "-1", o["ref"], "^HEAD")
+            if merged or o["head"] == self.head() or not o.get("ref") or self.renew(o):
+                say(f"round {n}: goes on from the {o['at']}, led by {o['lead']}")
+                return self.carry(o)
+            say(f"round {n}: its work no longer fits the study, so it starts again")
+            (self.meta / "open.json").unlink()
         choice = self.take_choice()
         if choice and choice["how"] == "fix":
             return self.one_more_fix(n)
@@ -1237,66 +1432,136 @@ class Study:
             easy, why = False, "using cheaper models for easy work is switched off"
         rec["routine"] = {"cheaper": easy, "why": why}
         say(f"round {n}: the work goes to the {'cheaper' if easy else 'main'} model, because {why}")
-        folder = self.copy(f"{lead}-work", chosen__json=best["proposal"],
-                           critiques__json=[unnamed(v) for v in best["reviews"]],
-                           **({"replies__json": best["replies"]} if "replies" in best else {}))
+        return self.carry({"n": n, "at": "work", "rec": rec, "best": best, "lead": lead,
+                           "easy": easy, "tries": self.cfg["loop"]["max_fixes"]})
+
+    # Once a lead was chosen, the round is kept in open.json and goes on from the same step
+    # after a plan limit, a stop or a restart. That file is the only place it is kept.
+
+    def head(self):
+        return self.git("rev-parse", "HEAD").strip()
+
+    def refit(self, commit):
+        """The same work on top of what the study is now, or None if the two do not fit."""
         try:
-            self.phase = "work"
-            summary = self.call(lead, folder, WORK + (ROUTINE if easy else ""), "summary",
-                                easy=easy)
-            # It may have ended up with the main model, if the cheaper one was refused.
-            easy = rec["routine"]["cheaper"] = self.steps[-1]["cheaper"]
-            if easy:
-                self.undo(folder, "CLAIMS.md", "stages.json")
-            self.talk("work", lead, [a for a in AIS if a != lead], summary)
-        except Unavailable:
-            return True  # nothing was merged, so the round simply starts again
-        return self.judge(n, rec, best, lead, folder, summary, self.cfg["loop"]["max_fixes"])
+            tree = self.git("merge-tree", "--write-tree", "HEAD", commit).split()[0]
+        except subprocess.CalledProcessError:
+            return None
+        return self.git("commit-tree", tree, "-p", "HEAD", "-m",
+                        self.git("log", "-1", "--format=%B", commit).strip()).strip()
 
-    def judge(self, n, rec, best, lead, folder, summary, fixes):
-        """The audit, with up to `fixes` tries to satisfy it. The only way into the study."""
-        passed = False
+    def renew(self, o):
+        o.update(ref=self.refit(o["ref"]), begun=False, head=self.head())
+        return o["ref"]
 
-        def audit(a):
-            out = self.call(a, self.copy(f"{a}-audit", commit, chosen__json=best["proposal"],
-                                         summary__json=summary, changes__diff=diff),
-                            AUDIT, "verdict")
-            self.talk("audit", a, [lead], out)
-            return out
-        for attempt in range(fixes + 1):
-            self.check_stop()
-            commit = self.capture(folder, f"round {n}: {best['proposal']['title']}")
-            diff = self.git("diff", "HEAD", commit)
-            audits = {}
-            while not audits:  # work never goes in without another company's AI checking it
-                self.team()
-                self.step("audit")
-                audits = self.each([a for a in self.awake() if a != lead], audit)
-            rec["audits"].append(audits)
-            passed = all(a["verdict"] == "pass" and not a.get("blocking")
-                         for a in audits.values())
-            if passed or attempt == fixes:
-                break
-            say(f"round {n}: blocked, {lead} is fixing")
-            (folder / "_trio" / "audits.json").write_text(json.dumps(
-                {f"auditor {i + 1}": v for i, v in enumerate(audits.values())}, indent=1))
+    def ask_lead(self, o, folder, task, easy=False):
+        """The lead's own step. At a plan limit the round waits here. None: it cannot go on."""
+        lead, tries = o["lead"], 0
+        while not self.is_off(lead) and tries < 6:
+            if lead not in self.awake():
+                self.hold(lambda: self.is_off(lead) or lead in self.awake(), lambda: (
+                    f"round {o['n']}: waiting for {lead} until {when(self.state['rest'].get(lead, 0))}. "
+                    "The round goes on from this step"))
+                continue
             try:
-                self.phase = "fix"  # always with the main model
-                summary = self.call(lead, folder, FIX, "summary")
-                self.talk("fix", lead, list(audits), summary)
-            except Unavailable:
-                break
-        rec.update(lead=lead, summary=summary, passed=passed, commit=commit)
-        self.finish(n, rec, best)
-        return True
+                return self.call(lead, folder, task + (CUT_OFF if o.get("begun") else ""), "summary", easy=easy)
+            except Unavailable as e:
+                if isinstance(e, SwitchedOff) or not is_limit(str(e)):
+                    return None
+                o["begun"], tries = True, tries + 1
+        return None
 
-    def finish(self, n, rec, best):
+    def carry(self, o):
+        """Work, audit and fixes of one round. The audit in here is the only way into the study."""
+        n, rec, best, lead = o["n"], o["rec"], o["best"], o["lead"]
+        self.steps, extra = rec["steps"], {"replies__json": best["replies"]} if "replies" in best else {}
+        others = lambda: [a for a in self.awake() if a != lead]
+
+        def keep():
+            o.update(head=self.head(), arrived=self.arrived)
+            write_json(self.meta / "open.json", o)
+
+        def close(passed, cut=False):
+            rec.update(lead=lead, summary=o["summary"], passed=passed, commit=o["ref"], cut=cut)
+            if o["at"] != "finish":
+                o["at"] = "finish"
+                keep()
+            self.finish(n, rec, best, o["head"])
+            (self.meta / "open.json").unlink()
+            return True
+        if o["at"] == "finish":  # it was closed while it wrote down the result
+            return close(rec["passed"], rec["cut"])
+        while True:
+            keep()
+            self.check_stop()
+            if o["at"] == "audit":
+                diff, audits = self.git("diff", "HEAD", o["ref"]), {}
+
+                def audit(a):
+                    out = self.call(a, self.copy(f"{a}-audit", o["ref"], chosen__json=best["proposal"],
+                                                 summary__json=o["summary"], changes__diff=diff),
+                                    AUDIT, "verdict")
+                    self.talk("audit", a, [lead], out)
+                    return out
+                while not audits:  # work never goes in without another company's AI checking it
+                    if not others():
+                        self.team()
+                    self.step("audit")
+                    audits = self.each(others(), audit)
+                rec["audits"].append(audits)
+                o["audits"] = audits
+                passed = all(a["verdict"] == "pass" and not a.get("blocking") for a in audits.values())
+                if passed or not o["tries"]:
+                    return close(passed)
+                o.update(at="fix", begun=False, tries=o["tries"] - 1)
+                say(f"round {n}: blocked, {lead} is fixing")
+                continue
+            fix, folder = o["at"] == "fix", self.meta / "copies" / f"{lead}-work"
+            if not (o.get("begun") and folder.exists()):
+                folder = self.copy(f"{lead}-work", o.get("ref") or "HEAD", chosen__json=best["proposal"],
+                                   critiques__json=[unnamed(v) for v in best["reviews"]], **extra)
+                if fix:
+                    for name, data in (("summary", o["summary"]), ("audits", {
+                            f"auditor {i + 1}": v for i, v in enumerate(o["audits"].values())})):
+                        (folder / "_trio" / f"{name}.json").write_text(json.dumps(data, indent=1))
+            # Written down only after the first try, so that a clean start gets no such note.
+            write_json(self.meta / "open.json", o | {"begun": True})
+            self.phase, easy = o["at"], not fix and o["easy"]  # a fix is always for the main model
+            summary = self.ask_lead(o, folder, FIX if fix else WORK + (ROUTINE if easy else ""), easy)
+            if not summary:
+                if rec["audits"]:
+                    return close(False, cut=True)
+                (self.meta / "open.json").unlink()  # nothing was checked yet, so nothing is kept
+                return "fix_of" not in rec  # that choice stays, so the next start tries it again
+            if not fix:
+                # It may have ended up with the main model, if the cheaper one was refused.
+                easy = rec["routine"]["cheaper"] = self.steps[-1]["cheaper"]
+                if easy:
+                    self.undo(folder, "CLAIMS.md", "stages.json")
+            self.talk(o["at"], lead, list(o["audits"]) if fix else [a for a in AIS if a != lead], summary)
+            o.update(summary=summary, at="audit", begun=False,
+                     ref=self.capture(folder, f"round {n}: {best['proposal']['title']}"))
+
+    def note_drops(self, before):
+        """How much of each 5-hour limit this round took, with whatever the person used meanwhile."""
+        five, drops = lambda rows: next((r for r in rows if r["name"] == "5-hour"), None), {}
+        for a, rows in readings(list(before), 60).items():
+            x, y = five(before[a]), five(rows)
+            if x and y and None not in (x["left"], y["left"], x["resets"], y["resets"]) \
+                    and abs(x["resets"] - y["resets"]) < 600 and x["left"] > y["left"]:
+                drops[a] = round(x["left"] - y["left"], 1)
+        if drops:
+            note_use(drops=drops)
+
+    def finish(self, n, rec, best, base):
+        """Write down the result of a round that built on `base`. Doing it twice changes nothing."""
         self.git("update-ref", f"refs/heads/round-{n}", rec["commit"])
         if rec["passed"]:
-            new = [f for f in self.git("diff", "--name-only", "--diff-filter=AM", "HEAD",
+            new = [f for f in self.git("diff", "--name-only", "--diff-filter=AM", base,
                                        rec["commit"], "--", "jobs").splitlines()
                    if f.endswith(".sh")]
-            self.git("merge", "-q", "--ff-only", rec["commit"])
+            if self.git("rev-list", "-1", rec["commit"], "^HEAD"):
+                self.git("merge", "-q", "--ff-only", rec["commit"])
             self.state["jobs"] += [{"id": f"r{n}-{Path(f).stem}", "script": f,
                                     "commit": rec["commit"], "status": "waiting"} for f in new]
         last = rec["audits"][-1]
@@ -1316,7 +1581,8 @@ class Study:
         lines += score_changes(rec["proposals"])
         if len(last) == 1:
             lines.append("- Only one auditor was available for the last check.")
-        self.log("\n".join(lines))
+        if lines[0].rsplit(" (", 1)[0] + " (" not in (self.dir / "LOG.md").read_text():
+            self.log("\n".join(lines))
         (self.meta / "rounds").mkdir(exist_ok=True)
         (self.meta / "rounds" / f"{n:03}.json").write_text(json.dumps(rec, indent=1))
         self.commit(f"round {n}: log")
@@ -1551,10 +1817,14 @@ def limits_claude(run):
 
 def claude_time(text):
     """'Jan 8, 3pm (America/New_York)' as a timestamp, or the text itself if it looks new."""
-    m = re.fullmatch(r"(\w{3}) (\d+), (\d+)(?::(\d+))?(am|pm) \((.+)\)", text.strip())
+    text = text.strip()
     try:
-        zone = zoneinfo.ZoneInfo(m[6])
+        zone = zoneinfo.ZoneInfo(re.search(r"\((.+)\)$", text)[1])
         today = dt.datetime.now(zone)
+        if re.match(r"\d", text):  # only a time, so the next time the clock shows it
+            t = claude_time(f"{today:%b} {today.day}, {text}")
+            return t if t > time.time() else t + 86400
+        m = re.fullmatch(r"(\w{3}) (\d+), (\d+)(?::(\d+))?(am|pm) \((.+)\)", text)
         when = dt.datetime.strptime(f"{today.year} {m[1]} {m[2]} {m[3]}:{m[4] or '00'}{m[5]}",
                                     "%Y %b %d %I:%M%p").replace(tzinfo=zone)
         if when < today - dt.timedelta(days=180):  # it is December and the reset in January
@@ -1838,7 +2108,8 @@ class Page:
                 "discuss": s.option("discuss"), "cheaper": s.option("cheaper"), "round": s.state["round"],
                 "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "study": s.dir.name,
                 "name": s.name, "story": story.state(busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready,
-                                                         [i | {"id": j["id"]} for j, i in runs]),
+                                                         [i | {"id": j["id"]} for j, i in runs],
+                                                         (s.meta / "open.json").exists(), s.paused()),
                 "goon": self.go_on(s, story, busy, on), "ready": ready, "receipt": story.receipt(inbox, busy, on),
                 "research": self.current(s, story, asked),
                 "needs": self.needs(s, busy, on, asked, story),
@@ -1876,14 +2147,15 @@ class Page:
         on = [a for a in AIS if not s.is_off(a)]
         asked, runs = s.waiting(), [i | {"id": j["id"]} for j, i in s.running()]
         ready = self.view.ready((s.dir / "BRIEF.md").read_text())
-        st = story.state(busy, on, {}, len(asked), s.cfg["loop"]["max_fixes"], ready, runs)
+        st = story.state(busy, on, {}, len(asked), s.cfg["loop"]["max_fixes"], ready, runs,
+                         (s.meta / "open.json").exists(), s.paused())
         r = self.current(s, story, asked)
         stage = next((x["name"] for x in r["stages"] if x["status"] == "in progress"), "")
         return {"id": about["id"], "name": s.name, "question": r["plain"] or r["question"], "stage": stage,
                 "done": sum(x["status"] == "done" for x in r["stages"]), "of": len(r["stages"]),
                 "facts": r["facts"], "now": st["now"], "next": st["next"], "busy": busy,
                 "working": bool(busy and st["who"]) or any(i["status"] == "running" for i in runs),
-                "waits": bool(runs) or busy and st["now"].startswith("This study waits"),
+                "paused": s.paused() and not busy, "waits": bool(runs) or busy and st["now"].startswith("This study waits"),
                 "needs": self.needs(s, busy, on, asked, story)}
 
     def go_on(self, s, story, busy, on):
@@ -1908,7 +2180,9 @@ class Page:
                          "aside again.", f"About {k} AI steps.",
                          "" if last["lead"] in on else f"Switch {lead} on first, because it did this work."),
                         ("else", "Try something else", "The next round makes new proposals and does not build on "
-                         f"this work, which stays saved on its branch, round-{n}.", whole, ""))]}
+                         f"this work, which stays saved on its branch, round-{n}.", whole, ""))] + [
+                    {"how": "pause", "name": "Pause this study", "what": "Nothing starts until you choose "
+                     "something else here.", "steps": "No AI steps.", "no": "", "text": ""}]}
 
     def models(self, s, a):
         """What is chosen for this AI, and any of those models that was refused."""
@@ -1955,9 +2229,19 @@ class Page:
             out.append({"text": "They ask: " + story.question + (
                 "\nYour answer is saved. Press Run rounds to go on." if story.answered else
                 "\nAnswer in the message box, then press Run rounds."), "go": "say"})
+        for x in (read_json(s.meta / "waits.json", []) if busy else []):
+            name, till = NAMES[x["ai"]], f" until {when(x['resets'])}" if x["resets"] else ""
+            out.append({"text": x["text"] + ", so this study waits" + till + ".", "go": "", "ask": [
+                {"label": f"Use {name} anyway{till}", "do": "spend", "ai": x["ai"], "row": x["row"]},
+                {"label": f"Go on without {name}", "do": "switch", "ai": x["ai"], "on": False}]})
         g = self.go_on(s, story, busy, on)
         if g and not busy and not g["began"] and not g["chosen"]:
-            out.append({"text": f"Round {g['round']} did not pass the audit and was set aside. "
+            out.append({"text": f"Rounds {f[-2]} and {f[-1]} did not pass the audit, so this study has "
+                                "stopped. How do you want to go on?" if len(f := s.failures()) > 1
+                                and s.held_up() else
+                                f"Round {g['round']} was set aside because its lead could not go on. "
+                                "How do you want to go on?" if s.was_cut(s.last_record()) else
+                                f"Round {g['round']} did not pass the audit and was set aside. "
                                 "How do you want to go on?", "go": "goon"})
         if len(on) < 2:
             out.append({"text": "At least two AIs must be on, because no work is kept until "
@@ -2050,6 +2334,8 @@ class Page:
             s.tell(text, to)
         elif what == "switch" and q.get("ai") in AIS:
             s.switch(q["ai"], bool(q.get("on")))
+        elif what == "spend" and q.get("ai") in AIS:
+            allow(q["ai"], q.get("row"))
         elif what in ("discuss", "cheaper"):
             s.set_option(what, bool(q.get("on")))
         elif what == "models" and q.get("ai") in AIS:
@@ -2062,6 +2348,8 @@ class Page:
         elif what == "run":
             if not self.view.ready((s.dir / "BRIEF.md").read_text()):
                 raise ValueError(NO_QUESTION)
+            if why := s.held_up():
+                raise ValueError(why)
             self.start(s, "run", "--rounds", str(min(50, max(1, int(q.get("rounds", 1))))))
         elif what == "stop" and s.busy():
             (s.meta / "STOP").touch()
@@ -2091,6 +2379,8 @@ class Page:
                 raise ValueError("That round has already been continued.")
             if way["no"]:
                 raise ValueError(way["no"])
+            if way["how"] == "pause":
+                return s.pause()
             words = str(q.get("words") or "")[:4000]
             if q.get("text") != go_on_text(way["how"], g["round"], words, s.choice_made()):
                 raise ValueError("The message has changed. Read it again before you send it.")
@@ -2130,11 +2420,33 @@ class Home:
 
     def look(self):
         return {"studies": [self.page(x["id"]).card(x) for x in self.listed()],
-                "turn": Line.holder("turn"), "card": Line.holder("card"),
-                "update": version() != self.version}
+                "plan": self.plan(), "update": version() != self.version}
+
+    def plan(self):
+        p, used, all_ = plan(), used_by(), self.listed()
+        total = sum(used.get(x["path"], 0) for x in all_)
+        even = round(100 / max(1, len(all_)))
+        return {"keep": p["keep"], "set": bool(p["shares"]), "shares": [
+            {"id": x["id"], "name": x["name"], "share": p["shares"].get(x["path"], 10 if p["shares"] else even),
+             "used": round(100 * used.get(x["path"], 0) / total) if total else None} for x in all_
+            if Path(x["path"]).exists()]}
+
+    def set_plan(self, q):
+        def number(x):
+            if isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 100:
+                raise ValueError("Give a whole number from 0 to 100.")
+            return x
+        keep, shares = q.get("keep") or {}, q.get("shares") or {}
+        new = {"keep": {a: number(keep.get(a)) for a in AIS},
+               "shares": {x["path"]: number(shares[x["id"]]) for x in self.listed() if x["id"] in shares}}
+        if shares and not sum(new["shares"].values()):
+            raise ValueError("At least one study needs a share.")
+        write_json(home() / "plan.json", new)
 
     def do(self, q):
-        if q["do"] == "forget":
+        if q["do"] == "plan":
+            self.set_plan(q)
+        elif q["do"] == "forget":
             left = [x for x in self.listed() if x["id"] != q.get("study")]
             write_json(home() / "studies.json", [{"path": x["path"], "name": x["name"]} for x in left])
         else:
@@ -2278,7 +2590,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     self.send(200, {})
                     threading.Timer(0.3, load_new).start()
                     return None
-                if q.get("do") in ("new-study", "forget"):
+                if q.get("do") in ("new-study", "forget", "plan"):
                     house.do(q)
                 else:
                     house.page(q.get("study")).do(q)
@@ -2488,6 +2800,7 @@ def main():
     elif a.cmd == "pitch":
         s.commit("edits by hand")
         with s.turn():
+            s.budget()
             ranked = s.propose(PITCH)
         out = ["# Pitches\n", *score_changes(ranked), ""]
         for r in ranked:
@@ -2509,8 +2822,14 @@ def main():
             while s.state["round"] < target:
                 s.check_stop()
                 s.between_rounds()
+                if why := s.held_up():
+                    say(why)
+                    break
                 with s.turn():
+                    s.budget()
+                    before = readings(s.awake())
                     going = s.round()
+                    s.note_drops(before)
                 if not going:
                     break
             if s.cfg["jobs"]["run"] == "auto":

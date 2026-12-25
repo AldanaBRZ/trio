@@ -85,6 +85,16 @@ Approved experiments run beside that, one after another, because they share the 
 If another program is using the card, the experiment waits and the page says so. Trio never
 stops other programs. An experiment's results go into its study before its next round.
 
+- **Your limits.** You keep a part of each plan for yourself, 20% unless you change it. When less
+  is left, no new round starts: "Needs you" asks whether to use that AI anyway, or go on without
+  it. A round also waits when a 5-hour limit has less left than a round usually takes.
+- **Shares.** Give each study a share, for example 60, 30 and 10. The study that is furthest below
+  its share works next, counted by the time the AIs worked in the last seven days.
+- **A limit in the middle of a round.** When the lead runs out, the round waits for the reset and
+  goes on from the same step, also after a restart. Such a round is not a failed one.
+- **The stop rule.** After two failed audits in a row, a study stops and asks how to go on. You can
+  also pause it.
+
 ## From a terminal
 
     python3 trio.py pitch ~/my-study                     # let them propose questions
@@ -120,7 +130,8 @@ stand-in programs instead of the real AIs. With the real tools, only pitching to
 criticising, discussing, working, auditing and fixing have run so far, on one computer. Everything
 else has been tried only with stand-ins, including going on after a round that was set aside with
 "One more fix", declining an experiment, cheaper models for routine work,
-falling back when a model is refused, approving an experiment, and several studies at once. No finding made with Trio has been published or checked by others yet.
+falling back when a model is refused, approving an experiment, several studies at once, waiting for a
+plan limit, shares, and the stop rule. No finding made with Trio has been published or checked by others yet.
 
 ## License
 
