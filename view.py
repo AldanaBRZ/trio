@@ -496,6 +496,42 @@ def short(did):
             "way": sentence(did["open_problems"]) if isinstance(did.get("open_problems"), str) else ""}
 
 
+def few(text, words):
+    """A short field as the AIs handed it in, or "" if it is missing or longer than agreed."""
+    text = " ".join(text.split()) if isinstance(text, str) else ""
+    return text if len(text.split()) <= words and len(text) <= words * 10 else ""
+
+
+def experiment(handed_in, script, about):
+    """What the person needs to decide on an experiment. Without the short fields it is the start
+    of the script's own description, and nothing is made up for the rest."""
+    mine = next((x for x in handed_in if isinstance(x, dict) and x.get("script") == script), {}
+                ) if isinstance(handed_in, list) else {}
+    out = {k: few(mine.get(k), n) for k, n in (("what", 35), ("why", 35), ("time", 18), ("uses", 30),
+                                                ("touches", 38), ("stop", 30))}
+    said = mine.get("outcomes")
+    said = said if isinstance(said, list) else []
+    out["outcomes"] = [t for x in said[:6] if (t := few(x, 30))]
+    out["full"] = all(out.values()) and len(out["outcomes"]) == len(said)
+    if not out["what"]:
+        text, line = re.sub(r"\A[A-Z ,]{8,}:?\n|\*\*|`", "", about), ""
+        text = " ".join(text.split("\n\n")[0].split())
+        for _ in range(3):
+            text = text.strip()
+            one = sentence(text)
+            if not one or len((line + " " + one).split()) > 50:
+                break
+            line, text = (line + " " + one).strip(), text[len(one):]
+        out["what"] = line
+    if not out["time"] and (m := re.search(r"^(?:HOW LONG|TIME|DURATION)[^:\n]*:\s*(.+?)(?=\n\s*\n|\Z)", about, re.S | re.M)):
+        out["time"] = few(sentence(m[1]), 30)
+    return out
+
+
+def answer(data):
+    return few(data.get("answer"), 45) if isinstance(data, dict) else ""
+
+
 def claims(text):
     """The entries of CLAIMS.md. Returns them, and whether text was left that is no entry."""
     found, title, fields, body, loose = [], None, {}, [], False

@@ -90,6 +90,9 @@ passes work between you. The folder you are in is your own copy of the study.
   a small pilot. Say in a comment on top what result would count against the hypothesis.
   Start that comment with what the script does and how long it should take, in plain words:
   the person reads it before approving.
+- The script also writes $TRIO_OUT/answer.json, from its own output: {"answer": "what came out, in
+  one plain sentence of at most 30 words"}. The person reads it first, so it must also be right
+  when the result is unclear or a part failed.
 - If a result is worth a chart, the script also writes $TRIO_OUT/chart.json (or
   chart-NAME.json), from its own output: {"title": "...", "x_label": "...", "y_label": "...",
   "note": "...", "series": [{"name": "...", "points": [{"x": 1, "y": 0.2, "low": 0.1,
@@ -191,10 +194,18 @@ End with only this JSON:
 {"summary": "what you did and found", "disagreements": "...", "open_problems": "...",
  "library": [{"kind": "paper" or "tool", "title": "...", "note": "what it shows or does, and
  its limits, in 1 or 2 sentences", "source": "..."}],
+ "experiments": [{"script": "jobs/NAME.sh", "what": "what it does, at most 25 words",
+ "why": "what we learn from it, at most 25 words", "time": "how long, at most 12 words",
+ "uses": "graphics card, memory, programs, internet: at most 20 words",
+ "touches": "every file or folder outside $TRIO_OUT that it may write, change or delete, and any
+ other risk: at most 25 words", "stop": "what ends it, and what it leaves running: at most 20
+ words", "outcomes": ["If ..., then ...: one line for each possible result, at most 20 words"]}],
  "short": "one plain sentence of at most 25 words: what came out",
  "points": ["at most three short points, of at most 15 words each, that the person must know"],
  "plain_summary": "3 to 5 sentences for a reader outside the field: what you tried, what
  came out, what it means and what it does not. No jargon."}
+"experiments" has one entry for each script in jobs/ that you hand in, else it is empty. The
+person decides from it whether the script may run. A field that is too long is not shown.
 The person reads "short" and "points" first, so they must not claim more than the rest."""
 
 AUDIT = """\
@@ -208,7 +219,8 @@ Block only on things that make the work wrong, unsafe or misleading. That includ
 "points" or plain_summary that claims more than was shown: the person reads those first. It also
 includes a step in stages.json marked "done" without evidence that holds, a finding from
 _trio/library.json that was used without a new check here, and an entry under "library" in the
-summary that says more than its source.
+summary that says more than its source. Compare each entry under "experiments" with its script,
+line by line: block if it is missing, wrong, or leaves out a risk, for the person approves from it.
 If _trio/problems.json is there, it lists what auditors blocked on earlier, each with an id.
 Check each one yourself in this work, and give it in "earlier" as fixed or not. If one is not
 fixed and still makes the work wrong, unsafe or misleading, the verdict is "block". Do not
@@ -224,7 +236,7 @@ it is there, lists every problem so far and whether an auditor found it fixed. F
 Where an auditor is wrong, leave the work and explain why, with evidence.
 End with only this JSON, with the other fields as before, for the work as it is now:
 {"summary": "...", "disagreements": "...", "open_problems": "...", "library": [],
- "short": "...", "points": ["..."], "plain_summary": "..."}"""
+ "experiments": [], "short": "...", "points": ["..."], "plain_summary": "..."}"""
 
 NAME = """\
 Give this research question a short name for a list: 3 to 6 plain words in sentence case that
@@ -2362,7 +2374,9 @@ class Page:
             jobs.append({"id": j["id"], "script": j["script"],
                          "run": i and {"status": i["status"], "why": i["why"], "other": i.get("other"),
                                        "at": i["at"]}, "text": text,
-                         "about": re.sub(r"(?m)^#+ ?", "", about[1]).strip() if about else "",
+                         "about": (words := re.sub(r"(?m)^#+ ?", "", about[1]).strip() if about else ""),
+                         "card": self.view.experiment(r and r["experiments"], j["script"], words),
+                         "hours": s.cfg["jobs"]["hours"],
                          "audits": r["audits"] if r else [],
                          "files": s.git("show", "--stat", "--format=", j["commit"])})
         on = [a for a in AIS if not s.is_off(a)]
@@ -2540,7 +2554,7 @@ class Page:
                     "title": str(rec["proposals"][0]["proposal"]["title"]),
                     "plain": str(did.get("plain_summary") or ""), "from": rec.get("fix_of") or rec.get("from")
                     or (asked.get(rec["round"]) if "problems" not in rec else None),
-                    **self.view.short(did), "problems": rec.get("problems"), "cut": bool(rec.get("cut")),
+                    **self.view.short(did), "experiments": did.get("experiments"), "problems": rec.get("problems"), "cut": bool(rec.get("cut")),
                     "left": [self.view.sentence(t) for t in (
                         [p["text"] for p in rec["problems"] if not p["fixed"]] if "problems" in rec else
                         [str(b) for v in last.values() for b in v.get("blocking") or []])],
@@ -2580,8 +2594,11 @@ class Page:
                 tail = (out / "output.log").read_text(errors="replace").strip()[-800:]
             except (OSError, ValueError):
                 run, tail = {}, ""
+            answer = ""
+            if j["id"] not in changed and f"results/{j['id']}/answer.json" in j.get("files", {}):
+                answer = self.view.answer(read_json(out / "answer.json", None))
             results.append({"id": j["id"], "status": j["status"], "ok": j["id"] not in changed,
-                            "charts": charts, "odd": odd, "files": list(j.get("files", {})),
+                            "answer": answer, "charts": charts, "odd": odd, "files": list(j.get("files", {})),
                             "seconds": run.get("seconds"), "exit": run.get("exit"),
                             "tail": tail if j["status"] == "failed" else ""})
         no = [{"id": j["id"], "reason": why} for j in reversed(s.state["jobs"])

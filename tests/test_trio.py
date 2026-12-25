@@ -68,7 +68,7 @@ elif "Score 0-10" in task: r = {"reviews": [{"id": p["id"], "score": 5, "stronge
 elif "Try to break it" in task and (ctl / "block").exists() and ((ctl / "always").exists() or me == "gemini" and not (ctl / "blocked").exists()): (ctl / "blocked").touch(); r = {"verdict": "block", "checked": ["ran it"], "blocking": ["seed is wrong"], "minor": []}
 elif "Try to break it" in task: r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []}
 else:
-    Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho in $(date +%s%N) $TRIO_OUT >> $FAKE/jobs; while [ -e $FAKE/slow ]; do sleep .1; done; echo out $(date +%s%N) $TRIO_OUT >> $FAKE/jobs\necho 42 > $TRIO_OUT/n\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
+    Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho in $(date +%s%N) $TRIO_OUT >> $FAKE/jobs; while [ -e $FAKE/slow ]; do sleep .1; done; echo out $(date +%s%N) $TRIO_OUT >> $FAKE/jobs\necho 42 > $TRIO_OUT/n\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\necho '{\"answer\": \"It was 42.\"}' > $TRIO_OUT/answer.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
 if "verdict" in r and (ctl / "earlier").exists() and Path("_trio/problems.json").exists():
     r["earlier"] = json.loads((ctl / "earlier").read_text()).get(me, [])
 if "summary" in r and (ctl / "short").exists(): r |= json.loads((ctl / "short").read_text())
@@ -391,11 +391,11 @@ class Web(Base):
         look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); research = lambda: json.loads(self.req("GET", "/research")[1])
         self.assertEqual((look()["needs"], research()["claims"], research()["loose"], research()["results"], research()["rounds"]), ([], [], False, [], []))
         self.cli("run", "--rounds", "1"); d = look()
-        self.assertEqual([n["go"] for n in d["needs"]], ["Experiments"]); self.assertEqual(d["jobs"][0]["about"], "Runs the pilot. One minute.\nCounts against: a flat line.")
+        self.assertEqual([n["go"] for n in d["needs"]], ["Experiments"]); self.assertEqual(d["jobs"][0]["about"], "Runs the pilot. One minute.\nCounts against: a flat line."); self.assertEqual((d["jobs"][0]["card"]["what"][:15], d["jobs"][0]["card"]["full"]), ("Runs the pilot.", False))
         self.assertEqual([x["mark"] for x in d["story"]["steps"]], ["done"] * 5 + ["skipped", "done"]); self.assertIn("passed the audit", d["story"]["now"])
         x = research()["rounds"][0]; self.assertEqual((x["plain"], x["passed"], x["lead"], x["fixes"]), ("They tried a thing.", True, "gemini", 0))
-        self.cli("approve", "r1-pilot"); self.assertEqual(look()["needs"], []); c = research()["results"][0]; self.assertEqual((c["ok"], c["charts"][0]["series"][0]["points"][0]["n"]), (True, 5))
-        (self.d / "results/r1-pilot/chart.json").write_text("{}"); self.assertIn("no longer what", look()["needs"][0]["text"]); c = research()["results"][0]; self.assertEqual((c["ok"], c["charts"]), (False, []))
+        self.cli("approve", "r1-pilot"); self.assertEqual(look()["needs"], []); c = research()["results"][0]; self.assertEqual((c["ok"], c["answer"], c["charts"][0]["series"][0]["points"][0]["n"]), (True, "It was 42.", 5))
+        (self.d / "results/r1-pilot/chart.json").write_text("{}"); self.assertIn("no longer what", look()["needs"][0]["text"]); c = research()["results"][0]; self.assertEqual((c["ok"], c["answer"], c["charts"]), (False, "", []))
         self.cli("off", "gpt"); self.cli("off", "claude"); self.assertTrue(any("two AIs must be on" in n["text"] for n in look()["needs"]))
 
     def test_new_version_loads_and_the_run_goes_on(self):
@@ -787,6 +787,14 @@ class View(unittest.TestCase):
     def test_story_every_model_that_answered(self):
         import trio; got = {"session": None}; ev = lambda m, **k: trio.read_event("claude", {"type": "assistant", "message": {"model": m, "content": []}} | k, got)
         ev("m-1"); ev("m-1"); ev("helper", parent_tool_use_id="x"); ev("m-2"); self.assertEqual((got["models"], got["model"]), (["m-1", "m-2"], "m-2"))
+
+    def test_story_experiment_in_short(self):
+        e = view.experiment; card = {"script": "jobs/a.sh", "what": "Counts.", "why": "To know.", "time": "5 minutes", "uses": "The graphics card.", "touches": "Nothing else.", "stop": "It ends by itself.", "outcomes": ["If more, then yes.", "If fewer, then no."]}
+        self.assertEqual(e([{"script": "jobs/b.sh", "what": "Other."}, 3, card], "jobs/a.sh", "x"), {k: v for k, v in card.items() if k != "script"} | {"full": True})
+        d = e([card | {"touches": "w " * 60, "outcomes": ["If more, then yes.", "w " * 60]}], "jobs/a.sh", ""); self.assertEqual((d["touches"], d["outcomes"], d["full"]), ("", ["If more, then yes."], False))  # too long is not shown, and said
+        about = "WHAT THIS DOES, IN PLAIN WORDS\nIt starts a server on 127.0.0.1 six times. It asks\nsix prompts. " + "It says more here and there. " * 9 + "\nHOW LONG: about 10 to 25 minutes. That is a guess.\n\nMORE\nx"
+        for given in (None, "x", [card]): d = e(given, "jobs/other.sh", about); self.assertEqual((d["what"], d["time"], d["why"], d["touches"], d["outcomes"], d["full"]), ("It starts a server on 127.0.0.1 six times. It asks six prompts. It says more here and there.", "about 10 to 25 minutes.", "", "", [], False))
+        self.assertEqual((e(None, "x", "")["what"], view.answer({"answer": " It  works. "}), view.answer({"answer": "w " * 60}), view.answer([1]), view.answer(None)), ("", "It works.", "", "", ""))
 
     def test_story_short_lines(self):
         s = view.short; self.assertEqual(view.sentence("**Done.** It is version 1.5 of it. Next."), "Done. It is version 1.5 of it."); self.assertEqual(view.sentence("no end at all"), "no end at all")
