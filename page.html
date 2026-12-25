@@ -31,6 +31,7 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center}header h1{margin-r
 .claude{--me:var(--claude)}.gpt{--me:var(--gpt)}.gemini{--me:var(--gemini)}.ai.claude,.ai.gpt,.ai.gemini{border-top-color:var(--me)}.ai.off>:not(.head){opacity:.55}
 .head{display:flex;gap:8px;align-items:center;padding:10px 14px 0}.head small{margin-right:auto}
 .dot{display:inline-flex;align-items:center;justify-content:center;flex:none;width:24px;height:24px;border-radius:50%;border:2px solid var(--me,var(--line));font-size:12px;font-weight:700}
+.pick{padding:2px 14px 0;font-size:13px}.pick>div{display:grid;gap:8px;padding:8px 0 4px}.pick>div>div{display:grid;gap:3px}.pick select{padding:3px 6px;max-width:100%}
 .doing{padding:4px 14px 8px;min-height:62px}.doing b{display:block}progress{width:100%;height:8px;accent-color:var(--accent)}
 .limits{padding:8px 14px;border-top:1px solid var(--line);font-size:13px}.limits div{display:grid;grid-template-columns:6.2em minmax(30px,1fr) auto;gap:8px;align-items:center}.limits .free{grid-template-columns:6.2em 1fr}.limits .low{font-weight:600}.limits .low progress{accent-color:var(--warnline)}.limits a,.open a{color:inherit}
 .feed{border-top:1px solid var(--line);overflow-y:auto;padding:10px 14px;height:260px;flex:1 0 260px}.feed>*{margin-bottom:7px}
@@ -61,6 +62,7 @@ table{border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid var(
 <button id="run" class="main">Run rounds</button><input id="rounds" type="number" min="1" max="50" value="1" aria-label="How many rounds">
 <button id="pitch">Pitch topics</button><button id="stop">Stop after this step</button><button id="stopnow">Stop now</button>
 <label title="Authors answer their critics, who may then change their scores. Uses up to 6 more AI steps per round."><input type="checkbox" id="discuss"> Discussion step</label>
+<label title="Only the Work step, and only if the author and every critic call it routine. Everything else stays with the main model."><input type="checkbox" id="cheaper"> Use cheaper models for easy work</label>
 <button id="notify">Turn on notifications</button></header>
 <div id="update" class="card row" hidden><span>A new version of Trio is installed. Loading it does not stop a running round.</span><button id="loadnew" class="main">Load it</button></div>
 <div id="alert" class="card" role="alert" hidden></div>
@@ -102,9 +104,9 @@ function problem(text) { put("alert", text); $("alert").hidden = !text; }
 async function act(body) { try { await api("/do", body); problem(""); await look(); return true; } catch (e) { problem(e.message); return false; } }
 
 for (const a in NAMES) {
-  const c = el("section", null, "card ai " + a), info = el("small"), b = el("button"), doing = el("div", null, "doing"), l = el("div", null, "limits"), f = el("div", null, "feed");
-  c.setAttribute("aria-label", NAMES[a]); f.tabIndex = 0; c.append(el("div", null, "head", badge(a), el("h2", NAMES[a]), info, b), doing, l, f); $("cols").append(c);
-  cols[a] = {c, info, b, doing, l, f, on: true, group: null}; b.onclick = () => act({do: "switch", ai: a, on: !cols[a].on});
+  const c = el("section", null, "card ai " + a), info = el("small"), pick = el("details", null, "more pick"), b = el("button"), doing = el("div", null, "doing"), l = el("div", null, "limits"), f = el("div", null, "feed");
+  c.setAttribute("aria-label", NAMES[a]); f.tabIndex = 0; c.append(el("div", null, "head", badge(a), el("h2", NAMES[a]), info, b), pick, doing, l, f); $("cols").append(c);
+  pick.append(el("summary"), el("div")); cols[a] = {c, pick, info, b, doing, l, f, on: true, group: null}; b.onclick = () => act({do: "switch", ai: a, on: !cols[a].on});
 }
 for (const t in TABS) { const b = el("button", TABS[t]); b.id = "tab-" + t; b.setAttribute("role", "tab"); b.onclick = () => { tab = t; show(); }; $("tabs").append(b); }
 
@@ -129,6 +131,23 @@ function event(e) {
     else if (e.who === "you") { for (const a in cols) if (e.to === "all" || e.to === a) activity(cols[a], e.at, {say: "You: " + x.say, you: true}); $("progress").append(`${e.at} you to ${e.to}: ${x.say}\n`); }
     else $("progress").append(`${e.at} ${x.say}\n`);
   }
+}
+
+// cost hints only where there is a source for them
+const COST = {fable: "About 6 points of the 5-hour limit per task in one public test (Fable 5.2, 12 Nov).", opus: "1 to 2 points of the 5-hour limit per task in the same kind of test (Opus 5.5, 12 Nov).",
+  "gpt-6.3-astra": "Credits per million tokens: 200 in, 1000 out.", "gpt-6.2-sol": "Credits per million tokens: 50 in, 250 out.", "gpt-6.1-terra": "Credits per million tokens: 25 in, 125 out.", "gpt-6-luna": "Credits per million tokens: 2.5 in, 12.5 out."};
+function models(a, c, x) {
+  put2(c.info, x.since && x.model ? "now on " + x.model : ""); const bad = Object.entries(a.refused);
+  put2(c.pick.firstChild, `${bad.length ? "⚠ " : ""}Model: ${a.using}. Easy work: ${a.using_easy}`);
+  if (c.pick.contains(document.activeElement) && document.activeElement.tagName === "SELECT" || !changed("m" + a.name, [a.choice, a.models, a.refused, a.using])) return;
+  const sel = {}, row = (label, m, e) => {
+    const list = a.models.some(y => y.id === a.choice[m]) ? a.models : [{id: a.choice[m], efforts: [a.choice[e]]}, ...a.models], s = sel[m] = el("select"), f = sel[e] = el("select"), hint = el("small");
+    s.setAttribute("aria-label", NAMES[a.name] + ", " + label); f.setAttribute("aria-label", NAMES[a.name] + ", " + label + ", effort"); s.append(...list.map(y => el("option", y.id))); s.value = a.choice[m];
+    const fill = want => { const es = list.find(y => y.id === s.value).efforts; f.replaceChildren(...es.map(v => el("option", v))); f.value = es.includes(want) ? want : es.at(-1); hint.textContent = COST[s.value] || ""; };
+    fill(a.choice[e]); const send = () => act({do: "models", ai: a.name, model: sel.model.value, effort: sel.effort.value, easy_model: sel.easy_model.value, easy_effort: sel.easy_effort.value}); s.onchange = () => { fill(f.value); s.blur(); send(); }; f.onchange = () => { f.blur(); send(); };
+    return el("div", null, "", el("span", label), el("span", null, "row", s, el("small", "effort"), f), hint); };
+  c.pick.lastChild.replaceChildren(...bad.map(([m, why]) => el("p", `${m} was refused, so ${m === a.choice.model ? a.using : a.using_easy} is used. The tool said: ${why}`, "bad")), row("Main model", "model", "effort"), row("Cheaper model, for easy work", "easy_model", "easy_effort"),
+    el("small", a.models.length ? "A change counts from this AI's next step, for rounds started on this version." : "The list for this plan has not been read yet."));
 }
 
 function limits(name, c, d, reading) {
@@ -171,7 +190,7 @@ function top(d) {
   if (changed("needs", d.needs)) $("needslist").replaceChildren(...d.needs.map(n => { const li = el("li", null, "", el("span", n.text)); if (n.go) { const b = el("button", "Show me"); b.onclick = () => { tab = n.go; show(); $("tabs").scrollIntoView({block: "start"}); }; li.append(b); } return li; }));
   document.title = (d.needs.length ? `(${d.needs.length}) ` : "") + "Trio: " + (d.busy ? s.part || "working" : "not running");
   for (const a of d.ais) {
-    const c = cols[a.name], x = s.ais[a.name]; c.on = a.on; c.c.classList.toggle("off", !a.on); put2(c.info, a.model); put2(c.b, a.on ? "Switch off" : "Switch on");
+    const c = cols[a.name], x = s.ais[a.name]; c.on = a.on; c.c.classList.toggle("off", !a.on); models(a, c, x); put2(c.b, a.on ? "Switch off" : "Switch on");
     const bits = [el("b", x.text)]; if (x.since) bits.push(el("small", "for " + ago(x.since) + (x.doing ? ". Last: " + x.doing : "")));
     if (x.total) { const p = el("progress"); p.max = x.total; p.value = x.done; p.setAttribute("aria-label", "Its own to-do list"); bits.push(p, el("small", `${x.done} of ${x.total} on its own list done` + (x.task ? ". Now: " + x.task : ""))); }
     else if (x.task) bits.push(el("small", " Now: " + x.task));
@@ -219,13 +238,15 @@ const list = (head, xs) => xs.length ? [el("h3", head), el("ul", null, "", ...xs
 function summary(d) {
   if (!changed("summary", d.rounds)) return;
   const box = $("t-Summary"); if (!d.rounds.length) return box.replaceChildren(el("p", "No round is finished yet. When one is, you can read here what they tried, what they found, and what the auditors said.", "empty"));
-  box.replaceChildren(...d.rounds.map((r, i) => {
+  const tally = cheap => { const rs = d.rounds.filter(r => r.routine && r.routine.cheaper === cheap); return `${rs.length} ${rs.length === 1 ? "round" : "rounds"}, ${rs.filter(r => r.blocked).length} blocked at the first audit`; };
+  box.replaceChildren(...(d.rounds.some(r => r.routine && r.routine.cheaper) ? [el("small", `Work done by a cheaper model: ${tally(true)}. By the main model: ${tally(false)}.`)] : []), ...d.rounds.map((r, i) => {
     const c = el("section", null, "sum"), blocked = r.audits.flatMap(a => a.blocking.map(x => `${NAMES[a.by] || a.by}: ${x}`)), minor = r.audits.flatMap(a => a.minor.map(x => `${NAMES[a.by] || a.by}: ${x}`));
     c.append(el("div", null, "row", el("h2", "Round " + r.round), el("span", r.passed ? "✓ Passed the audit" : "✕ Did not pass, set aside", "pill " + (r.passed ? "good" : "bad")), el("small", `Led by ${NAMES[r.lead] || r.lead}, checked by ${r.audits.map(a => NAMES[a.by] || a.by).join(" and ")}` + (r.fixes ? `, sent back to be fixed ${r.fixes === 1 ? "once" : r.fixes + " times"}` : ""))));
     c.append(el("h3", "What they tried"), el("p", r.title), el("h3", r.plain ? "What came out, in plain words" : "What came out (this round has no plain version)"), r.plain ? el("p", r.plain, "big") : long(r.summary, 600));
     c.append(...list("What the auditors said must be fixed", blocked)); if (!blocked.length && r.passed) c.append(el("h3", "What the auditors objected to"), el("p", minor.length ? "Nothing serious. They noted smaller points." : "Nothing."));
     if (r.next && r.next !== '""') c.append(el("h3", "Still open"), long(r.next, 400));
-    const m = el("details", null, "more"); m.append(el("summary", "Technical details")); if (r.plain) m.append(el("p", r.summary)); m.append(...list("Smaller points from the auditors", minor)); if (r.plain || minor.length) c.append(m);
+    if (r.routine) c.append(el("small", `The work was done by the ${r.routine.cheaper ? "cheaper" : "main"} model, because ${r.routine.why}.`));
+    const m = el("details", null, "more"); m.append(el("summary", "Technical details")); if (r.steps.length) m.append(el("h3", "Models used"), el("p", r.steps.map(s => `${s.step}: ${NAMES[s.ai]} with ${s.model}, effort ${s.effort}${s.cheaper ? " (cheaper)" : ""}`).join("\n"))); if (r.plain) m.append(el("p", r.summary)); m.append(...list("Smaller points from the auditors", minor)); if (r.plain || minor.length || r.steps.length) c.append(m);
     return c; }));
 }
 
@@ -238,7 +259,7 @@ function talk(all) {
   $("part").replaceChildren(...parts.map(p => el("option", p))); $("part").hidden = !parts.length; if (now) $("part").value = now; $("scores").hidden = !parts.length; scores(mine);
   if (!all.length) return $("msgs").replaceChildren(el("p", "Nothing here yet. The conversation appears as they pass work to each other. Rounds that began on an older version appear when they are finished.", "empty"));
   $("msgs").replaceChildren(...mine.map(m => {
-    const b = el("div", null, "bubble " + (NAMES[m.from] ? m.from : "")); b.append(el("div", null, "row", el("b", NAMES[m.from] || m.from), el("span", (SAYS[m.kind] || m.kind) + (m.kind === "proposal" ? "" : " " + m.to.map(x => NAMES[x] || x).join(" and ")), "dim"), el("time", m.at.slice(-5))));
+    const b = el("div", null, "bubble " + (NAMES[m.from] ? m.from : "")); b.append(el("div", null, "row", el("b", NAMES[m.from] || m.from), el("span", (SAYS[m.kind] || m.kind) + (m.kind === "proposal" ? "" : " " + m.to.map(x => NAMES[x] || x).join(" and ")), "dim"), el("time", m.at.slice(-5)), el("small", m.model || "")));
     for (const [label, text] of m.body) { if (label) b.append(el("small", label)); const t = long(text); if (!label && m.kind === "proposal") t.className = "big"; b.append(t); }
     const row = el("div", null, "msg", badge(m.from), b); row.style.marginBottom = "12px"; return row; }));
 }
@@ -314,11 +335,11 @@ async function look1() {
   let d; try { d = await api("/look?from=" + next); } catch (e) { lost = true; put("sentence", "Not connected"); problem("Lost contact with Trio. If you closed its window, double-click Trio again."); throw e; }
   if (lost) { lost = false; problem(""); }
   next = d.next; d.events.forEach(event); put("study", d.study); $("update").hidden = !d.update;
-  $("pitch").disabled = $("run").disabled = d.busy; $("stop").disabled = !d.busy || d.stopping; $("stopnow").disabled = !d.busy; $("discuss").checked = d.discuss; top(d); jobs(d.jobs); news(d);
+  $("pitch").disabled = $("run").disabled = d.busy; $("stop").disabled = !d.busy || d.stopping; $("stopnow").disabled = !d.busy; $("discuss").checked = d.discuss; $("cheaper").checked = d.cheaper; top(d); jobs(d.jobs); news(d);
 }
 $("loadnew").onclick = async () => { try { await api("/do", {do: "load-new"}); } catch (e) { return problem(e.message); } $("loadnew").disabled = true; for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 500)); try { if (i > 1 && (await fetch("/", {cache: "no-store"})).ok) return location.reload(); } catch {} } problem("The new version did not answer. Double-click Trio again."); };
 $("pitch").onclick = () => act({do: "pitch"}); $("run").onclick = () => act({do: "run", rounds: +$("rounds").value || 1});
-$("discuss").onchange = e => act({do: "discuss", on: e.target.checked}); $("limits").onclick = () => act({do: "limits"}); $("stop").onclick = () => act({do: "stop"});
+$("discuss").onchange = e => act({do: "discuss", on: e.target.checked}); $("cheaper").onchange = e => act({do: "cheaper", on: e.target.checked}); $("limits").onclick = () => act({do: "limits"}); $("stop").onclick = () => act({do: "stop"});
 $("stopnow").onclick = () => { if (confirm("Stop now? The round is lost and starts again next time.")) act({do: "stop-now"}); };
 $("say").onsubmit = async e => { e.preventDefault(); const t = $("text").value.trim(); if (t && await act({do: "say", to: $("to").value, text: t})) $("text").value = ""; };
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("say").requestSubmit(); } };

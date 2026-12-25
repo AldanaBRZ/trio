@@ -81,6 +81,15 @@ It also shows free resets and when they expire, for tools that report them. Trio
 The discussion uses up to 6 more AI steps per round. Switch it off on the page, or with discuss = false under [loop] in
 .trio/config.toml. LOG.md shows the scores before and after it.
 
+Each column has a line with the AI's model. Click it to choose the main model, the cheaper one
+for easy work, and the effort of each, from what that plan offers. A change counts from that
+AI's next step. If a model is refused, the page says so and the one before it is used.
+
+"Use cheaper models for easy work" lets the cheaper model do the Work step, and only that step,
+if the author and every critic say that it is routine: mechanical and checkable. If the audit
+blocks such work, the main model fixes it. The Summary tab shows which model did what, and how
+often cheap work was blocked. Choices are kept in .trio/models.json.
+
 LOG.md is the story so far and CLAIMS.md is what has been established. The full
 conversation is in .trio/rounds/. Models, limits and whether experiments wait for you are
 in .trio/config.toml. Tests: python3 tests/test_trio.py

@@ -16,11 +16,13 @@ a, ctl = sys.argv, Path(os.environ["FAKE"])
 if (ctl / "nolimits").exists() and ("/usage" in a or "usage" in a or "app-server" in a): sys.exit(1)
 if "/usage" in a: print(json.dumps({"result": "x\n\nCurrent session: 30% used · 90m of 5h · resets Jan 5, 4:20pm (America/New_York)\nCurrent week (all models): 40% used · resets Jan 8, 3pm (America/New_York)\nCurrent week (Fable): 75% used\n"})); sys.exit()
 if a[1:2] == ["usage"]: print(json.dumps({"buckets": [{"id": "3p-5h", "remaining_fraction": 1}, {"id": "gemini-weekly", "remaining_fraction": 0.75, "reset_time": "2027-01-15T12:00:00Z"}, {"id": "gemini-5h", "remaining_fraction": 0.5}]})); sys.exit()
+if a[1:2] == ["models"]: print("Fetching available models...\ngemini-4-neon-high\tNeon\ngemini-4-neon-xhigh\tNeon\ngemini-4-hydrogen-medium\tH\ngemini-4-hydrogen-low\tH\ngemini-pro-orchestrator\tO\nclaude-opus-5-5-low\tC"); sys.exit()
 if a[1:2] == ["app-server"]:
     n = 0
     for line in sys.stdin:
         d = json.loads(line)
         if "id" not in d: continue
+        if d["method"] == "model/list": print(json.dumps({"id": d["id"], "result": {"data": [{"id": m, "hidden": m == "secret", "supportedReasoningEfforts": [{"reasoningEffort": e} for e in ("low", "medium", "xhigh", "ultra")]} for m in ("gpt-6.3-astra", "gpt-6.1-terra", "secret")]}}), flush=True); continue
         n += 1
         print(json.dumps({"id": d["id"], "result": {"rateLimits": {"primary": {"usedPercent": 70 if n > 2 else 0, "windowDurationMins": 10080, "resetsAt": 1800000000}, "secondary": None, "credits": {"hasCredits": True, "balance": "12000.0"}}, "rateLimitResetCredits": {"availableCount": 3, "credits": [{"status": "available", "expiresAt": None}, {"status": "available", "expiresAt": 1800100000}, {"status": "used", "expiresAt": 1}, {"status": "available", "expiresAt": 1800050000}]}}}), flush=True)
     sys.exit()
@@ -32,6 +34,8 @@ def out(d): print(json.dumps(d), flush=True)
 s = sid or me + "-1"
 if sid and (ctl / "noresume").exists(): print("no such session", file=sys.stderr); sys.exit(1)
 if (ctl / ("fail-" + me)).exists(): print("plan limit", file=sys.stderr); sys.exit(1)
+model = a[a.index("-m" if me == "gpt" else "--model") + 1]
+if (ctl / ("refuse-" + model)).exists(): print(f"The model '{model}' does not exist or you do not have access to it.", file=sys.stderr); sys.exit(1)
 def text(t):
     if me == "claude": out({"type": "assistant", "session_id": s, "message": {"content": [{"type": "text", "text": t}, {"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]}})
     elif me == "gpt": out({"type": "item.completed", "item": {"type": "agent_message", "text": t}}); out({"type": "item.started", "item": {"type": "command_execution", "command": "ls"}})
@@ -56,6 +60,11 @@ elif "Try to break it" in task and (ctl / "block").exists() and me == "gemini" a
 elif "Try to break it" in task: r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []}
 else:
     Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho 42 > $TRIO_OUT/n\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
+if (ctl / "routine").exists():
+    if "title" in r: r["routine"] = True
+    for x in r.get("reviews", []) + r.get("scores", []):
+        if isinstance(x, dict) and not (ctl / ("no-" + me)).exists(): x["routine"] = True
+    if "summary" in r: Path("CLAIMS.md").write_text("changed")
 r = json.dumps(r)
 if me == "claude": out({"type": "result", "session_id": s, "is_error": False, "result": r})
 elif me == "gpt": Path(a[a.index("-o") + 1]).write_text(r)
@@ -241,6 +250,18 @@ class Web(Base):
         for c, h in ((None, None), (self.cookie + "x", None), (self.cookie, "evil.example"), (self.cookie, f"127.0.0.1:{self.port}")): self.assertEqual(self.req("GET", "/", key=None, cookie=c, host=h)[0], 403)
         self.assertEqual(self.req("GET", "/look?from=-1", key=None, cookie=self.cookie)[0], 403)  # the cookie alone gives no data
 
+    def test_models_on_the_page(self):
+        look = lambda: {a["name"]: a for a in json.loads(self.req("GET", "/look?from=-1")[1])["ais"]}
+        d = self.until(lambda: (x := look()) and all(v["models"] for v in x.values()) and x)
+        self.assertEqual([[m["id"] for m in d[a]["models"]] for a in d], [["fable", "opus", "sonnet", "haiku"], ["gpt-6.3-astra", "gpt-6.1-terra"], ["gemini-4-neon", "gemini-4-hydrogen"]])
+        self.assertEqual(d["gpt"]["models"][0]["efforts"], ["low", "medium", "xhigh"]); self.assertEqual((d["gpt"]["using"], d["gpt"]["using_easy"], d["claude"]["using_easy"]), ("gpt-6.3-astra", "gpt-6.1-terra", "opus")); self.assertFalse((self.ctl / "calls").exists())
+        q = {"do": "models", "ai": "gpt", "model": "gpt-6.1-terra", "effort": "low", "easy_model": "gpt-6.1-terra", "easy_effort": "medium"}
+        for bad in ({"model": "secret"}, {"model": "x; rm"}, {"effort": "ultra"}, {"effort": None}, {"ai": "../x"}): self.assertEqual(self.req("POST", "/do", q | bad)[0], 400, bad)
+        self.assertEqual(self.req("POST", "/do", q)[0], 200); self.assertEqual((look()["gpt"]["using"], look()["claude"]["using"]), ("gpt-6.1-terra", "fable"))
+        self.req("POST", "/do", {"do": "cheaper", "on": False}); self.assertFalse(json.loads(self.req("GET", "/look?from=-1")[1])["cheaper"])
+        (self.ctl / "refuse-gpt-6.1-terra").touch(); self.cli("run", "--rounds", "1"); x = look()["gpt"]; self.assertEqual(x["using"], "gpt-6.3-astra"); self.assertIn("does not exist", x["refused"]["gpt-6.1-terra"])
+        time.sleep(0.1); self.req("POST", "/do", q); x = look()["gpt"]; self.assertEqual((x["using"], x["refused"]), ("gpt-6.1-terra", {}))  # choosing again tries it again
+
     def test_brief_switch_say(self):
         self.assertEqual(self.req("POST", "/do", {"do": "brief", "text": "new q"})[0], 200); self.assertEqual((self.d / "BRIEF.md").read_text(), "new q")
         self.req("POST", "/do", {"do": "switch", "ai": "gpt", "on": False}); self.req("POST", "/do", {"do": "say", "to": "gpt", "text": "hey"})
@@ -321,6 +342,49 @@ class Web(Base):
         (self.ctl / "hang-gpt").touch(); self.until(lambda: self.req("POST", "/do", {"do": "pitch"})[0] == 200); kid = self.kid("gpt")
         self.assertEqual(self.req("POST", "/do", {"do": "run", "rounds": 1})[0], 400)
         self.assertEqual(self.req("POST", "/do", {"do": "stop-now"})[0], 200); self.until(lambda: not look()["busy"]); self.assertFalse(alive(kid))
+
+
+class Models(Base):
+    def go(self, *flags):
+        for f in ("routine",) + flags: (self.ctl / f).touch()
+        self.cli("run", "--rounds", "1"); rec = json.loads((self.d / ".trio/rounds/001.json").read_text()); self.assertEqual(rec["lead"], "gemini")
+        return rec, {s["step"]: s for s in rec["steps"] if s["ai"] == "gemini"}
+
+    def test_routine_work_goes_to_the_cheaper_model(self):
+        rec, by = self.go("block"); self.assertEqual((rec["routine"]["cheaper"], by["work"]["model"], by["work"]["effort"]), (True, "gemini-4-hydrogen", "medium"))
+        self.assertEqual({s["model"] for s in rec["steps"] if s["step"] != "work"}, {"fable", "gpt-6.3-astra", "gemini-4-neon"})  # all judging stays with the main models
+        self.assertIn("undoing a change to CLAIMS.md", (self.d / ".trio/feed.jsonl").read_text()); self.assertIn("Nothing established", (self.d / "CLAIMS.md").read_text())
+        log = (self.d / "LOG.md").read_text(); self.assertIn("Done with the cheaper model", log); self.assertNotIn("hydrogen", log)
+        for f in self.ctl.glob("seen-*"): self.assertNotRegex(json.dumps(json.loads(f.read_text())["files"]), "hydrogen|astra|neon|fable")
+        talk = [json.loads(x) for x in (self.d / ".trio/talk.jsonl").read_text().splitlines()]; self.assertEqual(next(m["model"] for m in talk if m["kind"] == "work"), "gemini-4-hydrogen")
+
+    def test_blocked_cheap_work_is_fixed_by_the_main_model(self):
+        (self.ctl / "block").touch(); f = self.t / "bin/codex"; f.write_text(f.read_text().replace('me == "gemini" and not (ctl / "blocked")', 'me == "gpt" and not (ctl / "blocked")'))
+        rec, by = self.go(); self.assertEqual((by["work"]["model"], by["fix"]["model"], by["fix"]["cheaper"], len(rec["audits"])), ("gemini-4-hydrogen", "gemini-4-neon", False, 2)); self.assertIn("Audits that blocked it: 1", (self.d / "LOG.md").read_text())
+
+    def test_one_critic_who_disagrees(self):
+        rec, by = self.go("no-claude"); self.assertEqual((rec["routine"]["cheaper"], by["work"]["model"]), (False, "gemini-4-neon")); self.assertIn("1 of 2 critics", rec["routine"]["why"])
+        self.assertEqual((self.d / "CLAIMS.md").read_text(), "changed")
+
+    def test_a_missing_critic_counts_as_no(self):
+        rec, by = self.go("fail-claude-rescore"); self.assertEqual(by["work"]["model"], "gemini-4-neon")  # the plan changed, and claude never agreed to the new one
+
+    def test_switch_and_refusals(self):
+        c = self.d / ".trio/config.toml"; text = c.read_text(); c.write_text(text.replace("cheaper = true", "cheaper = false")); rec, by = self.go()
+        self.assertEqual(by["work"]["model"], "gemini-4-neon"); self.assertIn("switched off", rec["routine"]["why"])
+        c.write_text(text); (self.d / ".trio/models.json").write_text(json.dumps({"gpt": {"model": "gpt-new", "effort": "low", "easy_model": "", "easy_effort": "low", "at": time.time()}}))
+        for m in ("gpt-new", "gemini-4-hydrogen"): (self.ctl / f"refuse-{m}").touch()
+        self.cli("run", "--rounds", "1"); rec = json.loads((self.d / ".trio/rounds/002.json").read_text())
+        self.assertEqual({s["model"] for s in rec["steps"] if s["ai"] == "gpt"}, {"gpt-6.3-astra"}); self.assertEqual({s["model"] for s in rec["steps"] if s["ai"] == "gemini"}, {"gemini-4-neon"}); self.assertFalse(rec["routine"]["cheaper"])
+        feed = (self.d / ".trio/feed.jsonl").read_text(); self.assertEqual(feed.count("gpt-new was refused, so gpt-6.3-astra is used"), 1); self.assertIn("gemini-4-hydrogen was refused, so gemini-4-neon is used", feed)
+        self.assertEqual(self.state()["rest"], {})  # a refused model does not send the AI to rest
+
+    def test_what_counts_as_refused_and_routine(self):
+        import importlib.util as u; spec = u.spec_from_file_location("trio_m", SRC); m = u.module_from_spec(spec); spec.loader.exec_module(m)
+        for e in ("There's an issue with the selected model (x). It may not exist or you may not have access to it.", "The 'x' model is not supported when using Codex", "unknown model: x"): self.assertTrue(m.refused(e), e)
+        for e in ("plan limit", "You have hit the limit for this model. It is not available until 3pm", "The model returned invalid JSON", "file not found", "model is overloaded and not available"): self.assertFalse(m.refused(e), e)
+        b = lambda r, *v: {"proposal": {"routine": r}, "reviews": [{"by": a, "routine": x} for a, x in v]}
+        for best, asked, want in ((b(True, ("gpt", True)), {"gpt"}, True), (b("true", ("gpt", True)), {"gpt"}, False), (b(True, ("gpt", "yes")), {"gpt"}, False), (b(True), {"gpt"}, False), (b(True), set(), False), (b(True, ("gpt", True)), {"gpt", "claude"}, False), (b(True, ("gpt", True), ("gpt", False)), {"gpt"}, False)): self.assertEqual(m.is_routine(best, asked)[0], want)
 
 
 class View(unittest.TestCase):

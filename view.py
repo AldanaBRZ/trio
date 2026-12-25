@@ -150,7 +150,7 @@ class Story:
 
     def __init__(self):
         self.ai = {a: {"working": False, "since": None, "doing": None, "todo": None,
-                       "whole": False, "trouble": ""} for a in AIS}
+                       "whole": False, "trouble": "", "model": ""} for a in AIS}
         self.experiment = self.question = None
         self.answered = False
         self.waiting = ""
@@ -226,7 +226,7 @@ class Story:
         elif re.match(r"(two AIs are needed|fewer than two)", text):
             self.waiting = text
         elif m := re.match(r"(claude|gpt|gemini): (working|done|stopped|unavailable)(.*)", text, re.S):
-            who, what = m[1], m[2]
+            who, what, m3 = m[1], m[2], m[3]
             a = self.ai[who]
             self.waiting = ""
             if what == "working":
@@ -236,9 +236,12 @@ class Story:
                     elif self.phase in ("work", "fix") and who != self.lead:
                         self.go("audit", at)
                 self.waves.add(who)
-                a.update(working=True, since=at, todo=None, doing=None, trouble="")
+                a.update(working=True, since=at, todo=None, doing=None, trouble="",
+                         model=m3.removeprefix(" with "))
             else:
                 a.update(working=False, since=at)
+                if what == "done" and m3:
+                    a["model"] = m3.removeprefix(" with ")
                 if what != "done":
                     a["trouble"] = (what + m[3]).strip()
 
@@ -310,7 +313,7 @@ class Story:
     def line(self, a, busy, on, rest, working):
         """What one AI is doing, in a few words."""
         me = self.ai[a]
-        out = {"since": None, "doing": "", "done": None, "total": None, "task": ""}
+        out = {"model": me["model"], "since": None, "doing": "", "done": None, "total": None, "task": ""}
         if a not in on:
             return out | {"text": "Switched off"}
         if a in working:

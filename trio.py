@@ -18,27 +18,35 @@ nothing can be billed to one by accident. Python 3.11+, standard library only.
   trio.py status DIR               where things stand
 To stop cleanly after the current step, create a file called STOP in DIR/.trio.
 """
-import argparse, concurrent.futures as cf, datetime as dt, fcntl, hashlib, hmac
-import http.server, json, os, re, secrets, shutil, signal, socket, subprocess, sys, tempfile
-import threading, time, tomllib, urllib.parse, zoneinfo
+import argparse, concurrent.futures as cf, contextlib, datetime as dt, fcntl, hashlib, hmac
+import http.server, json, os, re, secrets, shutil, signal, socket, subprocess, sys
+import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
 
 CONFIG = """\
-# Strongest model each plan offers. Change here if a better one appears.
+# Strongest model each plan offers, and a cheaper one for routine work. A choice made on the
+# page is kept in models.json next to this file, and goes before what is written here.
 [ai.claude]
 model = "fable"            # change this if your plan does not have it
 fallback = "opus"          # used when Fable is busy
 effort = "xhigh"
+easy_model = "opus"
+easy_effort = "medium"
 [ai.gpt]
 model = "gpt-6.3-astra"
 effort = "xhigh"
+easy_model = "gpt-6.1-terra"
+easy_effort = "medium"
 [ai.gemini]
 model = "gemini-4-neon"    # `agy models` lists what your plan has
 effort = "xhigh"
+easy_model = "gemini-4-hydrogen"
+easy_effort = "medium"
 
 [loop]
 rounds = 3                 # rounds per `trio.py run`
 discuss = true             # authors answer their critics, who may then change their scores
+cheaper = true             # routine work goes to easy_model, if every critic agrees
 max_fixes = 2              # tries to satisfy the auditors before work is parked
 step_minutes = 60          # time limit for one AI on one step
 rest_minutes = 60          # how long to leave an AI alone after it fails or hits a limit
@@ -111,7 +119,12 @@ prove the current direction wrong.
 End with only this JSON:
 {"title": "...", "plan": "what to do, concretely", "why": "...",
  "could_fail_because": "...", "needs_human": null,
- "plain": "1 or 2 sentences for a reader outside the field: what this step does and why"}
+ "plain": "1 or 2 sentences for a reader outside the field: what this step does and why",
+ "routine": false, "routine_why": "..."}
+"routine": true means that a cheaper model can do the work: it is mechanical and checkable,
+such as running a specified script, reformatting, moving files, or tests for finished code.
+Design choices, analysis, statistics, reading papers, interpreting results, and anything
+that changes CLAIMS.md or stages.json are never routine.
 Set needs_human to a question only if the study cannot go on without the person."""
 
 PITCH = """\
@@ -126,9 +139,13 @@ End with only this JSON:
 CRITIQUE = """\
 _trio/proposals.json holds proposals by the other AIs, with authors hidden. For each, find
 the strongest reason it is wrong, already done, or not worth it, then how to improve it.
-Do not be polite. Score 0-10 for expected value to the study.
+Do not be polite. Score 0-10 for expected value to the study. Set routine to true only if
+you agree that the work is purely mechanical and checkable, so that a cheaper model can do
+it. Design, analysis, statistics, reading papers, interpreting results, and anything that
+changes CLAIMS.md or stages.json are never routine.
 End with only this JSON:
-{"reviews": [{"id": "P1", "score": 0, "strongest_objection": "...", "improve": "..."}]}"""
+{"reviews": [{"id": "P1", "score": 0, "strongest_objection": "...", "improve": "...",
+  "routine": false}]}"""
 
 REPLY = """\
 _trio/proposal.json is your proposal. _trio/reviews.json holds the other AIs' reviews of it,
@@ -144,8 +161,12 @@ one as it stands now, your first review of it, and the author's replies to all i
 Yours is the one named in your_review. Give each proposal a final score, 0 to 10.
 Change a score only for a specific argument or piece of evidence, never out of politeness or
 to agree. Staying is fine. Lowering is allowed, for instance if a reply dodges the point.
+Say again whether the work is routine, as the plan stands now: purely mechanical and checkable,
+with no design, analysis, reading of papers or interpretation, and no change to CLAIMS.md or
+stages.json.
 End with only this JSON:
-{"scores": [{"id": "P1", "score": 0, "why": "one line: what changed your score, or why not"}]}"""
+{"scores": [{"id": "P1", "score": 0, "why": "one line: what changed your score, or why not",
+  "routine": false}]}"""
 
 WORK = """\
 _trio/chosen.json is the step to carry out, and _trio/critiques.json is what the others
@@ -178,6 +199,11 @@ The auditors blocked your work. Their reports are in _trio/audits.json. Fix what
 Where an auditor is wrong, leave the work and explain why, with evidence.
 End with only this JSON, with plain_summary as before, for the work as it is now:
 {"summary": "...", "disagreements": "...", "open_problems": "...", "plain_summary": "..."}"""
+
+ROUTINE = """
+
+This step was judged to be routine. Do not change CLAIMS.md or stages.json. If it turns out to
+need a design choice or judgement after all, do not make it: say so in open_problems."""
 
 AIS = ("claude", "gpt", "gemini")
 KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY",
@@ -272,6 +298,9 @@ def read_event(ai, d, got):
             got["reply"] = d.get("result") or ""
             got["error"] = str(d.get("result") or d.get("subtype")) if d.get("is_error") else ""
         elif kind == "assistant":
+            name = str(d["message"].get("model") or "")
+            if name and not name.startswith("<") and not d.get("parent_tool_use_id"):
+                got["model"] = name  # what really answered: it can be the fallback
             return "\n".join(c["text"] if c["type"] == "text" else
                              f"> {c['name']} {short(c['input'])}"
                              for c in d["message"]["content"] if c["type"] in ("text", "tool_use"))
@@ -374,8 +403,18 @@ def last_json(text):
     return found
 
 
-def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None):
+def refused(error):
+    """Whether an AI's tool turned down the model itself, and not the step."""
+    e = error.lower()
+    return bool("model" in e and re.search(
+        r"not (be )?(found|supported|available|exist|allowed|recogni[sz]ed)|n't exist|no access|"
+        r"not have access|issue with the selected model|"
+        r"(unknown|invalid|unsupported|unrecogni[sz]ed) (\w+ )?model", e) and not re.search(r"limit|quota|capacity|overloaded|busy|tempor", e))
+
+
+def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, used=None):
     """Give one AI a task in its folder. Returns its closing JSON, which has key `need`.
+    `used` is a dict that gets the name of the model that answered, if the tool tells.
     poll() may return ("off", "") to stop it, or ("nudge", text) to tell it something."""
     todo = folder / "_trio" / "TASK.md"
     todo.write_text(RULES + "\n# Your task\n" + task + "\n")
@@ -390,6 +429,8 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None):
                                    minutes, last, poll)
             except FileNotFoundError as e:
                 raise Unavailable(f"{e.filename} is not installed")
+            if used is not None and got.get("model"):
+                used["model"] = got["model"]
             if cut and cut[0] == "off":
                 raise SwitchedOff("you switched it off")
             if cut:
@@ -414,11 +455,12 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None):
 # Which parts of each kind of message to show, and what to call them.
 PARTS = {
     "proposal": (("plain", "In plain words"), ("title", ""), ("plan", "Plan"), ("why", "Why"),
-                 ("could_fail_because", "Could fail because"), ("needs_human", "Asks you")),
+                 ("could_fail_because", "Could fail because"), ("routine", "Routine work"),
+                 ("routine_why", "Because"), ("needs_human", "Asks you")),
     "critique": (("score", "Score out of 10"), ("strongest_objection", "Objection"),
-                 ("improve", "How to improve it")),
+                 ("improve", "How to improve it"), ("routine", "Routine work")),
     "reply": (("replies", ""), ("plan", "New plan")),
-    "rescore": (("change", "Score"), ("why", "Why")),
+    "rescore": (("change", "Score"), ("why", "Why"), ("routine", "Routine work")),
     "work": (("plain_summary", "In plain words"), ("summary", "Did"), ("disagreements", "Disagrees with the critics"),
              ("open_problems", "Still open")),
     "audit": (("verdict", "Verdict"), ("blocking", "Must be fixed"), ("minor", "Smaller points"),
@@ -435,6 +477,8 @@ def message(kind, who, to, data):
         v = data.get(key)
         if isinstance(v, list):
             v = "\n".join("- " + (x if isinstance(x, str) else json.dumps(x)) for x in v)
+        if isinstance(v, bool):
+            v = "yes" if v else "no"
         if v not in (None, "", {}):
             body.append([label, v if isinstance(v, str) else json.dumps(v)])
     out = {"kind": kind, "from": who, "to": to, "body": body}
@@ -481,6 +525,20 @@ def unnamed(review):
     return {k: v for k, v in review.items() if k != "by"}
 
 
+def is_routine(best, others):
+    """Whether the cheaper model may do this work, and why. It takes the author and every
+    one of the `others`, the AIs that were asked to criticise: silence counts as no."""
+    if best["proposal"].get("routine") is not True:
+        return False, "its author did not call it routine"
+    yes = {v["by"] for v in best["reviews"]} & others
+    yes = {c for c in yes if all(v.get("routine") is True for v in best["reviews"] if v["by"] == c)}
+    if not others:
+        return False, "there was no critic to agree that it is routine"
+    if yes != others:
+        return False, f"{len(others - yes)} of {len(others)} critics did not agree that it is routine"
+    return True, "its author and every critic called it routine"
+
+
 def score_changes(ranked):
     """Lines for the log: what the discussion did to the scores. No names, the AIs read it."""
     if not ranked or "first_score" not in ranked[0]:
@@ -498,6 +556,7 @@ class Study:
         self.meta = self.dir / ".trio"
         if not self.meta.is_dir():
             sys.exit(f"{self.dir} is not a study. Create it with: trio.py init {path}")
+        self.used, self.steps, self.phase, self.guard = {}, [], "", threading.Lock()
         self.cfg = tomllib.loads((self.meta / "config.toml").read_text())
         self.state_file = self.meta / "state.json"
         self.state = json.loads(self.state_file.read_text())
@@ -535,9 +594,11 @@ class Study:
 
     def talk(self, kind, who, to, data):
         append(self.meta / "talk.jsonl",
-               message(kind, who, to, data) | {"at": now(), "part": self.part})
+               message(kind, who, to, data) | {"at": now(), "part": self.part}
+               | ({"model": self.used[who]} if who in self.used else {}))
 
     def step(self, name):
+        self.phase = name
         feed("trio", f"{self.part}: {name}", step=name, part=self.part)
 
     def conversation(self):
@@ -600,6 +661,17 @@ class Study:
             (d / "_trio" / k.replace("__", ".")).write_text(text)
         return d
 
+    def undo(self, folder, *files):
+        """Put these files of an AI's copy back as they are in the study."""
+        for f in files:
+            p = folder / f
+            had = self.git("show", f"HEAD:{f}") if self.git("ls-tree", "HEAD", f) else None
+            if (p.read_text(errors="replace") if p.exists() else None) != had:
+                say(f"undoing a change to {f}, which routine work may not make")
+                p.unlink(missing_ok=True)
+                if had is not None:
+                    p.write_text(had)
+
     def capture(self, folder, msg):
         """Commit an AI's folder on top of HEAD without moving HEAD. Returns the commit."""
         with tempfile.TemporaryDirectory() as t:
@@ -621,7 +693,47 @@ class Study:
 
     # -- calling the AIs
 
-    def call(self, ai, folder, task, need, rest=True):
+    # -- models
+
+    def choice(self, ai, easy=False):
+        """The model and effort for the next step of this AI. The page writes models.json; a
+        model that was refused is passed over until the person chooses again."""
+        try:
+            chosen = json.loads((self.meta / "models.json").read_text()).get(ai, {})
+        except (OSError, ValueError):
+            chosen = {}
+        usual = tomllib.loads(CONFIG)["ai"][ai]
+        cfg = {k: usual[k] for k in ("easy_model", "easy_effort")} | tomllib.loads(
+            (self.meta / "config.toml").read_text())["ai"][ai] | chosen
+
+        def bad(m):
+            return self.state.get("refused", {}).get(f"{ai} {m}", {}).get("at", 0) > cfg.get("at", 0)
+        if easy and cfg["easy_model"] and not bad(cfg["easy_model"]):
+            return cfg | {"model": cfg["easy_model"], "effort": cfg["easy_effort"],
+                          "fallback": None, "easy": True}
+        if bad(cfg["model"]):
+            before = self.state.get("worked", {}).get(ai)
+            for old in (before, usual):
+                if old and not bad(old["model"]):
+                    cfg |= {"model": old["model"], "effort": old["effort"]}
+                    break
+        if cfg.get("fallback") == cfg["model"]:
+            cfg["fallback"] = None
+        return cfg | {"easy": False}
+
+    def choose(self, ai, new):
+        """Remember what the person chose on the page, for this AI's next step."""
+        f = self.meta / "models.json"
+        try:
+            all_ = json.loads(f.read_text())
+        except (OSError, ValueError):
+            all_ = {}
+        all_[ai] = new | {"at": time.time()}
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(all_, indent=1))
+        tmp.replace(f)
+
+    def call(self, ai, folder, task, need, rest=True, easy=False):
         inbox = self.messages()
         seen = len(inbox)
         note = [m["text"] for m in inbox[self.state.get("read", 0):] if m["to"] in ("all", ai)]
@@ -640,19 +752,37 @@ class Study:
                     say(f"{ai}: got your message")
                     return "nudge", text
             return None
-        say(f"{ai}: working")
-        try:
-            out = ask_ai(ai, self.cfg["ai"][ai], folder, task, need,
-                         self.cfg["loop"]["step_minutes"], poll)
-        except SwitchedOff as e:
-            say(f"{ai}: stopped, {e}")
-            raise
-        except Unavailable as e:
-            say(f"{ai}: unavailable{', resting it' if rest else ''}. {e}")
-            if rest:
-                self.state["rest"][ai] = time.time() + self.cfg["loop"]["rest_minutes"] * 60
-            raise
-        say(f"{ai}: done")
+        while True:
+            cfg, used = self.choice(ai, easy), {}
+            asked = cfg["model"]
+            say(f"{ai}: working with {asked}" + (", the cheaper model" if cfg["easy"] else ""))
+            try:
+                out = ask_ai(ai, cfg, folder, task, need, self.cfg["loop"]["step_minutes"],
+                             poll, used)
+                break
+            except SwitchedOff as e:
+                say(f"{ai}: stopped, {e}")
+                raise
+            except Unavailable as e:
+                if refused(str(e)):
+                    with self.guard:
+                        self.state.setdefault("refused", {})[f"{ai} {asked}"] = {
+                            "at": time.time(), "why": str(e)[-200:]}
+                        self.save()
+                    if (instead := self.choice(ai, easy)["model"]) != asked:
+                        say(f"{ai}: {asked} was refused, so {instead} is used instead. {e}")
+                        continue
+                say(f"{ai}: unavailable{', resting it' if rest else ''}. {e}")
+                if rest:
+                    self.state["rest"][ai] = time.time() + self.cfg["loop"]["rest_minutes"] * 60
+                raise
+        really = used.get("model") or asked
+        self.used[ai] = really
+        self.steps.append({"step": self.phase, "ai": ai, "model": really, "asked": asked,
+                           "effort": cfg["effort"], "cheaper": cfg["easy"]})
+        if not cfg["easy"]:
+            self.state.setdefault("worked", {})[ai] = {"model": asked, "effort": cfg["effort"]}
+        say(f"{ai}: done with {really}")
         return out
 
     def awake(self):
@@ -739,13 +869,13 @@ class Study:
             revs = [{"by": c, **r} for c, out in crits.items() for r in out["reviews"]
                     if c != a and isinstance(r, dict) and r.get("id") == ids[a]]
             result.append({"author": a, "id": ids[a], "proposal": p, "reviews": revs,
-                           "score": mean_score(revs)})
+                           "score": mean_score(revs), "asked": sorted(set(props) - {a})})
         # On a tie, prefer whoever has led least, so no AI takes over the study.
         led = self.state["led"]
 
         def rank():
             return sorted(result, key=lambda r: (-r["score"], led.get(r["author"], 0)))
-        if self.discusses():
+        if self.option("discuss"):
             self.check_stop()
             favourite = rank()[0]["author"]
             self.discuss(result)
@@ -753,16 +883,16 @@ class Study:
                 r["was_first"] = r["author"] == favourite
         return rank()
 
-    def discusses(self):
-        """Read afresh, so that the switch on the page works during a run."""
+    def option(self, name):
+        """Read afresh, so that the switches on the page work during a run."""
         cfg = tomllib.loads((self.meta / "config.toml").read_text())
-        return cfg["loop"].get("discuss", True)
+        return cfg["loop"].get(name, True)
 
-    def set_discuss(self, on):
+    def set_option(self, name, on):
         f, value = self.meta / "config.toml", "true" if on else "false"
-        text, n = re.subn(r"(?m)^discuss\s*=\s*\w+", f"discuss = {value}", f.read_text())
+        text, n = re.subn(rf"(?m)^{name}\s*=\s*\w+", f"{name} = {value}", f.read_text())
         if not n:
-            text = re.sub(r"(?m)^\[loop\].*$", lambda m: f"{m[0]}\ndiscuss = {value}", text, count=1)
+            text = re.sub(r"(?m)^\[loop\].*$", lambda m: f"{m[0]}\n{name} = {value}", text, count=1)
         tomllib.loads(text)  # never leave a broken file behind
         tmp = f.with_suffix(".tmp")
         tmp.write_text(text)
@@ -818,7 +948,7 @@ class Study:
                         "score": x["score"],
                         "change": f"{v.get('first_score')} to {x['score']}"
                         if x["score"] != v.get("first_score") else f"stays at {x['score']}",
-                        "why": x.get("why")})
+                        "why": x.get("why"), "routine": x.get("routine")})
             return final
         awake = self.awake()
         critics = {v["by"] for r in result if "replies" in r for v in r["reviews"]}
@@ -830,12 +960,17 @@ class Study:
                     if v["by"] == c and r["id"] in final:
                         v["score"] = final[r["id"]]["score"]
                         v["why_final"] = str(final[r["id"]].get("why") or "")
+                        v["routine"] = final[r["id"]].get("routine")
+        for r in result:  # agreeing to an earlier plan does not count for a new one
+            for v in r["reviews"]:
+                if "first_plan" in r and "why_final" not in v:
+                    v["routine"] = None
         for r in result:
             r["score"] = mean_score(r["reviews"])
 
     def round(self):
         n = self.state["round"] + 1
-        self.part = f"Round {n}"
+        self.part, self.steps = f"Round {n}", []
         # Messages stay in view for the round they arrive in and the whole next one.
         self.arrived = len(self.messages())
         self.commit("edits by hand")
@@ -843,7 +978,7 @@ class Study:
         say(f"round {n}: proposing")
         ranked = self.propose(PROPOSE)
         best = ranked[0]
-        rec = {"round": n, "proposals": ranked, "audits": []}
+        rec = {"round": n, "proposals": ranked, "audits": [], "steps": self.steps}
         if q := best["proposal"].get("needs_human"):
             self.log(f"## Round {n}: waiting for you ({now()})\n{q}")
             self.commit(f"round {n}: question for the person")
@@ -851,11 +986,22 @@ class Study:
             return False
         lead = best["author"]
         say(f"round {n}: {lead} leads \"{best['proposal']['title']}\"")
+        easy, why = is_routine(best, set(best["asked"]))
+        if easy and not self.option("cheaper"):
+            easy, why = False, "using cheaper models for easy work is switched off"
+        rec["routine"] = {"cheaper": easy, "why": why}
+        say(f"round {n}: the work goes to the {'cheaper' if easy else 'main'} model, because {why}")
         folder = self.copy(f"{lead}-work", chosen__json=best["proposal"],
                            critiques__json=[unnamed(v) for v in best["reviews"]],
                            **({"replies__json": best["replies"]} if "replies" in best else {}))
         try:
-            summary = self.call(lead, folder, WORK, "summary")
+            self.phase = "work"
+            summary = self.call(lead, folder, WORK + (ROUTINE if easy else ""), "summary",
+                                easy=easy)
+            # It may have ended up with the main model, if the cheaper one was refused.
+            easy = rec["routine"]["cheaper"] = self.steps[-1]["cheaper"]
+            if easy:
+                self.undo(folder, "CLAIMS.md", "stages.json")
             self.talk("work", lead, [a for a in AIS if a != lead], summary)
         except Unavailable:
             return True  # nothing was merged, so the round simply starts again
@@ -885,6 +1031,7 @@ class Study:
             (folder / "_trio" / "audits.json").write_text(json.dumps(
                 {f"auditor {i + 1}": v for i, v in enumerate(audits.values())}, indent=1))
             try:
+                self.phase = "fix"  # always with the main model
                 summary = self.call(lead, folder, FIX, "summary")
                 self.talk("fix", lead, list(audits), summary)
             except Unavailable:
@@ -911,6 +1058,10 @@ class Study:
         for a, r in last.items():
             lines += [f"- {a} objects: {b}" for b in r.get("blocking") or []]
             lines += [f"- {a} notes: {b}" for b in r.get("minor") or []]
+        blocked = sum(any(a["verdict"] != "pass" or a.get("blocking") for a in x.values())
+                      for x in rec["audits"])
+        lines.append(f"- Done with the {'cheaper' if rec['routine']['cheaper'] else 'main'} model, "
+                     f"because {rec['routine']['why']}. Audits that blocked it: {blocked}.")
         lines += score_changes(rec["proposals"])
         if len(last) == 1:
             lines.append("- Only one auditor was available for the last check.")
@@ -1047,14 +1198,19 @@ def find_buckets(x):
     return [b for y in x for b in find_buckets(y)] if isinstance(x, list) else []
 
 
-def limits_gpt(run):
+@contextlib.contextmanager
+def codex_server():
+    """Codex's own server for apps. Gives a function that asks it something; no model turns."""
     p = subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, text=True,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd="/",
                          env={k: v for k, v in os.environ.items() if k not in KEYS})
     timer = threading.Timer(40, p.kill)
     timer.start()
+    n = 0
 
-    def ask(n, method, params=None):
+    def ask(method, params=None):
+        nonlocal n
+        n += 1
         p.stdin.write(json.dumps({"id": n, "method": method, "params": params}) + "\n")
         p.stdin.flush()
         for line in p.stdout:
@@ -1063,19 +1219,23 @@ def limits_gpt(run):
                 return d["result"]
         raise ValueError("no answer")
     try:
-        ask(1, "initialize", {"clientInfo": {"name": "trio", "title": "Trio", "version": "1"}})
+        ask("initialize", {"clientInfo": {"name": "trio", "title": "Trio", "version": "1"}})
         p.stdin.write('{"method": "initialized"}\n')
-        ask(2, "account/rateLimits/read")
-        time.sleep(2)  # the first reading after a start can be out of date
-        full = ask(3, "account/rateLimits/read")
-        r = full["rateLimits"]
+        yield ask
     finally:
         timer.cancel()
         p.kill()
         p.wait()
         p.stdin.close()
         p.stdout.close()
-    rows = []
+
+
+def limits_gpt(run):
+    with codex_server() as ask:
+        ask("account/rateLimits/read")
+        time.sleep(2)  # the first reading after a start can be out of date
+        full = ask("account/rateLimits/read")
+    r, rows = full["rateLimits"], []
     for w in (r.get("primary"), r.get("secondary")):
         if w and w.get("usedPercent") is not None:
             mins = w.get("windowDurationMins")
@@ -1094,11 +1254,37 @@ def limits_gpt(run):
     return rows, balance, resets
 
 
+LEVELS = ("low", "medium", "high", "xhigh", "max")
+
+
+def models_claude(run):
+    # Claude Code has no list, only these names, each for the newest model of its kind.
+    return [{"id": m, "efforts": list(LEVELS)} for m in ("fable", "opus", "sonnet", "haiku")]
+
+
+def models_gpt(run):
+    with codex_server() as ask:
+        return [{"id": m["id"], "efforts": [e["reasoningEffort"] for e in
+                 m["supportedReasoningEfforts"] if e["reasoningEffort"] in LEVELS]}
+                for m in ask("model/list", {})["data"] if not m.get("hidden")]
+
+
+def models_gemini(run):
+    """Only Google's own models: the plan also has some of Anthropic's, but then two of the
+    three would be the same AI, and their agreement would mean less."""
+    found = {}
+    for line in run(["agy", "models"]).splitlines():
+        if m := re.match(r"(gemini-\S+?)-(low|medium|high|xhigh|max)\s", line + " "):
+            found.setdefault(m[1], []).append(m[2])
+    return [{"id": k, "efforts": sorted(v, key=LEVELS.index)} for k, v in found.items()]
+
+
 class Limits:
     """The last reading for each AI. Kept in memory and read again when asked."""
 
     def __init__(self):
         self.last, self.going, self.guard = {}, set(), threading.Lock()
+        self.models, self.listed = {}, {}
 
     def refresh(self, ai, age=0):
         """Read again in the background, unless the last reading is younger than `age`."""
@@ -1115,6 +1301,13 @@ class Limits:
                                       stdin=subprocess.DEVNULL, check=True, env={
                                           k: v for k, v in os.environ.items()
                                           if k not in KEYS}).stdout
+        if time.time() - self.listed.get(ai, 0) > 3600:
+            try:
+                self.models[ai] = {"claude": models_claude, "gpt": models_gpt,
+                                   "gemini": models_gemini}[ai](run)
+                self.listed[ai] = time.time()
+            except Exception:
+                pass  # tried again at the next reading; until then the older list stays
         new = {"tried": time.time()}
         try:
             rows, balance, resets = {"claude": limits_claude, "gpt": limits_gpt,
@@ -1251,7 +1444,7 @@ class Page:
         story = self.follow(feed_file)
         asked = [j for j in jobs if not j["approved"]]
         return {"busy": busy, "stopping": busy and (s.meta / "STOP").exists(),
-                "discuss": s.discusses(), "round": s.state["round"],
+                "discuss": s.option("discuss"), "cheaper": s.option("cheaper"), "round": s.state["round"],
                 "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "study": s.dir.name,
                 "story": story.state(busy, on, rest, len(asked)),
                 "research": self.current(s, story, asked),
@@ -1259,9 +1452,29 @@ class Page:
                 "update": version() != self.version, "next": start,
                 "events": [{"at": e.get("at", ""), "who": e["who"], "to": e.get("to"),
                             "items": self.view.items(e)} for e in events if "text" in e],
-                "ais": [{"name": a, "model": s.cfg["ai"][a]["model"], "on": a in on,
+                "ais": [{"name": a, "on": a in on, "models": self.limits.models.get(a, []), **self.models(s, a),
                          "limits": self.limits.last.get(a), "rest": rest[a],
                          "reading": a in self.limits.going} for a in AIS]}
+
+    def models(self, s, a):
+        """What is chosen for this AI, and any of those models that was refused."""
+        c = json.loads((s.meta / "models.json").read_text()).get(a, {}) if (
+            s.meta / "models.json").exists() else {}
+        want = s.choice(a) | tomllib.loads((s.meta / "config.toml").read_text())["ai"][a] | c
+        said = s.state.get("refused", {})
+        return {"choice": {k: want[k] for k in ("model", "effort", "easy_model", "easy_effort")},
+                "using": s.choice(a)["model"], "using_easy": s.choice(a, True)["model"],
+                "refused": {m: said[f"{a} {m}"]["why"] for m in (want["model"], want["easy_model"])
+                            if said.get(f"{a} {m}", {}).get("at", 0) > want.get("at", 0)}}
+
+    def choose(self, s, q):
+        a, new = q["ai"], {k: q.get(k) for k in ("model", "effort", "easy_model", "easy_effort")}
+        now = self.models(s, a)["choice"]
+        known = {m["id"]: m["efforts"] for m in self.limits.models.get(a, [])}
+        for m, e in (("model", "effort"), ("easy_model", "easy_effort")):
+            if (new[m], new[e]) != (now[m], now[e]) and new[e] not in known.get(new[m], ()):
+                raise ValueError("That model or effort is not in the list for this plan.")
+        s.choose(a, new)
 
     def current(self, s, story, asked):
         """The question, how far the study is, and what this round tries."""
@@ -1315,7 +1528,10 @@ class Page:
                     "summary": str(did.get("summary") or ""),
                     "next": did.get("open_problems") if isinstance(did.get("open_problems"), str)
                     else json.dumps(did.get("open_problems") or ""),
-                    "fixes": len(rec["audits"]) - 1,
+                    "fixes": len(rec["audits"]) - 1, "routine": rec.get("routine"),
+                    "steps": rec.get("steps", []),
+                    "blocked": any(v.get("verdict") != "pass" or v.get("blocking")
+                                   for v in rec["audits"][0].values()),
                     "audits": [{"by": a, "verdict": str(v.get("verdict")),
                                 "blocking": [str(x) for x in v.get("blocking") or []],
                                 "minor": [str(x) for x in v.get("minor") or []]}
@@ -1372,8 +1588,10 @@ class Page:
             s.tell(text, to)
         elif what == "switch" and q.get("ai") in AIS:
             s.switch(q["ai"], bool(q.get("on")))
-        elif what == "discuss":
-            s.set_discuss(bool(q.get("on")))
+        elif what in ("discuss", "cheaper"):
+            s.set_option(what, bool(q.get("on")))
+        elif what == "models" and q.get("ai") in AIS:
+            self.choose(s, q)
         elif what == "limits":
             for a in AIS:
                 self.limits.refresh(a, 5)
@@ -1412,6 +1630,10 @@ class Server(http.server.ThreadingHTTPServer):
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.socket.bind(self.server_address)
         self.named()
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # a page that was refreshed
+            super().handle_error(request, client_address)
 
     def named(self):
         self.server_address = self.socket.getsockname()
