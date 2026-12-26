@@ -582,7 +582,7 @@ class Many(Web):
         self.assertIn("could not go on", self.one("study")["needs"][0]["text"]); self.assertEqual(self.req("POST", "/do", run)[0], 200); self.record(4)
 
     def test_many_shares_decide_who_is_next(self):
-        self.fast(); self.plan({"claude": 0, "gpt": 0, "gemini": 0}, study=60, b=30, c=10); u = self.t / "home/usage.jsonl"; u.write_text("".join(json.dumps({"t": time.time() - 60, "path": str(p), "ai": "gpt", "s": s}) + "\n" for p, s in ((self.ds[0], 5000), (self.ds[1], 4000), (self.ds[2], 500))))
+        self.fast(); self.plan({"claude": 0, "gpt": 0, "gemini": 0}, study=60, b=30, c=10); self.m.change_plan(work={"shares": True}); u = self.t / "home/usage.jsonl"; u.write_text("".join(json.dumps({"t": time.time() - 60, "path": str(p), "ai": "gpt", "s": s}) + "\n" for p, s in ((self.ds[0], 5000), (self.ds[1], 4000), (self.ds[2], 500))))
         (self.ctl / "hang-gpt").touch(); a = self.go(self.ds[0], "run", "--rounds", "1"); self.kid("gpt"); wait = self.t / "home/turn"; b = self.go(self.ds[1], "run", "--rounds", "1"); self.until(lambda: len(list(wait.glob("*.wait"))) == 1); c = self.go(self.ds[2], "run", "--rounds", "1"); self.until(lambda: len(list(wait.glob("*.wait"))) == 2)
         a.terminate(); a.wait(); (self.ctl / "hang-gpt").unlink(); self.assertEqual((b.wait(60), c.wait(60)), (0, 0)); end = lambda d: next(json.loads(x)["t"] for x in self.feed(d).splitlines() if "round 1: passed" in x); self.assertLess(end(self.ds[2]), end(self.ds[1]))  # c came later, but has had less of its share
         p = self.home()["plan"]; self.assertEqual([x["share"] for x in p["shares"]], [60, 30, 10]); self.assertEqual(sum(x["used"] for x in p["shares"]), 100)
@@ -622,18 +622,19 @@ class Many(Web):
         self.assertEqual(post(do="drop-idea", id=r["ideas"][0]["id"]), 200); self.assertEqual(len(s()["ideas"]), 1); self.assertEqual(self.state()["round"], 0)
 
     def night(self, **x):
-        ids = {s["name"]: s["id"] for s in self.home()["studies"]}; q = {"do": "night-start", "until": time.time() + 7200, "studies": [ids[k] for k in x.pop("on", ["study", "b"])], "main": ids.get(x.pop("main", "")), "low": "wait", "keep": {"claude": 0, "gpt": 0, "gemini": 0}} | x
+        ids = {s["name"]: s["id"] for s in self.home()["studies"]}; q = {"do": "night-start", "until": time.time() + 7200, "studies": [ids[k] for k in x.pop("on", ["study", "b"])], "low": "wait", "keep": {"claude": 0, "gpt": 0, "gemini": 0}} | x
+        main, two = q.pop("main", None), q.pop("two", False); self.assertEqual(self.do(do="work", how="one" if main else "turns", two=two, **({"main": ids[main]} if main else {})), 200)
         return self.req("POST", "/do", q)[0]
     def nlog(self): return self.home()["night"].get("log", [])
     def end(self):
         self.req("POST", "/do", {"do": "night-end"}); self.until(lambda: not self.home()["night"].get("works"), 40)
 
     def test_many_night_main_first(self):
-        self.fast(); self.plan({"claude": 90, "gpt": 90, "gemini": 90}); before = (self.t / "home/plan.json").read_text(); self.addCleanup(self.end)
+        self.fast(); self.plan({"claude": 90, "gpt": 90, "gemini": 90}); before = json.loads((self.t / "home/plan.json").read_text()); self.addCleanup(self.end)
         for bad in ({"until": time.time() + 5}, {"until": True}, {"on": []}, {"low": "x"}, {"keep": {"claude": 0}}): self.assertEqual(self.night(**bad), 400)
-        self.assertEqual(self.night(main="b"), 200); self.assertEqual(self.night(), 400); n = self.home()["night"]; self.assertTrue(n["on"]); self.assertEqual(self.m.plan()["keep"]["gpt"], 0); self.assertEqual(self.m.plan(own=True)["keep"]["gpt"], 90)
+        self.assertEqual(self.night(main="b"), 200); self.assertEqual(self.night(main="b"), 400); n = self.home()["night"]; self.assertTrue(n["on"]); self.assertEqual(self.m.plan()["keep"]["gpt"], 0); self.assertEqual(self.m.plan(own=True)["keep"]["gpt"], 90)
         self.until(lambda: self.home()["night"].get("why") == {self.ids["study"]: "b has the turn."}); log = self.until(lambda: len(x := self.nlog()) > 1 and x, 60); self.assertEqual([(x["name"], x["round"]) for x in log[:2]], [("b", 1), ("b", 2)])
-        self.end(); n = self.home()["night"]; self.assertFalse(n["on"]); self.assertFalse(n["works"]); self.assertEqual(self.m.plan()["keep"]["gpt"], 90); self.assertEqual((self.t / "home/plan.json").read_text(), before); self.assertEqual(self.req("POST", "/do", {"do": "night-seen"})[0], 200); self.assertNotIn("plan", self.home()["night"])
+        self.end(); n = self.home()["night"]; self.assertFalse(n["on"]); self.assertFalse(n["works"]); self.assertEqual(self.m.plan()["keep"]["gpt"], 90); self.assertEqual({k: v for k, v in json.loads((self.t / "home/plan.json").read_text()).items() if k != "work"}, before); self.assertEqual(self.req("POST", "/do", {"do": "night-seen"})[0], 200); self.assertNotIn("plan", self.home()["night"])
 
     def test_many_night_goes_on_without_busywork(self):
         self.fast(); self.plan({"claude": 0, "gpt": 0, "gemini": 0}); self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0); self.assertTrue(self.m.Study(self.d).waiting()); self.ctl.joinpath("dull").touch(); self.addCleanup(self.end)
@@ -641,8 +642,8 @@ class Many(Web):
         s = self.m.Study(self.d); self.assertIn("needs the result of the experiment r1-pilot", s.stuck()); s.tell("go on anyway", "all"); self.assertEqual(self.m.Study(self.d).stuck(), "")  # an answer frees it
 
     def test_many_night_choices(self):
-        m, d = self.m, str(self.d); N = m.Night(); far = time.time() + 86400; put = lambda **x: m.write_json(m.home() / "night.json", {"on": True, "since": 0, "until": far, "studies": [d, str(self.ds[1])], "main": None, "low": "without", "keep": {}} | x); put()
-        self.assertEqual(N.pick(m.night())[0], d); m.append(m.home() / "night-log.jsonl", {"t": 1, "path": d}); self.assertEqual(N.pick(m.night())[0], str(self.ds[1])); self.assertEqual(N.blocked(d, time.time() + 600)[1], "time"); N.dry[d] = 2; self.assertEqual(N.blocked(d, far)[1], "person")
+        m, d = self.m, str(self.d); N = m.Night(); far = time.time() + 86400; put = lambda **x: m.write_json(m.home() / "night.json", {"on": True, "since": 0, "until": far, "studies": [d, str(self.ds[1])], "low": "without", "keep": {}} | x); put()
+        self.assertEqual(N.pick(m.night())[0], d); m.note_turn(d); self.assertEqual(N.pick(m.night())[0], str(self.ds[1])); self.assertEqual(N.blocked(d, time.time() + 600)[1], "time"); N.dry[d] = 2; self.assertEqual(N.blocked(d, far)[1], "person")
         s = m.Study(d); low = [{"ai": "gpt", "row": "Week", "text": "GPT has 1%", "resets": far + 9}]; s.night_off(low); self.assertEqual((s.state["rest"], s.awake()), ({"gpt": far}, ["claude", "gemini"])); s.night_off([{**low[0], "ai": "claude"}]); self.assertEqual(s.awake(), ["claude", "gemini"])  # two are always left
         put(low="wait"); s.state["rest"] = {}; s.night_off(low); self.assertEqual(s.state["rest"], {}); self.assertEqual([m.minutes(x) for x in ("10 to 25 minutes", "about 2 hours, at most 3 h", "1.5 days", "soon", None)], [25, 180, 2160, None, None])
         m.write_json(m.home() / "night-now.json", {"why": {}, "work": [d], "at": 5, "boot": "old"}); m.write_json(s.meta / "open.json", {"n": 1, "at": "audit"}); N.came_back(); x = m.night_log({"since": 6})[-1]; self.assertEqual((x["restart"], x["gone"], x["cost"]), (True, 5, ["study: round 1 goes on, and repeats at most the step it was in (audit)"])); (s.meta / "open.json").unlink(); put(on=False)
@@ -707,6 +708,41 @@ class Many(Web):
         f = self.d / ".trio/jobs/r1-pilot.json"; info = json.loads(f.read_text()); info["progress"]["state"] = "stuck"; f.write_text(json.dumps(info)); self.assertIn("looks stuck", look()["needs"][0]["text"])
         (self.ctl / "slow").unlink(); self.until(lambda: look()["ended"]); self.assertEqual((look()["ended"], look()["live"], look()["needs"]), ([{"id": "r1-pilot", "ok": True, "answer": "It was 42."}], [], []))
 
+    def test_many_work_who_is_next(self):
+        m, (a, b, c) = self.m, map(str, self.ds); N = m.Night(); [(d / "BRIEF.md").write_text("a question") for d in self.ds]; ids = self.ids; self.assertEqual((m.work()["how"], m.work()["on"], m.in_force()), ("turns", False, None))
+        def seq(k, **x):
+            m.change_plan(work=m.work() | {"on": True} | x); (m.home() / "cursor.json").unlink(missing_ok=True); out = []
+            for _ in range(k): p = N.pick(m.in_force(), x.get("two", False))[0]; out.append({a: "a", b: "b", c: "c"}.get(p)); p and m.note_turn(p)
+            return "".join(x or "-" for x in out)
+        self.assertEqual(seq(5), "abcab"); self.assertEqual(seq(5, order=[c, a, b]), "cabca"); self.assertEqual(seq(8, how="batches", size=3), "cccaaabb"); self.assertEqual(seq(4, how="one", main=b), "bbbb")
+        real = N.blocked; why = {}; N.blocked = lambda p, u: why.get(p, ("", "")); why[b] = ("It asks you", "person"); self.assertEqual(seq(3), "cac"); self.assertEqual(seq(2, others=False), "--"); why[b] = ("exp", "short"); self.assertEqual(seq(2, others=True), "--"); why[b] = ("exp", "long"); self.assertEqual(seq(2), "ca"); why[b] = ("all", "done"); self.assertEqual(seq(2), "--"); self.assertEqual(seq(1, two=True), "-")
+        why.clear(); why[c] = ("It asks you", "person"); self.assertEqual(seq(5, how="batches", size=2, two=False), "aabba"); N.blocked = real; m.change_plan(work={}, shares={a: 90, b: 5, c: 5}); m.note_use(path=a, ai="gpt", s=90); m.note_use(path=b, ai="gpt", s=50); self.assertEqual(seq(1), "a"); self.assertEqual(seq(1, shares=True), "c"); m.note_use(path=c, ai="gpt", s=50); self.assertEqual(seq(1, shares=True), "a")  # saved shares count only when chosen
+        for bad in ({"how": "x"}, {"how": "one", "main": "nope"}, {"size": 0}, {"size": True}, {"two": 1}): self.assertEqual(self.do(do="work", **bad), 400)
+        m.change_plan(work={}); self.assertEqual(self.do(do="work", how="batches", size=4, order=[ids["b"], ids["b"], ids["c"]]), 200); w = self.home()["work"]; self.assertEqual((w["how"], w["size"], w["order"], w["on"]), ("batches", 4, [ids["b"], ids["c"], ids["study"]], False)); self.assertEqual(m.plan()["shares"], {a: 90, b: 5, c: 5}); self.assertEqual(self.do(do="plan", keep=dict.fromkeys(("claude", "gpt", "gemini"), 5), shares={}), 200); self.assertEqual(self.home()["work"]["size"], 4)
+        s = m.Study(a); self.assertFalse(s.all_done()); (s.dir / "BRIEF.md").write_text("## Question\nq\n\n## Order of work\n1. Read. 2. Write.\n"); st = [{"step": 1, "name": "Read", "status": "done", "evidence": "x"}, {"step": 2, "name": "Write", "status": "in progress"}]; (s.dir / "stages.json").write_text(json.dumps(st)); self.assertFalse(s.all_done()); st[1] |= {"status": "done", "evidence": "y"}; (s.dir / "stages.json").write_text(json.dumps(st)); self.assertTrue(s.all_done()); self.assertEqual(N.blocked(a, 9e99)[1], "done")
+        (m.home() / "usage.jsonl").write_text(json.dumps({"t": 1, "week": {"claude": 4, "gemini": 8}}) + "\n"); self.plan({"claude": 0, "gpt": 0, "gemini": 20}); self.week(week=38); self.assertEqual([(x["ai"], x["takes"], x["rounds"]) for x in m.round_cost({})], [("gemini", 8, 2), ("claude", 4, 9)])
+
+    def test_many_work_until_paused(self):
+        self.fast(); self.plan({"claude": 0, "gpt": 0, "gemini": 0}); (self.ctl / "slow-ai").touch(); self.addCleanup(lambda: self.do(do="work-pause")); a, b, c = self.ds; holder = lambda: self.m.Line.holder("turn")
+        p = self.go(a, "run", "--rounds", "3"); self.until(lambda: holder() == "study"); q = self.go(b, "run", "--rounds", "2"); self.until(lambda: (b / ".trio/feed.jsonl").exists() and "waiting for its turn" in self.feed(b))
+        self.assertEqual(self.do(do="work", how="one", main=self.ids["b"], others=False, on=True), 200); q.wait(30); self.assertEqual(p.wait(60), 0); self.assertEqual(self.state_of(a)["round"], 1); self.assertIn("work as set on the home page now", self.feed(a))  # its round ends, its other two do not start
+        self.until(lambda: self.state_of(b)["round"] >= 1, 60); self.assertTrue(self.home()["work"]["on"]); self.until(lambda: holder() == "b"); self.assertEqual(self.do(do="work-pause"), 200); n = self.state_of(b)["round"]; self.until(lambda: not self.home()["work"]["works"], 60)
+        self.assertIn(self.state_of(b)["round"], (n, n + 1)); self.assertFalse((b / ".trio/open.json").exists()); self.assertEqual((self.state_of(a)["round"], self.state_of(c)["round"]), (1, 0)); time.sleep(4); self.assertEqual(holder(), "")
+
+    def test_many_new_plan_is_relearned(self):
+        m, now = self.m, time.time(); u = m.home() / "usage.jsonl"; add = lambda t, w: u.open("a").write(json.dumps({"t": t, "week": {"gemini": w}, "drops": {"gemini": 3 * w}}) + "\n")
+        for w in (8, 9, 8): add(now - 500, w)
+        self.assertEqual((m.took("gemini", "week", m.usage()), m.usual_drop("gemini")), ([8, 8, 9], 24)); f = m.home() / "limits.json"
+        def old(left, resets): f.write_text(json.dumps({"gemini": {"tried": 1, "at": 1, "rows": [{"name": "Week", "left": left, "resets": resets}]}})); (m.home() / "renewed.json").unlink(missing_ok=True); left = next(r["left"] for r in m.readings(["gemini"])["gemini"] if r["name"] == "Week"); return left, (m.home() / "renewed.json").exists()
+        left = old(1, now + 9000)[0]; self.assertTrue(old(left - 10, now + 9000)[1]); self.assertFalse(old(left - 3, now + 9000)[1]); self.assertFalse(old(left - 10, now - 5)[1])  # it only started its new week
+        old(left - 10, now + 9000); self.assertEqual(m.usual_drop("gemini"), 24); add(time.time() + 1, 2); self.assertEqual((m.took("gemini", "week", m.usage()), m.usual_drop("gemini")), ([2], 6))
+
+    def test_many_looks(self):
+        m = self.m; p = str(self.d); one = lambda: next(x for x in m.studies() if x["path"] == p); m.set_look(p, "Is it so, or not?", "eye"); m.set_look(p, "Other question here?", "loop"); self.assertEqual((one()["ask"], one()["icon"]), ("Is it so, or not?", "eye"))  # an automatic one never replaces it
+        self.assertEqual([m.good_ask(x) for x in ("Does it work at all?", "No question", "a " * 20 + "?", None)], ["Does it work at all?", "", "", ""]); self.assertEqual(self.do(do="icon", id=self.ids["study"], icon="wall"), 200); self.assertEqual(self.do(do="icon", id=self.ids["study"], icon="x"), 400); c = self.one("study"); self.assertEqual((c["icon"], c["ask"], c["passed"], c["turn"], c["queued"], c["story"]), ("wall", "Is it so, or not?", [], False, False, None))
+        page = (Path(m.__file__).parent / "page.html").read_text(); drawn = page.split("const GLYPH = {")[1].split("};")[0]; self.assertEqual(sorted(re.findall(r"(\w+): \"", drawn)), sorted(m.ICONS)); self.assertEqual(len({x["color"] for x in self.home()["studies"]}), 3)
+        self.fast(); (self.ctl / "slow-ai").touch(); p = self.go(self.d, "run", "--rounds", "1"); s = self.until(lambda: (x := self.one("study"))["turn"] and x["story"]["steps"] and x); self.assertEqual(s["story"]["asleep"], []); q = self.go(self.ds[1], "run", "--rounds", "1"); self.until(lambda: self.one("b")["queued"]); q.terminate(); q.wait(); self.assertEqual(p.wait(60), 0); self.assertEqual(self.one("study")["passed"], [True])
+
     def test_many_undo(self):
         self.two_jobs(); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); no = lambda: json.loads(self.req("GET", "/research")[1])["declined"]; self.assertEqual(self.do(do="decline", id="r1-pilot", reason="misclick"), 200); self.assertEqual((look()["jobs"], no()), ([], [{"id": "r1-pilot", "kind": "", "reason": "misclick", "undo": True}]))
         self.assertEqual(self.do(do="undecline", id="r1-pilot"), 200); self.assertEqual([j["id"] for j in look()["jobs"]], ["r1-pilot"]); self.assertEqual(self.do(do="undecline", id="r1-pilot"), 400); self.assertFalse((self.ctl / "jobs").exists())
@@ -745,7 +781,7 @@ class Many(Web):
 
     def test_many_typed_names_stay(self):
         self.new(name="tone", question="Does tone matter?"); self.assertEqual(self.named()["tone"], "tone"); post = lambda **x: self.req("POST", "/do", {"do": "rename", **x})[0]; i = self.ids["b"]
-        self.assertEqual([post(id=i, name=" "), post(id="no", name="x"), post(id=i, name="TONE")], [400] * 3); self.assertEqual(post(id=i, name="  My  own name "), 200); self.assertEqual(post(id=i, name="My own name"), 200); self.ask(self.ds[1], "What is it?"); self.assertEqual(self.named()["b"], "My own name"); self.assertEqual(self.calls() if (self.ctl / "calls").exists() else [], [])
+        self.assertEqual([post(id=i, name=" "), post(id="no", name="x"), post(id=i, name="TONE")], [400] * 3); self.assertEqual(post(id=i, name="  My  own name "), 200); self.assertEqual(post(id=i, name="My own name"), 200); self.ask(self.ds[1], "What is it?"); self.assertEqual(self.named()["b"], "My own name"); self.until(lambda: (self.ctl / "calls").exists()); time.sleep(1.5); self.assertEqual(self.named()["b"], "My own name")  # an AI only adds the short question and the picture
         self.m.rename(str(self.ds[1]), "From an AI", auto=True); srv = self.m.make_server(str(self.d), ports=(0,))[0]; srv.server_close(); self.assertIn("My own name", [x["name"] for x in srv.house.look()["studies"]]); self.assertEqual(json.loads(self.req("GET", f"/look?from=0&study={i}")[1])["name"], "My own name")
         (self.m.home() / "library.jsonl").write_text(json.dumps({"id": "1", "kind": "paper", "path": str(self.ds[1]), "study": "b"}) + "\n"); self.assertEqual(self.home()["library"][0]["study"], "My own name")
 

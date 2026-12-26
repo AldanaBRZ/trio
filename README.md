@@ -76,8 +76,9 @@ Keep the terminal window open while they work: closing it stops them.
 
 ## Several studies
 
-**All studies** shows a card for each study, one "Needs you" list for all of them, and a form for
-a new study. With only one study, the page opens it directly.
+The home page shows what happens now and what comes next, one "Needs you" list for all studies, how
+they should work, and a card for each study with a picture and one short question. With only one study,
+the page opens it directly.
 
 One study works at a time, one round each: when a round ends, the next study that you started
 takes over. A study that waits for you, or for a plan limit, does not hold up the others.
@@ -88,11 +89,14 @@ stops other programs. An experiment's results go into its study before its next 
 - **Your limits.** You keep a part of each plan for yourself, 20% unless you change it. When less
   is left, no new round starts: "Needs you" asks whether to use that AI for this round, leave it
   out of this round, or use it down to 1% until it resets. A round also waits when a 5-hour limit has less left than a round usually takes.
-- **Shares.** Give each study a share, for example 60, 30 and 10. The study that is furthest below
-  its share works next, counted by the time the AIs worked in the last seven days.
+- **How should they work?** One study until it ends, one round each in your order, or a few rounds each.
+  Rounds then start by themselves until you pause. With one main study, the others may work while it waits
+  for an experiment or for you. Changing this never breaks a round that is running. It stops by itself
+  when the main study has done its last stage, and asks you which study is next.
+- **Shares.** If you choose shares instead of equal turns, the study that is furthest below its share works next, counted by the time the AIs worked in the last seven days.
 - **While I'm away** starts rounds one after another until a time that you choose, also after each reset.
-  You choose the studies, their order, how far each AI may be used, and what happens when one gets that
-  low. The main study gets the next round whenever it can use one. The others work when it waits for you,
+  You choose the studies, how far each AI may be used, and what happens when one gets that
+  low. They work in the way that you set on the home page. The main study gets the next round whenever it can use one. The others work when it waits for you,
   or for an experiment that takes longer than a round. Your saved limits hold again afterwards. It says
   why each study waits, and ends with a report. It keeps the PC awake while it runs, never approves an
   experiment and never uses a free reset. A study that needs an experiment's result first stops there.
@@ -103,7 +107,7 @@ stops other programs. An experiment's results go into its study before its next 
   also pause it.
 - **Names.** Each study has a name of its own, apart from its folder. If you leave it empty, a cheaper
   model suggests a topic of two to five words from the question. Until then it is called "New study"
-  and the date. Rename is on its card. A name you typed is never replaced.
+  and the date. Rename and the choice of a picture are in the study. A name you typed is never replaced.
 - **Run rounds.** In one round they agree on one step, do it, and check it. "How many in a row" is the
   number of rounds before it stops by itself. Experiments still wait for your approval. If another study
   has the turn, this one waits in line.
