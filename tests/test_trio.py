@@ -626,8 +626,8 @@ class Many(Web):
     def test_many_killed_at_every_step(self):
         self.fast(); (self.ctl / "block").touch(); d, f, seen = self.ds[0], self.ds[0] / ".trio/open.json", set()
         for i in range(14):  # each start gets a little further than the open round, then it is killed
-            a = self.go(d, "run", "--rounds", "1"); end = time.time() + (2.2 if not f.exists() else 0.35 + 0.05 * i)
-            while time.time() < end and a.poll() is None: time.sleep(0.01)
+            a = self.go(d, "run", "--rounds", "1"); there = f.exists(); end = time.time() + (1 if not i else 30 if not there else 0.35 + 0.05 * i)
+            while time.time() < end and a.poll() is None and (there or not f.exists()): time.sleep(0.01)
             if a.poll() is None: a.kill()
             a.wait()
             if f.exists(): seen.add(json.loads(f.read_text())["at"])
