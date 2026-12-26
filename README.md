@@ -292,8 +292,10 @@ conversation is in `.trio/rounds/`.
   the study. The sandboxes come from the tools; Trio only switches them on. The AIs **can read
   other files on your computer**, and they can use the web. Do not run Trio where there is
   something they must not see.
-- **Experiments run outside the sandbox**, with your rights, once you approve them. Read the
-  script first. With `run = "auto"` in the config they run without asking you, after the audit.
+- **Experiments run in a protected area**, once you approve them. They can use the graphics card,
+  write only to their own folders, and have no internet unless the text you approve asks for it. Of
+  your home folder they see only models, tools, Python environments and `reference/`. This keeps out
+  mistakes, but it is not a wall against a determined attacker. Read the script first. With `run = "auto"` in the config they run without asking you, after the audit.
 - **Agreement between three AIs is not proof.** They can share the same mistake. Read the
   evidence yourself before you rely on a claim or publish it.
 - **The page listens on 127.0.0.1 only** and needs a one-time link and a key that is kept in

@@ -55,7 +55,8 @@ step_minutes = 60          # time limit for one AI on one step
 rest_minutes = 60          # how long to leave an AI alone after it fails or hits a limit
 
 [jobs]
-# Experiments run outside the AIs' sandboxes, because they need the GPU.
+# An experiment runs in a protected area of its own: with the graphics card, its own folders, the usual
+# folders of models and programs to read, and without the internet unless the approval says so.
 #   "ask"   wait for `trio.py approve`
 #   "auto"  run as soon as the auditors have passed the code
 run = "ask"
@@ -87,7 +88,12 @@ passes work between you. The folder you are in is your own copy of the study.
 - results/ holds output of experiments that the script itself ran. It is the only
   place measured numbers may come from. Never invent, estimate or hand-type a result.
 - To run an experiment, write jobs/NAME.sh. It is run from the study folder with bash,
-  after the audit. It must write its output files to the folder in $TRIO_OUT. Start with
+  after the audit. It must write its output files to the folder in $TRIO_OUT. It runs in a protected
+  area: it has the graphics card and can write only to its copy of the study and to $TRIO_OUT. The home
+  folder is empty for it, except ~/models, ~/tools, Python environments, model caches and
+  ~/trio/reference, all read-only. It sees no other drive, no Docker and no program outside, and
+  has no internet, only 127.0.0.1. If it cannot do without more, ask for it in "internet" and "reads" of
+  its entry under "experiments". The person sees that before approving. Start with
   a small pilot. Say in a comment on top what result would count against the hypothesis.
   Start that comment with what the script does and how long it should take, in plain words:
   the person reads it before approving.
@@ -212,7 +218,9 @@ End with only this JSON:
  number of the step in the brief's order of work that it belongs to, or null, "asks": "the
  one thing it finds out, as a question of at most 12 words", "what": "what it does, at most 25 words",
  "why": "what we learn from it, at most 25 words", "time": "how long, at most 12 words",
- "uses": "graphics card, memory, programs, internet: at most 20 words",
+ "uses": "graphics card, memory, programs: at most 20 words", "internet": "what it needs the internet
+ for and which sites: at most 20 words, or empty if it needs none", "reads": ["full path of each other
+ file or folder that it has to read outside the study, mostly none"],
  "touches": "every file or folder outside $TRIO_OUT that it may write, change or delete, and any
  other risk: at most 25 words", "stop": "what ends it, and what it leaves running: at most 20
  words", "outcomes": [{"plain": "If ..., then ...: one plain sentence for each possible result, at most 20
@@ -248,11 +256,16 @@ citations. Look for claims without evidence, bugs that would change a result, le
 cherry-picking, missing controls, and scripts in jobs/ that touch anything outside the study.
 Your copy is thrown away, so report problems and do not fix them.
 Block on a fault if, in normal use of this study on this computer, it could change a result,
-mislead the reader, lose data or touch safety. A fault that needs an unlikely condition, such as
-another program changing the files during the run or somebody tampering with them on purpose, does
-not block: report it in "known". However unlikely, always block on harm outside the study's folder
-or to other people's data, and on an experiment that does something that matters and that its
-description for approval leaves out. In doubt between the two, block and say why.
+mislead the reader, lose data or touch safety. A fault that can only happen if another person or
+another program interferes on this computer while the job runs, for example by swapping a file for a
+link or a pipe, or by changing its files, does not block, also if its result would be harm: report it
+in "known". Always block on harm outside the study's folder or to other people's data that can happen
+without such interference, however unlikely, and on an experiment that does something that matters and
+that its description for approval leaves out. In doubt if a fault needs interference, block and say why.
+Experiments run in a protected area: they can write only to their copy of the study and to $TRIO_OUT,
+see nothing of the home folder but models, tools and ~/trio/reference, and have no internet unless
+"internet" in their entry asks for it. Block if a script needs more than that and its entry does not
+ask for it, or if the entry asks for more than the script needs.
 Misleading includes a "short",
 "points", "did", "findings", "answer" or plain_summary that claims more than was shown: the person reads those first. It also
 includes a step in stages.json marked "done" without evidence that holds, a finding from
@@ -285,11 +298,15 @@ End with only this JSON:
  "known_now": [{"id": "...", "fixed": true or false, "realistic": true or false, "why": "..."}],
  "plain": [{"text": "one sentence of at most 25 everyday words", "weight":
  "could change the conclusion" or "detail"}],
+ "harm": true or false,
  "way": "fix" or "smaller" or "else" or "run" or "skip" or "", "way_why": "at most 30 everyday words"}
 The person has to decide what comes next and reads only "plain", "way" and "way_why". They are not
 an expert, so use no file names, line numbers, problem ids or technical terms there.
 "plain" is what is wrong or uncertain in this work, most important first, at most 3, including
 earlier problems that are not fixed. Say what it means for the result. Leave it empty if there is nothing.
+"harm" is true if something that you block on, or an earlier problem that is not fixed, could lose data
+or do harm outside the study in normal use. If nothing left could do that or change the conclusion, the
+person may keep the work as it is, with your points as open notes.
 "way" is what you suggest. If you block: "fix" (the same work gets one more fix), "smaller" (a new
 round takes only the smallest useful part) or "else" (a new round tries something else). If you
 pass work with an experiment: "run" or "skip". "way_why" names the reason in this case, not a
@@ -394,6 +411,9 @@ KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_AP
         "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "GOOGLE_APPLICATION_CREDENTIALS",
         "GOOGLE_GENAI_USE_VERTEXAI", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
         "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN", "AZURE_OPENAI_API_KEY")
+# What an approved experiment may read in the person's home folder, if it is there. All else in it is hidden.
+READS = ("models", "tools", "miniforge3", "miniconda3", "anaconda3", "nltk_data", ".local/lib",
+         ".cache/huggingface/hub", ".cache/huggingface/datasets", ".cache/torch/hub")
 # Agents may not change these: the goal, the record, and files the CLIs load as settings.
 PROTECTED = ("BRIEF.md", "LOG.md", "results", "CLAUDE.md", "AGENTS.md", "GEMINI.md",
              ".claude", ".codex", ".agents", ".gemini", ".mcp.json", ".gitignore")
@@ -787,6 +807,31 @@ GO_ON = {
             "round-{n}."}
 
 
+def kept(rec):
+    """Whether the work of a round is part of the study: it passed, or the person accepted it with open notes."""
+    return bool(rec["passed"] or rec.get("accepted"))
+
+
+def notes_left(rec):
+    """What is still open in a round that was set aside, as (who, text)."""
+    last = rec["audits"][-1] if rec["audits"] else {}
+    return [(p["by"], p["text"]) for p in (rec["problems"] if "problems" in rec else problems_after([], last)) if not p["fixed"]] + [
+        (k["by"], k["text"]) for k in stuck_on(rec.get("known"))]
+
+
+def acceptable(rec):
+    """Whether the person may keep a round that was set aside, with its open notes: at least one auditor passed
+    it, and each one that blocked it says that nothing left could change the conclusion or do harm."""
+    last = rec["audits"][-1] if rec["audits"] else {}
+    no = [v for v in last.values() if v.get("verdict") != "pass" or v.get("blocking")]
+    if kept(rec) or rec.get("cut") or not no or len(no) == len(last):
+        return False
+    small = lambda v: isinstance(v.get("plain"), list) and v["plain"] and all(
+        isinstance(x, dict) and x.get("weight") == "detail" for x in v["plain"])
+    return all(small(v) and v.get("harm") in (None, False) for v in no) and not any(
+        v.get("harm") is True or any(isinstance(x, dict) and x.get("weight") != "detail" for x in v.get("plain") or []) for v in last.values())
+
+
 def problems_after(old, audits):
     """Everything that auditors blocked on in one line of work, with what the last audit says about
     it. Only an auditor can call a problem fixed. Without an answer it stays as it was."""
@@ -866,6 +911,36 @@ def known_after(old, audits, n):
     return out
 
 
+def more_reads(handed_in):
+    """The other places that an experiment asks to read, as (allowed, refused). Never a hidden folder, where
+    programs keep their sign-ins, and never one that holds such a folder."""
+    ok, no, home_ = [], [], Path.home()
+    for x in handed_in if isinstance(handed_in, list) else []:
+        p = Path(os.path.realpath(os.path.expanduser(x))) if isinstance(x, str) and x.strip() else None
+        good = p and p.is_absolute() and p.exists() and not any(part.startswith(".") for part in p.parts) and not home_.is_relative_to(p) \
+            and not home().is_relative_to(p) and p.parts[1:2] not in (("proc",), ("run",), ("dev",), ("sys",))
+        (ok if good else no).append(str(p) if good else str(x)[:200])
+    return ok[:8], no[:8] + ok[8:]
+
+
+def shielded(script, folder, out, reads=(), internet=False):
+    """The command that runs an approved script in a protected area. It writes only to its two folders. The
+    home folder, other drives and what other programs listen on are not there, so that it reaches no
+    sign-ins, no Docker and, on Windows, no Windows programs."""
+    mine, real = Path.home(), os.path.realpath
+    cmd = ["bwrap", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--tmpfs", "/dev/shm", "--proc", "/proc"]
+    for d in dict.fromkeys(real(d) for d in ("/tmp", "/var/tmp", "/run", "/mnt", "/media", mine)):
+        if os.path.isdir(d) and d != "/":
+            cmd += ["--tmpfs", d]
+    for p in [*(mine / x for x in READS), home().parent / "reference", *map(Path, reads)]:
+        if p.exists():
+            cmd += ["--ro-bind", real(p), str(p)]
+    if internet and os.path.islink("/etc/resolv.conf"):  # it may point into a folder that is hidden now
+        cmd += ["--ro-bind-try", real("/etc/resolv.conf"), real("/etc/resolv.conf")]
+    return cmd + ["--bind", str(folder), str(folder), "--bind", str(out), str(out), "--unshare-pid", "--unshare-ipc",
+                  *([] if internet else ["--unshare-net"]), "--chdir", str(folder), "--", "bash", script]
+
+
 def stuck_on(known):
     """Known faults that have become realistic and are not fixed. They block."""
     return [k for k in known or [] if k.get("real") and not k["fixed"]]
@@ -889,18 +964,18 @@ def known_faults(records, hand, chosen):
             k = f"r{top}-{p['id']}"
             if k in out:
                 out[k]["fixed"] = n if p["fixed"] else 0
-                if r["passed"]:
+                if kept(r):
                     out[k]["aside"] = False
             elif not p["fixed"]:
                 out[k] = {"id": k, "text": "", "place": "", "when": "", "full": p["text"], "by": [p["by"]], "round": n,
-                          "root": top, "aside": not r["passed"], "fixed": 0}
+                          "root": top, "aside": not kept(r), "fixed": 0}
         for x in r.get("known") or []:
             if x["id"] in out:
-                if x["fixed"] and (r["passed"] or out[x["id"]]["aside"] and out[x["id"]]["root"] == top):
+                if x["fixed"] and (kept(r) or out[x["id"]]["aside"] and out[x["id"]]["root"] == top):
                     out[x["id"]]["fixed"] = n
             elif not x["fixed"] and ("-S" not in x["id"] or x.get("real")):  # a small remark is not a fault
                 out[x["id"]] = {k: x[k] for k in ("id", "text", "place", "when")} | {
-                    "full": "", "by": [x["by"]], "round": n, "root": top, "aside": not r["passed"], "fixed": 0}
+                    "full": "", "by": [x["by"]], "round": n, "root": top, "aside": not kept(r), "fixed": 0}
     for f in out.values():
         if not f["fixed"] and isinstance(m := gone.get(str(f["round"])), int):
             f["fixed"] = m
@@ -931,9 +1006,9 @@ def small_remarks(records, hand, chosen):
         for x in r.get("known") or []:
             if x["id"] in out and x.get("real"):
                 del out[x["id"]]  # it turned out to be a fault, and is on that list
-            elif x["id"] in out and x["fixed"] and r["passed"]:
+            elif x["id"] in out and x["fixed"] and kept(r):
                 out[x["id"]]["fixed"] = n
-        if not r["audits"] or not r["passed"] and r is not records[-1]:
+        if not r["audits"] or not kept(r) and r is not records[-1]:
             continue
         out = {k: f for k, f in out.items() if f["root"] != top or f["fixed"] or chosen.get(k) == "next"}
         count = 0
@@ -944,7 +1019,7 @@ def small_remarks(records, hand, chosen):
                     old["by"] += [by] * (by not in old["by"])
                 else:
                     out[f"r{n}-S{count}"] = {"id": f"r{n}-S{count}", "text": "", "place": "", "when": "", "full": str(text), "by": [by],
-                                             "round": n, "root": top, "aside": not r["passed"], "fixed": 0, "note": "", "small": True}
+                                             "round": n, "root": top, "aside": not kept(r), "fixed": 0, "note": "", "small": True}
     for k, to in same.items():
         if k in out and to in out and k != to:
             f = out.pop(k)
@@ -1348,8 +1423,10 @@ def turn_rank(path):
 
 def took(ai, kind, used):
     """What the last rounds took of an AI's 5-hour limit ("drops") or week ("week"), sorted. After a change
-    of plan only the rounds since then count, as soon as there is one."""
-    rows = [(x["t"], x[kind][ai]) for x in used if ai in x.get(kind, {})]
+    of plan only the rounds since then count, as soon as there is one. One more fix of a round takes much less
+    than a whole one, so it does not count, unless there is nothing else."""
+    all_ = [x for x in used if ai in x.get(kind, {})]
+    rows = [(x["t"], x[kind][ai]) for x in [x for x in all_ if not x.get("fix")] or all_]
     new = [r for r in rows if r[0] > read_json(home() / "renewed.json", {}).get(ai, 0)]
     return sorted(v for _, v in (new or rows)[-5:])
 
@@ -2579,7 +2656,7 @@ class Study:
 
     def was_cut(self, rec):
         """Set aside because the lead could not go on, and not because of the auditors."""
-        return not rec["passed"] and rec.get("cut", "fix_of" not in rec and len(  # older records
+        return not kept(rec) and rec.get("cut", "fix_of" not in rec and len(  # older records
             rec["audits"]) <= self.cfg["loop"]["max_fixes"])
 
     def failures(self):
@@ -2587,7 +2664,7 @@ class Study:
         out = []
         for n in range(self.state["round"], 0, -1):
             rec = read_json(self.meta / "rounds" / f"{n:03}.json")
-            if not rec or rec["passed"]:
+            if not rec or kept(rec):
                 break
             if not self.was_cut(rec):
                 out.append(n)
@@ -2596,7 +2673,7 @@ class Study:
     def held_up(self):
         """Why no new round may start before the person chooses, or ""."""
         rec = self.last_record()
-        if not rec or rec["passed"]:
+        if not rec or kept(rec):
             return ""
         if c := self.choice_made():
             return "This study is paused. Choose how to go on first." if c["how"] == "pause" else ""
@@ -2611,18 +2688,48 @@ class Study:
 
     def pause(self):
         rec = self.last_record()
-        if not rec or rec["passed"]:
+        if not rec or kept(rec):
             raise ValueError("There is no round that was set aside to go on from.")
         write_json(self.meta / "next.json", {"after": rec["round"], "how": "pause", "sent": False, "text": ""})
 
     def go_on(self, how, words=""):
         rec = self.last_record()
-        if how not in GO_ON or not rec or rec["passed"]:
+        if how not in GO_ON or not rec or kept(rec):
             raise ValueError("There is no round that was set aside to go on from.")
         old, tmp = self.choice_made(), self.meta / "next.tmp"
         tmp.write_text(json.dumps({"after": rec["round"], "how": how, "sent": False,
                                    "text": go_on_text(how, rec["round"], words, old)}))
         tmp.replace(self.meta / "next.json")
+
+    def accept(self, n):
+        """The person keeps the work of a round that was set aside, with its open notes. It has not passed
+        its audit, and every record says so. Its experiments still wait for their own approval.
+        Cut off in the middle, it can be done again."""
+        rec = self.last_record()
+        if not rec or rec["round"] != n or not acceptable(rec):
+            raise ValueError("This round cannot be accepted as it is.")
+        self.commit("edits by hand")
+        base, new = self.git("merge-base", "HEAD", rec["commit"]).strip(), self.refit(rec["commit"])
+        if not new:
+            raise ValueError("The work of this round no longer fits the study. Choose another way to go on.")
+        if self.git("diff", "--name-only", "HEAD", new).strip():
+            self.git("merge", "-q", "--ff-only", new)
+        new = self.head()
+        have = {j["id"] for j in self.state["jobs"]}
+        self.state["jobs"] += [{"id": i, "script": f, "commit": new, "status": "waiting"} for f in self.git(
+            "diff", "--name-only", "--diff-filter=AM", base, rec["commit"], "--", "jobs").splitlines()
+            if f.endswith(".sh") and (i := f"r{n}-{Path(f).stem}") not in have]
+        left = notes_left(rec)
+        some, by = f"{len(left)} open note{'' if len(left) == 1 else 's'}", " and ".join(
+            NAMES[a] for a, v in rec["audits"][-1].items() if v.get("verdict") != "pass" or v.get("blocking"))
+        if (head := f"## Round {n}: accepted by the person with {some} (") not in (self.dir / "LOG.md").read_text():
+            self.log("\n".join([f"{head}{now()})", f"{by} blocked it, so it did not pass its audit. The person read what was left "
+                                "and kept the work. The open notes are known faults of the study now."] + [f"- Open: {t}" for _, t in left]))
+        self.commit(f"round {n}: accepted by the person")
+        self.save()
+        write_json(self.meta / "rounds" / f"{n:03}.json", rec | {"accepted": {"at": time.time(), "open": len(left), "blocked": by}})
+        (self.meta / "next.json").unlink(missing_ok=True)
+        say(f"round {n}: accepted by you with {some}, {by} blocked it")
 
     def take_choice(self):
         """At the start of a round: hands the person's choice to the AIs, once."""
@@ -3023,6 +3130,7 @@ class Study:
         """How much of each limit this round took, with whatever the person used meanwhile. If other studies
         worked at the same time, its part goes by the time that each AI worked for it: an estimate."""
         mine, all_, end = {}, {}, time.time()
+        fix = {"fix": True} if (self.last_record() or {}).get("fix_of") else {}
         for x in usage():
             if began and ("path" in x or "studio" in x) and (s := min(x["t"], end) - max(x["t"] - x["s"], began)) > 0:
                 all_[x["ai"]] = all_.get(x["ai"], 0) + s
@@ -3038,7 +3146,7 @@ class Study:
                     if kind == "week" or x["left"] > y["left"]:
                         took[kind][a] = round((x["left"] - y["left"]) * part(a), 1)
         if took := {k: v for k, v in took.items() if v}:
-            note_use(**took, **({"about": True} if about else {}))
+            note_use(**took, **fix, **({"about": True} if about else {}))
 
     def finish(self, n, rec, best, base):
         """Write down the result of a round that built on `base`. Doing it twice changes nothing."""
@@ -3159,10 +3267,13 @@ class Study:
             out.mkdir(parents=True)
             folder = self.copy(f"job-{id}", job["commit"])
             say(f"experiment {id}: running")
-            env = {k: v for k, v in os.environ.items() if k not in KEYS} | {"TRIO_OUT": str(out)}
+            env = {k: v for k, v in os.environ.items() if k not in KEYS and not re.search(
+                r"(KEY|TOKEN|SECRET|PASSWORD|SOCK|INTEROP)$|^(DBUS_|DOCKER_|WAYLAND_|PULSE_|DISPLAY$)", k)} | {"TRIO_OUT": str(out)}
+            asked = self.handed_in(job)
+            cmd = shielded(job["script"], folder, out, more_reads(asked.get("reads"))[0], bool(asked.get("internet")))
             start = time.time()
             with open(out / "output.log", "w") as f:
-                p = subprocess.Popen(["bash", job["script"]], cwd=folder, env=env, stdout=f,
+                p = subprocess.Popen(cmd, cwd=folder, env=env, stdout=f,
                                      stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      start_new_session=True,
                                      # so the card stays taken even if this program is killed
@@ -3173,6 +3284,9 @@ class Study:
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(p.pid, 9)  # also what the script left behind
                     p.wait()
+            for x in sorted(out.rglob("*"), reverse=True):
+                if x.is_symlink() or not (x.is_file() or x.is_dir()):
+                    x.unlink()  # only files count as output: a link or a pipe could lead somewhere else
             (out / "run.json").write_text(json.dumps(
                 {"script": job["script"], "commit": job["commit"], "exit": code,
                  "started": dt.datetime.fromtimestamp(start).isoformat(timespec="seconds"),
@@ -3197,6 +3311,13 @@ class Study:
             with contextlib.suppress(SystemExit):
                 self.lock()  # takes them in
                 self._lock.close()
+
+    def handed_in(self, job):
+        """What the AIs wrote for the approval of this experiment."""
+        n = re.match(r"r(\d+)-", job["id"])
+        rec = read_json(self.meta / "rounds" / f"{int(n[1]):03}.json", {}) if n else {}
+        found = (rec.get("summary") or {}).get("experiments")
+        return next((x for x in found if isinstance(x, dict) and x.get("script") == job["script"]), {}) if isinstance(found, list) else {}
 
     def follow_job(self, p, out, start, note):
         """Wait for a script and note how far it is. Nothing that goes wrong here may stop it."""
@@ -3629,7 +3750,7 @@ class Page:
                          "run": i and {"status": i["status"], "why": i["why"], "other": i.get("other"),
                                        "at": i["at"]}, "text": text,
                          "about": (words := re.sub(r"(?m)^#+ ?", "", about[1]).strip() if about else ""),
-                         "card": self.view.experiment(r and r["experiments"], j["script"], words), "kind": roles[j["id"]]["kind"],
+                         "card": self.shielded_card(self.view.experiment(r and r["experiments"], j["script"], words)), "kind": roles[j["id"]]["kind"],
                          "hours": s.cfg["jobs"]["hours"], "decision": None if i else self.about_job(s, j, r),
                          "audits": r["audits"] if r else [],
                          "files": s.git("show", "--stat", "--format=", j["commit"])})
@@ -3670,7 +3791,7 @@ class Page:
 
     def news(self, s, rounds, ended, busy):
         """What happened lately, for the list on the home page."""
-        out = [{"at": r["at"], "text": f"Round {r['round']} " + ("passed. " if r["passed"] else "was set aside. ") + (r["did"] or r["short"])}
+        out = [{"at": r["at"], "text": f"Round {r['round']} " + ("passed. " if r["passed"] else "was accepted by you with open notes. " if r["accepted"] else "was set aside. ") + (r["did"] or r["short"])}
                for r in rounds[:10]]
         out += [{"at": x["at"], "text": "An experiment has ended. " + x["answer"] if x["ok"] else "An experiment failed. " + x["why"]}
                 for x in ended if x["at"]]
@@ -3706,7 +3827,8 @@ class Page:
         on = [a for a in AIS if not s.is_off(a)]
         asked, runs = s.waiting(), [i | {"id": j["id"]} for j, i in s.running()]
         ready = self.view.ready((s.dir / "BRIEF.md").read_text())
-        st = story.state(busy, on, {}, len(asked), s.cfg["loop"]["max_fixes"], ready, runs,
+        rest = {a: max(0, round((s.state["rest"].get(a, 0) - time.time()) / 60)) if not (s.meta / f"wake-{a}").exists() else 0 for a in AIS}
+        st = story.state(busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready, runs,
                          (s.meta / "open.json").exists(), s.paused(), s.option("discuss"))
         r = self.current(s, story, asked)
         stage = next((x["plain"] or x["name"] for x in r["stages"] if x["status"] == "in progress"), "")
@@ -3727,7 +3849,7 @@ class Page:
         return {"id": about["id"], "close": close, "name": s.name, "question": r["plain"] or r["question"], "stage": stage,
                 "ask": about.get("ask", ""), "icon": about.get("icon", ""), "color": about["color"], "turn": turn,
                 "fable": any("fable" in self.models(s, "claude")[k] for k in ("using", "using_easy")),
-                "queued": busy and not turn, "round": s.state["round"], "passed": [x["passed"] for x in reversed(rounds)], "on": on,
+                "queued": busy and not turn, "round": s.state["round"], "passed": [x["passed"] for x in reversed(rounds)], "accepted": sum(bool(x["accepted"]) for x in rounds), "on": on,
                 "finding": next((x["text"] for x in r["known"]["findings"] if x["checked"]), ""), "events": self.news(s, rounds, ended, busy),
                 "stages": [{"name": x["plain"] or x["name"], "status": x["status"]} for x in r["stages"]],
                 "story": st | {"asleep": [a for a in AIS if a not in on]} if turn else None,
@@ -3741,7 +3863,7 @@ class Page:
         """How to go on after the newest round, if that was set aside. None if it was not."""
         f = s.meta / "rounds" / f"{s.state['round']:03}.json"
         last = next((r for r in self.rounds(s) if r["round"] == s.state["round"]), None) if f.exists() else None
-        if not last or last["passed"]:
+        if not last or last["passed"] or last["accepted"]:
             return None
         n, c, k = last["round"], s.choice_made(), max(2, len(on))
         ideas, fixes = k * (4 if s.option("discuss") else 2), s.cfg["loop"]["max_fixes"]
@@ -3759,7 +3881,9 @@ class Page:
                          "aside again.", f"About {k} AI steps.",
                          "" if last["lead"] in on else f"Switch {lead} on first, because it did this work."),
                         ("else", "Try something else", "The next round makes new proposals and does not build on "
-                         f"this work, which stays saved on its branch, round-{n}.", whole, ""))] + [
+                         f"this work, which stays saved on its branch, round-{n}.", whole, ""))] + ([
+                    {"how": "accept", "name": "Accept it with these notes", "what": "", "steps": "No AI steps.", "text": "",
+                     "no": "Something is working in this study now. Wait until it has ended." if busy else ""}] if last["acceptable"] else []) + [
                     {"how": "pause", "name": "Pause this study", "what": "Nothing starts until you choose "
                      "something else here.", "steps": "No AI steps.", "no": "", "text": ""}]}
 
@@ -3789,13 +3913,24 @@ class Page:
         more = {"smaller": (time_["round"], all_, "The next round starts from this work and does only its smallest useful part."),
                 "fix": (time_["fix"], "Less of your limits than a whole round.", f"{lead} gets one more try at the same work, and the others check it again."),
                 "else": (time_["round"], all_, f"The next round makes new proposals and does not use this work, which stays saved on its branch, round-{n}."),
+                "accept": ("", "Nothing of your limits.", f"The work is kept as it is. The record says that you accepted it with {some(left, 'open note')} and that "
+                           f"{r['acceptable']} blocked it. The notes go to the known faults. "
+                           "An experiment in it still waits for your own approval. "
+                           + ("" if r["harm_said"] else "The auditors say that nothing left could change the conclusion. They were not asked yet "
+                              "if it could do harm, but experiments run in a protected area now.")),
                 "pause": ("", "", "This study waits until you choose something else.")}
         ways = [w | dict(zip(("time", "takes", "what"), more[w["how"]])) for w in g["ways"]]
         return g | {"ways": ways, "decision": {
             "about": f"Round {n}: " + (r["did"] or self.view.cut(r["title"], 160)), "happened": happened, "weak": r["weak"], "hand": r["weak_by_hand"],
-            "advice": self.view.advice({} if r["cut"] else r["said"], {w["how"]: w["name"] for w in ways if not w["no"]}),
+            "advice": self.view.advice({} if r["cut"] else {a: v | ({"way": "accept"} if v["way"] == "run" and r["acceptable"] else {}) for a, v in r["said"].items()}, {w["how"]: w["name"] for w in ways if not w["no"]}),
             "meanwhile": "the next round starts anyway, and the AIs choose themselves what to do." if goes else
                          "nothing starts in this study. Your other studies go on."}}
+
+    @staticmethod
+    def shielded_card(card):
+        """With the other places that it may read, as Trio would allow them now."""
+        card["can"], card["cannot"] = more_reads(card.pop("reads"))
+        return card
 
     def about_job(self, s, j, r):
         """The block above an experiment that waits for a yes or no."""
@@ -3995,7 +4130,9 @@ class Page:
                 rec = json.loads(p.read_text())
                 did, last = rec["summary"], rec["audits"][-1]
                 self.records[p] = (mark, {
-                    "round": rec["round"], "fix_of": rec.get("fix_of"), "lead": rec["lead"], "passed": rec["passed"],
+                    "round": rec["round"], "fix_of": rec.get("fix_of"), "lead": rec["lead"], "passed": rec["passed"], "accepted": rec.get("accepted"),
+                    "acceptable": " and ".join(NAMES[a] for a, v in last.items() if v.get("verdict") != "pass" or v.get("blocking")) if acceptable(rec) else "",
+                    "harm_said": all(isinstance(v.get("harm"), bool) for v in last.values() if v.get("verdict") != "pass" or v.get("blocking")),
                     "title": str(rec["proposals"][0]["proposal"]["title"]),
                     "plain": str(did.get("plain_summary") or ""), "from": rec.get("fix_of") or rec.get("from")
                     or (asked.get(rec["round"]) if "problems" not in rec else None),
@@ -4145,6 +4282,10 @@ class Page:
                 raise ValueError(way["no"])
             if way["how"] == "pause":
                 return s.pause()
+            if way["how"] == "accept":
+                if not s.refit(s.last_record()["commit"]):
+                    raise ValueError("The work of this round no longer fits the study. Choose another way to go on.")
+                return self.start(s, "accept", str(g["round"]))
             words = str(q.get("words") or "")[:4000]
             if q.get("text") != go_on_text(way["how"], g["round"], words, s.choice_made()):
                 raise ValueError("The message has changed. Read it again before you send it.")
@@ -5083,7 +5224,7 @@ def main():
     sub.add_parser("scout")
     sub.add_parser("shorten")
     sub.add_parser("night")
-    for c in ("name", "init", "pitch", "run", "jobs", "approve", "decline", "say", "status", "ui",
+    for c in ("name", "init", "pitch", "run", "jobs", "approve", "accept", "decline", "say", "status", "ui",
               "on", "off"):
         p = sub.add_parser(c)
         p.add_argument("dir", **({"nargs": "?"} if c == "ui" else {}))
@@ -5092,7 +5233,7 @@ def main():
         if c == "run":
             p.add_argument("--rounds", type=int)
             p.add_argument("--lane", choices=LANES, default="turn", help=argparse.SUPPRESS)  # beside other studies
-        if c in ("approve", "decline", "say"):
+        if c in ("approve", "accept", "decline", "say"):
             p.add_argument("arg")
         if c == "decline":
             p.add_argument("--reason", default="", help="the AIs read it in the next round")
@@ -5119,7 +5260,7 @@ def main():
             signal.signal(sig, signal.default_int_handler)
         return scout()
     s = Study(a.dir) if a.dir else None  # only the page works without one
-    if a.cmd in ("run", "pitch"):
+    if a.cmd in ("run", "accept", "pitch"):
         s.lock()
     if a.cmd in ("run", "pitch", "approve", "ui"):
         for sig in (signal.SIGTERM, signal.SIGHUP):  # closing the terminal counts as Ctrl-C
@@ -5197,6 +5338,11 @@ def main():
                     k.wait(30)
         for j in s.waiting():
             say(f"experiment {j['id']} waits for your approval")
+    elif a.cmd == "accept":
+        try:
+            s.accept(int(a.arg) if a.arg.isdigit() else 0)
+        except ValueError as e:
+            sys.exit(str(e))
     elif a.cmd == "approve":
         job = next((j for j in s.waiting() if j["id"] == a.arg), None)
         if not job:

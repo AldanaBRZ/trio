@@ -235,9 +235,9 @@ class Story:
             self.words = int(m[1])
         elif re.match(r"round \d+: (not only wording|\d+ sentences? corrected)", text):
             self.words = 0
-        elif m := re.match(r"round \d+: (passed|parked)", text):
+        elif m := re.match(r"round \d+: (passed|parked|accepted)", text):
             self.outcome = m[1]
-            if not self.fix_of:
+            if not self.fix_of and m[1] != "accepted":
                 self.fixed.append(self.fixes)
             self.go("done", at)
         elif re.match(r"wrote .*PITCHES\.md", text):
@@ -324,7 +324,7 @@ class Story:
             elif mark == "stopped":
                 note = "stopped here"
             elif self.fix_of and k == "fix":
-                label = "One more fix"
+                label, note = "One more fix", f"of round {self.fix_of}"
             elif k == "audit" and self.step == "fix" and not self.fix_of:
                 mark, note = "failed", "found problems"
             elif k == "audit" and self.step == "done" and self.outcome == "parked":
@@ -341,7 +341,9 @@ class Story:
         if self.part.startswith("Pitches"):
             steps = [s for s in steps if s["label"] not in ("Work", "Audit", "Fix")]
         since = self.experiment["at"] if alone else self.since if self.part else None
-        return {"now": now, "next": then, "ends": self.ends(working, max_fixes, discuss), "steps": steps, "part": self.part, "title": self.title,
+        # an ordinary step, which the lines of the three AIs tell in full
+        plain = bool(busy and self.part and not self.waiting and not alone and self.phase in LINES)
+        return {"now": now, "plain": plain, "next": then, "ends": self.ends(working, max_fixes, discuss), "steps": steps, "part": self.part, "title": self.title,
                 "who": names(working) if working else "", "since": since if busy or alone else None,
                 "outcome": self.outcome, "phase": self.phase if self.part else "",
                 "lead": self.lead, "ideas": sorted(self.proposals), "experiment": bool(
@@ -403,6 +405,9 @@ class Story:
             if not self.ready and self.outcome != "pitched":
                 return ("This study has no question yet.", "Press Pitch topics and they will suggest "
                         "some, or write your own in the Brief tab.")
+            if self.outcome == "accepted":
+                return (f"{self.part} is finished. You accepted the work with its open notes.",
+                        "An experiment waits for your approval." if jobs else "Press \"Run 1 round\" when you want them to go on.")
             if self.outcome in ("passed", "parked"):
                 return (f"{self.part} is finished. " + ("The work passed the audit and was kept."
                         if self.outcome == "passed" else
@@ -455,7 +460,21 @@ class Story:
         }.get("words" if self.phase == "audit" and self.words else self.phase, ("They are starting.", ""))
 
     def line(self, a, busy, on, rest, working):
-        """What one AI is doing, in a few words."""
+        """What one AI is doing, in a few words. `does`: the same after its name, for the home page."""
+        me, out = self.ai[a], self.box(a, busy, on, rest, working)
+        doing, done = LINES.get(self.phase, ("working", "has finished its part"))
+        ready = busy and a in on and a not in working and a in self.waves and not me["trouble"] and not rest.get(a) and self.phase in LINES
+        if a in working:
+            does = "is correcting a sentence" if self.phase == "audit" and a == self.lead else "is " + doing.format(lead=NAMES.get(self.lead, "the lead"))
+        elif ready:
+            does = "has corrected a sentence" if self.phase == "audit" and a == self.lead else done
+            out["text"] = does[0].upper() + does[1:]
+        else:
+            does = "is switched off" if a not in on else "rests until " + clock(rest[a]) if rest.get(a) else \
+                "did not finish this step" if me["trouble"] and busy else "is waiting" if busy else "is not working"
+        return out | {"does": does, "ready": bool(ready)}
+
+    def box(self, a, busy, on, rest, working):
         me = self.ai[a]
         out = {"model": me["model"], "since": None, "doing": "", "done": None, "total": None, "task": "",
                "loses": ""}
@@ -481,10 +500,25 @@ class Story:
                             "total": len(me["todo"])}
             return out
         if rest.get(a):
-            return out | {"text": f"Resting for {rest[a]} more min after a limit or a problem"}
+            return out | {"text": f"Resting until {clock(rest[a])} after a limit or a problem"}
         if me["trouble"] and busy:
             return out | {"text": "Did not finish: " + cut(me["trouble"], 140)}
         return out | {"text": f"Waiting for {names(working)}" if working else "Not working"}
+
+
+# What each AI does in a step, and what it says once it is ready. In a discussion every AI is the author
+# of its own idea and a critic of the others.
+LINES = {"propose": ("working out an idea", "has handed in its idea"),
+         "critique": ("criticising the others' ideas", "has criticised the others' ideas"),
+         "reply": ("answering the critics of its own idea", "has answered its critics"),
+         "rescore": ("giving final scores to the others' ideas", "has given its final scores"),
+         "work": ("doing the chosen step", "has done the chosen step"),
+         "fix": ("fixing its work", "has fixed its work"),
+         "audit": ("checking {lead}'s work", "has finished checking")}
+
+
+def clock(minutes):
+    return time.strftime("%H:%M", time.localtime(time.time() + 60 * minutes))
 
 
 # ---------------------------------------------------------------- claims
@@ -526,13 +560,13 @@ def known(rounds, mains, hand):
     """What the study can say so far. `rounds`: newest first. `mains`: when its main experiments ended.
     `hand`: sentences written afterwards for rounds of an older version. The code decides whether
     there is an answer: only a round that began after a main experiment and passed can give one."""
-    good, hand = [r for r in rounds if r["passed"]], hand if isinstance(hand, dict) else {}
+    good, hand = [r for r in rounds if r["passed"] or r.get("accepted")], hand if isinstance(hand, dict) else {}
     answer = next((r["answer"] for r in good if r["answer"] and any(t < (r["began"] or 0) for t in mains)), "")
     by = next((r for r in good if r["findings"]), None)
     new = {str(x.get("text")) for x in hand.get("findings") or [] if isinstance(x, dict) and x.get("unchecked")}
     rows = [f | {"checked": bool(by) or f["text"] not in new} for f in (by["findings"] if by else told(hand)["findings"])]
     last = rounds[0] if rounds else None
-    if last and not last["passed"]:
+    if last and last not in good:
         rows += [f | {"checked": False} for f in last["findings"] if f["text"] not in {x["text"] for x in rows}]
     why = "" if answer else "The main experiment has run, but no round that passed has drawn an answer from it yet." if mains \
         else "The main experiment has not run yet."
@@ -573,7 +607,7 @@ def faults(rounds, hand):
     more fix of that very round, or where `hand` says so. Going on from a round is not proof of a fix."""
     fixed = hand.get("fixed") if isinstance(hand, dict) and isinstance(hand.get("fixed"), dict) else {}
     out = {}
-    for r in (r for r in rounds if not r["passed"]):
+    for r in (r for r in rounds if not r["passed"] and not r.get("accepted")):
         n, said = len(r["left"]), fixed.get(str(r["round"]))
         some = f"{n} fault{'' if n == 1 else 's'}" if n else ""
         later = said if isinstance(said, int) else next((x["round"] for x in rounds if x["passed"] and x["fix_of"] == r["round"]), None)
@@ -701,6 +735,7 @@ def experiment(handed_in, script, about):
     """What the person needs to decide on an experiment. Without the short fields it is the start
     of the script's own description, and nothing is made up for the rest."""
     mine = entry(handed_in, script)
+    net, more = few(mine.get("internet"), 28), mine.get("reads")
     out = {k: few(mine.get(k), n) for k, n in (("what", 35), ("why", 35), ("time", 18), ("uses", 30),
                                                 ("touches", 38), ("stop", 30))}
     said = mine.get("outcomes")
@@ -711,7 +746,7 @@ def experiment(handed_in, script, about):
         if t := few(x.get("plain"), 30):
             out["outcomes"].append({"text": t, "name": few(x.get("name"), 6)})
     out["full"] = all(out.values()) and len(out["outcomes"]) == len(said)
-    out["asks"] = asks(mine)
+    out["asks"], out["internet"], out["reads"] = asks(mine), net or ("It does not say what for." if mine.get("internet") else ""), more if isinstance(more, list) else []
     if not out["what"]:
         text, line = re.sub(r"\A[A-Z ,]{8,}:?\n|\*\*|`", "", about), ""
         text = " ".join(text.split("\n\n")[0].split())

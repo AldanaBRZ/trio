@@ -1,12 +1,14 @@
 """Tests with stand-ins for claude, codex and agy. Run: python3 tests/test_trio.py"""
-import ast, fcntl, http.client, importlib.util, json, os, re, shutil, signal, subprocess, sys, tempfile
+import ast, fcntl, http.client, importlib.util, json, os, re, shutil, signal, socket, subprocess, sys, tempfile
 import threading, time, unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parent / "trio.py"
 sys.path.insert(0, str(HERE.parent))
 sys.dont_write_bytecode = True
+import trio
 import view
 FAKE = r'''#!/usr/bin/env python3
 import json, os, subprocess, sys, time
@@ -117,6 +119,8 @@ class Base(unittest.TestCase):
         self.env = os.environ | {"PATH": f"{self.t}/bin:{os.environ['PATH']}",
                                  "FAKE": str(self.t / "ctl"), "OPENAI_API_KEY": "x", "TRIO_HOME": str(self.t / "home")}
         (self.t / "bin/nvidia-smi").write_text('#!/bin/sh\ncat "$FAKE/card" 2>/dev/null || echo "900, 3"\n'); (self.t / "bin/nvidia-smi").chmod(0o755)
+        # the real protected area, only that the made-up script may also reach the folder that these tests watch
+        (self.t / "bin/bwrap").write_text("#!/bin/bash\na=()\nfor x; do [ \"$x\" = -- ] && a+=(--bind \"$FAKE\" \"$FAKE\"); a+=(\"$x\"); done\nexec %s \"${a[@]}\"\n" % shutil.which("bwrap")); (self.t / "bin/bwrap").chmod(0o755)
         self.d, self.ctl = self.t / "study", self.t / "ctl"
         (self.t / "home").mkdir(); self.plan({"claude": 0, "gpt": 0, "gemini": 0}); self.cli("init"); (self.d / "BRIEF.md").write_text("a question")
 
@@ -290,6 +294,35 @@ class Loop(Base):
         for w in ("hello from claude", "hello from gpt", "hello from gemini", "> Bash", "> ls"): self.assertIn(w, feed)
         (self.d / "results/r1-pilot/n").write_text("43")
         self.assertIn("no longer what", self.cli("run", ok=False))
+
+    @staticmethod
+    def quiet(f):
+        try: return f.read_bytes()
+        except OSError: return b""
+    def test_an_experiment_runs_in_a_protected_area(self):
+        me = self.t / "person"; f, o, more = me / "study", me / "out", me / "extra"
+        for d in (f, o, more, me / "models", me / ".secret", me / "letters", self.t / "reference"): d.mkdir(parents=True)
+        for p in (me / ".secret/key", me / "letters/a", me / "models/m", more / "x", self.t / "reference/r"): p.write_text("here")
+        (f / "j.sh").write_text(f"""cd; ls -A > $TRIO_OUT/home; cat .secret/key letters/a > $TRIO_OUT/private 2>/dev/null; cat models/m extra/x {self.t}/reference/r > $TRIO_OUT/open
+            echo no > models/m; echo no > {self.t}/outside; echo yes > {f}/mine; ls /mnt > $TRIO_OUT/mnt; (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null && echo reached > $TRIO_OUT/net; sleep 60 & echo $! ; exit 3""")
+        with mock.patch.dict(os.environ, {"HOME": str(me), "TRIO_HOME": str(self.t / "home")}), socket.create_server(("127.0.0.1", 0)) as srv:
+            def go(net):  # as Trio runs it: what the script leaves behind ends with it
+                p = subprocess.Popen(trio.shielded("j.sh", f, o, [more], net), env=os.environ | {"TRIO_OUT": str(o), "PORT": str(srv.getsockname()[1]), "MARK": str(self.t)}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                try: return p.wait(40)
+                finally: os.killpg(p.pid, 9)
+            left = lambda: [x for x in Path("/proc").glob("[0-9]*/environ") if f"MARK={self.t}".encode() in self.quiet(x)]
+            self.assertEqual(go(False), 3); read = lambda n: (o / n).read_text(); self.until(lambda: not left())
+            self.assertEqual((read("private"), read("open"), read("mnt"), (f / "mine").read_text()), ("", "here" * 3, "", "yes\n")); self.assertNotIn(".secret", read("home")); self.assertNotIn("letters", read("home"))
+            self.assertEqual(((me / "models/m").read_text(), (self.t / "outside").exists(), (o / "net").exists()), ("here", False, False)); go(True); self.assertEqual(read("net"), "reached\n")
+            ok, no = trio.more_reads([str(more), "~/letters", str(me), "~/.secret", "/", "~/missing", 5, str(self.t)]); self.assertEqual((ok, len(no)), ([str(more), str(me / "letters")], 6))
+            (me / "link").symlink_to(me / ".secret"); self.assertEqual(trio.more_reads(["~/link"])[0], [])
+
+    def test_a_link_or_pipe_that_an_experiment_leaves_is_not_kept(self):
+        self.cli("run", "--rounds", "1"); s = trio.Study(self.d); job = self.state()["jobs"][0]; self.assertEqual(s.handed_in(job).get("script", job["script"]), job["script"])
+        sh = subprocess.run(["git", "-C", self.d, "show", f"{job['commit']}:{job['script']}"], text=True, capture_output=True).stdout
+        (self.d / job["script"]).write_text(sh + "\nln -s /etc/passwd $TRIO_OUT/l; mkfifo $TRIO_OUT/p\n"); subprocess.run(["git", "-C", self.d, "commit", "-qam", "x"], check=True)
+        st = self.state(); st["jobs"][0]["commit"] = subprocess.run(["git", "-C", self.d, "rev-parse", "HEAD"], text=True, capture_output=True).stdout.strip(); (self.d / ".trio/state.json").write_text(json.dumps(st))
+        self.cli("approve", "r1-pilot"); got = {p.name for p in (self.d / "results/r1-pilot").iterdir()}; self.assertIn("n", got); self.assertFalse(got & {"l", "p"})
 
     def test_sandbox_flags(self):
         self.cli("pitch"); by = {c["ai"]: " ".join(c["argv"]) for c in self.calls()}
@@ -483,6 +516,42 @@ class Web(Base):
         return self.req("POST", "/do", {"do": "go-on", "round": g["round"], "how": how, "words": words, "text": w["text"] + ("\n" + words if words else "")})
     def record(self, n): return self.until(lambda: (self.d / f".trio/rounds/{n:03}.json").exists() and not self.look()["busy"] and json.loads((self.d / f".trio/rounds/{n:03}.json").read_text()), 40)
     def main_jobs(self): return subprocess.run(["git", "-C", self.d, "ls-tree", "-r", "--name-only", "HEAD", "jobs"], text=True, capture_output=True).stdout
+
+    SMALL = {"gpt": {"plain": [{"text": "A small gap is left.", "weight": "detail"}], "way": "run", "way_why": "What is left does not matter here.", "harm": False},
+             "gemini": {"plain": [{"text": "The seed is fixed.", "weight": "detail"}], "way": "fix", "way_why": "It is close.", "harm": False}}
+    def test_accept_with_notes(self):
+        (self.ctl / "advice").write_text(json.dumps(self.SMALL)); self.parked(); (self.d / "notes.md").write_text("by hand"); n = len(self.calls())
+        g = self.look()["goon"]; w = next(w for w in g["ways"] if w["how"] == "accept"); self.assertEqual(w["text"], ""); self.assertIn("with 1 open note and that Gemini blocked it", w["what"]); self.assertIn("waits for your own approval", w["what"]); self.assertNotIn("not asked", w["what"])
+        self.assertIn("GPT: Accept it with these notes.", g["decision"]["advice"]["why"])
+        self.assertEqual(self.req("POST", "/do", {"do": "go-on", "round": 1, "how": "accept", "text": ""})[0], 200); f = self.d / ".trio/rounds/001.json"
+        r = self.until(lambda: (x := json.loads(f.read_text())).get("accepted") and not self.look()["busy"] and x); self.assertEqual((r["passed"], r["accepted"]["open"], r["accepted"]["blocked"]), (False, 1, "Gemini"))
+        self.assertIn("jobs/pilot.sh", self.main_jobs()); self.assertEqual((self.d / "notes.md").read_text(), "by hand"); self.assertEqual(len(self.calls()), n)  # no AI was asked
+        log = (self.d / "LOG.md").read_text(); self.assertIn("accepted by the person with 1 open note", log); self.assertIn("did not pass its audit", log); self.assertIn("- Open: seed is wrong", log)
+        d = self.look(); self.assertIsNone(d["goon"]); self.assertEqual([j["id"] for j in d["jobs"]], ["r1-pilot"]); self.assertFalse((self.d / "results/r1-pilot").exists()); x = json.loads(self.req("GET", "/research")[1])["rounds"][0]; self.assertEqual((x["accepted"]["open"], x["passed"]), (1, False))
+        self.assertIn("You accepted", d["story"]["now"]); s = trio.Study(self.d); self.assertEqual([(k["aside"], k["state"]) for k in s.known() if "seed" in k["full"]], [(False, "open")]); self.assertEqual((s.held_up(), s.failures()), ("", []))
+        self.assertIn("cannot be accepted", self.cli("accept", "1", ok=False)); self.assertEqual(len(self.state()["jobs"]), 1); self.cli("run", "--rounds", "1"); self.assertEqual(self.state()["round"], 2)
+    def test_accept_is_done_again_after_a_cut(self):
+        (self.ctl / "advice").write_text(json.dumps(self.SMALL)); old = self.parked(); s = trio.Study(self.d); s.lock()
+        with mock.patch.object(trio, "write_json", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt): s.accept(1)
+        s._lock.close(); self.assertNotIn("accepted", json.loads((self.d / ".trio/rounds/001.json").read_text())); self.cli("accept", "1")
+        self.assertEqual([j["id"] for j in self.state()["jobs"]], ["r1-pilot"]); self.assertEqual((self.d / "LOG.md").read_text().count("accepted by the person"), 1)
+    def test_accept_only_when_little_is_left(self):
+        small, big = {"text": "x", "weight": "detail"}, {"text": "x", "weight": "could change the conclusion"}; no = {"verdict": "block", "blocking": ["x"], "plain": [small], "harm": False}; yes = {"verdict": "pass", "plain": [small]}
+        rec = lambda **a: {"round": 1, "passed": False, "audits": [a], "problems": []}
+        self.assertTrue(trio.acceptable(rec(gpt=no, gemini=yes))); self.assertTrue(trio.acceptable(rec(gpt={k: v for k, v in no.items() if k != "harm"}, gemini=yes)))
+        for a in (dict(gpt=no), dict(gpt=no, gemini=no), dict(gpt=no | {"harm": True}, gemini=yes), dict(gpt=no | {"harm": "no"}, gemini=yes), dict(gpt=no | {"plain": [small, big]}, gemini=yes), dict(gpt=no | {"plain": []}, gemini=yes), dict(gpt=no, gemini=yes | {"plain": [big]}), dict(gemini=yes)):
+            self.assertFalse(trio.acceptable(rec(**a)), a)
+        for more in ({"cut": True}, {"passed": True}, {"accepted": {"open": 1}}): self.assertFalse(trio.acceptable(rec(gpt=no, gemini=yes) | more))
+        self.parked(); self.assertNotIn("accept", [w["how"] for w in self.look()["goon"]["ways"]]); self.assertIn("cannot be accepted", self.cli("accept", "1", ok=False))
+    def test_what_each_ai_does_in_a_step(self):
+        s = view.Story(); on = list(view.AIS); say = lambda *xs: [s.add({"at": "10:00", "who": "trio", "text": x}) for x in xs]; look = lambda on=on, **r: s.state(True, on, r)
+        say("round 2: proposing", "claude: working", "gpt: working", "gemini: working", "gpt: done"); d = look(); self.assertTrue(d["plain"])
+        self.assertEqual([d["ais"][a]["does"] for a in view.AIS], ["is working out an idea", "has handed in its idea", "is working out an idea"]); self.assertEqual((d["ais"]["gpt"]["ready"], d["ais"]["gpt"]["text"], d["ais"]["claude"]["ready"]), (True, "Has handed in its idea", False))
+        d = look(["claude", "gemini"]); self.assertEqual((d["ais"]["gpt"]["does"], d["ais"]["gpt"]["ready"]), ("is switched off", False)); d = look(gpt=30); self.assertRegex(d["ais"]["gpt"]["does"], r"^rests until \d\d:\d\d$"); self.assertIn(d["ais"]["gpt"]["does"][6:], d["ais"]["gpt"]["text"])
+        say("claude: done", "gemini: done"); say("round 3: one more fix of round 2, claude leads \"X\"", "claude: working"); d = look(); self.assertEqual([d["ais"][a]["does"] for a in view.AIS], ["is fixing its work", "is waiting", "is waiting"]); self.assertIn(("One more fix", "of round 2"), [(x["label"], x["note"]) for x in d["steps"]])
+        say("round 3: waiting for claude until 16:40. The round goes on from this step"); self.assertFalse(look()["plain"])
+    def test_a_fix_is_not_a_whole_round_in_the_limits_rule(self):
+        row = lambda n, **k: {"t": n, "drops": {"claude": n}} | k; self.assertEqual(trio.took("claude", "drops", [row(17), row(2, fix=True), row(3, fix=True)]), [17]); self.assertEqual(trio.took("claude", "drops", [row(2, fix=True)]), [2])
 
     def test_one_more_fix(self):
         old = self.parked(); d = self.look(); self.assertEqual([n["go"] for n in d["needs"]], ["goon"]); self.assertEqual((d["goon"]["chosen"], d["goon"]["began"]), (None, False)); self.assertEqual(self.main_jobs(), "")
@@ -1218,7 +1287,7 @@ class View(unittest.TestCase):
         self.assertEqual(t["moved"]["why"], "the part 'part 1' is slower than expected"); self.assertGreater(t["moved"]["to"] - t["moved"]["from"], 600); s = lambda more: view.track(t, P(100, 59, 0, cost=(1, 1, 3)), t["last"] + more, 1000)["state"]; self.assertEqual([s(5), s(200), s(301)], ["running", "slow", "stuck"])
         t = view.track(t, P(100, 100, 100), now, 1000); self.assertEqual((t["state"], t["end"]), ("finishing", None)); self.assertEqual(view.track(t, P(100, 100, 100), now + 1000, 1000)["state"], "stuck")
         e = view.experiment; card = {"script": "jobs/a.sh", "what": "Counts.", "why": "To know.", "time": "5 minutes", "uses": "The graphics card.", "touches": "Nothing else.", "stop": "It ends by itself.", "outcomes": ["If more, then yes.", "If fewer, then no."]}
-        self.assertEqual(e([{"script": "jobs/b.sh", "what": "Other."}, 3, card], "jobs/a.sh", "x"), {k: v for k, v in card.items() if k != "script"} | {"full": True, "asks": "", "outcomes": [{"text": x, "name": ""} for x in card["outcomes"]]})
+        self.assertEqual(e([{"script": "jobs/b.sh", "what": "Other."}, 3, card], "jobs/a.sh", "x"), {k: v for k, v in card.items() if k != "script"} | {"full": True, "asks": "", "internet": "", "reads": [], "outcomes": [{"text": x, "name": ""} for x in card["outcomes"]]})
         d = e([card | {"touches": "w " * 60, "outcomes": ["If more, then yes.", "w " * 60]}], "jobs/a.sh", ""); self.assertEqual((d["touches"], d["outcomes"], d["full"]), ("", [{"text": "If more, then yes.", "name": ""}], False)); self.assertEqual(e([card | {"outcomes": [{"plain": "If it breaks rules, then go on.", "name": "USABLE"}, {"plain": 5}, 7]}], "jobs/a.sh", "")["outcomes"], [{"text": "If it breaks rules, then go on.", "name": "USABLE"}])  # too long is not shown, and said
         about = "WHAT THIS DOES, IN PLAIN WORDS\nIt starts a server on 127.0.0.1 six times. It asks\nsix prompts. " + "It says more here and there. " * 9 + "\nHOW LONG: about 10 to 25 minutes. That is a guess.\n\nMORE\nx"
         for given in (None, "x", [card]): d = e(given, "jobs/other.sh", about); self.assertEqual((d["what"], d["time"], d["why"], d["touches"], d["outcomes"], d["full"]), ("It starts a server on 127.0.0.1 six times. It asks six prompts. It says more here and there.", "about 10 to 25 minutes.", "", "", [], False))
