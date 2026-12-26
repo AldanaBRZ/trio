@@ -1993,8 +1993,8 @@ class Night:
             time.sleep(0.05)
 
     def tidy(self, n, used):
-        """Clean up the known faults of one study, if the person chose that for the time away. Only called when no
-        round can use this place now. The study that had the fewest passes goes first."""
+        """Clean up the known faults of one study, if the person chose that for the time away. Called when no
+        round can use this place now, or when the person wants one place kept for this. The study that had the fewest passes goes first."""
         T, by = ME, []
         for path in n.get("clean", []):
             if path in self.kids or self.kept_out.get(path, 0) > time.time():
@@ -2095,6 +2095,8 @@ class Night:
                 used = set(at_work()) | {self.lanes[p] for p in self.kids}
                 self.anyway(n, used, w["many"])
                 used = set(at_work()) | {self.lanes[p] for p in self.kids}
+                if n.get("keeps_one") and w["many"] > len(used) and used and not self.tidying & set(self.kids) and self.tidy(n, used):
+                    continue  # one place is for the clean-up, until no list needs it any more
                 if self.kids or used and w["many"] > 1:
                     if len(used) < w["many"]:
                         line = [p for p in queue() if p not in self.kids]  # what the person started goes before the resting ones
@@ -4578,7 +4580,7 @@ class Home:
         left = {a: [{k: r[k] for k in ("name", "left")} for r in rows] for a, rows in self.rows().items()}
         (home() / "night-now.json").unlink(missing_ok=True)
         tidy = [paths[i] for i in dict.fromkeys(q.get("clean") or []) if i in paths]
-        write_json(f, {"on": True, "since": time.time(), "until": end, "studies": chosen, "clean": tidy, "low": q["low"], "keep": {a: keep[a] for a in AIS}, "left": left})
+        write_json(f, {"on": True, "since": time.time(), "until": end, "studies": chosen, "clean": tidy, "keeps_one": bool(tidy) and q.get("keepsOne") is True, "low": q["low"], "keep": {a: keep[a] for a in AIS}, "left": left})
         if not locked(home() / "night.lock"):
             self.begin_night()
 

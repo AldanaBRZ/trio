@@ -51,8 +51,9 @@ conclusion, and an audit checks only these repairs. A repair that fails the chec
 It adds no features and leaves the question, the design and the files of a running or waiting experiment
 alone. If a repair changes how replies are counted, the saved replies are counted again beside the old
 count, and the page says whether a result changes. It ends when the list is empty, after three passes, or
-after a pass that closes less than it adds. It only takes a place that no round needs. You can also switch
-it on for the studies you choose under "While I'm away". The code is in `clean.py`.
+after a pass that closes less than it adds. By day it only takes a place that no round needs. You can also switch
+it on for the studies you choose under "While I'm away". There, one place is kept for it if two or more
+studies work at the same time, so that rounds do not crowd it out. The code is in `clean.py`.
 
 ## What you need
 

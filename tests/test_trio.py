@@ -1002,6 +1002,13 @@ class Many(Web):
         self.assertEqual([f["state"] for f in m.Study(self.d).known()], ["fixed"]); self.assertFalse(N.tidy(n, set())); m.write_json(m.home() / "night.json", {"on": False, "studies": [], "low": "wait", "keep": {}} | n)
         self.assertEqual(self.home()["night"]["tidied"][x["id"]]["says"], "1 fault: 1 fixed, 0 no longer matter, 0 left."); u = [y for y in m.usage() if y.get("clean")]; self.assertFalse([y for y in m.usage() if "drops" in y and not y.get("clean") and y["t"] > n["since"]]); del u
 
+    def test_many_night_keeps_a_place(self):
+        m = self.m; self.fast(); (self.ctl / "audit.json").write_text(json.dumps({"gpt": {"known": [{"text": "a fault", "place": "p", "when": "w"}]}}))
+        self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0); (self.ctl / "audit.json").unlink(); self.used(drops=1, week=1); self.week(); self.addCleanup(self.end); i = self.ids["study"]
+        self.assertEqual(self.night(many=2, on=["study", "b", "c"], clean=[i], keepsOne=True), 200); self.assertIs(json.loads((m.home() / "night.json").read_text())["keeps_one"], True)
+        done = lambda: [x for x in m.night_log(json.loads((m.home() / "night.json").read_text())) if x.get("clean")]; self.until(done, 60); self.assertEqual([f["state"] for f in m.Study(self.d).known()], ["fixed"])
+        (self.ctl / "slow-ai").touch(); self.until(lambda: len(m.at_work()) == 2, 20)  # the list is empty, so rounds have every place again
+
     def test_many_clean_button(self):
         self.fast(); d = lambda: json.loads(self.req("GET", f"/research?study={i}")[1]); i = self.ids["study"]; self.assertIn("Nothing on its list", d()["cleaning"]["no"]); self.assertEqual(self.do(do="clean", study=i), 400)
         (self.ctl / "audit.json").write_text(json.dumps({"gpt": {"known": ["a fault"]}})); self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0); (self.ctl / "audit.json").unlink(); c = d()["cleaning"]; self.assertEqual((c["no"], c["cost"]["n"], c["cost"]["passes"], c["last"]), ("", 1, 1, None))
