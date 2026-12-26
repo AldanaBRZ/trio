@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -13,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 import wave
 from unittest.mock import patch
 
@@ -20,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import media
 import draft
+import hand
 from makers import pc
 import studio
 import workspaces
@@ -491,6 +494,61 @@ class Makers(unittest.TestCase):
             w.setparams((1, 2, 48000, 0, "NONE", ""))
             w.writeframes(b"".join(struct.pack("<h", level if i // 60 % 2 else -level) for i in range(int(48000 * long))))
         return b.getvalue()
+
+    def mp4(self, long=5): return b"\0\0\0\x18ftypisom" + b"\0" * 12 + b"mvhd" + struct.pack(">IIIII", 0, 0, 0, 1000, long * 1000) + b"\0" * 90
+
+    def test_made_by_hand(self):
+        s, down, do = self.s, self.tmp / "down", lambda **q: self.s.do(q); down.mkdir(); (down / "private.mp4").write_bytes(self.mp4()); os.utime(down / "private.mp4", (1, 1)); at = {"id": self.film["id"], "shot": self.shot}
+        with patch.object(hand, "usual", lambda: "C:\\Users\\x\\Downloads"): w = s.get({"waits": "1"})
+        self.assertEqual((w["folder"], w["usual"], w["open"]), ("", "C:\\Users\\x\\Downloads", None))
+        with self.assertRaisesRegex(ValueError, "Choose the folder"): do(do="hand", site="flow", **at)
+        for bad in ("", "down", "/", str(self.tmp / "no"), str(Path.home()), "/tmp", 5, None):
+            with self.assertRaises(ValueError): do(do="hand-folder", folder=bad)
+        self.assertEqual(do(do="hand-folder", folder=f' "{down}" ')["folder"], str(down))
+        for bad in ({"site": "x"}, {"site": []}, {"site": "music"}, {"site": "flow", "shot": ""}, {"site": "flow", "shot": "b" * 16}):
+            with self.assertRaises(ValueError): do(**{"do": "hand", **at, **bad})
+        now = time.time(); os.utime(down / "private.mp4", (now - 60, now - 60)); real = hand.time.time
+        with patch.object(hand.time, "time", lambda: real() + 5): self.assertEqual(do(do="hand", site="flow", **at)["open"]["files"], [])  # the older file is never offered
+        s.wait.since = real() + 2; new = lambda name, data: ((down / name).write_bytes(data), os.utime(down / name, (now + 60, now + 60)))
+        for name in ("clip one.mp4", "half.mp4.crdownload", "secret.pdf", "trio-shot-1.png", "song.mp3"): new(name, self.mp4())
+        os.symlink("/etc/passwd", down / "link.mp4"); self.assertEqual(s.get({"waits": "1"})["open"]["files"], [])  # it may still grow
+        x, = s.get({"waits": "1"})["open"]["files"]; self.assertEqual((x["name"], x["makes"]), ("clip one.mp4", "clip")); self.assertEqual(s.get({"hand": x["key"]}), (self.mp4(), "video/mp4")); self.assertEqual(s.get({"waits": "1"})["open"]["files"][0]["key"], x["key"])
+        for bad in ("private.mp4", "../film.json", "0" * 16, None):
+            with self.assertRaises(ValueError): s.get({"hand": bad})
+        made = do(do="hand-take", file=x["key"], own=True)["made"]; self.assertEqual((made["name"], made["makes"], made["seconds"], made["own"], made["hand"], made["shot"]), ("Flow", "clip", 5.0, False, True, self.shot))
+        self.assertTrue((down / "clip one.mp4").exists()); w = s.get({"waits": "1"})["open"]; self.assertEqual((w["files"], w["month"]), ([], 1)); self.assertEqual(s.get({"id": self.film["id"], "media": made["id"], "original": "1"})[0], self.mp4())
+        new("two.mp4", b"no video"); s.get({"waits": "1"}); x, = s.get({"waits": "1"})["open"]["files"]
+        with self.assertRaisesRegex(ValueError, "not a video"): do(do="hand-take", file=x["key"])
+        self.assertEqual(do(do="hand-skip", file=x["key"])["open"]["files"], []); s.wait.since -= hand.OPEN + 9
+        with self.assertRaises(ValueError): do(do="hand-take", file=x["key"])
+        self.assertIsNone(s.get({"waits": "1"})["open"]); do(do="hand-end")
+
+    def test_made_by_hand_in_a_draft(self):
+        s, f = self.s, self.film; q = {"id": f["id"], "shot": self.shot}; have = lambda: s.media(s.folder(f["id"])); part = lambda move: draft.parts(f, have(), "en", move)[0]
+        s.put(q | {"name": "a.PNG"}, self.png); self.assertEqual(part(True)["picture"]["name"], "Your file"); f["cut"]["shots"][0]["shot"] = "Another text."; self.assertTrue(part(True)["picture"])  # it stays where the person put it
+        with patch.object(draft, "ffmpeg", lambda *a: ""): c = s.put(q | {"name": "c.mp4", "own": "1"}, self.mp4())["made"]
+        self.assertTrue(c["own"]); self.assertEqual(part(False)["clip"]["id"], c["id"]); self.assertNotIn("clip", [x[0] for x in draft.steps(f, have(), "en", True) if x[1] == self.shot]); self.assertNotIn("picture", [x[0] for x in draft.steps(f, have()[:1], "en", True) if x[1] == self.shot])
+        def ff(args, folder, check, limit=900): (folder / "out.wav").write_bytes(self.tone(12)); return ""
+        with patch.object(draft, "ffmpeg", ff), patch.object(media, "even", lambda data: (b"even", "Louder.")): x = s.put(q | {"name": "rain.mp3"}, b"mp3")["made"]; m = s.put(q | {"shot": "", "name": "song.m4a"}, b"m4a")["made"]
+        self.assertEqual((x["makes"], x["kind"], x["seconds"], x["even"]), ("sound", "mp3", 12.0, True)); self.assertEqual((m["makes"], m["kind"], m["even"]), ("music", "m4a", False)); self.assertEqual([s.get({"id": f["id"], "media": x["id"], **o}) for o in ({}, {"original": "1"})], [(b"even", "audio/mpeg"), (b"mp3", "audio/mpeg")]); self.assertEqual(draft.music(f | {"cut": f["cut"] | {"music": "New words"}}, have())["id"], m["id"])
+        got = []; seen = lambda args, folder, check, limit=900: (got.append((args, (folder / args[args.index("-/filter_complex") + 1]).read_text() if "-/filter_complex" in args else "")), '{"input_i": "-20"}')[1]
+        with patch.object(draft, "ffmpeg", seen), tempfile.TemporaryDirectory() as tmp: draft.join(f, have(), "en", False, Path(tmp), lambda e: b"x", lambda: None)
+        self.assertRegex(got[0][1], r"\[0:a\]aresample.*\[o0\]"); self.assertRegex(got[-1][1], r"\[0:v\]setpts=1\.0000\*PTS")
+        for bad in ({"name": "x.exe"}, {"name": "x"}, {"name": ""}, {"name": "x.mp4", "shot": ""}, {"name": "x.png", "shot": "b" * 16}, {"name": "x.png", "shot": None}, {"name": "x.png", "id": "../x"}, {"name": "x.png"}):
+            with self.assertRaises(ValueError): s.put(q | bad, b"nothing")
+
+    def test_dropped_file_reaches_the_shot(self):
+        with patch.dict(os.environ, TRIO_HOME=str(self.tmp / "home")):
+            import trio, urllib.request, urllib.error
+            (self.tmp / "home").mkdir(); shutil.copytree(self.tmp / "studio", self.tmp / "home/studio"); server, link = trio.make_server(None, ports=(0,))[:2]; threading.Thread(target=server.serve_forever, daemon=True).start(); self.addCleanup(server.server_close); self.addCleanup(server.shutdown)
+            base, host = f"http://127.0.0.1:{server.server_port}", f"{trio.HOST}:{server.server_port}"; ask = lambda path, data=None, **h: urllib.request.urlopen(urllib.request.Request(base + path, data, {"Host": host} | h), timeout=10)
+            class Stay(urllib.request.HTTPRedirectHandler): redirect_request = lambda *a: None
+            try: urllib.request.build_opener(Stay).open(urllib.request.Request(link().replace(f"http://{host}", base), headers={"Host": host}))
+            except urllib.error.HTTPError as e: cookie = e.headers["Set-Cookie"].split(";")[0]
+            key = re.search(r'KEY ?= ?"([^"]+)"', ask("/studio", Cookie=cookie).read().decode())[1]; to = "/api/studio/file?" + urllib.parse.urlencode({"id": self.film["id"], "shot": self.shot, "name": "a.png"})
+            with self.assertRaises(urllib.error.HTTPError) as no: ask(to, self.png)
+            self.assertEqual(no.exception.code, 403); self.assertEqual(json.loads(ask(to, self.png, **{"X-Trio-Key": key}).read())["made"]["width"], 1672)
+            with patch.object(studio.Studio, "LARGEST", 10), self.assertRaises((urllib.error.HTTPError, urllib.error.URLError)): ask(to, self.png, **{"X-Trio-Key": key})
 
     def new(self):
         s = studio.Studio(self.tmp / "studio", None, lambda: dict.fromkeys(studio.TEAM, {"model": "demo"}), lambda _: contextlib.nullcontext(),

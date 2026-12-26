@@ -1009,6 +1009,14 @@ class Many(Web):
         done = lambda: [x for x in m.night_log(json.loads((m.home() / "night.json").read_text())) if x.get("clean")]; self.until(done, 60); self.assertEqual([f["state"] for f in m.Study(self.d).known()], ["fixed"])
         (self.ctl / "slow-ai").touch(); self.until(lambda: len(m.at_work()) == 2, 20)  # the list is empty, so rounds have every place again
 
+    def test_many_night_takes_a_new_version(self):
+        m = self.m; self.fast(); self.ctl.joinpath("slow-ai").write_text("5"); app = self.t / "app"; shutil.copytree(Path(SRC).parent, app, ignore=shutil.ignore_patterns("__pycache__", ".git")); old = time.time() - 60; [os.utime(app / f, (old, old)) for f in m.PARTS_OF_PAGE]
+        m.write_json(m.home() / "plan.json", {"keep": dict.fromkeys(m.AIS, 0), "work": {"on": True, "how": "turns", "many": 1, "since": time.time()}}); p = subprocess.Popen([sys.executable, "-u", app / "trio.py", "night"], env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True); self.addCleanup(p.stdout.close); self.addCleanup(p.wait); self.addCleanup(p.kill)
+        self.until(lambda: m.at_work(), 20); who = list(m.at_work().values()); args = lambda: Path(f"/proc/{p.pid}/cmdline").read_bytes(); d = next(d for d in self.ds if m.Study(d).busy())
+        page = app / "page.html"; page.write_text(page.read_text() + "\n"); (app / "trio.py").write_text((app / "trio.py").read_text().replace("import argparse", "import argparse (", 1)); os.utime(app / "trio.py", (old + 9, old + 9)); os.utime(page, (old + 9, old + 9)); time.sleep(3); self.assertNotIn(b"--handed", args())  # a broken file is not taken over
+        (app / "trio.py").write_text((app / "trio.py").read_text().replace("import argparse (", "import argparse", 1)); os.utime(app / "trio.py", (old + 9, old + 9)); self.until(lambda: b"--handed" in args(), 10); self.assertTrue(m.locked(m.home() / "night.lock")); self.assertEqual(list(m.at_work().values()), who)
+        self.ctl.joinpath("slow-ai").write_text("0"); self.until(lambda: [x for x in m.night_log({"since": 0}) if x.get("round") == 1], 50); log = m.night_log({"since": 0}); self.assertEqual([(x["path"], x["round"]) for x in log if x.get("round")][:1], [(str(d), 1)]); self.assertFalse([x for x in log if x.get("back")])
+
     def test_many_clean_button(self):
         self.fast(); d = lambda: json.loads(self.req("GET", f"/research?study={i}")[1]); i = self.ids["study"]; self.assertIn("Nothing on its list", d()["cleaning"]["no"]); self.assertEqual(self.do(do="clean", study=i), 400)
         (self.ctl / "audit.json").write_text(json.dumps({"gpt": {"known": ["a fault"]}})); self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0); (self.ctl / "audit.json").unlink(); c = d()["cleaning"]; self.assertEqual((c["no"], c["cost"]["n"], c["cost"]["passes"], c["last"]), ("", 1, 1, None))

@@ -8,7 +8,7 @@ import subprocess
 import wave
 
 MOST = {"picture": 20_000_000, "sound": 40_000_000, "voice": 40_000_000, "music": 100_000_000, "clip": 200_000_000, "film": 1_000_000_000}
-TYPES = {"png": "image/png", "jpg": "image/jpeg", "wav": "audio/wav", "mp3": "audio/mpeg", "mp4": "video/mp4"}
+TYPES = {"png": "image/png", "jpg": "image/jpeg", "wav": "audio/wav", "mp3": "audio/mpeg", "m4a": "audio/mp4", "mp4": "video/mp4"}
 LOUD, PEAK, LIFT = -20, -1.5, 35  # the loudness of every sound, its highest peak, and the most to add, in dB
 
 

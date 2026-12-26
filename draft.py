@@ -27,8 +27,9 @@ def languages(film):
 
 
 def latest(media, shot, makes, **like):
+    """The newest one that fits its text. One that the person put there by hand fits as it is."""
     return next((x for x in media if x["shot"] == shot and x["makes"] == makes and x["state"] == "done"
-                 and all(x.get(k) == v for k, v in like.items())), None)
+                 and (x.get("hand") or all(x.get(k) == v for k, v in like.items()))), None)
 
 
 def parts(film, media, lang, move):
@@ -37,7 +38,8 @@ def parts(film, media, lang, move):
     for s in film["cut"]["shots"]:
         id = s.get("id")
         pic = latest(media, id, "picture", text=s["shot"])
-        out.append({"shot": s, "picture": pic, "clip": pic and move and latest(media, id, "clip", text=s["shot"], of=pic["id"]),
+        clip = latest(media, id, "clip", text=s["shot"], of=pic and pic["id"])
+        out.append({"shot": s, "picture": pic, "clip": clip if clip and (move or clip.get("hand")) else None,
                     "voice": pc.spoken(s["voice"], lang) and latest(media, id, "voice", text=s["voice"], lang=lang),
                     "sound": s["fx"] and latest(media, id, "sound", text=s["fx"])})
     return out
@@ -55,7 +57,7 @@ def quiet(text):
 def steps(film, media, lang, move):
     """What is still to be made: (kind, shot, maker). In an order in which each tool opens once."""
     have, out = parts(film, media, lang, move), []
-    out += [("picture", p["shot"]["id"], "zimage-picture") for p in have if p["shot"]["shot"] and not p["picture"]]
+    out += [("picture", p["shot"]["id"], "zimage-picture") for p in have if p["shot"]["shot"] and not p["picture"] and not p["clip"]]
     if move:
         out += [("clip", p["shot"]["id"], "wan-clip") for p in have if p["shot"]["shot"] and not p["clip"]]
     said = [p for p in have if pc.spoken(p["shot"]["voice"], lang)]
@@ -172,8 +174,12 @@ def join(film, media, lang, move, folder, load, check):
         long = max(1, round(long * FPS)) / FPS
         end = f"setsar=1,format=yuv420p,trim=duration={long:.4f},setpts=PTS-STARTPTS[v{n}]"
         if p["clip"]:
-            slow = min(2, max(1, long / p["clip"]["seconds"]))
-            chains.append(f"[{add(p['clip'])}:v]setpts={slow:.4f}*PTS,fps={FPS},{fit.format(w, h)},tpad=stop_mode=clone:stop_duration={long:.4f},{end}")
+            i, own = add(p["clip"]), p["clip"].get("own")
+            slow = 1 if p["clip"].get("hand") else min(2, max(1, long / p["clip"]["seconds"]))
+            if own:
+                chains.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo,atrim=duration={long:.4f},adelay={at * 1000:.0f}:all=1[o{i}]")
+                sounds.append(f"[o{i}]")
+            chains.append(f"[{i}:v]setpts={slow:.4f}*PTS,fps={FPS},{fit.format(w, h)},tpad=stop_mode=clone:stop_duration={long:.4f},{end}")
         elif p["picture"]:
             i = add(p["picture"], "-loop", "1", "-framerate", str(FPS), "-t", f"{long + 0.2:.4f}")
             chains.append(f"[{i}:v]{fit.format(w * 2, h * 2)},zoompan=z='1+0.08*on/{long * FPS:.0f}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:fps={FPS}:s={w}x{h},{end}")

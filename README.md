@@ -135,6 +135,14 @@ keeps it in the film's folder. A sound's original is kept too; if `ffmpeg` is fo
 as loud as the others. For sounds, only the Sound app of your ChatGPT is on. All other GPT steps in Trio run
 without any connected app.
 
+**What you make by hand.** Some tools have no way in for Trio here, such as Google's Flow, Project Genie and
+Flow Music. "Make in Flow" on a shot copies its direction, links to the website, and lets you save the shot's
+picture to add there. You make and download the clip yourself: Trio reads nothing from those websites and
+presses nothing in them. Studio asks once where your browser saves downloads. While you make something, it looks
+in that one folder for new videos, pictures or sounds, shows what it finds, and puts it into the film only when
+you say so. Files that were there before are left alone, and the original stays where it is. You can also drop a
+file on a shot. `hand.py` holds the list of websites.
+
 **A draft film on your own computer.** If you have the programs below, "Make a draft film" makes a rough
 version of the whole film without using a plan: a picture for each shot, a moving clip of it (or a slow zoom),
 the voices, subtitles and quiet music, joined into one video. It asks once and says about how long it takes.

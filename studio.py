@@ -6,6 +6,7 @@ Pictures and sounds are made one at a time, only when the person asks for them. 
 with the programs on this computer, and uses no plan.
 """
 import concurrent.futures as cf
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -18,10 +19,12 @@ import threading
 import time
 
 import draft
+import hand
 import media
 from makers import MAKERS, pc
 
 TEAM = ("claude", "gpt", "gemini")
+HAND = ("hand", "hand-folder", "hand-take", "hand-skip", "hand-end")
 RULES = """You are working in Trio Studio. Return a single JSON object as your final answer.
 This is a text-only planning task. Do not write code, run commands, visit websites,
 call other tools or generate media. The only file you should read is _trio/TASK.md.
@@ -142,6 +145,8 @@ class Closing(Exception):
 
 
 class Studio:
+    LARGEST = media.MOST["clip"]  # of the files that the person can put on a shot
+
     def __init__(self, root, ask, models, lock, turn, budget, traffic=None, call=None, card=None, places=dict):
         """models(): the model of each AI. turn(when, check): a film plan's own line beside the research.
         budget(team): the AIs that may not plan now, each with the reason. traffic(team): the research
@@ -159,6 +164,7 @@ class Studio:
         self.cancel = threading.Event()
         self.closed = False
         self.problem = ""
+        self.wait = None  # what the person makes by hand on another website now
 
     def folder(self, ident):
         path = self.root / key(ident)
@@ -221,6 +227,14 @@ class Studio:
         with self.guard:
             if "ready" in q:
                 team = [a for a in TEAM if a in q["ready"].split(",")]
+            elif "hand" in q:
+                if not self.wait or self.wait.over():
+                    raise ValueError("Studio does not wait for a file any more.")
+                data, name = self.wait.read(q["hand"])
+                end = name.rpartition(".")[2].lower()
+                return data, media.TYPES[{"jpeg": "jpg"}.get(end, end)]
+            elif "waits" in q:
+                return self.waiting()
             elif "id" in q:
                 folder = self.folder(q["id"])
                 if "round" in q:
@@ -300,20 +314,97 @@ class Studio:
     def note(self, ident, entry):
         """Write down how an order went, in the film's own list."""
         folder = self.folder(ident)
-        write(folder / "media.json", [entry, *(x for x in self.media(folder) if x["id"] != entry["id"])])
+        with self.guard:  # the person may put a file on a shot while something is made
+            write(folder / "media.json", [entry, *(x for x in self.media(folder) if x["id"] != entry["id"])])
+
+    def downloads(self):
+        try:
+            return hand.place(read(self.root / "downloads.json")["folder"])
+        except (OSError, KeyError, TypeError, ValueError):
+            return None
+
+    def waiting(self):
+        """What the page shows while the person makes something by hand: the shot, and the new files."""
+        if self.wait and self.wait.over():
+            self.wait = None
+        w, place = self.wait, self.downloads()
+        month, n = time.strftime("%Y-%m"), 0
+        for f in self.root.glob("*/media.json") if w else []:
+            with contextlib.suppress(OSError, TypeError, ValueError):
+                n += sum(x.get("site") == w.site and time.strftime("%Y-%m", time.localtime(x["time"])) == month for x in read(f))
+        return {"folder": hand.shown(place) if place else "", "usual": "" if place else hand.usual(), "sites": hand.SITES,
+                "open": w and {"id": w.film, "shot": w.shot, "site": w.site, "files": w.look(), "month": n}}
+
+    def by_hand(self, q):
+        """Wait for a file that the person downloads, take it, or leave it."""
+        what = q["do"]
+        if what == "hand-folder":
+            write(self.root / "downloads.json", {"folder": str(hand.place(q.get("folder", "")))})
+            self.wait = None
+            return self.waiting()
+        if what == "hand":
+            site, shot = hand.SITES.get(q.get("site")) if isinstance(q.get("site"), str) else None, q.get("shot")
+            film = read(self.folder(q.get("id")) / "film.json")
+            if not site or (site["for"] == "film") != (shot == "") or shot and shot not in [s.get("id") for s in film["cut"]["shots"]]:
+                raise ValueError("Save the film first, then make it.")
+            if not (place := self.downloads()):
+                raise ValueError("Choose the folder with your downloads first.")
+            self.wait = hand.Wait(film["id"], shot, q["site"], place)
+            return self.waiting()
+        if what == "hand-end":
+            self.wait = None
+            return {}
+        w = self.wait
+        if not w or w.over():
+            raise ValueError("Studio does not wait for a file any more.")
+        if what == "hand-skip":
+            if name := w.files.pop(q.get("file"), None):
+                w.not_these.add(name)
+            return self.waiting()
+        data, name = w.read(q.get("file"))
+        made = self.put({"id": w.film, "shot": w.shot, "name": name, "own": q.get("own")}, data, w.site)
+        w.files.pop(q["file"], None)
+        w.not_these.add(name)
+        return made
+
+    def put(self, q, data, site=""):
+        """Copy a file of the person's onto a shot, or into the film as its music. Their own file stays where it is."""
+        name, shot = text(q, "name", 300, True), q.get("shot")
+        with self.guard:
+            if self.closed:
+                raise ValueError("Trio is restarting. Try again in a moment.")
+            film = read(self.folder(q.get("id")) / "film.json")
+        s = next((s for s in film["cut"]["shots"] if s.get("id") == shot), None)
+        if not s and shot != "":
+            raise ValueError("Save the film first, then put the file on its shot.")
+        kind = hand.makes(name, shot)
+        if len(data) > media.MOST[kind]:
+            raise ValueError("This file is larger than Studio takes.")
+        got, wav = hand.facts(data, name, kind)
+        copy, said = media.even(wav) if kind == "sound" else (None, "")
+        own = kind == "clip" and got.pop("heard") and q.get("own") in (True, "1")
+        if kind == "clip" and not own:
+            said = "Its own sound is not used."
+        entry = {"id": secrets.token_hex(8), "shot": shot, "maker": "", "name": hand.SITES[site]["name"] if site else "Your file", "makes": kind,
+                 "text": film["cut"]["music"] if kind == "music" else s[{"sound": "fx"}.get(kind, "shot")], "time": time.time(), "state": "done",
+                 "size": len(data), "even": bool(copy), "why": said, "hand": True, "own": own, "site": site} | got
+        self.keep(film["id"], entry["id"], got["kind"], data, copy)
+        self.note(film["id"], entry)
+        return {"made": entry}
 
     def file(self, folder, ident, original):
         x = next((x for x in self.media(folder) if x["id"] == ident and x["state"] == "done"), None)
         if not x:
             raise ValueError("This file could not be found.")
-        kind = x["kind"] if original or not x.get("even") else "mp3"
-        path = folder / "media" / f"{ident}.{kind}"
+        copy = x.get("even") and not original
+        kind = "mp3" if copy else x["kind"]
+        path = folder / "media" / f"{ident}{'.even' if copy and x['kind'] == 'mp3' else ''}.{kind}"
         if path.is_symlink() or path.parent.is_symlink():
             raise ValueError("This file could not be found.")
         return path.read_bytes(), media.TYPES[kind]
 
     def do(self, q):
-        if not isinstance(q, dict) or q.get("do") not in ("create", "save", "pitch", "stop", "delete", "make", "draft"):
+        if not isinstance(q, dict) or q.get("do") not in ("create", "save", "pitch", "stop", "delete", "make", "draft", *HAND):
             raise ValueError("Unknown Studio action.")
         with self.guard:
             if self.closed:
@@ -325,6 +416,8 @@ class Studio:
                 self.active["step"] = "Stopping"
                 return {}
             self.root.mkdir(parents=True, exist_ok=True)
+            if q["do"] in HAND:
+                return self.by_hand(q)
             with self.lock(self.root / ".edit"):
                 if q["do"] == "create":
                     p = project(q.get("film"))
@@ -691,7 +784,7 @@ class Studio:
     def keep(self, ident, id, kind, body, copy=None):
         folder = self.folder(ident) / "media"
         folder.mkdir(exist_ok=True)
-        for k, b in ((kind, body), ("mp3", copy)):
+        for k, b in ((kind, body), ("even.mp3" if kind == "mp3" else "mp3", copy)):
             if b:
                 with open(folder / f"{id}.{k}", "xb") as f:
                     f.write(b)

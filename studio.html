@@ -36,7 +36,7 @@ fieldset{padding:0;border:0;min-width:0}legend{padding:0;margin-bottom:8px}
 .bar{margin:0 0 15px;padding:12px 16px;border:1px solid var(--line);background:var(--card);border-radius:12px}
 #message{font-size:14px;white-space:pre-line;overflow-wrap:anywhere}.error{color:var(--stop)}
 .nextstep,.panel{display:grid;gap:12px;border-radius:13px;background:var(--soft);padding:17px}.nextstep{background:var(--tint)}.nextstep strong{color:var(--accent)}
-.panel{overflow-wrap:anywhere;min-width:0}.panel p{white-space:pre-wrap}.panel button{justify-self:start}
+.panel{overflow-wrap:anywhere;min-width:0}.panel p{white-space:pre-wrap}.panel button{justify-self:start}[data-busy]>.row{display:none}.handbox{margin-top:8px;border:1px solid var(--line);border-radius:12px;padding:12px}.handbox h4{margin:0;font-size:14px}.handbox video,.handbox img{max-width:min(320px,100%);max-height:240px;height:auto;border-radius:8px}a.go{display:inline-block;text-decoration:none;border-radius:10px;padding:8px 14px;background:var(--accent);color:var(--card);font-weight:600}.check{display:flex;gap:8px;align-items:center}.drop{outline:2px dashed var(--accent);outline-offset:4px}
 .shot{border-top:1px solid var(--line);padding-top:17px}.shot input[type=number]{width:86px}.shot .row{gap:7px}
 video{max-width:100%;max-height:420px;border-radius:10px;background:#000}.make video{max-height:200px}.make:empty{display:none}.make{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-start}.make>div{min-width:0}.make>div:empty{display:none}#wish .check small{display:block}.shot textarea{field-sizing:content;min-height:66px}.shot .grid .wide{grid-column:1/-1}
 .make{font-size:14px;min-width:0;padding-top:27px}.make .row{gap:8px}.make select{width:auto;font-size:13px;padding:6px 9px}
@@ -102,7 +102,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <div id="shots" class="stack"></div>
 <details id="lost" class="small" hidden><summary></summary><div></div></details>
 <div class="row"><button id="addShot" class="next">Add shot</button><button id="undo" hidden>Undo removal</button></div>
-<div class="grid"><div class="stack"><label>Music direction<textarea id="music" rows="3" maxlength="4000" placeholder="Original instrumental, mood, cues, or silence"></textarea></label><div id="tune"></div></div>
+<div class="grid"><div class="stack"><label>Music direction<textarea id="music" rows="3" maxlength="4000" placeholder="Original instrumental, mood, cues, or silence"></textarea></label><div id="tune"></div><div id="handfilm"></div></div>
 <label>First-viewing question<textarea id="question" rows="3" maxlength="4000" placeholder="What did you think was happening?"></textarea></label></div>
 <div class="rule stack">
 <h3>Prepare a take</h3>
@@ -268,7 +268,7 @@ function shotList(select=0){
       const label=make("label",name),field=make("textarea");field.value=shot[k];field.maxLength=4000;
       field.rows=2;field.oninput=()=>{shot[k]=field.value;modified();};
       label.append(field);grid.append(label);const place=make("div","","make");
-      for(const kind of here){const d=make("div");d.id=kind+i;place.append(d);}grid.append(place);
+      for(const kind of k==="shot"?[...here,"hand"]:here){const d=make("div");d.id=kind+i;place.append(d);}grid.append(place);
     }
     box.append(top,grid);$("shots").append(box);$("pick").append(new Option("",String(i)));
   });
@@ -304,7 +304,7 @@ function facts(x,big=true){
     x.state==="done"?(x.width?x.width+" × "+x.height:x.seconds+" s"):{stopped:"Stopped",failed:"Did not work",unknown:"Outcome unknown"}[x.state],
     x.state==="done"&&x.size>9999?(x.size/1e6).toFixed(1)+" MB":""].filter(Boolean).join(" · "),"small"));
   if(x.why)box.append(make("span",x.why,"small"));
-  if(x.makes!=="film")box.append(make("span","Made from: "+x.text,"small"));
+  if(x.makes!=="film"&&!x.hand)box.append(make("span","Made from: "+x.text,"small"));
   if(x.state==="done")box.append(button("Save the original",async()=>{
     try{const a=make("a");a.href=await asset(x,true);a.download=x.makes+"-"+x.id.slice(0,6)+"."+x.kind;document.body.append(a);a.click();a.remove();}catch(e){fail(e);}}));
   return box;
@@ -331,7 +331,7 @@ function drawMedia(){
     if(best){
       const box=make("div","","made");
       if(kind==="picture"){const b=button("",()=>{more.open=!more.open;},"thumb"),im=show(best);im.style.height="";b.setAttribute("aria-label","Show the picture for shot "+(i+1)+" larger");b.append(im);box.append(b);}else box.append(show(best));
-      const old=make("span","Made from an earlier text of this shot.","small");old.dataset.old=best.text;old.dataset.from=makers.find(m=>m.key===best.maker)?.from||"shot";box.append(old);home.append(box);
+      const old=make("span","Made from an earlier text of this shot.","small");if(best.hand)old.textContent="";old.dataset.old=best.text;old.dataset.from=makers.find(m=>m.key===best.maker)?.from||"shot";box.append(old);home.append(box);
     }
     if(last&&last.state!=="done")home.append(make("p",last.why,"small"));
     if(list_.length){more.append(make("summary",list_.length>1?"Details of all "+list_.length:"Details"));more.open=!!more0?.open;
@@ -340,7 +340,7 @@ function drawMedia(){
     const v=$("voice"+i).parentElement;v.previousElementSibling.classList.toggle("wide",!v.textContent);
   });
   const tune=media.find(x=>x.makes==="music"),cut=media.find(x=>x.makes==="film");
-  $("tune").replaceChildren(...(tune?[facts(tune)]:[]));$("film").hidden=!cut;$("film").replaceChildren(...(cut?[make("h3",cut.state==="done"?"Your draft film":"Your draft film is not ready"),facts(cut)]:[]));
+  $("tune").replaceChildren(...(tune?[facts(tune)]:[]));drawHand();$("film").hidden=!cut;$("film").replaceChildren(...(cut?[make("h3",cut.state==="done"?"Your draft film":"Your draft film is not ready"),facts(cut)]:[]));
   const lost=media.filter(x=>x.state==="done"&&x.shot&&!shots.some(s=>s.id===x.shot)),box=$("lost");
   box.hidden=!lost.length;box.firstElementChild.textContent=lost.length+(lost.length===1?" file":" files")+" from shots that are not in the list now";
   box.lastElementChild.replaceChildren(...lost.map(x=>facts(x)));oldText();
@@ -356,6 +356,91 @@ function oldText(){
 async function loadMedia(){
   const p=saved;if(!p)return;
   const d=await request(null,{id:p.id});if(p.id===saved?.id){media=d.media;drawMedia();}
+}
+// What the person makes by hand on another website. Studio waits for the new file and asks before it takes it.
+let hand={sites:{},open:null,folder:"",usual:""},handShown="",handFile=new Map(),handTimer=0;
+const handHome=shot=>shot===""?$("handfilm"):$("hand"+shots.findIndex(s=>s.id===shot));
+const handHere=()=>hand.open&&hand.open.id===saved?.id;
+const handText=(site,i)=>direction(collect(),Math.max(0,i),{flow:"film",genie:"world",music:"music"}[site]);
+function drawHand(){
+  const row=(home,list,i)=>{
+    if(!home||home.dataset.busy&&home.querySelector(".handbox"))return;
+    const r=make("div","","row");
+    for(const [k,s] of list){const b=button(s.does,()=>startHand(k,i).catch(fail),"mini");b.setAttribute("aria-label",s.does+(i<0?"":" for shot "+(i+1)));r.append(b);}
+    home.replaceChildren(r);
+  };
+  const by=w=>Object.entries(hand.sites).filter(([,s])=>s.for===w);
+  shots.forEach((s,i)=>row($("hand"+i),by("shot"),i));row($("handfilm"),by("film"),-1);
+  if(handHere())handBox(hand.open.shot,hand.open.site);
+}
+function handShell(shot,site){
+  const home=handHome(shot);if(!home)return null;
+  document.querySelectorAll(".handbox").forEach(x=>{delete x.parentElement.dataset.busy;x.remove();});
+  const box=make("div","","handbox panel stack");home.dataset.busy="1";home.append(box);box.append(make("h4",hand.sites[site].does));return box;
+}
+async function startHand(site,i){
+  if(busy)return;
+  const s=hand.sites[site],words=i<0?$("music").value:shots[i].shot;
+  if(!words.trim())return message(i<0?"Write the music direction first.":"Write what shot "+(i+1)+" shows first.",true);
+  if(!hand.folder)return handFolder(site,i);
+  if(!saved||i>=0&&!saved.cut.shots.some(x=>x.id===shots[i].id))dirty=true;
+  if(!await save())return;
+  const text=handText(site,i);
+  hand=await request({do:"hand",id:saved.id,shot:i<0?"":shots[i].id,site});handShown="";
+  let copied=true;try{await navigator.clipboard.writeText(text);}catch{copied=false;}
+  handBox(hand.open.shot,site,copied);pollHand();
+}
+function handFolder(site,i){
+  const box=handShell(i<0?"":shots[i].id,site),field=make("input"),label=make("label","Where does Chrome save your downloads?");
+  field.value=hand.folder||hand.usual;field.maxLength=500;field.placeholder="C:\\Users\\you\\Downloads";label.append(field);
+  const go=button("Use this folder",async()=>{try{hand=await request({do:"hand-folder",folder:field.value});message();if(site)await startHand(site,i);}catch(e){fail(e);}},"primary"),
+    no=button("Not now",()=>{delete box.parentElement.dataset.busy;drawHand();});
+  const r=make("div","","row");r.append(go,no);
+  box.append(label,make("p","Studio looks there only while you make something, and only for new videos, pictures or sounds. In Chrome you find the folder under Settings, Downloads.","small"),r);field.focus();
+}
+function handBox(shot,site,copied){
+  const i=shots.findIndex(s=>s.id===shot),s=hand.sites[site],home=handHome(shot);if(!home||shot&&i<0)return;
+  let box=home.querySelector(".handbox");
+  if(!box||box.dataset.open!==site){
+    box=handShell(shot,site);box.dataset.open=site;handShown="";
+    const row=make("div","","row"),open=make("a","Open "+s.name,"primary go"),said=make("span",copied===false?"Not copied yet: press “Copy the direction”.":copied?"The direction is copied. Paste it there.":"","small");said.setAttribute("role","status");
+    open.href=s.url;open.target="_blank";open.rel="noopener noreferrer";
+    row.append(open,button("Copy the direction",async()=>{try{await navigator.clipboard.writeText(handText(site,i));said.textContent="The direction is copied. Paste it there.";}catch{prompt("Copy this direction",handText(site,i));}}));
+    const pic=i>=0&&mine(shots[i],"picture").find(x=>x.state==="done");
+    if(pic)row.append(button("Save its picture",async()=>{try{const a=make("a");a.href=await asset(pic,true);a.download="trio-shot-"+(i+1)+"."+pic.kind;document.body.append(a);a.click();a.remove();said.textContent="The picture is in your downloads as trio-shot-"+(i+1)+". Add it there as the first picture.";}catch(e){fail(e);}}));
+    const news=make("div","","handnews stack"),end=make("div","","row");news.setAttribute("aria-live","polite");
+    end.append(button("Done",async()=>{try{await request({do:"hand-end"});hand.open=null;delete home.dataset.busy;drawHand();}catch(e){fail(e);}}),button("Another folder",()=>handFolder(site,i)));
+    box.append(row,said,news,end);
+  }
+  const files=hand.open.files,mark=JSON.stringify([files.map(f=>f.key),hand.open.month,hand.folder]);if(mark===handShown)return;handShown=mark;
+  const news=box.querySelector(".handnews"),to=i<0?"Use it as the music":"Put it on shot "+(i+1);
+  if(!files.length)return news.replaceChildren(make("p","Make it there and download it. Studio waits for the new file in "+hand.folder+".","small"),...(hand.open.month?[make("p",(site==="music"?many(hand.open.month,"piece"):many(hand.open.month,"clip"))+" from "+s.name+" used this month.","small")]:[]));
+  news.replaceChildren(...files.map(f=>{
+    const one=make("div","","made"),el=make({picture:"img",clip:"video"}[f.makes]||"audio"),r=make("div","","row"),own=make("input"),ownLabel=make("label","","check");
+    if(f.makes==="picture")el.alt=f.name;else{el.controls=true;el.setAttribute("aria-label",f.name);}
+    if(!handFile.has(f.key))handFile.set(f.key,fetch("/api/studio?"+new URLSearchParams({hand:f.key}),{headers:{"X-Trio-Key":KEY}}).then(async x=>{if(!x.ok)throw Error();return URL.createObjectURL(await x.blob());}));
+    handFile.get(f.key).then(u=>{el.src=u;}).catch(()=>el.replaceWith(make("span","This file can’t be shown.","small error")));
+    own.type="checkbox";own.checked=true;ownLabel.append(own," Use its own sound too");
+    const act=(q,after)=>async()=>{const bs=[...one.querySelectorAll("button")];bs.forEach(b=>b.disabled=true);try{await after(await request(q()));}catch(e){fail(e);bs.forEach(b=>b.disabled=false);}};
+    r.append(button(to,act(()=>({do:"hand-take",file:f.key,own:own.checked}),async()=>{message(i<0?"This is the music now.":"It is on shot "+(i+1)+" now. The original is still in your downloads.");handShown="";await loadMedia();await pollOnce();}),"primary"),button("Not this one",act(()=>({do:"hand-skip",file:f.key}),async d=>{hand=d;drawHand();})));
+    one.append(el,make("span",f.name+" · "+(f.size/1e6).toFixed(1)+" MB","small"),...(f.makes==="clip"?[ownLabel]:[]),r);return one;
+  }));
+}
+async function pollOnce(){hand=await request(null,{waits:1});if(!hand.open)delete $("handfilm").dataset.busy;drawHand();}
+function pollHand(){clearTimeout(handTimer);handTimer=setTimeout(async()=>{if(!hand.open)return;try{await pollOnce();}catch(e){fail(e);}pollHand();},2500);}
+// A file from the PC that is dropped on a shot or on the music.
+for(const on of ["dragover","dragleave","drop"])$("edit").addEventListener(on,e=>{
+  if(!e.dataTransfer?.types.includes("Files"))return;e.preventDefault();
+  const box=e.target.closest?.(".shot"),i=box?[...$("shots").children].indexOf(box):-1,music=!box&&!!e.target.closest?.("#tune,#handfilm,#music");
+  document.querySelectorAll(".drop").forEach(x=>x.classList.remove("drop"));if(on==="dragover"){box?.classList.add("drop");e.dataTransfer.dropEffect=box||music?"copy":"none";}
+  if(on==="drop"&&(box||music))dropFile(e.dataTransfer.files[0],i).catch(fail);
+});
+async function dropFile(f,i){
+  if(!f||busy)return;if(f.size>2e8)throw Error("This file is larger than Studio takes.");
+  if(!saved||i>=0&&!saved.cut.shots.some(x=>x.id===shots[i].id))dirty=true;if(!await save())return;
+  message("Putting “"+f.name+"” "+(i<0?"into the film…":"on shot "+(i+1)+"…"));
+  const r=await fetch("/api/studio/file?"+new URLSearchParams({id:saved.id,shot:i<0?"":shots[i].id,name:f.name,own:1}),{method:"POST",headers:{"X-Trio-Key":KEY},body:f}),d=await r.json();
+  if(!r.ok||d.error)throw Error(d.error||"This file could not be used.");message(i<0?"This is the music now.":"It is on shot "+(i+1)+" now.");await loadMedia();
 }
 // Shots with a text and no picture or sound yet. One whose last try ended unknown is left to its own button.
 const from=kind=>({sound:"fx",voice:"voice"})[kind]||"shot";
@@ -722,6 +807,7 @@ async function rings(){
   }catch{}
 }
 async function start(){
+  request(null,{waits:1}).then(d=>{hand=d;drawHand();if(d.open)pollHand();}).catch(fail);
   rings();setInterval(()=>{if(!document.hidden)rings();},60000);
   const hash=location.hash.slice(1);
   await refresh();

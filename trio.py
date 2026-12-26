@@ -2070,17 +2070,43 @@ class Night:
                     cost.append(f"{s.name}: its round had no finished work yet and starts again")
         self.note(back=True, restart=was.get("boot") != boot(), gone=was["at"], cost=cost)
 
-    def run(self):
-        lock = open(home() / "night.lock", "a")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            sys.exit("the plan runs already")
-        self.came_back()
+    def renew(self, lock):
+        """A new version is installed: go on with that. This stays the same process, so it keeps the lock and its
+        rounds, which know nothing of it. No round is lost and none is started twice."""
+        kids = {p: [k.pid, had] for p, (k, had) in self.kids.items()}
+        os.set_inheritable(lock.fileno(), True)
+        sys.stdout.flush()
+        os.execv(sys.executable, [sys.executable, "-u", os.path.abspath(__file__), "night", "--handed", json.dumps(
+            {"lock": lock.fileno(), "kids": kids, "lanes": self.lanes, "dry": self.dry, "tidying": list(self.tidying), "kept_out": self.kept_out})])
+
+    def take_over(self, handed):
+        """What the older version of this program worked on."""
+        lock = os.fdopen(handed["lock"], "a")
+        os.set_inheritable(lock.fileno(), False)
+        self.kids = {p: (Child(pid), had) for p, (pid, had) in handed["kids"].items()}
+        self.lanes, self.dry, self.tidying, self.kept_out = handed["lanes"], handed["dry"], set(handed["tidying"]), handed["kept_out"]
+        return lock
+
+    def run(self, handed=None):
+        if handed:
+            lock = self.take_over(json.loads(handed))
+        else:
+            lock = open(home() / "night.lock", "a")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                sys.exit("the plan runs already")
+            self.came_back()
+        mine = version()
         away = guard = None  # the time away that this program knows of, and what keeps the PC awake
         try:
             while (n := in_force()) or self.kids:
                 self.reap()
+                if installed(mine):
+                    if guard:
+                        guard.stdin.close()
+                        guard.wait(20)
+                    self.renew(lock)
                 if away and (not night() or night()["since"] != away["since"]):
                     self.end_night(guard)
                     away = guard = None
@@ -3757,8 +3783,22 @@ def version():
     return [(HERE / f).stat().st_mtime_ns for f in PARTS_OF_PAGE]
 
 
+def installed(mine):
+    """A newer version is here, whole: its last file is some seconds old, and every part can be read as a program."""
+    try:
+        now_ = version()
+        if now_ == mine or time.time() - max(now_) / 1e9 < 8:
+            return False
+        for f in PARTS_OF_PAGE:
+            if f.endswith(".py"):
+                compile((HERE / f).read_text(), f, "exec")
+        return True
+    except (OSError, SyntaxError, ValueError):
+        return False
+
+
 class Child:
-    """A run that was started before the page's program loaded a new version of itself."""
+    """A run that was started before this program loaded a new version of itself."""
 
     def __init__(self, pid):
         self.pid, self.returncode = pid, None
@@ -3776,9 +3816,9 @@ class Child:
     def terminate(self):
         os.kill(self.pid, signal.SIGTERM)
 
-    def wait(self, seconds):
-        end = time.time() + seconds
-        while self.poll() is None and time.time() < end:
+    def wait(self, seconds=None):
+        end = time.time() + seconds if seconds is not None else None
+        while self.poll() is None and (end is None or time.time() < end):
             time.sleep(0.1)
 
 
@@ -5215,10 +5255,15 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                 return None
             try:
                 size = int(self.headers.get("Content-Length", 0))
+                path, _, more = self.path.partition("?")
+                if (app := apps.get(path.removesuffix("/file"))) and path.endswith("/file"):  # a file that the person dropped on a shot
+                    if not 0 < size <= app.LARGEST:
+                        self.close_connection = True
+                        raise ValueError("This file is larger than Studio takes.")
+                    return self.send(200, app.put(dict(urllib.parse.parse_qsl(more, keep_blank_values=True)), self.rfile.read(size)))
                 if not 0 < size <= 1_000_000:
                     raise ValueError("Too long.")
                 q = json.loads(self.rfile.read(size))
-                path = urllib.parse.urlsplit(self.path).path
                 if path in apps:
                     return self.send(200, apps[path].do(q))
                 if path != "/do":
@@ -5406,7 +5451,7 @@ def main():
     sub.add_parser("doctor")
     sub.add_parser("scout")
     sub.add_parser("shorten")
-    sub.add_parser("night")
+    sub.add_parser("night").add_argument("--handed", help=argparse.SUPPRESS)
     for c in ("name", "init", "pitch", "run", "clean", "jobs", "approve", "accept", "decline", "say", "status", "ui",
               "on", "off"):
         p = sub.add_parser(c)
@@ -5439,7 +5484,7 @@ def main():
     if a.cmd == "night":
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.default_int_handler)
-        return Night().run()
+        return Night().run(a.handed)
     if a.cmd == "scout":
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.default_int_handler)
