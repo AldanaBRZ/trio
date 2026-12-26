@@ -416,7 +416,7 @@ class Web(Base):
         self.cli("off", "gpt"); self.cli("off", "claude"); self.assertTrue(any("two AIs must be on" in n["text"] for n in look()["needs"]))
 
     def test_new_version_loads_and_the_run_goes_on(self):
-        for f in ("trio.py", "view.py", "page.html"): shutil.copy(HERE.parent / f, self.t / f)
+        for f in self.m.PARTS_OF_PAGE: shutil.copy(HERE.parent / f, self.t / f)
         p = subprocess.Popen([sys.executable, "-u", self.t / "trio.py", "ui", self.d, "--no-open"], env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.addCleanup(lambda: (p.poll() is None and p.kill(), p.stdout.close(), p.stdin.close(), p.wait()))
         link = next(m for m in (re.search(r"localhost:(\d+)(/open\S+)", p.stdout.readline()) for _ in range(9)) if m); self.port = int(link[1])

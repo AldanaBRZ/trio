@@ -1,0 +1,40 @@
+"""Pages behind the same local Trio login. Only code in this registry can add a mode."""
+from html import escape
+from typing import NamedTuple
+from studio import Studio
+
+
+class Workspace(NamedTuple):
+    key: str
+    label: str
+    filename: str
+    factory: object = None  # The original Research routes remain in trio.py.
+
+    @property
+    def path(self):
+        return "/" if self.key == "research" else "/" + self.key
+
+
+MODES = (
+    Workspace("research", "Trio Research", "page.html"),
+    Workspace("studio", "Trio Studio", "studio.html", Studio),
+)
+FILES = ("trio.py", "view.py", "workspaces.py", "studio.py", "switcher.html",
+         *(mode.filename for mode in MODES))
+
+
+def pages(root):
+    """Build the navigation from trusted constants. Never use a request path as a filename."""
+    switcher = (root / "switcher.html").read_text(encoding="utf-8")
+    result = {}
+    for here in MODES:
+        links = []
+        for mode in MODES:
+            current = ' aria-current="page"' if mode == here else ''
+            links.append(f'<a href="{mode.path}" data-mode="{mode.key}"{current}>{escape(mode.label)}</a>')
+        nav = switcher.replace("{{LINKS}}", "".join(links)).replace("{{MODE}}", here.key)
+        page = (root / here.filename).read_text(encoding="utf-8")
+        if "{{SWITCHER}}" not in page:
+            raise ValueError(f"{here.filename} needs a workspace switcher.")
+        result[here.path] = page.replace("{{SWITCHER}}", nav)
+    return result

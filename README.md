@@ -1,8 +1,13 @@
 # Trio
 
-Claude, GPT and Gemini research a question together, and check each other's work. A plain
-Python script passes the work around, using each company's own command-line tool and your own
-sign-in. A page on your computer shows what they are doing and lets you steer.
+One local app, two workspaces. **Trio Research** investigates questions and checks
+experiments. **Trio Studio** helps plan a film, compare alternative cuts and review
+local video and audio. The same Python server runs both. Switch at the top of the
+page while work continues in the other workspace.
+
+Run `python3 trio.py ui` for the shared app. Research opens first. Existing study
+folders, links and commands still work. For a first look at Studio, select **Trio
+Studio → Try an example → Shot list**. This example needs no AI requests.
 
 ![A study's page during an audit. The study, the findings and the numbers in this picture are invented.](docs/screenshot.png)
 
@@ -11,7 +16,7 @@ sign-in. A page on your computer shows what they are doing and lets you steer.
 This is a personal project and an early version. It is not affiliated with, or endorsed by,
 Anthropic, OpenAI or Google.
 
-## How a round works
+## How a Research round works
 
 1. **Propose.** Each AI proposes the next step alone.
 2. **Criticise.** Each attacks the others' proposals, without being told who wrote them.
@@ -39,7 +44,8 @@ the AIs read your reason in the next round.
 Before you start, check each company's current terms for using its tool from a script, and what
 your plan allows. That is your responsibility, and the terms change. Rounds can use up a plan's
 limits quickly. Trio removes environment variables that hold API keys before it starts the
-tools, so that work is not billed to a key by accident.
+tools. Also check saved credentials and paid overage settings in the providers'
+own tools. Environment filtering alone cannot enforce a billing ceiling.
 
 ## Set up
 
@@ -57,7 +63,57 @@ Write your question in the study's `BRIEF.md`; [examples/brief.md](examples/brie
 shape. Model names are in `.trio/config.toml` in the study. The defaults are what one person's
 plans offered in December 2026, so you may have to change them, there or under Settings.
 
-## The page
+## Trio Studio
+
+1. **Brief.** Start a new film. Choose a running time, format, languages and audience.
+   Save it. You can write your own shots or choose two or three collaborators.
+2. **Pitches.** Plan with Trio requests one timed cut per selected writer and
+   one critique of the other writers' anonymised plans per participating reviewer.
+   A round uses at most six text requests, with no automatic retry. Read the reasons
+   as well as the scores. These are editorial opinions. A draft needs a peer review
+   before you can try it. You decide which changes to save.
+3. **Shot list.** Edit and reorder pictures, dialogue, sound and timings. Copy a
+   direction for one tool or save all directions. Use the subscription apps you
+   already have for generation. Links open their home pages with no film information.
+   The four text fields of `handoff.json` are `shot`, `fx`, `music` and `question`.
+4. **Screening.** Load two local takes, switch at the same timestamp and audition
+   another audio layer. Mark the current time in your notes. The browser releases
+   the media when you leave. Save your notes before switching. Project export saves
+   a portable JSON copy of the brief, team, current cut and notes. Import creates
+   a separate project. Keep the actual media and past rounds separately.
+
+Studio uses the CLI models in `CONFIG` in `trio.py`. Claude planning needs Claude
+Code 2.1.248 or later for restricted mode. The available model names depend on
+your subscriptions. Changes in a research study's settings remain local to that
+study. The two workspaces share a login, the normal round queue and plan reserves.
+Studio never starts an overnight plan, experiment, paid media API call or purchase.
+If another round has the turn, try again after it finishes.
+
+**Keep spending off.** Use personal subscription sign-ins. Turn off usage credits
+in Claude, automatic reload in ChatGPT and AI credit overages in Antigravity.
+Studio requires confirmation before each round. It checks both the five-hour and
+weekly allowances before planning and review. A failed reading, a nonzero or
+unknown Codex credit balance or a remaining allowance at or below the larger of 20% and your
+saved reserve blocks the step. Drafts that have already returned remain available.
+Trio cannot verify every provider-side setting or predict how much one request
+will consume. Use the manual editor if your sign-in or billing is uncertain.
+The Research scheduler retains its own existing limit decisions.
+
+Films and saved rounds live under `studio/` inside `TRIO_HOME` (by default
+`.home/studio/`). They stay out of Research's study list, library and scout.
+Only the written brief and cut go into planning tasks. Reviewers receive the
+brief and other plans. The CLI sandbox limitations below still apply.
+
+### Adding a workspace
+
+Register a trusted mode in `workspaces.MODES`, add its Python module to
+`workspaces.FILES` for reload detection and include `{{SWITCHER}}` in the
+page. Use the existing nonce and key placeholders. Each mode receives its own
+directory, the shared CLI runner, model choices, edit lock, turn and budget
+callbacks. Its service implements `get`, `do`, `busy` and `close`. Its endpoints
+are `/<key>` and `/api/<key>`. Keep user inputs out of paths and shell commands.
+
+## Trio Research
 
 - **The scene** shows who works, who sleeps, who looks at whose work, and a raised
   hand when something needs you.
@@ -188,6 +244,10 @@ conversation is in `.trio/rounds/`.
 - Instructions hidden in a web page or a file can mislead an AI. The audit may not notice.
 
 ## What has been tested
+
+Run `python3 tests/test_studio.py` for offline tests of the switcher, Studio
+storage, peer reviews, cancellation, usage checks and shared login. Use
+`python3 tests/test_trio.py` for Research on Linux or WSL2.
 
 `python3 tests/test_trio.py` runs the whole loop, the page and its protections against small
 stand-in programs instead of the real AIs. With the real tools, only pitching topics, proposing,

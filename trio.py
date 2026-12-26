@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""trio: Claude, GPT and Gemini doing research together, each checking the others.
+"""Trio Research and Studio. Claude, GPT and Gemini check each other's work.
 
 Drives the three vendors' own command-line tools (claude, codex, agy), signed in
-with your subscriptions. No API keys: they are removed from the environment, so
-nothing can be billed to one by accident. Python 3.11+, standard library only.
+with your subscriptions. Common API keys are removed from the environment.
+Check saved logins and disable paid overages. Python 3.11+, standard library only.
 
   trio.py doctor                   check the three tools are installed and answer
   trio.py init DIR [--from REPO]   start a study (REPO: a folder or a git URL)
@@ -24,6 +24,7 @@ import argparse, concurrent.futures as cf, contextlib, datetime as dt, fcntl, ha
 import http.server, json, math, os, re, secrets, shutil, signal, socket, subprocess, sys
 import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
+import workspaces
 
 CONFIG = """\
 # Strongest model each plan offers, and a cheaper one for routine work. A choice made on the
@@ -339,7 +340,10 @@ need a design choice or judgement after all, do not make it: say so in open_prob
 
 AIS = ("claude", "gpt", "gemini")
 KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY",
-        "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_API_KEY")
+        "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_API_KEY", "GEMINI_ACCESS_TOKEN",
+        "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_GENAI_USE_VERTEXAI", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN", "AZURE_OPENAI_API_KEY")
 # Agents may not change these: the goal, the record, and files the CLIs load as settings.
 PROTECTED = ("BRIEF.md", "LOG.md", "results", "CLAUDE.md", "AGENTS.md", "GEMINI.md",
              ".claude", ".codex", ".agents", ".gemini", ".mcp.json", ".gitignore")
@@ -394,7 +398,7 @@ Take it into account, then carry on with the task in _trio/TASK.md from where yo
 Finish with the JSON it asks for."""
 
 
-def command(ai, cfg, last, prompt=ASK, session=None):
+def command(ai, cfg, last, prompt=ASK, session=None, *, planning=False):
     """The command line for one unattended step, limited to the current folder.
     With `session`, it carries on that conversation instead of starting a new one."""
     m, e = cfg["model"], cfg["effort"]
@@ -405,16 +409,19 @@ def command(ai, cfg, last, prompt=ASK, session=None):
         cmd = ["claude", "-p", prompt, "--model", m, "--effort", e,
                "--output-format", "stream-json", "--verbose",
                "--permission-mode", "acceptEdits", "--permission-prompts", "none",
-               "--allowedTools", "WebSearch,WebFetch", "--setting-sources", "user",
+               *(["--tools", "Read", "--restricted"] if planning else ["--allowedTools", "WebSearch,WebFetch"]),
+               "--setting-sources", "user",
                "--strict-mcp-config", "--settings", json.dumps(settings)]
         cmd += ["--resume", session] if session else []
-        return cmd + (["--fallback-model", cfg["fallback"]] if cfg.get("fallback") else [])
+        return cmd + (["--fallback-model", cfg["fallback"]] if cfg.get("fallback") and not planning else [])
     if ai == "gpt":
-        return ["codex", "exec", "-m", m, "--effort", e, "-s", "workspace-write",
-                "--web-search", "live", "--skip-git-repo-check", "--json",
+        return ["codex", "exec", "-m", m, "--effort", e, "-s", "read-only" if planning else "workspace-write",
+                "-c", 'forced_login_method="chatgpt"', "-c", 'model_provider="openai"',
+                "--web-search", "disabled" if planning else "live", "--skip-git-repo-check", "--json",
                 "-o", str(last), *(["resume", session] if session else []), prompt]
     # --no-server: otherwise the work goes on in a shared server after agy is stopped
     return ["agy", "-p", prompt, "--model", m, "--effort", e, "--sandbox", "--no-server",
+            "--settings", '{"useG1Credits":false,"allowNonWorkspaceAccess":false}' if planning else '{"useG1Credits":false}',
             "--output-format", "stream-json", *(["--conversation", session] if session else [])]
 
 
@@ -549,20 +556,20 @@ def refused(error):
         r"(unknown|invalid|unsupported|unrecogni[sz]ed) (\w+ )?model", e) and not re.search(r"limit|quota|capacity|overloaded|busy|tempor", e))
 
 
-def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, used=None):
+def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, used=None, *, rules=None):
     """Give one AI a task in its folder. Returns its closing JSON, which has key `need`.
     `used` is a dict that gets the name of the model that answered, if the tool tells.
     poll() may return ("off", "") to stop it, or ("nudge", text) to tell it something."""
     todo = folder / "_trio" / "TASK.md"
-    todo.write_text(RULES + "\n# Your task\n" + task + "\n")
+    todo.write_text((RULES if rules is None else rules) + "\n# Your task\n" + task + "\n")
     env = {k: v for k, v in os.environ.items() if k not in KEYS}
     prompt, session, tries = ASK, None, 0
     with tempfile.TemporaryDirectory() as tmp:
         last = Path(tmp) / "last.txt"
-        while tries < 2:  # a second try covers a reply without the JSON
+        while tries < (1 if rules is not None else 2):  # Studio has a fixed call budget
             last.unlink(missing_ok=True)
             try:
-                got, cut = run_cli(ai, command(ai, cfg, last, prompt, session), folder, env,
+                got, cut = run_cli(ai, command(ai, cfg, last, prompt, session, planning=rules is not None), folder, env,
                                    minutes, last, poll)
             except FileNotFoundError as e:
                 raise Unavailable(f"{e.filename} is not installed")
@@ -963,6 +970,32 @@ def at_work():
     return {x: who for x in LANES if (who := Line.holder(x))}
 
 
+# Trio Studio plans films. It is no study, so it has a line of its own, and none of the lines above.
+STUDIO = "studio-line"
+
+
+def studio_goes_first():
+    """A film plan waits until the rounds that run now have ended. No new round may start before it."""
+    return locked(home() / STUDIO / "next")
+
+
+@contextlib.contextmanager
+def starting():
+    """Only one of them looks and starts at a time, so a round and a film plan cannot miss each other."""
+    with open(home() / "starting.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def held_by_studio(ais):
+    """Why no research round may start now because of a film plan, or ""."""
+    if studio_goes_first():
+        return "A film plan in Trio Studio goes first"
+    if Line.holder(STUDIO):
+        return room(ais, len(at_work()) + 1, what="A round beside a film plan needs").rstrip(".")
+    return ""
+
+
 # What the person keeps for their own use, and how the studies share the rest, is in plan.json.
 # Shares go by the time that the AIs worked for each study in the last seven days, because the
 # plans' own percentages also contain what the person used.
@@ -1109,10 +1142,10 @@ def usual_drop(ai):
     return min(60, drops[len(drops) // 2]) if drops else 0
 
 
-def room(ais, running=1, main_next=False):
+def room(ais, running=1, main_next=False, what=""):
     """Why another study may not work beside those that are running now, or "". Every AI needs enough for
     all of them above what is kept, and half a round more. main_next: also for the next round of the study
-    that goes first. What is not known counts as no."""
+    that goes first. A film plan counts as a round. What is not known counts as no."""
     times, all_ = running + 1.5 + main_next, {2: "Two", 3: "Three", 4: "Four"}.get(running + 1, "So many")
     keep, rows, used = plan()["keep"], readings(ais), usage()
     for a in ais:
@@ -1128,7 +1161,7 @@ def room(ais, running=1, main_next=False):
             need = keep[a] + times * last[len(last) // 2]
             if found[row] < need:
                 return (f"{NAMES[a]} has {found[row]:.0f}% of its {'week' if kind == 'week' else '5-hour limit'} left. "
-                        f"{all_} studies at once need about {min(100, math.ceil(need))}%.")
+                        f"{what or all_ + ' studies at once need'} about {min(100, math.ceil(need))}%.")
     return ""
 
 
@@ -1608,7 +1641,8 @@ class Night:
                         first, _ = self.pick(n, True)
                         if first:  # the study that goes first keeps enough for its next round
                             waits = w["how"] == "one" and first != w["main"] and self.kinds.get(w["main"]) != "done"
-                            no = room([a for a in AIS if not Study(first).is_off(a)], len(used), waits)
+                            no = "A film plan in Trio Studio goes first." if studio_goes_first() else room(
+                                [a for a in AIS if not Study(first).is_off(a)], len(used) + bool(Line.holder(STUDIO)), waits)
                             if not no:
                                 self.start(first, next(x for x in LANES if x not in used))
                     names = [x["name"] for x in studies() if x["path"] in self.kids] or sorted(at_work().values()) or ["Another study"]
@@ -1789,10 +1823,17 @@ class Study:
             self.line.leave()
 
     def wait_turn(self):
-        told = None
-        while not self.line.take():
+        told, ais = None, self.awake()
+        while True:
+            film, why = Line.holder(STUDIO), held_by_studio(ais)
+            if why and not self.line.ticket:
+                self.line.join()  # it keeps its place
+            if not why:
+                with starting():
+                    if not studio_goes_first() and Line.holder(STUDIO) == film and self.line.take():
+                        return
             self.check_stop()
-            msg = f"waiting for its turn. {Line.holder(self.lane) or 'Another study'} is working"
+            msg = f"waiting for its turn. {why or (Line.holder(self.lane) or 'Another study') + ' is working'}"
             if msg != told:
                 say(msg)
                 told = msg
@@ -2539,9 +2580,9 @@ class Study:
         worked at the same time, its part goes by the time that each AI worked for it: an estimate."""
         mine, all_, end = {}, {}, time.time()
         for x in usage():
-            if began and "path" in x and (s := min(x["t"], end) - max(x["t"] - x["s"], began)) > 0:
+            if began and ("path" in x or "studio" in x) and (s := min(x["t"], end) - max(x["t"] - x["s"], began)) > 0:
                 all_[x["ai"]] = all_.get(x["ai"], 0) + s
-                mine[x["ai"]] = mine.get(x["ai"], 0) + s * (x["path"] == str(self.dir))
+                mine[x["ai"]] = mine.get(x["ai"], 0) + s * (x.get("path") == str(self.dir))
         about = others or any(all_[a] - mine[a] > 1 for a in all_)
         part = lambda a: mine[a] / all_[a] if about and all_.get(a) else 1
         pick, took = lambda rows, name: next((r for r in rows if r["name"] == name), None), {"drops": {}, "week": {}}
@@ -2936,7 +2977,11 @@ def limits_gpt(run):
             rows.append({"name": {300: "5-hour", 10080: "Week"}.get(mins, f"{mins} min"),
                          "left": 100 - w["usedPercent"], "resets": w.get("resetsAt")})
     c = r.get("credits") or {}
-    balance = float(c["balance"]) if c.get("hasCredits") and c.get("balance") else None
+    # Distinguish an explicit zero from missing or contradictory credit data.
+    # Studio requires an explicit zero. Research can still show a known balance.
+    amount = float(c["balance"]) if c.get("balance") is not None else None
+    no_credits = c.get("hasCredits") is False and c.get("unlimited", False) is False
+    balance = amount or (0 if no_credits else None)
     free, resets = full.get("rateLimitResetCredits"), None
     if isinstance(free, dict) and free.get("availableCount") is not None:
         # Soonest first. None is one that does not expire. The list can be shorter than
@@ -3022,7 +3067,7 @@ class Limits:
 DOCS = {"LOG": "LOG.md", "CLAIMS": "CLAIMS.md", "PITCHES": "PITCHES.md", "BRIEF": "BRIEF.md"}
 
 
-PARTS_OF_PAGE = ("trio.py", "view.py", "page.html")
+PARTS_OF_PAGE = workspaces.FILES
 HERE = Path(__file__).resolve().parent
 
 
@@ -4141,6 +4186,102 @@ class Server(http.server.ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address
 
 
+@contextlib.contextmanager
+def workspace_lock(path):
+    """Keep edits from two Trio servers from overwriting one another."""
+    with path.open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def studio_ask(ai, *args, **more):
+    """The time that an AI worked for a film is noted, so that no research round is charged for it."""
+    began = time.time()
+    try:
+        return ask_ai(ai, *args, **more)
+    finally:
+        note_use(studio=True, ai=ai, s=round(time.time() - began, 1))
+
+
+def studio_models():
+    """The model of each AI that the person chose last on a study's page, else the usual one."""
+    out = tomllib.loads(CONFIG)["ai"]
+    for ai in AIS:
+        chosen = [c for x in studies() if (c := (read_json(Path(x["path"]) / ".trio" / "models.json", {}) or {}).get(ai))]
+        out[ai] |= max(chosen, key=lambda c: c.get("at", 0), default={})
+    return out
+
+
+@contextlib.contextmanager
+def studio_turn(when, check):
+    """One film plan at a time. when: "beside" the rounds that run, "wait" until they have ended, or ""
+    if none ran when the person pressed the button. check() raises when the person stops it."""
+    line = Line(STUDIO, "Trio Studio")
+    with open(home() / STUDIO / "next", "a") as mark:
+        try:
+            if when == "wait":
+                with contextlib.suppress(BlockingIOError):
+                    fcntl.flock(mark, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            while True:
+                check()
+                with starting():
+                    if (when == "beside" or not at_work()) and line.take():
+                        fcntl.flock(mark, fcntl.LOCK_UN)
+                        break
+                if when != "wait":
+                    raise ValueError("Another film plan is running." if Line.holder(STUDIO) else
+                                     "A research round has just started. Plan again to choose if this waits for it.")
+                time.sleep(0.5)
+            yield
+        finally:
+            line.leave()
+
+
+def studio_beside(team):
+    """Why a film plan may not work beside the research rounds that run now, or ""."""
+    return room(team, max(1, len(at_work())), what="A film plan beside the research needs")
+
+
+def studio_budget(team):
+    """Which of these AIs may not plan a film now, and why. From a fresh reading: a limit that the tool does
+    not report is left out, but at least one must be there. Each needs more than what the person keeps, and
+    more than 20%, so that a plan ends before the included use does and never runs into paid credits."""
+    out = {}
+    env = {k: v for k, v in os.environ.items() if k not in KEYS}
+    if "claude" in team:
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                got = subprocess.run(["claude", "auth", "status"], cwd=d, capture_output=True, env=env,
+                                     stdin=subprocess.DEVNULL, check=True, timeout=20)
+            if json.loads(got.stdout).get("authMethod") != "claude.ai":
+                raise ValueError
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+            out["claude"] = "Claude Code is not signed in with a Claude subscription."
+    if "gpt" in team:
+        try:
+            with codex_server() as ask:
+                if ask("account/read", {"refreshToken": False})["account"]["type"] != "chatgpt":
+                    raise ValueError
+        except Exception:
+            out["gpt"] = "Codex is not signed in with ChatGPT."
+    limits, ask_now = Limits(), [a for a in team if a not in out]
+    limits.listed = {a: time.time() for a in team}
+    if ask_now:
+        with cf.ThreadPoolExecutor(max_workers=len(ask_now)) as pool:
+            list(pool.map(limits.read, ask_now))
+    keep, models = plan(own=True)["keep"], studio_models()
+    for ai in ask_now:
+        info, floor = limits.last.get(ai, {}), max(KEEP, keep[ai])
+        rows = [r for r in info.get("rows", []) if r["left"] is not None
+                and ("fable" not in r["name"].lower() or "fable" in models[ai]["model"])]
+        if info.get("failed") or not rows:
+            out[ai] = f"What {NAMES[ai]} has left could not be read."
+        elif low := next((r for r in rows if not floor < r["left"] <= 100), None):
+            name = {"Week": "week", "5-hour": "5-hour limit"}.get(low["name"], low["name"])
+            out[ai] = f"{NAMES[ai]} has {low['left']:.0f}% of its {name} left. Studio needs more than {floor}%."
+    return out
+
+
 def make_server(path, handed=None, ports=PORTS, options=()):
     """The page's server, on this computer only. Returns it and a function that makes a
     link. A link works once. It gives the browser a cookie that scripts cannot read, so the
@@ -4151,7 +4292,15 @@ def make_server(path, handed=None, ports=PORTS, options=()):
     page = house.page() if path else None
     key, ticket = handed["secrets"] if handed else (secrets.token_urlsafe(32),
                                                     secrets.token_urlsafe(32))
-    html = (HERE / "page.html").read_text(encoding="utf-8")
+    pages = workspaces.pages(HERE)
+
+    def traffic(team):
+        """The research rounds that work now with their usual end, and why a film plan may not work beside them."""
+        busy = [x for x in house.look()["studies"] if x.get("turn")] if at_work() else []
+        return {"working": [{"name": x["name"], "part": x["story"]["part"], "end": (x["story"]["ends"] or {}).get("about")}
+                            for x in busy], "beside": studio_beside(team) if at_work() and team else ""}
+    apps = {"/api/" + m.key: m.factory(home() / m.key, studio_ask, studio_models, workspace_lock, studio_turn,
+                                       studio_budget, traffic) for m in workspaces.MODES if m.factory}
 
     def same(a, b):
         return hmac.compare_digest((a or "").encode(), b.encode())
@@ -4168,6 +4317,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                          ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
                          ("Content-Security-Policy", "default-src 'none'; connect-src 'self'; "
                           f"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+                          + ("media-src blob:; " if self.path.split("?")[0] == "/studio" else "") +
                           "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"), *headers):
                 self.send_header(k, v)
             self.end_headers()
@@ -4190,18 +4340,21 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                 links.discard(q["link"])
                 return self.send(303, "", "text/plain", headers=(("Location", "/"), (
                     "Set-Cookie", f"{name}={ticket}; Path=/; HttpOnly; SameSite=Strict")))
-            if url.path in ("/", "/open"):
+            if url.path in pages or url.path == "/open":
                 cookies = dict(c.strip().partition("=")[::2]
                                for c in self.headers.get("Cookie", "").split(";"))
                 if not self.right_host() or not same(cookies.get(name), ticket):
                     return self.send(403, "This page has been closed. Press Enter in the Trio "
                                      "window, or double-click Trio again.", "text/plain")
                 nonce = secrets.token_urlsafe(16)
+                html = pages.get(url.path, pages["/"])
                 return self.send(200, html.replace("{{NONCE}}", nonce).replace("{{KEY}}", key),
                                  "text/html", nonce)
             if not self.allowed():
                 return None
             try:
+                if url.path in apps:
+                    return self.send(200, apps[url.path].get(q))
                 if url.path == "/home":
                     return self.send(200, house.look())
                 if url.path == "/brief":
@@ -4225,9 +4378,14 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                 return None
             try:
                 size = int(self.headers.get("Content-Length", 0))
-                if size > 1_000_000:
+                if not 0 < size <= 1_000_000:
                     raise ValueError("Too long.")
                 q = json.loads(self.rfile.read(size))
+                path = urllib.parse.urlsplit(self.path).path
+                if path in apps:
+                    return self.send(200, apps[path].do(q))
+                if path != "/do":
+                    return self.send(404, {"error": "not found"})
                 if q.get("do") == "load-new":
                     check_new()
                     self.send(200, {})
@@ -4271,7 +4429,10 @@ def make_server(path, handed=None, ports=PORTS, options=()):
 
     def check_new():
         """Do not swap to a version that cannot even start."""
-        p = subprocess.run([sys.executable, "-B", "-c", "import trio, view", ], cwd=HERE,
+        if any(app.busy() for app in apps.values()):
+            raise ValueError("A film plan is working in Trio Studio. Load the new version when it has ended, or stop it there.")
+        p = subprocess.run([sys.executable, "-B", "-c",
+                            "import trio, view, workspaces; workspaces.pages(trio.HERE)"], cwd=HERE,
                            capture_output=True, text=True, timeout=30)
         if p.returncode:
             raise ValueError("The new version does not start, so this one stays: "
@@ -4295,6 +4456,10 @@ def make_server(path, handed=None, ports=PORTS, options=()):
         links.add(code := secrets.token_urlsafe(24))
         return f"http://{HOST}:{server.server_port}/open?link={code}"
     server.house = house
+    server.apps = apps
+    if not studio_goes_first() and not Line.holder(STUDIO):  # else another Trio page has a plan
+        for app in apps.values():
+            app.resume()
     return server, link, page
 
 
@@ -4334,6 +4499,8 @@ def ui(path, handed=None, no_open=False):
                 threading.Event().wait()
     finally:
         server.shutdown()
+        for app in server.apps.values():
+            app.close()
         kids = [c for _, _, c in server.house.children()]
         for c in kids:
             c.terminate()
@@ -4500,11 +4667,11 @@ def main():
                     break
                 with s.turn():
                     s.budget()
-                    before, began, others = readings(s.awake()), time.time(), len(at_work()) > 1
+                    before, began, others = readings(s.awake()), time.time(), len(at_work()) > 1 or bool(Line.holder(STUDIO))
                     was, going = s.state["round"], s.round()
                     if s.state["round"] > was:
                         note_turn(str(s.dir), began)
-                    s.note_drops(before, began, others or len(at_work()) > 1)
+                    s.note_drops(before, began, others or len(at_work()) > 1 or bool(Line.holder(STUDIO)))
                 if not going:
                     break
             if s.cfg["jobs"]["run"] == "auto":

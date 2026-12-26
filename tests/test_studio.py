@@ -1,0 +1,432 @@
+"""Offline Studio tests. No provider, account or real workspace is used."""
+import contextlib
+import http.client
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import studio
+import workspaces
+
+
+def film(title="A film"):
+    return dict(title=title, brief="Explain a clock", languages="EN and ES", audience="Students",
+                seconds=10, format="9:16", team=list(studio.TEAM), notes="private screening note",
+                cut=dict(hook="Time", shots=[dict(seconds=10, shot="Hands", voice="Tik", fx="Tock")],
+                         music="Silence", question="What changed?"))
+
+
+class StudioTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.calls = []
+        self.checks = []
+        self.traffic = {"working": [], "beside": ""}
+        self.service = studio.Studio(self.root / "studio", self.fake, lambda: dict.fromkeys(studio.TEAM, {"model": "demo"}),
+                                     lambda _: contextlib.nullcontext(), lambda when, check: contextlib.nullcontext(),
+                                     lambda team: self.checks.append(tuple(team)), lambda team: self.traffic)
+        self.addCleanup(self.service.close)
+        self.p = self.service.do({"do": "create", "film": film()})["film"]
+        self.ident = self.p["id"]
+
+    def fake(self, ai, cfg, directory, prompt, field, minutes, poll, rules):
+        self.calls.append((ai, field, prompt, directory, rules))
+        if field == "shots":
+            return film()["cut"]
+        choices = json.loads(prompt[len(studio.REVIEW):])["alternatives"]
+        return {"reviews": {k: {"score": 8, "why": "Clear premise", "change": "Move the clock"}
+                            for k in choices}}
+
+    def start(self):
+        return self.service.do(dict(do="pitch", id=self.ident, version=1, included_only=True))["round"]
+
+    def done(self, run):
+        self.service.thread.join(4)
+        self.assertFalse(self.service.busy())
+        return self.service.get(dict(id=self.ident, round=run))
+
+    def test_isolated_projects_and_write_conflict(self):
+        q = dict(do="save", film=film("Changed"), id=self.ident, version=1)
+        self.assertEqual(self.service.do(q)["film"]["version"], 2)
+        with self.assertRaisesRegex(ValueError, "another window"):
+            self.service.do(q)
+        self.service.do({"do": "create", "film": film("Changed")})
+        self.assertEqual(len(self.service.get({})["films"]), 2)
+        self.assertEqual([x.name for x in self.root.iterdir()], ["studio"])
+        self.assertEqual(self.service.get({"id": self.ident})["film"]["title"], "Changed")
+        self.assertFalse(self.calls)
+
+    def test_no_paths_from_requests(self):
+        for ident in ["../studies", ".", "", self.ident + "/../", "f" * 17, False, None]:
+            with self.assertRaises(ValueError):
+                self.service.get({"id": ident})
+        with self.assertRaises(ValueError):
+            self.service.get({"id": self.ident, "round": "../../secrets"})
+        with self.assertRaises(ValueError):
+            self.service.do({"do": "work", "id": self.ident})
+        for d in [dict(team=["gpt"]), dict(team=["gpt", "gpt"]), dict(seconds=True),
+                  dict(format="custom"), dict(cut={"shots": []}), dict(cut={"shots": [None]})]:
+            with self.assertRaises(ValueError):
+                self.service.do(dict(do="create", film=film() | d))
+
+    def test_plans_are_separate_and_anonymous(self):
+        result = self.done(self.start())
+        self.assertEqual(result["status"], "reviewed")
+        self.assertEqual(len(self.calls), 6)
+        self.assertEqual(len({x[3] for x in self.calls}), 6)
+        self.assertEqual(self.checks, [studio.TEAM, studio.TEAM])
+        for ai, field, prompt, directory, rules in self.calls:
+            self.assertFalse(directory.exists())
+            self.assertNotIn("private screening note", prompt)
+            self.assertEqual(rules, studio.RULES)
+            if field == "reviews":
+                other = json.loads(prompt[len(studio.REVIEW):])["alternatives"]
+                self.assertEqual(set(other), {"A", "B"})
+                self.assertNotIn("team", prompt)
+                for author in studio.TEAM:
+                    self.assertNotIn('"'+author+'"', prompt)
+        for a, record in result["pitches"].items():
+            self.assertEqual(set(record["reviews"]), set(studio.TEAM) - {a})
+        self.assertEqual(self.service.get({"id": self.ident})["film"], self.p)
+        self.done(self.start())
+        self.assertEqual(len(self.service.get({"id": self.ident})["rounds"]), 2)
+
+    def test_review_cannot_consume_additional_usage(self):
+        with self.assertRaises(ValueError):
+            self.service.do(dict(do="pitch", id=self.ident, version=1, allow_unknown=True))
+        def budget(ais):
+            if self.calls:
+                raise ValueError("Plan limit")
+        self.service.budget = budget
+        result = self.done(self.start())
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(len(result["pitches"]), 3)
+        self.assertIn("Plan limit", result["errors"])
+
+    def test_one_without_enough_left_is_left_out(self):
+        self.service.budget = lambda team: {"gpt": "GPT has 12% of its week left."} if "gpt" in team else {}
+        result = self.done(self.start())
+        self.assertEqual((set(result["pitches"]), result["left_out"]), ({"claude", "gemini"}, {"gpt": "GPT has 12% of its week left."}))
+        self.assertEqual({x[0] for x in self.calls}, {"claude", "gemini"})
+        self.service.budget = lambda team: {a: "low" for a in ("gpt", "claude") if a in team}
+        result = self.done(self.start())
+        self.assertEqual((len(self.calls), result["pitches"], result["status"]), (4, {}, "incomplete"))
+        # one runs low between writing and reviewing: its pitch stays, the others review
+        self.calls.clear()
+        self.service.budget = lambda team: {"gpt": "low"} if self.calls else {}
+        result = self.done(self.start())
+        self.assertEqual((len(result["pitches"]), len(self.calls), result["status"]), (3, 5, "partial"))
+
+    def test_delete_moves_to_the_trash(self):
+        with self.assertRaises(ValueError):
+            self.service.do({"do": "delete", "id": self.ident, "version": 7})
+        out = self.service.do({"do": "delete", "id": self.ident, "version": 1})
+        self.assertEqual(self.service.get({})["films"], [])
+        self.assertEqual(len(list(Path(out["trash"]).glob(self.ident + "-*/film.json"))), 1)
+
+    def test_two_writers_can_continue(self):
+        def partial(*args, **kwargs):
+            if args[0] == "claude":
+                raise RuntimeError("private output")
+            return self.fake(*args, **kwargs)
+        self.service.ask = partial
+        result = self.done(self.start())
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(set(result["pitches"]), {"gpt", "gemini"})
+        self.assertNotIn("private output", json.dumps(result))
+
+    def test_bad_timing_or_score_cannot_be_approved(self):
+        with self.assertRaises(ValueError):
+            studio.cut(film()["cut"], 9)
+        for score in [True, -1, 11, 0.1, "7"]:
+            with self.assertRaises(ValueError):
+                studio.review({"reviews": {"A": dict(score=score, why="x", change="y")}}, ["A"])
+        self.service.ask = lambda *a, **k: {"shots": []}
+        self.assertEqual(self.done(self.start())["pitches"], {})
+        self.assertEqual(self.service.get({"id": self.ident})["film"], self.p)
+
+    def test_stop_only_targets_the_selected_run(self):
+        entered = threading.Event()
+        def wait(*args, poll, **kwargs):
+            entered.set()
+            until = time.monotonic() + 2
+            while not poll(False) and time.monotonic() < until:
+                time.sleep(.005)
+            raise InterruptedError()
+        self.service.ask = wait
+        run = self.start()
+        self.assertTrue(entered.wait(2))
+        with self.assertRaises(ValueError):
+            self.start()
+        with self.assertRaises(ValueError):
+            self.service.do(dict(do="stop", id=self.ident, round="stale"))
+        self.service.do(dict(do="stop", id=self.ident, round=run))
+        self.assertEqual(self.done(run)["status"], "stopped")
+        self.assertEqual(self.service.get({"id": self.ident})["film"], self.p)
+
+    def test_registered_pages(self):
+        pages = workspaces.pages(ROOT)
+        self.assertIn("/", pages)
+        self.assertIn("/studio", pages)
+        for url, page in pages.items():
+            self.assertEqual(page.count('aria-current="page"'), 1)
+            self.assertIn('href="' + url + '"', page)
+            self.assertIn("Trio Studio", page)
+            self.assertIn("Trio Research", page)
+            self.assertNotIn("{{SWITCHER}}", page)
+            self.assertNotIn("{{LINKS}}", page)
+        self.assertIn('id="surekeep"', pages["/"])
+        self.assertIn('id="included"', pages["/studio"])
+
+
+class Integration(unittest.TestCase):
+    """Run on Trio's normal Linux or WSL2 host."""
+    def setUp(self):
+        import trio
+        self.t = trio
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = patch.dict(os.environ, TRIO_HOME=tmp.name)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_subscription_commands(self):
+        t = self.t
+        cfg = {"model": "m", "effort": "high", "fallback": "other"}
+        self.assertIn("GEMINI_ACCESS_TOKEN", t.KEYS)
+        self.assertIn("ANTHROPIC_AUTH_TOKEN", t.KEYS)
+        self.assertIn("OPENAI_API_KEY", t.KEYS)
+        cmds = {a: t.command(a, cfg, "reply", planning=True) for a in studio.TEAM}
+        self.assertNotIn("--fallback-model", cmds["claude"])
+        self.assertIn('forced_login_method="chatgpt"', cmds["gpt"])
+        self.assertIn("read-only", cmds["gpt"])
+        self.assertIn('"useG1Credits":false', " ".join(cmds["gemini"]))
+        self.assertIn("--fallback-model", t.command("claude", cfg, "reply"))
+        def stub(ai, cmd, folder, env, minutes, last, poll):
+            self.assertFalse(set(t.KEYS) & set(env))
+            self.assertTrue((folder / "_trio/TASK.md").read_text().startswith(studio.RULES))
+            return {"error": "", "reply": "invalid"}, None
+        (self.root / "_trio").mkdir()
+        with patch.dict(os.environ, dict.fromkeys(t.KEYS, "test")), patch.object(t, "run_cli", side_effect=stub) as call:
+            with self.assertRaises(t.Unavailable):
+                t.ask_ai("gpt", cfg, self.root, "Draft", "shots", 3, rules=studio.RULES)
+            self.assertEqual(call.call_count, 1)
+
+    def busy(self, name="Loop depth"):
+        """A research round that works, as far as the lines can tell."""
+        line = self.t.Line("turn", name, "x")
+        self.assertTrue(line.take())
+        self.addCleanup(line.leave)
+        return line
+
+    def limits(self, left):
+        rows = lambda a: [{"name": k, "left": left[a].get(k), "resets": time.time() + 9999} for k in ("5-hour", "Week")]
+        (self.root / "limits.json").write_text(json.dumps({a: {"tried": time.time(), "at": time.time(), "rows": rows(a)} for a in left}))
+        (self.root / "usage.jsonl").write_text(json.dumps({"t": 1, "drops": dict.fromkeys(left, 10), "week": dict.fromkeys(left, 4)}) + "\n")
+        (self.root / "plan.json").write_text(json.dumps({"keep": dict.fromkeys(left, 0)}))
+
+    def studio(self, ask=None, budget=lambda team: {}):
+        t, asked = self.t, []
+        def fake(ai, cfg, folder, prompt, field, minutes, poll, rules):
+            asked.append((ai, field))
+            return film()["cut"] if field == "shots" else {"reviews": {k: {"score": 5, "why": "x", "change": "y"} for k in json.loads(prompt[len(studio.REVIEW):])["alternatives"]}}
+        s = studio.Studio(self.root / "studio", ask or fake, t.studio_models, t.workspace_lock, t.studio_turn, budget,
+                          lambda team: {"working": [{"name": "Loop depth", "part": "Round 10", "end": 1}] if t.at_work() else [],
+                                        "beside": t.studio_beside(team) if t.at_work() and team else ""})
+        s.asked = asked
+        self.addCleanup(s.close)
+        return s
+
+    def plan(self, s, **more):
+        self.film = self.film if hasattr(self, "film") else s.do({"do": "create", "film": film()})["film"]
+        return s.do({"do": "pitch", "id": self.film["id"], "version": 1, "included_only": True} | more)["round"]
+
+    def until(self, f, seconds=8):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if x := f():
+                return x
+            time.sleep(.05)
+        self.fail("waited too long")
+
+    def test_waits_for_the_round_and_goes_before_the_next(self):
+        t, s, line = self.t, self.studio(), self.busy()
+        run = self.plan(s, when="wait")
+        self.until(t.studio_goes_first)
+        self.assertEqual(s.get({})["active"]["for"][0]["name"], "Loop depth")
+        self.assertFalse(s.busy())  # it is no reason to keep an old version
+        self.assertIn("goes first", t.held_by_studio(["gpt"]))
+        time.sleep(.7)
+        self.assertEqual(s.asked, [])
+        line.leave()
+        s.thread.join(8)
+        self.assertEqual((s.get({"id": self.film["id"], "round": run})["status"], len(s.asked)), ("reviewed", 6))
+        self.assertFalse(t.studio_goes_first() or t.Line.holder(t.STUDIO) or s.kept.exists())
+        self.assertEqual(t.held_by_studio(["gpt"]), "")
+
+    def test_waiting_survives_a_restart(self):
+        t, s, line = self.t, self.studio(), self.busy()
+        run = self.plan(s, when="wait")
+        self.until(t.studio_goes_first)
+        s.close()
+        self.assertFalse(t.studio_goes_first())
+        new = self.studio()
+        new.resume()
+        self.until(t.studio_goes_first)
+        line.leave()
+        new.thread.join(8)
+        self.assertEqual(new.get({"id": self.film["id"], "round": run})["status"], "reviewed")
+        # one that was working when Trio was closed is told as stopped
+        new.kept.write_text(json.dumps({"id": self.film["id"], "round": "a" * 16, "version": 1, "waiting": False}))
+        third = self.studio()
+        third.resume()
+        self.assertIn("closed while", third.get({"id": self.film["id"], "round": "a" * 16})["errors"][0])
+        self.assertFalse(third.kept.exists())
+
+    def test_stop_waiting(self):
+        s, _ = self.studio(), self.busy()
+        run = self.plan(s, when="wait")
+        self.until(self.t.studio_goes_first)
+        s.do({"do": "stop", "id": self.film["id"], "round": run})
+        s.thread.join(8)
+        self.assertEqual((s.asked, s.get({})["active"], self.t.studio_goes_first()), ([], None, False))
+
+    def test_beside_the_research(self):
+        t, s, _ = self.t, self.studio(), self.busy()
+        week = {"claude": {"5-hour": 90, "Week": 60}, "gpt": {"Week": 87}, "gemini": {"5-hour": 90, "Week": 90}}
+        self.limits(week | {"claude": {"5-hour": 20, "Week": 60}})
+        self.assertIn("Claude has 20% of its 5-hour limit left. A film plan beside the research needs about 25%", s.get({"ready": "claude,gpt"})["beside"])
+        with self.assertRaisesRegex(ValueError, "beside the research"):
+            self.plan(s, when="beside")
+        with self.assertRaisesRegex(ValueError, "Choose whether"):
+            self.plan(s, when="now")
+        self.limits(week)
+        run, seen = None, []
+        s.budget = lambda team: seen.append((t.at_work(), t.Line.holder(t.STUDIO), t.held_by_studio(["claude"]))) or {}
+        run = self.plan(s, when="beside")
+        s.thread.join(8)
+        self.assertEqual(seen[0], ({"turn": "Loop depth"}, "Trio Studio", ""))  # no study, and there is room for a round
+        self.assertEqual(s.get({"id": self.film["id"], "round": run})["status"], "reviewed")
+        # with a plan working, a round needs enough for both
+        line = t.Line(t.STUDIO, "Trio Studio")
+        self.assertTrue(line.take())
+        self.limits(week | {"claude": {"5-hour": 30, "Week": 60}})
+        self.assertIn("A round beside a film plan needs about 35%", t.held_by_studio(["claude"]))
+        self.assertEqual(t.held_by_studio(["gpt"]), "")
+        line.leave()
+
+    def test_a_round_that_starts_meanwhile_is_told(self):
+        s, _ = self.studio(), self.busy()
+        run = self.plan(s)
+        s.thread.join(8)
+        self.assertIn("just started", s.get({"id": self.film["id"], "round": run})["errors"][0])
+
+    def test_models_and_use(self):
+        t = self.t
+        for i, m in enumerate(("old", "newest")):
+            (self.root / f"s{i}/.trio").mkdir(parents=True)
+            (self.root / f"s{i}/.trio/models.json").write_text(json.dumps({"claude": {"model": m, "effort": "high", "at": i + 1}}))
+        with patch.object(t, "studies", lambda: [{"path": str(self.root / f"s{i}")} for i in (1, 0)]):
+            self.assertEqual(t.studio_models()["claude"]["model"], "newest")
+            self.assertEqual(t.studio_models()["gpt"]["model"], t.tomllib.loads(t.CONFIG)["ai"]["gpt"]["model"])
+        with patch.object(t, "ask_ai", lambda *a, **k: {"shots": []}):
+            t.studio_ask("claude", {}, self.root, "x", "shots", 1)
+        self.assertTrue(t.usage()[-1]["studio"])
+        self.assertEqual(t.used_by(), {})  # no study is charged for it
+
+    def test_gpt_with_a_week_only_and_credits(self):
+        """What Codex reports for one real plan: no 5-hour window, and a large balance."""
+        t = self.t
+        answer = lambda *a: {"account": {"type": "chatgpt"}}
+        def check(left, keep=0, **more):
+            (self.root / "plan.json").write_text(json.dumps({"keep": {"gpt": keep}}))
+            data = {"rows": [{"name": "5-hour", "left": None}, {"name": "Week", "left": left}], "balance": 12000.0} | more
+            with patch.object(t.Limits, "read", lambda o, ai: o.last.update({ai: data})), \
+                    patch.object(t, "codex_server", return_value=contextlib.nullcontext(answer)):
+                return t.studio_budget(["gpt"])
+        self.assertEqual(check(87), {})
+        self.assertIn("more than 20%", check(20)["gpt"])
+        self.assertIn("more than 40%", check(35, keep=40)["gpt"])
+        self.assertIn("could not be read", check(87, failed=True)["gpt"])
+        self.assertIn("could not be read", check(None)["gpt"])
+
+    def test_fail_closed_before_work(self):
+        t, good = self.t, [{"name": "5-hour", "left": 85}, {"name": "Week", "left": 86}]
+        data = {"rows": good}
+        with patch.object(t.Limits, "read", lambda o, ai: o.last.update({ai: data})):
+            self.assertEqual(t.studio_budget(["gemini"]), {})
+            for data in [{}, {"failed": True, "rows": good}, {"rows": []}, {"rows": [good[0], {"name": "Week", "left": 20}]}]:
+                self.assertIn("gemini", t.studio_budget(["gemini"]))
+            data = {"rows": good}
+            with patch.object(t.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '{"authMethod":"api_key"}')):
+                self.assertIn("subscription", t.studio_budget(["claude"])["claude"])
+            with patch.object(t, "codex_server", return_value=contextlib.nullcontext(lambda *a: {"account": {"type": "apiKey"}})):
+                self.assertIn("ChatGPT", t.studio_budget(["gpt"])["gpt"])
+
+    def test_codex_credit_report_distinguishes_zero_from_unknown(self):
+        t = self.t
+        for credits, expected in [
+                (None, None), ({}, None), ({"hasCredits": True}, None),
+                ({"hasCredits": True, "balance": "0"}, None),
+                ({"hasCredits": False, "unlimited": True}, None),
+                ({"hasCredits": True, "balance": "4.5"}, 4.5),
+                ({"hasCredits": False, "balance": "0"}, 0),
+                ({"hasCredits": False}, 0)]:
+            def answer(*args):
+                return {"rateLimits": {"credits": credits}}
+            with self.subTest(credits=credits), patch.object(t, "codex_server", return_value=contextlib.nullcontext(answer)), \
+                    patch.object(t.time, "sleep"):
+                self.assertEqual(t.limits_gpt(None)[1], expected)
+
+    def test_same_login_separate_api(self):
+        srv, link, _ = self.t.make_server(None, ports=(0,))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        port = srv.server_port
+        def fetch(path, headers=None, obj=None):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET" if obj is None else "POST", path,
+                         None if obj is None else json.dumps(obj),
+                         {"Host": f"trio.localhost:{port}"} | (headers or {}))
+            response = conn.getresponse()
+            body = response.read().decode()
+            conn.close()
+            return response.status, response.headers, body
+        self.assertEqual(fetch("/studio")[0], 403)
+        self.assertEqual(fetch("/api/studio")[0], 403)
+        self.assertEqual(fetch("/api/studio", obj={"do": "create"})[0], 403)
+        link_path = link().split(str(port), 1)[1]
+        status, headers, _ = fetch(link_path)
+        self.assertEqual(status, 303)
+        cookie = {"Cookie": headers["Set-Cookie"].split(";")[0]}
+        status, headers, page = fetch("/studio", cookie)
+        self.assertEqual(status, 200)
+        self.assertIn("media-src blob:", headers["Content-Security-Policy"])
+        self.assertNotIn("{{NONCE}}", page)
+        key = {"X-Trio-Key": page.split('KEY = "')[1].split('"')[0]}
+        self.assertIn(key["X-Trio-Key"], fetch("/", cookie)[2])
+        self.assertEqual(fetch("/api/studio", cookie)[0], 403)
+        self.assertEqual(fetch("/api/studio", key | {"Host": "invalid"})[0], 403)
+        reply = fetch("/api/studio", key, {"do": "create", "film": film()})
+        self.assertEqual(reply[0], 200, reply[2])
+        self.assertEqual(json.loads(fetch("/api/studio", key)[2])["films"][0]["title"], "A film")
+        self.assertEqual(srv.house.listed(), [])
+        self.assertEqual(fetch("/api/studio", key, {"do": "new-study"})[0], 400)
+        self.assertEqual(fetch("/api/studio", key, {"do": "pitch", "id": "../"})[0], 400)
+
+
+if __name__ == "__main__":
+    unittest.main()

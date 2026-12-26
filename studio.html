@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trio Studio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style nonce="{{NONCE}}">
+:root{color-scheme:light dark;--bg:#f1f3f9;--card:#fff;--ink:#1f2138;--dim:#5b5e78;--line:#dce0ec;--soft:#f3f4fa;--accent:#7a3b78;--fill:#7a3b78;--tint:#fbf0f9;--stop:#aa3035;--green:#107556}
+@media(prefers-color-scheme:dark){:root{--bg:#181b28;--card:#222636;--ink:#eceef8;--dim:#b6bfd5;--line:#414960;--soft:#2b3043;--accent:#e0addd;--fill:#8f4a8b;--tint:#3a2b41;--stop:#ff9799;--green:#82e7c6}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0 auto;max-width:1440px;padding:14px 20px 50px;color:var(--ink);background:var(--bg);font:15px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+header,.row,.spread,.tabs,.actions,.team,.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{margin-bottom:20px}.spread{justify-content:space-between}.line{flex-wrap:nowrap}
+button,input,textarea,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+button{font-weight:550;cursor:pointer;font-size:14px}button:hover:enabled{border-color:var(--accent);background:var(--soft)}button:disabled,fieldset:disabled{opacity:.55;cursor:default}
+.primary,.primary:hover:enabled{background:var(--fill);color:#fff;border-color:var(--fill)}.primary:hover:enabled{filter:brightness(1.13)}
+.next{color:var(--accent);border-color:var(--accent)}.stop{color:var(--stop)}.stop::before{content:"■ ";font-size:12px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+h1,h2,h3,p,fieldset{margin:0;overflow-wrap:anywhere}h1{font-size:25px;line-height:1.2;letter-spacing:-.03em}h2{font-size:18px;line-height:1.32}h3{font-size:16px}
+small,.small{color:var(--dim);font-size:13px;font-weight:400}.muted{color:var(--dim)}.strong{font-weight:650}.ok{color:var(--green)}a{color:var(--accent);text-underline-offset:3px}
+main{display:grid;grid-template-columns:clamp(210px,21vw,285px) minmax(0,1fr);gap:20px;align-items:start}
+.card,dialog{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px}
+aside{display:grid;gap:12px;min-width:0}aside h2{font-size:16px}#films,.stack{display:grid;gap:14px;min-width:0}
+#films{gap:6px;max-height:58vh;overflow:auto;padding:3px}#films button{text-align:left;overflow-wrap:anywhere;border-color:transparent;padding:11px;width:100%;background:transparent}
+#films button[aria-current],#films button:hover{border-color:var(--line);background:var(--card)}#films button[aria-current]{box-shadow:inset 4px 0 var(--fill)}
+#films small{display:block;margin-top:3px}#desk{min-width:0}.tabs{gap:24px;border-bottom:1px solid var(--line);margin-top:7px}
+.tabs button{background:transparent;border:none;border-bottom:3px solid transparent;border-radius:0;color:var(--dim);padding:11px 1px}
+.tabs button[aria-current]{color:var(--accent);border-color:var(--accent);font-weight:650}
+.pane{display:grid;gap:18px;padding-top:21px}.pane>p{max-width:76ch}#label{font-size:12px;text-transform:uppercase;letter-spacing:.11em;font-weight:650;color:var(--accent);margin-bottom:5px}
+#head>div:first-child{flex:1;min-width:160px}#head .actions{gap:7px}
+label,legend{display:grid;align-content:start;gap:6px;font-size:14px;font-weight:600;min-width:0}
+input,textarea,select{width:100%;font-size:15px;font-weight:400;min-width:0;max-width:100%}textarea{resize:vertical;min-height:72px}
+input[type=checkbox],input[type=radio]{width:17px;flex:none;height:17px;margin:0;accent-color:var(--fill)}.team label,.check{display:flex;align-items:center;gap:9px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.specs{grid-template-columns:1fr .75fr 1.5fr}.pair{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:22px}
+fieldset{padding:0;border:0;min-width:0}legend{padding:0;margin-bottom:8px}
+.team label{background:var(--soft);border:1px solid var(--line);padding:10px 13px;border-radius:12px;flex:1;min-width:min(165px,100%);overflow-wrap:anywhere}
+.team label:has(input:checked){border-color:var(--accent)}.team small{display:block;font-size:12px}
+.bar{margin:0 0 15px;padding:12px 16px;border:1px solid var(--line);background:var(--card);border-radius:12px}
+#message{font-size:14px;white-space:pre-line;overflow-wrap:anywhere}.error{color:var(--stop)}
+.nextstep,.panel{display:grid;gap:12px;border-radius:13px;background:var(--soft);padding:17px}.nextstep{background:var(--tint)}.nextstep strong{color:var(--accent)}
+.panel{overflow-wrap:anywhere;min-width:0}.panel p{white-space:pre-wrap}.panel button{justify-self:start}
+.shot{border-top:1px solid var(--line);padding-top:17px}.shot input[type=number]{width:86px}.shot .row{gap:7px}
+.shot .grid label:first-child{grid-row:span 2}.shot .grid label:first-child textarea{min-height:183px}
+.mini{font-size:13px;padding:6px 9px}.time{font-size:14px;font-variant-numeric:tabular-nums;color:var(--dim)}
+.rule{border-top:1px solid var(--line);padding-top:14px}
+.slate{width:100%;max-height:490px;border-radius:12px;background:#131521;object-fit:contain;display:block}
+.trays{display:flex;align-items:center;gap:7px;flex-wrap:wrap}button[aria-pressed=true]{background:var(--ink);color:var(--card)}
+audio{max-width:100%}.tag{border-radius:99px;background:var(--soft);font-size:13px;color:var(--dim);padding:5px 10px}
+#blank{min-height:180px;display:grid;place-content:center;background:#191c2d;color:#eef0fa;border-radius:12px;padding:18px;text-align:center}
+dialog{color:var(--ink);max-width:min(480px,94vw)}dialog::backdrop{background:#12142480}dialog form{display:grid;gap:15px}
+summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 0}
+#saved{font-size:13px;color:var(--dim)}#new{white-space:nowrap}#models{margin-top:7px}#footer{padding:7px 3px}
+@media(max-width:980px){main{grid-template-columns:198px minmax(0,1fr);gap:12px}.pair{grid-template-columns:1fr}.team label{flex:auto}.specs{grid-template-columns:1fr 1fr}.specs label:last-child{grid-column:1/-1}.tabs{gap:15px}}
+@media(max-width:720px){body{padding:12px}main{grid-template-columns:minmax(0,1fr)}aside{gap:8px}#films{display:flex;max-height:none;overflow-x:auto}#films button{min-width:145px;width:auto;max-width:190px;flex-shrink:0}#asidehint,.brand{display:none}.grid{grid-template-columns:1fr}.specs{grid-template-columns:1fr 1fr}.card{padding:14px}.tabs{gap:5px;justify-content:space-between}.tabs button{font-size:13px}.actions{gap:6px}header{margin-bottom:12px}.pane{gap:14px}.shot .grid label:first-child textarea{min-height:100px}#status{font-size:12px}.team label{width:100%}}
+</style></head>
+<body>
+<header>
+<svg class="brand" width="34" height="32" viewBox="0 0 34 32" aria-hidden="true"><circle cx="17" cy="11" r="9" fill="#f47230"/><circle cx="11" cy="21" r="9" fill="#00b894"/><circle cx="23" cy="21" r="9" fill="#257de0"/></svg>
+{{SWITCHER}}
+<span id="status" class="small">Subscriptions only</span><button id="new" class="primary">New film</button>
+</header>
+<div id="active" class="bar spread" hidden><span id="activity" role="status"></span><button class="stop" id="stop">Stop round</button></div>
+<div id="message" class="bar" role="status" hidden></div>
+<main><aside>
+<div class="spread"><h2>Films</h2><button class="mini" id="import">Import project</button><input id="projectFile" type="file" accept=".json,application/json" hidden></div>
+<div id="films"></div>
+<div class="small" id="asidehint">Studio keeps projects on this computer, separate from your research studies. Switch workspaces without stopping a round.</div>
+</aside>
+<section class="card" id="desk">
+<div class="spread" id="head"><div><p id="label">Trio Studio</p><h1 id="heading">Your first film</h1></div><div class="actions">
+<span id="saved" role="status"></span><button id="delete" class="stop" hidden>Delete film</button><button id="export">Export project</button><button id="save" class="next">Save film</button>
+</div></div>
+<nav class="tabs" aria-label="Film workflow">
+<button data-step="brief" aria-current="step">Brief</button><button data-step="pitches">Pitches</button>
+<button data-step="edit">Shot list</button><button data-step="screen">Screening</button>
+</nav>
+<div class="pane" id="brief">
+<div class="spread"><p class="muted">Give the team one clear idea to work on.</p><button id="example" class="mini">Try an example</button></div>
+<label>Film title<input maxlength="100" id="title" placeholder="A short working title"></label>
+<label>What should viewers understand or feel?<textarea rows="4" id="goal" maxlength="6000" placeholder="Describe the idea, key moments and anything that must stay accurate."></textarea></label>
+<label>Audience<input maxlength="400" id="audience" placeholder="Who is watching, and what do they already know?"></label>
+<div class="grid specs"><label>Length in seconds<input id="duration" type="number" min="1" max="3600" value="30"></label>
+<label>Format<select id="format"><option>9:16</option><option>16:9</option><option>1:1</option></select></label>
+<label>Languages<input type="text" id="languages" maxlength="120" placeholder="English, Spanish"></label></div>
+<fieldset><legend>Who should collaborate?</legend><div class="team" id="models"></div></fieldset>
+<details class="small"><summary>Included usage only</summary><p>Studio uses the signed-in Claude, Codex and Antigravity tools for text planning. Before writing and again before review, each AI needs more than 20% of every limit that its plan reports, or more than what you keep for yourself if that is higher. So a plan stops before it could use paid credits, also if you have some. An AI that has less is left out if two others can work. No API billing option is available here.</p><p>Turn off usage credits in Claude, auto-reload in ChatGPT and credit overages in Antigravity. Your providers control billing. Studio cannot check every account setting. You can always edit and screen files locally.</p></details>
+<div class="nextstep"><div class="spread"><strong>Next step</strong><span id="estimate" class="small"></span></div>
+<p>Each writer proposes a timed cut, then critiques the others without seeing their names. Pick a draft or write your own.</p>
+<div class="row"><button id="pitch" class="primary">Plan with Trio</button><button id="manual">Write my own shots</button></div></div>
+</div>
+<div class="pane" id="pitches" hidden>
+<div class="spread"><h2>Compare pitches</h2><button id="another" class="next">Plan another round</button></div>
+<label id="roundlabel" hidden>Saved rounds<select id="rounds"></select></label>
+<div id="results" class="stack"></div>
+</div>
+<div class="pane" id="edit" hidden>
+<div class="spread"><h2>Build your cut</h2><span class="time" id="total"></span></div>
+<label>Opening idea<input id="hook" maxlength="4000" placeholder="What earns the next few seconds?"></label>
+<div id="shots" class="stack"></div>
+<div class="row"><button id="addShot" class="next">Add shot</button><button id="undo" hidden>Undo removal</button></div>
+<div class="grid"><label>Music direction<textarea id="music" rows="3" maxlength="4000" placeholder="Original instrumental, mood, cues, or silence"></textarea></label>
+<label>First-viewing question<textarea id="question" rows="3" maxlength="4000" placeholder="What did you think was happening?"></textarea></label></div>
+<div class="rule stack">
+<h3>Prepare a take</h3>
+<p class="small">Copy the direction into your chosen tool. You control generation and credits there. Bring the finished files to Screening.</p>
+<label>Shot<select id="pick"></select></label>
+<div class="row"><button id="picture">Copy picture direction</button><button id="narration">Copy narration</button><button id="effects">Copy sound effect</button><button id="score">Copy music direction</button></div>
+<div class="panel">
+<label>Use a subscription app<select id="service"></select></label>
+<label>Direction for the selected tool<textarea readonly rows="5" id="direction"></textarea></label>
+<div class="row"><button id="copyDirection">Copy direction</button><a id="openService" target="_blank" rel="noopener noreferrer">Open app</a><button id="pack">Save all directions</button></div>
+<p class="small">Nothing is sent when you open the app. Use its included allowance and stop if it requests payment, a billing account or a credit purchase.</p>
+</div>
+<div class="row"><button id="outHand">Export handoff</button><button id="inHand">Import handoff</button><input id="handFile" type="file" accept=".json,application/json" hidden><button id="toScreen" class="primary">Screen takes</button></div>
+<p class="small">A handoff carries the selected picture and effect, plus the film’s music and viewing question. Project export includes the complete cut.</p></div>
+</div>
+<div class="pane" id="screen" hidden>
+<h2>Screen two takes</h2><div class="pair"><div class="stack">
+<div class="trays"><button id="takeA" aria-pressed="true">Take A</button><button id="takeB" aria-pressed="false">Take B</button><button class="mini" id="mark">Note this time</button></div>
+<div id="blank">Choose a local video to begin.</div>
+<video class="slate" id="player" aria-label="Current video take" playsinline controls hidden></video>
+<small id="clipname"></small>
+<div class="row"><button id="openA">Load A</button><button id="openB">Load B</button><button id="sound">Add audio</button><button id="clear" hidden>Remove audio</button></div>
+<input type="file" id="videoFile" accept="video/*" hidden><input type="file" id="soundFile" accept="audio/*" hidden>
+<audio id="bed" preload="auto" hidden></audio>
+<label id="gainlabel" hidden><span id="gainname"></span><input type="range" min="0" max="100" value="15" id="gain"></label>
+<p class="small">Switching takes keeps the playhead at the same second. The optional track plays over the original mix. Media stays in this tab until you change films or leave Studio.</p></div>
+<div class="stack"><div class="panel"><h3>First viewing</h3><p id="ask"></p></div>
+<label>Review notes<textarea maxlength="12000" rows="9" id="notes" placeholder="Where was the point unclear? What should change next?"></textarea></label>
+<p class="small">Saved notes stay with this film and are included in project exports. They are left out of AI prompts.</p>
+<button class="next" id="backEdit">Refine the cut</button></div></div></div>
+</section>
+</main>
+<dialog id="confirm"><form method="dialog"><h2 id="confirmTitle"></h2><p id="reason"></p>
+<label id="guard" class="check" hidden><input type="checkbox" id="included">I’ve checked the selected accounts use subscriptions with paid overages and automatic purchases off.</label>
+<fieldset id="when" hidden><legend id="whenq"></legend><div class="stack"><label class="check"><input type="radio" name="when" value="beside" id="beside"><span>Work beside it now<small id="besideno"></small></span></label>
+<label class="check"><input type="radio" name="when" value="wait" id="waits"><span>Wait until the round ends</span></label></div></fieldset>
+<div class="row"><button type="button" id="keep" value="cancel" autofocus>Cancel</button><button id="yes" value="yes" class="primary">Continue</button></div>
+</form></dialog>
+<script nonce="{{NONCE}}">
+(() => {
+"use strict";
+const KEY = "{{KEY}}", $ = id => document.getElementById(id);
+const names = {claude:"Claude", gpt:"GPT", gemini:"Gemini"};
+const steps = [...document.querySelectorAll("[data-step]")];
+const make = (tag, value="", cls="") => {
+  const x = document.createElement(tag); x.textContent = value; x.className = cls; return x;
+};
+function button(label, fn, cls="mini") {
+  const b = make("button", label, cls); b.type = "button"; b.onclick = fn; return b;
+}
+function message(text="", error=false) {
+  $("message").textContent = text; $("message").hidden = !text;
+  $("message").classList.toggle("error",error);
+}
+async function request(data=null, query={}) {
+  const r = await fetch("/api/studio?" + new URLSearchParams(query), {
+    method:data ? "POST":"GET", headers:{"X-Trio-Key": KEY}, body:data ? JSON.stringify(data):undefined
+  });
+  const reply = await r.json(); if (!r.ok) throw Error(reply.error || "Request failed.");
+  return reply;
+}
+const fail = e => message(e.message || "Unable to complete that action.",true);
+const dialog = $("confirm");
+const clock=t=>new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false});
+const rounds=xs=>xs.map(x=>x.part.replace("Round","round")+" of "+x.name+(x.end?", about "+clock(x.end):"")).join(" and ");
+function confirmAction(title,detail,action,guard=false,stop=false,traffic=null) {
+  if(dialog.open) return Promise.resolve(false);
+  $("confirmTitle").textContent=title; $("reason").textContent=detail;
+  $("yes").textContent=action; $("yes").className=stop?"stop":"primary";
+  const busy=traffic?traffic.working:[];$("when").hidden=!busy.length;
+  $("whenq").textContent="Research works now: "+rounds(busy);$("besideno").textContent=traffic?traffic.beside:"";
+  $("beside").disabled=!!traffic?.beside;$("beside").checked=!traffic?.beside;$("waits").checked=!!traffic?.beside;
+  $("guard").hidden=!guard; $("included").checked=false;
+  $("yes").disabled=guard; $("included").onchange=()=>{$("yes").disabled=!$("included").checked;};
+  $("keep").onclick=()=>dialog.close("cancel");
+  dialog.returnValue="";
+  if(stop) { $("yes").disabled=true; setTimeout(()=>{if(dialog.open && $("yes").className==="stop")$("yes").disabled=false;},1000); }
+  return new Promise(resolve=>{
+    dialog.onclose=()=>resolve(dialog.returnValue==="yes" && (!guard || $("included").checked));
+    dialog.showModal(); $("keep").focus();
+  });
+}
+let saved=null, dirty=false, busy=false, state={films:[],active:null}, current="brief";
+let shots=[], removed=null, navigation=0, requestNo=0, roundNo=0, lastActive="", lastList="";
+const blankShot=(s=5)=>({seconds:s,shot:"",voice:"",fx:""});
+const empty=()=>({title:"",brief:"",languages:"",audience:"",seconds:30,format:"9:16",
+  team:Object.keys(names),notes:"",cut:{hook:"",music:"",question:"",shots:[blankShot(5)]}});
+const stamp=secs=>String(Math.floor(secs/60)).padStart(2,"0")+":"+String(secs%60).padStart(2,"0");
+const copyObject=obj=>JSON.parse(JSON.stringify(obj));
+function example() {
+  const p=empty();
+  Object.assign(p,{title:"The last bus",brief:"Help viewers spot the difference between a printed timetable and a live arrival. Reveal the clue only after they make a prediction.",
+    audience:"First-time visitors to a city",languages:"English",seconds:15});
+  p.cut={hook:"Which bus will arrive first?",music:"Quiet original pulse. Drop to silence before the reveal.",
+    question:"What made you change your prediction?",shots:[
+    {seconds:4,shot:"Two stops in the rain at dusk. Frame the paper schedule and the digital sign side by side.",voice:"Which bus gets here first?",fx:"Soft rain under a canopy."},
+    {seconds:6,shot:"Move closer. One time stays printed on paper. The other changes as the bus turns a corner.",voice:"One tells you the plan. The other knows where the bus is.",fx:"Distant electric motor."},
+    {seconds:5,shot:"Bus doors open. Hold on the updated arrival sign.",voice:"Look for the live update.",fx:"Air brake followed by a quiet chime."}]};
+  return p;
+}
+function controls(){
+  const running=state.active, own=running && saved && saved.id===running.id;
+  $("save").disabled=busy||!!own||(!dirty&&!!saved);
+  $("new").disabled=$("import").disabled=busy;
+  $("pitch").disabled=$("another").disabled=busy||!!running;
+  $("saved").textContent=dirty?"Unsaved changes":saved?"Saved locally":"";
+  $("example").hidden=!!saved;$("delete").hidden=!saved;$("delete").disabled=busy||!!own;
+  const n=Object.keys(names).filter(k=>$("use-"+k)?.checked).length;
+  $("estimate").textContent=n<2?"Choose at least two":"Up to "+(n*2)+" text requests";
+}
+function modified(){
+  dirty=true; controls();
+}
+function tab(step){
+  if(current==="screen"&&step!=="screen")$("player").pause();
+  current=step;
+  for(const x of steps){
+    const show=x.dataset.step===step; $(x.dataset.step).hidden=!show;
+    if(show)x.setAttribute("aria-current","step");else x.removeAttribute("aria-current");
+  }
+  if(step==="edit")updateDirection();
+  if(step==="screen")$("ask").textContent=$("question").value || "What do you remember about the film?";
+  if(step==="pitches")showRounds().catch(fail);
+}
+steps.forEach(x=>x.onclick=()=>tab(x.dataset.step));
+function total(){
+  let t=0;
+  shots.forEach((s,i)=>{
+    const start=t; t+=Number(s.seconds)||0;
+    $("time"+i).textContent=stamp(start)+" – "+stamp(t);
+    $("pick").options[i].textContent="Shot "+(i+1)+"  ·  "+stamp(start)+" – "+stamp(t);
+  });
+  const target=+$("duration").value;
+  $("total").textContent=t+" of "+target+" seconds"+(t===target?" · Fits the brief":t>target?" · "+(t-target)+" over":" · "+(target-t)+" left");
+  $("total").classList.toggle("ok",t===target);
+}
+function shotList(select=0){
+  $("shots").replaceChildren(); $("pick").replaceChildren();
+  shots.forEach((shot,i)=>{
+    const box=make("section","","shot stack"), top=make("div","","spread"), row=make("div","","row");
+    const timing=make("span","","time");timing.id="time"+i;
+    const secs=make("input");secs.type="number";secs.value=shot.seconds;secs.min=1;secs.max=3600;
+    secs.setAttribute("aria-label","Shot "+(i+1)+" duration in seconds");
+    secs.oninput=()=>{shot.seconds=+secs.value;total();modified();};
+    const move=d=>{[shots[i],shots[i+d]]=[shots[i+d],shots[i]];removed=null;shotList(i+d);modified();};
+    const up=button("Earlier",()=>move(-1)),down=button("Later",()=>move(1));
+    up.disabled=i===0;down.disabled=i===shots.length-1;
+    const remove=button("Remove",()=>{removed={i,shot:shots.splice(i,1)[0]};shotList(i);modified();});
+    remove.disabled=shots.length===1;
+    row.append(secs,"s",up,down,remove);
+    const heading=make("div","","row");heading.append(make("h3","Shot "+(i+1)),timing);top.append(heading,row);
+    const grid=make("div","","grid");
+    for(const [k,name] of [["shot","Picture and action"],["voice","Voiceover or dialogue"],["fx","Sound effects"]]){
+      const label=make("label",name),field=make("textarea");field.value=shot[k];field.maxLength=4000;
+      field.rows=k==="shot"?6:2;field.oninput=()=>{shot[k]=field.value;modified();};
+      label.append(field);grid.append(label);
+    }
+    box.append(top,grid);$("shots").append(box);$("pick").append(new Option("",String(i)));
+  });
+  $("pick").selectedIndex=Math.min(select,shots.length-1);
+  $("addShot").disabled=shots.length>=40;$("undo").hidden=!removed||shots.length>=40;total();updateDirection();
+}
+$("addShot").onclick=()=>{shots.push(blankShot());shotList(shots.length-1);modified();$("shots").lastElementChild.querySelector("textarea").focus();};
+$("undo").onclick=()=>{if(removed&&shots.length<40){const {i,shot}=removed;shots.splice(i,0,shot);removed=null;shotList(i);modified();}};
+function loadCut(cut){
+  shots=copyObject(cut.shots);removed=null;shotList();
+  for(const k of ["hook","question","music"])$(k).value=cut[k];
+}
+function collect(){
+  return {title:$("title").value.trim(),brief:$("goal").value.trim(),audience:$("audience").value,
+    seconds:+$("duration").value,format:$("format").value,languages:$("languages").value,
+    team:Object.keys(names).filter(k=>$("use-"+k).checked),notes:$("notes").value,
+    cut:{hook:$("hook").value,shots:copyObject(shots),music:$("music").value,question:$("question").value}};
+}
+function setFilm(p, draft=false){
+  clearMedia();saved=p.id?p:null;dirty=draft;
+  for(const k of ["title","audience","format","languages","notes"])$(k).value=p[k];
+  $("goal").value=p.brief;$("duration").value=p.seconds;$("heading").textContent=p.title||"New film";
+  for(const k in names)$("use-"+k).checked=p.team.includes(k);
+  loadCut(p.cut);updateDirection();$("rounds").replaceChildren();$("results").replaceChildren();
+  history.replaceState(null,"",p.id?"#"+p.id:"#new");lastList="";list();message();controls();tab("brief");
+}
+for(const k of ["title","goal","audience","duration","format","languages","notes","hook","music","question"]){
+  $(k).oninput=()=>{modified();if(k==="duration")total();if(k==="title")$("heading").textContent=$("title").value||"New film";};
+}
+function list(){
+  const mark=JSON.stringify([state.films,saved?.id]);
+  if(mark===lastList)return;lastList=mark;
+  $("films").replaceChildren();
+  if(!state.films.length)$("films").append(make("p","Your saved films will appear here.","small"));
+  for(const f of state.films){
+    const b=button(f.title,()=>openFilm(f.id).catch(fail),"");
+    b.append(make("small",f.format+"  ·  "+f.seconds+" s"));
+    if(saved?.id===f.id)b.setAttribute("aria-current","true");$("films").append(b);
+  }
+}
+async function refresh(){
+  const n=++requestNo,d=await request();if(n!==requestNo)return;
+  state=d;list();controls();
+  $("active").hidden=!d.active;
+  $("status").textContent=d.problem||(d.unreadable?d.unreadable+" unavailable project(s) · Check local files":"Subscriptions only");
+  if(d.active){const w=d.active.waiting&&d.active.step!=="Stopping";
+    $("activity").textContent=d.active.title+" · "+(w?"Waiting for "+(rounds(d.active.for)||"the research round to end"):d.active.step);$("stop").textContent=w?"Stop waiting":"Stop round";}
+  for(const k in names){const m=$("model-"+k);if(m)m.textContent=d.models[k];}
+  if(lastActive && !d.active && saved?.id===lastActive){
+    if(current==="pitches")await showRounds();
+    else if(!d.problem)message("The round has finished. Open Pitches for the result.");
+  }
+  lastActive=d.active?.id||"";
+}
+function canLeave(){
+  return !dirty||confirmAction("Leave unsaved edits?","Save your changes first to keep them in this film.","Leave without saving");
+}
+async function openFilm(id){
+  if(busy||id===saved?.id)return;
+  const n=++navigation;
+  if(!id){if(await canLeave())setFilm(empty());return;}
+  const d=await request(null,{id});
+  if(n===navigation && !busy && await canLeave())setFilm(d.film);
+}
+$("new").onclick=()=>openFilm(null).catch(fail);
+$("delete").onclick=async()=>{
+  const p=saved;if(!p||busy||!await confirmAction("Delete “"+p.title+"”?","The film and its pitches leave the list. Their files are not erased: they move to the folder studio-trash.","Delete film",false,true))return;
+  try{const d=await request({do:"delete",id:p.id,version:p.version});dirty=false;setFilm(empty());await refresh();message("Deleted. The files are in "+d.trash+".");}catch(e){fail(e);}
+};
+$("example").onclick=async()=>{if(await canLeave())setFilm(example(),true);};
+async function save(){
+  if(busy)return false;
+  if(saved&&!dirty)return true;
+  if(!$("title").value.trim()||!$("goal").value.trim()){tab("brief");message("Give the film a title and a brief.",true);return false;}
+  busy=true;controls();
+  try{
+    const film=collect(),data=await request(saved?{do:"save",id:saved.id,version:saved.version,film}:{do:"create",film});
+    saved=data.film;dirty=JSON.stringify(film)!==JSON.stringify(collect());
+    history.replaceState(null,"","#"+saved.id);message();await refresh();return !dirty;
+  }catch(e){fail(e);return false;}finally{busy=false;controls();}
+}
+$("save").onclick=save;
+$("manual").onclick=()=>tab("edit");$("toScreen").onclick=()=>tab("screen");$("backEdit").onclick=()=>tab("edit");
+async function pitch(){
+  if(!await save())return;
+  const p=saved;
+  let traffic;busy=true;controls();
+  try{traffic=await request(null,{ready:p.team.join(",")});}catch(e){return fail(e);}finally{busy=false;controls();}
+  if(p!==saved||dirty)return;
+  if(!await confirmAction("Plan with "+p.team.map(a=>names[a]).join(", ")+"?",
+    "Send the written brief and cut to the selected tools for up to "+(2*p.team.length)+" requests. An AI with too little left is left out. Provider settings can still allow extra charges. No footage or screening notes are sent.",
+    "Use included plan limits",true,false,traffic))return;
+  if(p!==saved||dirty||busy)return;
+  const when=$("when").hidden?"":$("beside").checked?"beside":"wait";
+  busy=true;controls();
+  try{
+    const r=await request({do:"pitch",id:p.id,version:p.version,included_only:true,when});
+    lastActive=p.id;message();tab("pitches");await refresh();
+  }catch(e){fail(e);}finally{busy=false;controls();}
+}
+$("pitch").onclick=$("another").onclick=pitch;
+$("stop").onclick=async()=>{
+  const job=state.active;
+  if(job&&await confirmAction(job.waiting?"Stop waiting?":"Stop this Studio round?",job.waiting?"The plan will not start. Your film and the research rounds stay as they are.":"Completed steps can still be inspected. Your saved film and research rounds will stay intact.",job.waiting?"Stop waiting":"Stop round",false,true)){
+    try{await request({do:"stop",id:job.id,round:job.round});await refresh();}catch(e){fail(e);}
+  }
+};
+async function showRounds(selected=""){
+  const p=saved,n=++roundNo,box=$("results"),menu=$("rounds");
+  box.replaceChildren();$("roundlabel").hidden=true;
+  const {rounds}=p?await request(null,{id:p.id}):{rounds:[]};
+  if(n!==roundNo||p!==saved)return;
+  if(!rounds.length){box.append(make("p",state.active?.id===p?.id && p?"Writing pitches…":"No saved pitches yet. Start a round from your brief or write the shots yourself.","muted"));return;}
+  menu.replaceChildren(...rounds.map((id,i)=>new Option("Round "+(rounds.length-i),id)));
+  if(rounds.includes(selected))menu.value=selected;
+  $("roundlabel").hidden=false;
+  const r=await request(null,{id:p.id,round:menu.value});
+  if(n!==roundNo||p!==saved)return;
+  const status={reviewed:"Peer review complete",partial:"Partial review",incomplete:"Incomplete round",stopped:"Stopped"};
+  box.append(make("p",(status[r.status]||r.status)+" · "+new Date(r.time*1000).toLocaleString()+" · Film version "+r.version,"small"));
+  if(r.version!==p.version || dirty)box.append(make("p","This round is from an earlier edit. Check it against your current brief.","small"));
+  for(const [a,why] of Object.entries(r.left_out||{}))box.append(make("p",names[a]+" was left out. "+why,"small"));
+  for(const err of r.errors)box.append(make("p",err,"error"));
+  const pitches=Object.entries(r.pitches);
+  const mean=v=>{const a=Object.values(v.reviews);return a.length?a.reduce((s,x)=>s+x.score,0)/a.length:-1;};
+  for(const [author,v] of pitches.sort((a,b)=>mean(b[1])-mean(a[1]))){
+    const c=make("article","","panel"),top=make("div","","spread");
+    top.append(make("h3",names[author]),make("span",mean(v)<0?"No peer review":mean(v).toFixed(1)+" / 10 · peer score","tag"));
+    c.append(top,make("p",v.cut.hook,"strong"));
+    const details=make("details");details.append(make("summary",v.cut.shots.length+" shots · Show full plan"));
+    for(const s of v.cut.shots)details.append(make("p",[s.seconds+"s · "+s.shot,s.voice,s.fx].filter(Boolean).join("\n")));
+    details.append(make("p",v.cut.music),make("p",v.cut.question));c.append(details);
+    for(const [who,x] of Object.entries(v.reviews)){
+      c.append(make("p",names[who]+" · "+x.score+"/10\n"+x.why+"\n"+x.change,"rule"));
+    }
+    const use=button("Try this cut",async()=>{
+      if(await confirmAction("Put this draft in the shot list?","It will replace the open shot list, music and viewing question. The saved version stays unchanged until you save the film.","Use this draft")){
+        if(saved?.id!==p.id)return;loadCut(v.cut);modified();tab("edit");
+      }
+    },"next");
+    use.disabled=mean(v)<0||r.status==="stopped";c.append(use);box.append(c);
+  }
+}
+$("rounds").onchange=()=>showRounds($("rounds").value).catch(fail);
+const chosen=()=>shots[$("pick").selectedIndex];
+// Plain text only. Each link opens a fixed app homepage without a prompt or account data.
+const apps=[
+  ["Flow · moving picture","https://flow.google.com/","film"],
+  ["Gemini · image reference","https://gemini.google.com/","image"],
+  ["ChatGPT Images · storyboard","https://chatgpt.com/","image"],
+  ["Project Genie · camera rehearsal","https://labs.google/fx/projectgenie","world"],
+  ["Flow Music · original score","https://www.flowmusic.app/","music"],
+  ["ChatGPT Sound · effects","https://chatgpt.com/","fx"],
+  ["ChatGPT Sound · narration","https://chatgpt.com/","voice"],
+  ["Gemini · review a cut","https://gemini.google.com/","watch"],
+  ["Claude · story review","https://claude.ai/","review"]
+];
+apps.forEach(([name],i)=>$("service").append(new Option(name,String(i))));
+function direction(p,i,kind){
+  const s=p.cut.shots[i], cue="Shot "+(i+1)+" of "+p.cut.shots.length+" · "+s.seconds+" seconds · "+p.format;
+  const shot=cue+"\n"+s.shot;
+  const brief=[p.title,p.brief,p.audience&&"Audience — "+p.audience,p.languages].filter(Boolean).join("\n");
+  switch(kind){
+    case "film":return "Create one original shot. Preserve visual continuity. Leave captions, figures and narration to the edit.\n"+shot;
+    case "image":return "Make one original storyboard frame with clear subject, camera angle and lighting. Keep room for captions. Leave all text out.\n"+shot;
+    case "world":return "Build an explorable setting for a camera rehearsal. Preserve scale and sight lines. The intended framing is "+p.format+".\n"+s.shot;
+    case "music":return "Original instrumental score. Leave room for narration. Target length "+p.seconds+" seconds.\n"+(p.cut.music||"Leave this scene quiet.");
+    case "fx":return "One isolated sound effect. No music or speech.\n"+cue+"\n"+(s.fx||"No effect specified.");
+    case "voice":return "Record natural, expressive synthetic narration. Read only the spoken lines. Give each language its own take.\n"+cue+"\n"+p.languages+"\n"+s.voice;
+    case "watch":return "Review the attached cut for a first-time viewer. If you cannot inspect it, say so. Give timestamps for ambiguous images, missed beats and competing audio.\n"+brief+"\n"+p.cut.question;
+    case "review":return "Critique this written plan for clarity, continuity and pacing. Suggest one stronger opening and one cut. Do not claim audience results.\n"+brief+"\n"+JSON.stringify(p.cut,null,2);
+  }
+}
+function updateDirection(){
+  if(!shots.length)return;
+  const [name,url,kind]=apps[$("service").selectedIndex];
+  $("direction").value=direction(collect(),$("pick").selectedIndex,kind);
+  $("openService").textContent="Open "+name.split(" · ")[0];$("openService").href=url;
+}
+$("pick").onchange=$("service").onchange=updateDirection;
+$("edit").addEventListener("input",updateDirection);
+$("copyDirection").onclick=()=>copy($("direction").value);
+$("pack").onclick=()=>{
+  const p=collect(),lines=["# "+p.title,"Use included plan limits only. Keep the original media separate."];
+  for(const [name,url,kind] of apps){
+    lines.push("## "+name,url);
+    const each=["image","film","world","voice","fx"].includes(kind);
+    for(let i=0;i<(each?p.cut.shots.length:1);i++)lines.push(direction(p,i,kind));
+  }
+  download("trio-directions.txt",lines.join("\n\n"));
+};
+async function copy(t){
+  if(!t.trim())return message("Write this direction before copying it.",true);
+  try{await navigator.clipboard.writeText(t);message("Copied. Check the tool’s included allowance before generating.");}
+  catch{prompt("Copy this direction",t);}
+}
+$("picture").onclick=()=>copy(chosen().shot.trim()?$("format").value+" · "+chosen().seconds+" seconds\n"+chosen().shot:"");
+$("narration").onclick=()=>copy(chosen().voice);
+$("effects").onclick=()=>copy(chosen().fx);
+$("score").onclick=()=>copy($("music").value);
+function download(name,data){
+  const text=typeof data==="string";
+  const u=URL.createObjectURL(new Blob([text?data:JSON.stringify(data,null,2)],{type:text?"text/plain;charset=utf-8":"application/json"}));
+  const a=make("a");a.href=u;a.download=name;document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(u),3000);
+}
+$("export").onclick=()=>download("trio-film.json",{schema:"trio-film/1",film:collect()});
+$("outHand").onclick=()=>download("handoff.json",{shot:chosen().shot,fx:chosen().fx,music:$("music").value,question:$("question").value});
+function filePicker(button,input,fn){
+  $(button).onclick=()=>$(input).click();
+  $(input).onchange=async e=>{
+    const f=e.target.files[0];e.target.value="";if(!f)return;
+    try{if(f.size>950000)throw Error("Choose a JSON file smaller than 950 KB.");
+      await fn(JSON.parse((await f.text()).replace(/^\uFEFF/,"")));
+    }catch(err){fail(err);}
+  };
+}
+filePicker("import","projectFile",async data=>{
+  if(data?.schema!=="trio-film/1"||!data.film)throw Error("Use a project exported from Trio Studio.");
+  if(!busy && await canLeave()){
+    const d=await request({do:"create",film:data.film});setFilm(d.film);await refresh();
+  }
+});
+filePicker("inHand","handFile",async data=>{
+  const k=["shot","fx","music","question"];
+  if(k.some(x=>typeof data?.[x]!=="string"||data[x].length>4000))throw Error("Expected plain text for shot, fx, music and question.");
+  if(!await confirmAction("Apply this handoff?","This changes the selected picture and effect, plus the film’s music and viewing question.","Apply handoff"))return;
+  const i=$("pick").selectedIndex;shots[i].shot=data.shot;shots[i].fx=data.fx;
+  $("music").value=data.music;$("question").value=data.question;shotList(i);modified();
+});
+const player=$("player"), bed=$("bed");
+let takes={},activeTake="A",chooseTake="A",extra=null,mediaRev=0;
+function release(asset){if(asset)URL.revokeObjectURL(asset.url);}
+function clearMedia(){
+  ++mediaRev;player.pause();bed.pause();player.removeAttribute("src");bed.removeAttribute("src");player.load();bed.load();
+  for(const f of Object.values(takes))release(f);release(extra);
+  takes={};extra=null;activeTake="A";$("clipname").textContent="";
+  $("gainlabel").hidden=$("clear").hidden=player.hidden=true;$("blank").hidden=false;
+  $("takeA").setAttribute("aria-pressed","true");$("takeB").setAttribute("aria-pressed","false");
+}
+function syncSound(force=false){
+  if(!extra||!Number.isFinite(bed.duration)||!player.readyState)return;
+  const t=player.currentTime;
+  if(t>=bed.duration){bed.pause();return;}
+  if(force||Math.abs(bed.currentTime-t)>.16)bed.currentTime=t;
+  bed.playbackRate=player.playbackRate;bed.muted=player.muted;
+  if(player.paused||player.seeking)bed.pause();
+  else if(bed.paused)bed.play().catch(e=>{if(e.name!=="AbortError")message("Press play again to hear the added audio.",true);});
+}
+for(const ev of ["pause","seeking","ended","waiting"])player.addEventListener(ev,()=>bed.pause());
+for(const ev of ["playing","seeked","ratechange","volumechange"])player.addEventListener(ev,()=>syncSound(true));
+player.ontimeupdate=()=>syncSound();bed.onloadedmetadata=()=>syncSound(true);
+player.onerror=()=>{if(player.hasAttribute("src"))message("Try a browser-supported video such as H.264 MP4.",true);};
+bed.onerror=()=>{if(extra)message("Try a browser-supported audio file such as MP3 or WAV.",true);};
+function showTake(id){
+  if(!takes[id]){chooseTake=id;$("videoFile").click();return;}
+  const t=player.currentTime||0,resume=!player.paused&& !player.ended,rev=++mediaRev;
+  activeTake=id;player.pause();bed.pause();
+  $("takeA").setAttribute("aria-pressed",String(id==="A"));$("takeB").setAttribute("aria-pressed",String(id==="B"));
+  player.hidden=false;$("blank").hidden=true;$("clipname").textContent="Take "+id+" · "+takes[id].name;
+  player.onloadedmetadata=()=>{
+    if(rev!==mediaRev)return;
+    player.currentTime=Math.max(0,Math.min(t,player.duration-.03));
+    if(resume)player.play().catch(()=>{});
+  };
+  player.src=takes[id].url;
+}
+for(const id of ["A","B"]){
+  $("take"+id).onclick=()=>showTake(id);
+  $("open"+id).onclick=()=>{chooseTake=id;$("videoFile").click();};
+}
+$("videoFile").onchange=e=>{
+  const f=e.target.files[0];e.target.value="";if(!f)return;
+  const old=takes[chooseTake];takes[chooseTake]={url:URL.createObjectURL(f),name:f.name};showTake(chooseTake);release(old);
+};
+$("sound").onclick=()=>$("soundFile").click();
+$("gain").oninput=()=>{bed.volume=+$("gain").value/100;$("gainname").textContent=(extra?.name||"")+" · "+$("gain").value+"%";};
+$("clear").onclick=()=>{bed.pause();bed.removeAttribute("src");bed.load();release(extra);extra=null;$("gainlabel").hidden=$("clear").hidden=true;};
+$("soundFile").onchange=e=>{
+  const f=e.target.files[0];e.target.value="";if(!f)return;
+  $("clear").click();extra={url:URL.createObjectURL(f),name:f.name};bed.src=extra.url;
+  $("gainlabel").hidden=$("clear").hidden=false;$("gain").oninput();
+};
+$("mark").onclick=()=>{
+  if(player.hidden)return message("Choose a take first.");
+  player.pause();const n=$("notes"),mark="["+activeTake+" "+player.currentTime.toFixed(2)+"s] ";
+  if(n.value.length+mark.length+1>n.maxLength)return message("Review notes are full.",true);
+  n.value+=(n.value?"\n":"")+mark;n.focus();modified();
+};
+addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue="";}});
+addEventListener("pagehide",()=>{player.pause();bed.pause();});
+async function start(){
+  const hash=location.hash.slice(1);
+  await refresh();
+  for(const [k,name] of Object.entries(names)){
+    const label=make("label"),box=make("input"),title=make("span",name);
+    box.type="checkbox";box.id="use-"+k;box.onchange=modified;box.checked=true;
+    const m=make("small",state.models[k]);m.id="model-"+k;title.append(m);label.append(box,title);$("models").append(label);
+  }
+  const id=state.films.find(x=>x.id===hash)?.id || (hash==="new"?null:state.films[0]?.id);
+  if(id)await openFilm(id);else setFilm(empty());
+  if(state.active?.id===saved?.id && saved)tab("pitches");
+  async function poll(){
+    try{await refresh();}catch(e){fail(e);}
+    setTimeout(poll,state.active?1500:5000);
+  }
+  setTimeout(poll,1500);
+}
+start().catch(e=>{fail(e);$("desk").inert=true;});
+})();
+</script></body></html>

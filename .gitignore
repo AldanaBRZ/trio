@@ -4,6 +4,10 @@ _trio/
 study*/
 studies/
 .home/
+# Also protect custom TRIO_HOME folders inside this checkout.
+**/studio/*/film.json
+**/studio/*/round-*.json
+**/studio/.edit
 results/
 reference/
 *.log
