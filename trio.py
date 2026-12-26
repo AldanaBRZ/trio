@@ -102,6 +102,15 @@ passes work between you. The folder you are in is your own copy of the study.
   a small pilot. Say in a comment on top what result would count against the hypothesis.
   Start that comment with what the script does and how long it should take, in plain words:
   the person reads it before approving.
+- Trio itself makes sure of four things in every run, so a script needs no protection of its own for them:
+  1. $TRIO_OUT is a new folder, made just before the script starts, at a plain full path without links. Only
+     output.log is in it, where Trio keeps what the script prints.
+  2. When the script ends, or Trio stops it, Trio ends everything that the script started, also in the
+     background. That is no time limit: Trio's own is many hours, so a shorter one is up to the script.
+  3. Nothing that the script writes outside its two folders reaches a real file. In /tmp and the home folder it
+     lands in an empty place that is gone after the run, and elsewhere writing fails.
+  4. Without "internet" the script has a network of its own: no port is taken by a program outside, and no
+     program outside can reach a server that it starts.
 - The script also writes $TRIO_OUT/answer.json, from its own output: {"answer": "what came out, in
   one plain sentence of at most 30 words"}. The person reads it first, so it must also be right
   when the result is unclear or a part failed.
@@ -271,6 +280,9 @@ Experiments run in a protected area: they can write only to their copy of the st
 see nothing of the home folder but models, tools and ~/trio/reference, and have no internet unless
 "internet" in their entry asks for it. Block if a script needs more than that and its entry does not
 ask for it, or if the entry asks for more than the script needs.
+What Trio itself makes sure of in every run, the four things in the list above, cannot go wrong in a real run. So
+a fault that one of them rules out does not block, also if its result would be harm and you can bring it about in
+a test of your own: leave it out. Block as before if the entry promises more than those four and the script do.
 Misleading includes a "short",
 "points", "did", "findings", "answer" or plain_summary that claims more than was shown: the person reads those first. It also
 includes a step in stages.json marked "done" without evidence that holds, a finding from

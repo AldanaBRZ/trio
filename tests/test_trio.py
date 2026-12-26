@@ -335,6 +335,28 @@ class Loop(Base):
         st = self.state(); st["jobs"][0]["commit"] = subprocess.run(["git", "-C", self.d, "rev-parse", "HEAD"], text=True, capture_output=True).stdout.strip(); (self.d / ".trio/state.json").write_text(json.dumps(st))
         self.cli("approve", "r1-pilot"); got = {p.name for p in (self.d / "results/r1-pilot").iterdir()}; self.assertIn("n", got); self.assertFalse(got & {"l", "p"})
 
+    def test_what_trio_makes_sure_of_in_every_run(self):
+        """The AIs are told these four things (RULES), and auditors do not block on what they rule out. Each must hold in a real run."""
+        self.cli("run", "--rounds", "1"); job = self.state()["jobs"][0]; old = self.d / ".trio/running/r1-pilot"; safe = self.t / "safe"; safe.mkdir(); (safe / "a").write_text("mine")
+        old.mkdir(parents=True); (old / "answer.json").write_text("old"); (old / "link").symlink_to(safe); os.mkfifo(old / "pipe")
+        with socket.create_server(("127.0.0.1", 0)) as srv:
+            port = srv.getsockname()[1]; sh = subprocess.run(["git", "-C", self.d, "show", f"{job['commit']}:{job['script']}"], text=True, capture_output=True).stdout
+            (self.d / job["script"]).write_text(f"""ls -A $TRIO_OUT > /dev/shm/l; cp /dev/shm/l $TRIO_OUT/first; echo "$TRIO_OUT $(realpath $TRIO_OUT)" > $TRIO_OUT/path
+                for x in /tmp/trio-{port} ~/trio-{port} {self.t}/stray {safe}/a; do echo stray > $x; done 2>/dev/null; cat /tmp/trio-{port} ~/trio-{port} > $TRIO_OUT/lands
+                python3 -c 'import socket; socket.create_server(("127.0.0.1", {port})); print("free")' > $TRIO_OUT/port
+                MARK={self.t} setsid bash -c 'trap "" TERM HUP INT; while :; do sleep 1; done' & \n""" + sh)
+            subprocess.run(["git", "-C", self.d, "commit", "-qam", "x"], check=True)
+            st = self.state(); st["jobs"][0]["commit"] = subprocess.run(["git", "-C", self.d, "rev-parse", "HEAD"], text=True, capture_output=True).stdout.strip(); (self.d / ".trio/state.json").write_text(json.dumps(st))
+            self.cli("approve", "r1-pilot")
+        out = self.d / "results/r1-pilot"; read = lambda n: (out / n).read_text()
+        self.assertEqual(read("first").split(), ["output.log"]); a, b = read("path").split(); self.assertEqual((a, a), (b, str(old))); self.assertNotEqual(read("answer.json"), "old"); self.assertEqual({"link", "pipe"} & {p.name for p in out.iterdir()}, set())  # 1
+        self.until(lambda: not [x for x in Path("/proc").glob("[0-9]*/environ") if f"MARK={self.t}".encode() in self.quiet(x)])  # 2
+        self.assertEqual([p for p in (Path(f"/tmp/trio-{port}"), Path.home() / f"trio-{port}", self.t / "stray") if p.exists()], []); self.assertEqual(((safe / "a").read_text(), read("lands")), ("mine", "stray\n" * 2))  # 3
+        self.assertIn("--ro-bind / / ", " ".join(trio.shielded("j.sh", self.d, out)))  # and everywhere else it cannot write
+        self.assertEqual(read("port"), "free\n")  # 4
+        self.assertEqual([trio.RULES.count(f"\n  {n}. ") for n in range(1, 6)], [1, 1, 1, 1, 0])  # a fifth promise needs a check here first
+        for small in (False, True): self.assertIn("the four things in the list above", trio.audit_task(small))
+
     def test_sandbox_flags(self):
         self.cli("pitch"); by = {c["ai"]: " ".join(c["argv"]) for c in self.calls()}
         self.assertIn('"failIfUnavailable": true', by["claude"]); self.assertIn("-s workspace-write", by["gpt"]); self.assertIn("--sandbox", by["gemini"])
