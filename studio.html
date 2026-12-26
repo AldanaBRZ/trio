@@ -38,6 +38,8 @@ fieldset{padding:0;border:0;min-width:0}legend{padding:0;margin-bottom:8px}
 .panel{overflow-wrap:anywhere;min-width:0}.panel p{white-space:pre-wrap}.panel button{justify-self:start}
 .shot{border-top:1px solid var(--line);padding-top:17px}.shot input[type=number]{width:86px}.shot .row{gap:7px}
 .shot .grid label:first-child{grid-row:span 2}.shot .grid label:first-child textarea{min-height:183px}
+.make{display:grid;grid-template-columns:72px minmax(0,1fr);gap:4px 12px;align-items:start;font-size:14px}.make>b{padding-top:7px;font-weight:600}.make .row{gap:8px}.make select{width:auto;font-size:13px;padding:6px 9px}
+.make img{display:block;max-width:100%;border-radius:10px;background:var(--soft)}.make .thumb{padding:0;border:none;background:none;border-radius:10px}.make .thumb img{height:116px;width:auto;object-fit:cover}.make audio{height:38px;width:min(100%,330px)}.made{display:grid;gap:7px;margin-top:8px}.made+.made{border-top:1px solid var(--line);padding-top:10px}.made button{justify-self:start}
 .mini{font-size:13px;padding:6px 9px}.time{font-size:14px;font-variant-numeric:tabular-nums;color:var(--dim)}
 .rule{border-top:1px solid var(--line);padding-top:14px}
 .slate{width:100%;max-height:490px;border-radius:12px;background:#131521;object-fit:contain;display:block}
@@ -95,12 +97,13 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <div class="spread"><h2>Build your cut</h2><span class="time" id="total"></span></div>
 <label>Opening idea<input id="hook" maxlength="4000" placeholder="What earns the next few seconds?"></label>
 <div id="shots" class="stack"></div>
+<details id="lost" class="small" hidden><summary></summary><div></div></details>
 <div class="row"><button id="addShot" class="next">Add shot</button><button id="undo" hidden>Undo removal</button></div>
 <div class="grid"><label>Music direction<textarea id="music" rows="3" maxlength="4000" placeholder="Original instrumental, mood, cues, or silence"></textarea></label>
 <label>First-viewing question<textarea id="question" rows="3" maxlength="4000" placeholder="What did you think was happening?"></textarea></label></div>
 <div class="rule stack">
 <h3>Prepare a take</h3>
-<p class="small">Copy the direction into your chosen tool. You control generation and credits there. Bring the finished files to Screening.</p>
+<p class="small">For everything that Trio can’t make itself: copy the direction into your chosen tool. You control generation and credits there. Bring the finished files to Screening.</p>
 <label>Shot<select id="pick"></select></label>
 <div class="row"><button id="picture">Copy picture direction</button><button id="narration">Copy narration</button><button id="effects">Copy sound effect</button><button id="score">Copy music direction</button></div>
 <div class="panel">
@@ -181,8 +184,9 @@ function confirmAction(title,detail,action,guard=false,stop=false,traffic=null) 
   });
 }
 let saved=null, dirty=false, busy=false, state={films:[],active:null}, current="brief";
-let shots=[], removed=null, navigation=0, requestNo=0, roundNo=0, lastActive="", lastList="";
-const blankShot=(s=5)=>({seconds:s,shot:"",voice:"",fx:""});
+let shots=[], removed=null, navigation=0, requestNo=0, roundNo=0, lastActive="", lastMake=null, lastList="";
+const ident=()=>[...crypto.getRandomValues(new Uint8Array(8))].map(x=>x.toString(16).padStart(2,"0")).join("");
+const blankShot=(s=5)=>({id:ident(),seconds:s,shot:"",voice:"",fx:""});
 const empty=()=>({title:"",brief:"",languages:"",audience:"",seconds:30,format:"9:16",
   team:Object.keys(names),notes:"",cut:{hook:"",music:"",question:"",shots:[blankShot(5)]}});
 const stamp=secs=>String(Math.floor(secs/60)).padStart(2,"0")+":"+String(secs%60).padStart(2,"0");
@@ -199,12 +203,13 @@ function example() {
   return p;
 }
 function controls(){
-  const running=state.active, own=running && saved && saved.id===running.id;
+  const running=state.active, own=running && !running.make && saved && saved.id===running.id;
+  document.querySelectorAll(".order").forEach(b=>{b.disabled=busy||!!running;});
   $("save").disabled=busy||!!own||(!dirty&&!!saved);
   $("new").disabled=$("import").disabled=busy;
   $("pitch").disabled=$("another").disabled=busy||!!running;
   $("saved").textContent=dirty?"Unsaved changes":saved?"Saved locally":"";
-  $("example").hidden=!!saved;$("delete").hidden=!saved;$("delete").disabled=busy||!!own;
+  $("example").hidden=!!saved;$("delete").hidden=!saved;$("delete").disabled=busy||!!running&&running.id===saved?.id;
   const n=Object.keys(names).filter(k=>$("use-"+k)?.checked).length;
   $("estimate").textContent=n<2?"Choose at least two":"Up to "+(n*2)+" text requests";
 }
@@ -255,25 +260,107 @@ function shotList(select=0){
       field.rows=k==="shot"?6:2;field.oninput=()=>{shot[k]=field.value;modified();};
       label.append(field);grid.append(label);
     }
-    box.append(top,grid);$("shots").append(box);$("pick").append(new Option("",String(i)));
+    const extras=make("div","","stack");extras.id="made"+i;
+    box.append(top,grid,extras);$("shots").append(box);$("pick").append(new Option("",String(i)));
   });
   $("pick").selectedIndex=Math.min(select,shots.length-1);
-  $("addShot").disabled=shots.length>=40;$("undo").hidden=!removed||shots.length>=40;total();updateDirection();
+  $("addShot").disabled=shots.length>=40;$("undo").hidden=!removed||shots.length>=40;total();updateDirection();drawMedia();
 }
 $("addShot").onclick=()=>{shots.push(blankShot());shotList(shots.length-1);modified();$("shots").lastElementChild.querySelector("textarea").focus();};
 $("undo").onclick=()=>{if(removed&&shots.length<40){const {i,shot}=removed;shots.splice(i,0,shot);removed=null;shotList(i);modified();}};
 function loadCut(cut){
-  shots=copyObject(cut.shots);removed=null;shotList();
+  shots=copyObject(cut.shots);for(const s of shots)s.id||=ident();removed=null;shotList();
   for(const k of ["hook","question","music"])$(k).value=cut[k];
 }
+// Pictures and sounds of this film. Each belongs to a shot, by the shot's identifier.
+let media=[], urls=new Map();
+const kinds={picture:["Picture","a picture"],sound:["Sound","a sound"]};
+const seen=new IntersectionObserver(xs=>{for(const x of xs)if(x.isIntersecting){seen.unobserve(x.target);x.target.load_?.();}},{rootMargin:"300px"});
+function asset(x,original=false){
+  const film=saved.id,k=x.id+original;
+  if(!urls.has(k))urls.set(k,fetch("/api/studio?"+new URLSearchParams({id:film,media:x.id,...(original?{original:1}:{})}),{headers:{"X-Trio-Key":KEY}})
+    .then(async r=>{if(!r.ok)throw Error("This file could not be found.");return URL.createObjectURL(await r.blob());}));
+  return urls.get(k);
+}
+function show(x){
+  const el=make(x.makes==="picture"?"img":"audio");
+  if(x.makes==="picture"){el.alt=x.text;el.width=x.width;el.height=x.height;el.style.height="auto";}else{el.controls=true;el.setAttribute("aria-label","Sound: "+x.text);}
+  el.load_=()=>asset(x).then(u=>{el.src=u;}).catch(()=>el.replaceWith(make("span","This file could not be found.","small error")));
+  seen.observe(el);return el;
+}
+function facts(x,big=true){
+  const box=make("div","","made");
+  if(x.state==="done"&&big)box.append(show(x));
+  box.append(make("span",[x.name,new Date(x.time*1000).toLocaleString([],{dateStyle:"medium",timeStyle:"short",hour12:false}),
+    x.state==="done"?(x.width?x.width+" × "+x.height:x.seconds+" s"):{stopped:"Stopped",failed:"Did not work",unknown:"Outcome unknown"}[x.state],
+    x.state==="done"&&x.size>9999?(x.size/1e6).toFixed(1)+" MB":""].filter(Boolean).join(" · "),"small"));
+  if(x.why)box.append(make("span",x.why,"small"));
+  box.append(make("span","Made from: "+x.text,"small"));
+  if(x.state==="done")box.append(button("Save the original",async()=>{
+    try{const a=make("a");a.href=await asset(x,true);a.download=x.makes+"-"+x.id.slice(0,6)+"."+x.kind;document.body.append(a);a.click();a.remove();}catch(e){fail(e);}}));
+  return box;
+}
+function drawMedia(){
+  shots.forEach((shot,i)=>{
+    const home=$("made"+i),open=[...home.querySelectorAll("details[open]")].map(d=>d.dataset.of),pickd=Object.fromEntries([...home.querySelectorAll("select")].map(s=>[s.dataset.of,s.value]));
+    home.replaceChildren(...Object.entries(kinds).map(([kind,[title]])=>{
+      const line=make("div","","make"),side=make("div"),row=make("div","","row"),makers=(state.makers||[]).filter(m=>m.makes===kind),mine=media.filter(x=>x.shot===shot.id&&x.makes===kind);
+      const last=mine[0],best=mine.find(x=>x.state==="done"),menu=make("select");
+      menu.dataset.of=kind;menu.setAttribute("aria-label","Who makes the "+kind+" for shot "+(i+1));
+      menu.append(...makers.map(m=>new Option("with "+m.name,m.key)));if(pickd[kind])menu.value=pickd[kind];else if(best)menu.value=best.maker;
+      const go=button(best?"Make another":"Make "+kind,()=>order(i,makers.find(m=>m.key===menu.value)).catch(fail),"mini next order");
+      go.setAttribute("aria-label",(best?"Make another ":"Make ")+kind+" for shot "+(i+1));go.disabled=busy||!!state.active;
+      row.append(go,makers.length>1?menu:make("span","with "+(makers[0]?.name||"nobody yet"),"small"));if(!makers.length)go.disabled=true;
+      const now=state.active?.make;if(now?.shot===shot.id&&now.makes===kind)row.append(make("span",state.active.waiting?"Waits":"Working on it…","small"));
+      side.append(row);
+      if(best){
+        const box=make("div","","made");
+        if(kind==="picture"){const b=button("",()=>{more.open=!more.open;},"thumb"),im=show(best);im.style.height="";b.setAttribute("aria-label","Show the picture for shot "+(i+1)+" larger");b.append(im);box.append(b);}else box.append(show(best));
+        const old=make("span","Made from an earlier text of this shot.","small");old.dataset.old=best.text;old.dataset.from=makers.find(m=>m.key===best.maker)?.from||"shot";box.append(old);side.append(box);
+      }
+      if(last&&last.state!=="done")side.append(make("p",last.why,"small"));
+      const more=make("details","","small");more.dataset.of=kind;more.open=open.includes(kind);
+      if(mine.length){more.append(make("summary",mine.length>1?"Details of all "+mine.length:"Details"));const fill=()=>{if(more.open&&more.children.length===1)more.append(...mine.map(x=>facts(x,!(kind==="sound"&&x===best))));};more.ontoggle=fill;fill();side.append(more);}
+      line.append(make("b",title),side);return line;
+    }));
+  });
+  const lost=media.filter(x=>x.state==="done"&&!shots.some(s=>s.id===x.shot)),box=$("lost");
+  box.hidden=!lost.length;box.firstElementChild.textContent=lost.length+(lost.length===1?" file":" files")+" from shots that are not in the list now";
+  box.lastElementChild.replaceChildren(...lost.map(x=>facts(x)));oldText();
+}
+function oldText(){
+  shots.forEach((s,i)=>$("made"+i)?.querySelectorAll("[data-old]").forEach(x=>{x.hidden=x.dataset.old===s[x.dataset.from].trim();}));
+}
+async function loadMedia(){
+  const p=saved;if(!p)return;
+  const d=await request(null,{id:p.id});if(p.id===saved?.id){media=d.media;drawMedia();}
+}
+async function order(i,m){
+  const shot=shots[i];if(!m||busy||state.active)return;
+  if(!shot[m.from].trim())return message(m.from==="shot"?"Write what shot "+(i+1)+" shows first.":"Write the sound effects of shot "+(i+1)+" first.",true);
+  if(saved&&!saved.cut.shots.some(s=>s.id===shot.id))dirty=true;
+  if(!await save())return;
+  const p=saved;let traffic;busy=true;controls();
+  try{traffic=await request(null,{ready:m.ai});}finally{busy=false;controls();}
+  if(p!==saved||dirty)return;
+  const last=media.find(x=>x.shot===shot.id&&x.makes===m.makes);
+  if(!await confirmAction("Make "+kinds[m.makes][1]+" for shot "+(i+1)+" with "+m.name+"?",
+    (last?.state==="unknown"?"It is not known how the last try ended, so this can use your plan a second time. ":"")+"This sends one request in your "+m.name+" plan, with "+(m.from==="shot"?"the film’s title, its brief and what this shot shows.":"what this shot shows and its sound effects, for "+Math.min(shot.seconds,180)+" seconds."),
+    "Make "+m.makes,false,false,traffic))return;
+  if(p!==saved||dirty||busy)return;
+  const when=$("when").hidden?"":$("beside").checked?"beside":"wait";
+  busy=true;controls();
+  try{await request({do:"make",id:p.id,version:p.version,shot:shot.id,maker:m.key,when});message();await refresh();drawMedia();}finally{busy=false;controls();}
+}
+$("shots").addEventListener("input",oldText);
 function collect(){
   return {title:$("title").value.trim(),brief:$("goal").value.trim(),audience:$("audience").value,
     seconds:+$("duration").value,format:$("format").value,languages:$("languages").value,
     team:Object.keys(names).filter(k=>$("use-"+k).checked),notes:$("notes").value,
     cut:{hook:$("hook").value,shots:copyObject(shots),music:$("music").value,question:$("question").value}};
 }
-function setFilm(p, draft=false){
-  clearMedia();saved=p.id?p:null;dirty=draft;
+function setFilm(p, draft=false, files=[]){
+  clearMedia();for(const u of urls.values())u.then(x=>URL.revokeObjectURL(x),()=>{});urls=new Map();media=files;saved=p.id?p:null;dirty=draft;
   for(const k of ["title","audience","format","languages","notes"])$(k).value=p[k];
   $("goal").value=p.brief;$("duration").value=p.seconds;$("heading").textContent=p.title||"New film";
   for(const k in names)$("use-"+k).checked=p.team.includes(k);
@@ -300,13 +387,16 @@ async function refresh(){
   $("active").hidden=!d.active;
   $("status").textContent=d.problem||(d.unreadable?d.unreadable+" unavailable project(s) · Check local files":"Subscriptions only");
   if(d.active){const w=d.active.waiting&&d.active.step!=="Stopping";
-    $("activity").textContent=d.active.title+" · "+(w?"Waiting for "+(rounds(d.active.for)||"the research round to end"):d.active.step);$("stop").textContent=w?"Stop waiting":"Stop round";}
+    $("activity").textContent=d.active.title+" · "+(w?"Waiting for "+(rounds(d.active.for)||"the research round to end"):d.active.step);$("stop").textContent=w?"Stop waiting":d.active.make?"Stop":"Stop round";}
   for(const k in names){const m=$("model-"+k);if(m)m.textContent=d.models[k];}
-  if(lastActive && !d.active && saved?.id===lastActive){
+  if(lastMake && d.active?.round!==lastMake.id && saved?.id===lastActive){
+    const x=lastMake;await loadMedia();const y=media.find(z=>z.id===x.id);
+    if(y)message(y.state==="done"?"The "+y.makes+" is ready in the shot list.":y.why,y.state!=="done"&&y.state!=="stopped");
+  }else if(lastActive && !d.active && saved?.id===lastActive){
     if(current==="pitches")await showRounds();
     else if(!d.problem)message("The round has finished. Open Pitches for the result.");
   }
-  lastActive=d.active?.id||"";
+  lastActive=d.active?.id||"";lastMake=d.active?.make||null;
 }
 function canLeave(){
   return !dirty||confirmAction("Leave unsaved edits?","Save your changes first to keep them in this film.","Leave without saving");
@@ -316,7 +406,7 @@ async function openFilm(id){
   const n=++navigation;
   if(!id){if(await canLeave())setFilm(empty());return;}
   const d=await request(null,{id});
-  if(n===navigation && !busy && await canLeave())setFilm(d.film);
+  if(n===navigation && !busy && await canLeave())setFilm(d.film,false,d.media);
 }
 $("new").onclick=()=>openFilm(null).catch(fail);
 $("delete").onclick=async()=>{
@@ -357,7 +447,7 @@ async function pitch(){
 $("pitch").onclick=$("another").onclick=pitch;
 $("stop").onclick=async()=>{
   const job=state.active;
-  if(job&&await confirmAction(job.waiting?"Stop waiting?":"Stop this Studio round?",job.waiting?"The plan will not start. Your film and the research rounds stay as they are.":"Completed steps can still be inspected. Your saved film and research rounds will stay intact.",job.waiting?"Stop waiting":"Stop round",false,true)){
+  if(job&&await confirmAction(job.waiting?"Stop waiting?":job.make?"Stop making this "+job.make.makes+"?":"Stop this Studio round?",job.waiting?"It will not start. Your film and the research rounds stay as they are.":job.make?"The request may have used your plan already. Your film and the research rounds stay as they are.":"Completed steps can still be inspected. Your saved film and research rounds will stay intact.",job.waiting?"Stop waiting":job.make?"Stop":"Stop round",false,true)){
     try{await request({do:"stop",id:job.id,round:job.round});await refresh();}catch(e){fail(e);}
   }
 };
@@ -555,7 +645,7 @@ async function start(){
   }
   const id=state.films.find(x=>x.id===hash)?.id || (hash==="new"?null:state.films[0]?.id);
   if(id)await openFilm(id);else setFilm(empty());
-  if(state.active?.id===saved?.id && saved)tab("pitches");
+  if(state.active?.id===saved?.id && saved)tab(state.active.make?"edit":"pitches");
   async function poll(){
     try{await refresh();}catch(e){fail(e);}
     setTimeout(poll,state.active?1500:5000);

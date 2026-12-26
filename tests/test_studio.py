@@ -1,19 +1,24 @@
 """Offline Studio tests. No provider, account or real workspace is used."""
 import contextlib
 import http.client
+import io
 import json
 import os
 from pathlib import Path
+import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import wave
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import media
 import studio
 import workspaces
 
@@ -457,6 +462,233 @@ class Integration(unittest.TestCase):
         self.assertEqual(srv.house.listed(), [])
         self.assertEqual(fetch("/api/studio", key, {"do": "new-study"})[0], 400)
         self.assertEqual(fetch("/api/studio", key, {"do": "pitch", "id": "../"})[0], 400)
+
+
+class Makers(unittest.TestCase):
+    """Pictures and sounds, with stand-ins only."""
+    LINK = "https://files1.oaiusercontent.com/raw?sig=SECRET-LINK"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp, self.sent, self.no, self.gate = Path(tmp.name), [], {}, None
+        env = patch.dict(os.environ, CODEX_HOME=str(self.tmp / "codex"))
+        env.start(); self.addCleanup(env.stop)
+        self.wav, self.jpg = self.tone(), b"\xff\xd8\xff\xe0\0\4ab\xff\xc0\0\x0b\x08" + struct.pack(">HH", 756, 1344) + b"\1\1\x11\0" + b"\xff\xd9"
+        self.png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack(">II", 1672, 941) + b"\x08\2\0\0\0abcd" + b"\0\0\0\0IEND\xaeB`\x82"
+        self.s = self.new()
+        self.shot = "a" * 16
+        f = film()
+        f["cut"]["shots"][0]["id"] = self.shot
+        self.film = self.s.do({"do": "create", "film": f})["film"]
+
+    def tone(self, long=1, level=300):
+        b = io.BytesIO()
+        with wave.open(b, "wb") as w:
+            w.setparams((1, 2, 48000, 0, "NONE", ""))
+            w.writeframes(b"".join(struct.pack("<h", level if i // 60 % 2 else -level) for i in range(int(48000 * long))))
+        return b.getvalue()
+
+    def new(self):
+        s = studio.Studio(self.tmp / "studio", None, lambda: dict.fromkeys(studio.TEAM, {"model": "demo"}), lambda _: contextlib.nullcontext(),
+                          lambda when, check: contextlib.nullcontext(), lambda team: {a: self.no[a] for a in team if a in self.no}, None, self.call)
+        self.addCleanup(s.close)
+        return s
+
+    def call(self, ai, folder, prompt, stop, apps):
+        self.sent.append((ai, prompt, apps, list(folder.iterdir())))
+        if self.gate:
+            self.gate(stop)
+        if ai == "gemini":
+            (folder / "picture.jpg").write_bytes(self.jpg)
+            (folder / "note.sh").write_text("ignored")
+            return []
+        if apps:
+            item = {"type": "mcp_tool_call", "tool": "sound.generate_audio", "result": {"content": [
+                {"type": "resource_link", "mimeType": "audio/wav", "size": len(self.wav), "_meta": {"openai/downloadUrl": self.LINK}},
+                {"type": "resource_link", "mimeType": "application/octet-stream", "size": 9, "_meta": {"openai/downloadUrl": self.LINK}}]}}
+            return [{"type": "item.started", "item": item}, {"type": "item.completed", "item": item}]
+        thread = "01a2b26c-0000-7000-8000-" + f"{len(self.sent):012d}"
+        d = self.tmp / "codex" / "generated_images" / thread
+        d.mkdir(parents=True)
+        (d / "x.png").write_bytes(self.png)
+        return [{"type": "thread.started", "thread_id": thread}]
+
+    def make(self, maker, **more):
+        return self.s.do({"do": "make", "id": self.film["id"], "version": 1, "shot": self.shot, "maker": maker} | more)["round"]
+
+    def got(self, run):
+        self.s.thread.join(8)
+        d = self.s.get({"id": self.film["id"]})
+        self.assertIsNone(self.s.active)
+        return next(x for x in d["media"] if x["id"] == run)
+
+    def test_a_picture_and_a_sound_for_a_shot(self):
+        for maker, size, kind in (("chatgpt-picture", (1672, 941), "image/png"), ("gemini-picture", (1344, 756), "image/jpeg")):
+            run = self.make(maker)
+            x = self.got(run)
+            self.assertEqual((x["state"], x["width"], x["height"], x["shot"], x["text"]), ("done", *size, self.shot, "Hands"))
+            self.assertEqual(self.s.get({"id": self.film["id"], "media": run}), (self.png if "png" in kind else self.jpg, kind))
+        with patch("makers.chatgpt_sound.fetch", lambda url, size, most: self.wav), patch("media.even", lambda data: (b"ID3 louder", "Louder by 20 dB")):
+            run = self.make("chatgpt-sound")
+            x = self.got(run)
+        self.assertEqual((x["state"], x["seconds"], x["text"], x["why"]), ("done", 1.0, "Tock", "Louder by 20 dB"))
+        self.assertEqual(self.s.get({"id": self.film["id"], "media": run}), (b"ID3 louder", "audio/mpeg"))
+        self.assertEqual(self.s.get({"id": self.film["id"], "media": run, "original": "1"}), (self.wav, "audio/wav"))
+        self.assertEqual([(a, len(apps), files) for a, _, apps, files in self.sent], [("gpt", 0, []), ("gemini", 0, []), ("gpt", 1, [])])
+        for _, prompt, _, _ in self.sent:
+            self.assertNotIn("private screening note", prompt)
+        kept = b"".join(f.read_bytes() for f in (self.tmp / "studio").rglob("*") if f.is_file()) + json.dumps(self.s.get({"id": self.film["id"]})).encode()
+        self.assertNotIn(b"SECRET-LINK", kept)
+        self.assertEqual(sorted(f.suffix for f in (self.tmp / "studio" / self.film["id"] / "media").iterdir()), [".jpg", ".mp3", ".png", ".wav"])
+        with self.assertRaises(ValueError):
+            self.s.get({"id": self.film["id"], "media": "b" * 16})
+
+    def test_an_unknown_outcome_is_not_sent_again(self):
+        def lost(stop):
+            raise RuntimeError("SECRET-LINK")
+        self.gate = lost
+        x = self.got(self.make("chatgpt-picture"))
+        self.assertEqual((x["state"], len(self.sent)), ("unknown", 1))
+        self.assertNotIn("SECRET", json.dumps(x))
+        entry = {"id": "c" * 16, "shot": self.shot, "maker": "chatgpt-sound", "name": "ChatGPT", "makes": "sound", "text": "Tock", "time": 1}
+        for sent, state in ((True, "unknown"), (False, "stopped")):
+            studio.write(self.s.kept, {"id": self.film["id"], "round": "c" * 16, "waiting": not sent, "version": 1, "make": entry, "sent": sent})
+            self.s = self.new()
+            self.s.resume()
+            self.assertIsNone(self.s.active)
+            self.assertFalse(self.s.kept.exists())
+            self.assertEqual(self.s.get({"id": self.film["id"]})["media"][0]["state"], state)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_what_comes_back_is_checked(self):
+        good = self.jpg
+        for bad in (b"<html>", b"", b"\x89PNG\r\n\x1a\n", good[:-2], good.replace(struct.pack(">H", 756), b"\0\1"), b"\xff\xd8\xff\xe0\0\0" + b"\xff\xd9"):
+            self.jpg = bad
+            self.assertEqual(self.got(self.make("gemini-picture"))["state"], "failed", bad)
+        secret = self.tmp / "secret.jpg"
+        secret.write_bytes(good)
+        self.call, real = None, self.call
+        self.s.call = lambda ai, folder, *_: (folder / "picture.jpg").symlink_to(secret) or []
+        self.assertEqual(self.got(self.make("gemini-picture"))["state"], "failed")
+        self.s.call = lambda *a: []
+        self.assertEqual(self.got(self.make("chatgpt-sound"))["why"], "ChatGPT ended without a sound.")
+        with patch.dict(media.MOST, picture=20):
+            self.jpg, self.s.call = good, real
+            self.assertIn("larger", self.got(self.make("gemini-picture"))["why"])
+        for bad in (b"RIFFxxxxWAVE", b"", self.tone(.1)):
+            with self.assertRaises(ValueError):
+                media.sound(bad)
+        self.assertFalse((self.tmp / "studio" / self.film["id"] / "media").exists() and list((self.tmp / "studio" / self.film["id"] / "media").iterdir()))
+
+    def test_only_from_the_sound_apps_own_host(self):
+        from makers import chatgpt_sound as c
+        opened = []
+
+        class Answer(io.BytesIO):
+            pass
+
+        def opener(*handlers):
+            self.assertTrue(c.Stay in handlers)
+            return type("O", (), {"open": lambda _, url, timeout: opened.append(url) or Answer(b"12345")})()
+        with patch("urllib.request.build_opener", opener):
+            for url in ("http://a.oaiusercontent.com/x", "https://oaiusercontent.com/x", "https://a.oaiusercontent.com.evil.org/x", "https://evil.org/a.oaiusercontent.com",
+                        "https://u" + "@" + "a.oaiusercontent.com/x", "https://a.oaiusercontent.com:8443/x", "https://evil.org#.oaiusercontent.com", "file:///etc/passwd", None, 5):
+                with self.assertRaises(ValueError):
+                    c.fetch(url, 5, 99)
+            for size in (0, -1, 100, "5", None, True):
+                with self.assertRaises(ValueError):
+                    c.fetch(self.LINK, size, 99)
+            self.assertEqual(opened, [])
+            self.assertEqual(c.fetch(self.LINK, 5, 99), b"12345")
+            for size in (4, 6):
+                with self.assertRaisesRegex(ValueError, "complete"):
+                    c.fetch(self.LINK, size, 99)
+        self.assertIsNone(c.Stay().redirect_request(None, None, 302, "", {}, "https://b.oaiusercontent.com/x"))
+        with patch("urllib.request.build_opener", side_effect=OSError(self.LINK)):
+            with self.assertRaises(ValueError) as e:
+                c.fetch(self.LINK, 5, 99)
+        self.assertNotIn("SECRET", str(e.exception))
+
+    def test_the_person_decides_and_can_stop(self):
+        on, go = threading.Event(), threading.Event()
+
+        def wait(stop):
+            on.set()
+            while not stop() and not go.is_set():
+                time.sleep(.01)
+            if stop():
+                raise RuntimeError
+        self.gate = wait
+        run = self.make("chatgpt-picture")
+        self.assertTrue(on.wait(5))
+        with self.assertRaisesRegex(ValueError, "round to finish"):
+            self.make("gemini-picture")
+        with self.assertRaises(ValueError):
+            self.s.do({"do": "delete", "id": self.film["id"], "version": 1})
+        f = film("Renamed")
+        f["cut"]["shots"][0]["id"] = self.shot
+        self.assertEqual(self.s.do({"do": "save", "id": self.film["id"], "version": 1, "film": f})["film"]["version"], 2)
+        self.s.do({"do": "stop", "id": self.film["id"], "round": run})
+        self.assertEqual(self.got(run)["state"], "stopped")
+        self.no = {"gpt": "GPT has 12% of its week left."}
+        x = self.got(self.make("chatgpt-sound", version=2))
+        self.assertEqual((x["state"], x["why"], len(self.sent)), ("failed", self.no["gpt"], 1))
+        for bad in ({"maker": "blender"}, {"maker": None}, {"shot": "b" * 16}, {"shot": None}, {"version": 1}, {"when": "now"}):
+            with self.assertRaises(ValueError):
+                self.make(**({"maker": "chatgpt-picture", "version": 2} | bad))
+        paid = type("Paid", (), dict(KEY="paid", NAME="Paid", MAKES="picture", FROM="shot", RUNS="money", AI=None))
+        with patch.dict(studio.MAKERS, paid=paid), self.assertRaisesRegex(ValueError, "yet"):
+            self.make("paid", version=2)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_shot_identifiers(self):
+        shots = [dict(seconds=1, shot="x", voice="", fx="", id="a" * 16)] * 2
+        with self.assertRaises(ValueError):
+            studio.cut({"shots": shots})
+        with self.assertRaises(ValueError):
+            studio.cut({"shots": [shots[0] | {"id": "../x"}]})
+        self.assertNotIn("id", studio.cut(film()["cut"] | {"shots": [shots[0] | {"seconds": 10}]}, 10)["shots"][0])
+
+    def test_sounds_are_evened_out(self):
+        ff = shutil.which("ffmpeg")
+        if ff:
+            self.assertTrue(media.even(self.tone(3))[0])
+        self.assertEqual(media.even(self.wav, lambda _: None), (None, "Not made louder: ffmpeg was not found."))
+        for i, said in (("-50.0", "Louder by 30"), ("-10.0", "Quieter by 10"), ("-68.0", "Louder by 35"), ("-inf", "Almost silent"), ("nan", "Almost silent")):
+            seen = []
+
+            def run(cmd, input, **_):
+                seen.append(cmd)
+                self.assertEqual(input, self.wav)
+                return subprocess.CompletedProcess(cmd, 0, b"m" * 900, ('[x]\n{ "input_i" : "%s" }\n' % i).encode())
+            self.assertIn(said, media.even(self.wav, lambda _: "ff", run)[1])
+        self.assertIsNone(media.even(self.wav, lambda _: "ff", lambda *a, **k: (_ for _ in ()).throw(OSError()))[0])
+
+    def test_one_call_of_the_real_command(self):
+        import trio
+        bin = self.tmp / "bin"
+        bin.mkdir()
+        (bin / "codex").write_text(f"#!{sys.executable}\nimport json,os,sys\n"
+            "json.dump([sys.argv[1:], os.getcwd(), [k for k in os.environ if k.endswith('API_KEY')]], open(os.environ['SEEN'], 'a')); open(os.environ['SEEN'], 'a').write('\\n')\n"
+            "print(json.dumps({'type': 'thread.started', 'thread_id': 't'})); print('no json'); print('3')\n"
+            "sys.exit('SECRET-LINK' if os.environ.get('BREAK') else 0)\n")
+        (bin / "codex").chmod(0o755)
+        seen, work = self.tmp / "seen", self.tmp / "work"
+        work.mkdir()
+        with patch.dict(os.environ, PATH=f"{bin}:{os.environ['PATH']}", SEEN=str(seen), OPENAI_API_KEY="x", TRIO_HOME=str(self.tmp / "home")):
+            events = trio.studio_call("gpt", work, "P", lambda: False, ("connector_x",))
+            with patch.dict(os.environ, BREAK="1"), self.assertRaises(trio.Unavailable) as e:
+                trio.studio_call("gpt", work, "P", lambda: False)
+        self.assertNotIn("SECRET", str(e.exception))
+        self.assertEqual([x["type"] for x in events], ["thread.started"])
+        (a, where, keys), (b, _, _) = [json.loads(x) for x in seen.read_text().splitlines()]
+        self.assertEqual((where, keys, a[a.index("-s") + 1], a[a.index("--effort") + 1]), (str(work), [], "read-only", "low"))
+        self.assertIn('approval_policy="never"', a)
+        self.assertEqual([x for x in a if x.startswith("apps.")], ["apps._default.enabled=false", "apps.connector_x.enabled=true"])
+        self.assertEqual(b[b.index("--disable") + 1], "apps")
+        for f in (ROOT / "makers").glob("*.py"):  # a maker starts nothing by itself
+            self.assertNotRegex(f.read_text(), r"subprocess|os\.system|popen|exec\(|eval\(")
 
 
 if __name__ == "__main__":

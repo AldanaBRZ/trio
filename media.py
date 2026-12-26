@@ -1,0 +1,65 @@
+"""What a maker brought back for a film: is it what was asked for, and can one hear it?"""
+import io
+import json
+import re
+import shutil
+import struct
+import subprocess
+import wave
+
+MOST = {"picture": 20_000_000, "sound": 40_000_000}
+TYPES = {"png": "image/png", "jpg": "image/jpeg", "wav": "audio/wav", "mp3": "audio/mpeg"}
+LOUD, PEAK, LIFT = -20, -1.5, 35  # the loudness of every sound, its highest peak, and the most to add, in dB
+
+
+def picture(data):
+    """The kind and size of a picture, from the file itself and not from its name."""
+    kind = w = h = 0
+    if data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR" and data[-8:-4] == b"IEND":
+        kind, (w, h) = "png", struct.unpack(">II", data[16:24])
+    elif data.startswith(b"\xff\xd8\xff") and data.rstrip(b"\0").endswith(b"\xff\xd9"):
+        i = 2
+        while i + 9 < len(data) and data[i] == 0xFF:
+            if 0xC0 <= data[i + 1] <= 0xCF and data[i + 1] not in (0xC4, 0xC8, 0xCC):
+                kind, (h, w) = "jpg", struct.unpack(">HH", data[i + 5:i + 9])
+                break
+            i += 2 + struct.unpack(">H", data[i + 2:i + 4])[0]
+    if not kind or not (64 <= w <= 8192 and 64 <= h <= 8192):
+        raise ValueError("What came back is not a picture that Trio can show.")
+    return {"kind": kind, "width": w, "height": h}
+
+
+def sound(data):
+    try:
+        with wave.open(io.BytesIO(data)) as f:
+            long = f.getnframes() / f.getframerate()
+    except (wave.Error, EOFError, ZeroDivisionError, struct.error):
+        long = 0
+    if not 0.2 <= long <= 185:
+        raise ValueError("What came back is not a sound that Trio can play.")
+    return {"kind": "wav", "seconds": round(long, 1)}
+
+
+CHECK = {"picture": picture, "sound": sound}
+
+
+def even(data, find=shutil.which, run=subprocess.run):
+    """A copy of a sound as MP3, as loud as the others. Returns it and what was added, or None and why not.
+    ffmpeg gets the sound through a pipe, so that it needs no file, and the original stays as it is."""
+    ff = find("ffmpeg") or find("ffmpeg.exe")
+    if not ff:
+        return None, "Not made louder: ffmpeg was not found."
+    base = [ff, "-hide_banner", "-nostats", "-f", "wav", "-i", "pipe:0"]
+    try:
+        got = run([*base, "-af", "loudnorm=print_format=json", "-f", "null", "-"], input=data, capture_output=True, timeout=60, check=True)
+        now = float(json.loads(re.findall(rb"\{[^{}]*\}", got.stderr)[-1])["input_i"])
+        if not now > -70:  # also when it is no number
+            return None, "Almost silent, so it was left as it is."
+        more = max(-LIFT, min(LIFT, LOUD - now))
+        got = run([*base, "-af", f"volume={more:.1f}dB,alimiter=limit={10 ** (PEAK / 20):.3f}:level=false", "-map_metadata", "-1",
+                   "-ar", "48000", "-b:a", "192k", "-f", "mp3", "pipe:1"], input=data, capture_output=True, timeout=60, check=True)
+        if len(got.stdout) < 500:
+            raise ValueError
+        return got.stdout, f"{'Louder' if more >= 0 else 'Quieter'} by {abs(more):.0f} dB, so that all sounds are alike."
+    except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError):
+        return None, "Not made louder: ffmpeg could not do it."

@@ -419,9 +419,10 @@ Take it into account, then carry on with the task in _trio/TASK.md from where yo
 Finish with the JSON it asks for."""
 
 
-def command(ai, cfg, last, prompt=ASK, session=None, *, planning=False):
+def command(ai, cfg, last, prompt=ASK, session=None, *, planning=False, apps=None):
     """The command line for one unattended step, limited to the current folder.
-    With `session`, it carries on that conversation instead of starting a new one."""
+    With `session`, it carries on that conversation instead of starting a new one.
+    `apps` is for a maker of Trio Studio: the only connected apps that it may use, mostly none."""
     m, e = cfg["model"], cfg["effort"]
     if ai == "claude":
         settings = {"sandbox": {"enabled": True, "failIfUnavailable": True,
@@ -440,7 +441,9 @@ def command(ai, cfg, last, prompt=ASK, session=None, *, planning=False):
                 # without the next line a command that the sandbox refused can be let out by an automatic
                 # review; and without the one after it, GPT could use the person's own mail and files
                 "-c", 'approval_policy="never"',
-                "--disable", "apps",
+                *(["-c", "apps._default.enabled=false", *(x for a in apps for x in ("-c", f"apps.{a}.enabled=true"))]
+                  if apps else ["--disable", "apps"]),
+                *(["--ephemeral", "--no-subagents"] if apps is not None else []),
                 "-c", 'forced_login_method="chatgpt"', "-c", 'model_provider="openai"',
                 "--web-search", "disabled" if planning else "live", "--skip-git-repo-check", "--json",
                 "-o", str(last), *(["resume", session] if session else []), prompt]
@@ -485,6 +488,11 @@ def read_event(ai, d, got):
             return item["text"]
         elif item.get("type") == "command_execution" and kind == "item.started":
             return "> " + short(item["command"])
+        elif item.get("type") == "command_execution" and kind == "item.completed" and (
+                item.get("status") == "declined" or "denied by sandbox" in str(item.get("aggregated_output"))[:300].lower()):
+            return "> refused: " + short(item["command"], 200)
+        elif item.get("type") == "mcp_tool_call" and kind == "item.started":  # its name only: the rest can be private
+            return "> app: " + short(f"{item.get('server')} {item.get('tool')}", 120)
         elif item.get("type") == "todo_list":
             got["todo"] = [[x["text"], "done" if x.get("completed") else "pending"]
                            for x in item["items"]]
@@ -513,15 +521,19 @@ def read_event(ai, d, got):
     return None
 
 
-def run_cli(ai, cmd, folder, env, minutes, last, poll):
+def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None):
     """Run one step, writing what the AI does to the feed. `poll` can cut it short.
+    `take` gets each line of the output as it is, and must not write it anywhere: it can hold a signed link.
     Returns what was read from the output, the exit code, and what poll() returned."""
     got = {"session": None, "reply": "", "error": "", "part": ""}
 
     def read(stream):
         for line in stream:
             try:
-                text = read_event(ai, json.loads(line), got) or ""
+                d = json.loads(line)
+                if take and isinstance(d, dict):
+                    take(d)
+                text = read_event(ai, d, got) or ""
                 todo = got.pop("todo", None)  # the AI's own to-do list, if it has one
                 feed(ai, text, **({"todo": todo} if todo else {}))
             except (ValueError, KeyError, TypeError, AttributeError):
@@ -4416,6 +4428,25 @@ def studio_ask(ai, *args, **more):
         note_use(studio=True, ai=ai, s=round(time.time() - began, 1))
 
 
+def studio_call(ai, folder, prompt, stop, apps=()):
+    """One request for a picture or a sound, sent once and with little thinking. Returns the lines that the
+    tool reported. They stay in memory. An error says nothing about its cause: that text can hold a link."""
+    events, began, cfg = [], time.time(), studio_models()[ai] | {"effort": "low"}
+    env = {k: v for k, v in os.environ.items() if k not in KEYS}
+    with tempfile.TemporaryDirectory() as tmp:
+        last = Path(tmp) / "last.txt"
+        try:
+            got, cut = run_cli(ai, command(ai, cfg, last, prompt, planning=True, apps=apps), folder, env, 10, last,
+                               lambda _: ("off", "") if stop() else None, events.append)
+        except FileNotFoundError:
+            raise ValueError(f"The program for {NAMES[ai]} is not installed.") from None
+        finally:
+            note_use(studio=True, ai=ai, s=round(time.time() - began, 1))
+    if cut or got["error"]:
+        raise Unavailable("stopped" if cut else "no usable answer")
+    return events
+
+
 def studio_models():
     """The model of each AI that the person chose last on a study's page, else the usual one."""
     out = tomllib.loads(CONFIG)["ai"]
@@ -4512,7 +4543,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
         return {"working": [{"name": x["name"], "part": x["story"]["part"], "end": (x["story"]["ends"] or {}).get("about")}
                             for x in busy], "beside": studio_beside(team) if at_work() and team else ""}
     apps = {"/api/" + m.key: m.factory(home() / m.key, studio_ask, studio_models, workspace_lock, studio_turn,
-                                       studio_budget, traffic) for m in workspaces.MODES if m.factory}
+                                       studio_budget, traffic, studio_call) for m in workspaces.MODES if m.factory}
 
     def same(a, b):
         return hmac.compare_digest((a or "").encode(), b.encode())
@@ -4522,14 +4553,14 @@ def make_server(path, handed=None, ports=PORTS, options=()):
             pass
 
         def send(self, code, body, kind="application/json", nonce="", headers=()):
-            data = (body if isinstance(body, str) else json.dumps(body)).encode()
+            data = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
             self.send_response(code)
-            for k, v in (("Content-Type", kind + "; charset=utf-8"),
+            for k, v in (("Content-Type", kind + ("" if isinstance(body, bytes) else "; charset=utf-8")),
                          ("Content-Length", str(len(data))), ("Cache-Control", "no-store"),
                          ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
                          ("Content-Security-Policy", "default-src 'none'; connect-src 'self'; "
                           f"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
-                          + ("media-src blob:; " if self.path.split("?")[0] == "/studio" else "") +
+                          + ("media-src blob:; img-src blob:; " if self.path.split("?")[0] == "/studio" else "") +
                           "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"), *headers):
                 self.send_header(k, v)
             self.end_headers()
@@ -4566,7 +4597,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                 return None
             try:
                 if url.path in apps:
-                    return self.send(200, apps[url.path].get(q))
+                    got = apps[url.path].get(q)
+                    return self.send(200, *got) if isinstance(got, tuple) else self.send(200, got)
                 if url.path == "/home":
                     return self.send(200, house.look())
                 if url.path == "/brief":

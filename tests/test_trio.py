@@ -199,6 +199,11 @@ class Loop(Base):
 
     def test_gpt_cannot_ask_to_leave_its_folder(self):
         import trio
+        def line(kind, **item): return trio.read_event("gpt", {"type": kind, "item": item}, {"session": None, "part": ""})
+        self.assertEqual(line("item.completed", type="command_execution", command="touch ../x", status="failed", aggregated_output="Command denied by sandbox"), "> refused: touch ../x")
+        self.assertEqual(line("item.completed", type="command_execution", command="rm x", status="declined", aggregated_output=None), "> refused: rm x")
+        self.assertIsNone(line("item.completed", type="command_execution", command="ls", status="completed", aggregated_output="x"))
+        self.assertEqual(line("item.started", type="mcp_tool_call", server="codex_apps", tool="mail.send", arguments={"to": "SECRET"}), "> app: codex_apps mail.send")
         for planning in (True, False):
             for session in (None, "s-1"):
                 c = trio.command("gpt", {"model": "m", "effort": "low"}, "last", "p", session, planning=planning)
@@ -507,7 +512,7 @@ class Web(Base):
         self.cli("off", "gpt"); self.cli("off", "claude"); self.assertTrue(any("two AIs must be on" in n["text"] for n in look()["needs"]))
 
     def test_new_version_loads_and_the_run_goes_on(self):
-        for f in self.m.PARTS_OF_PAGE: shutil.copy(HERE.parent / f, self.t / f)
+        for f in self.m.PARTS_OF_PAGE: (self.t / f).parent.mkdir(exist_ok=True); shutil.copy(HERE.parent / f, self.t / f)
         p = subprocess.Popen([sys.executable, "-u", self.t / "trio.py", "ui", self.d, "--no-open"], env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.addCleanup(lambda: (p.poll() is None and p.kill(), p.stdout.close(), p.stdin.close(), p.wait()))
         link = next(m for m in (re.search(r"localhost:(\d+)(/open\S+)", p.stdout.readline()) for _ in range(9)) if m); self.port = int(link[1])

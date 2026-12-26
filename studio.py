@@ -2,9 +2,11 @@
 
 Only the text needed to plan a cut is passed to the existing signed-in tools.
 Takes, review notes and research files stay out of their task folders.
+Pictures and sounds are made one at a time, only when the person asks for that one.
 """
 import concurrent.futures as cf
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -12,6 +14,9 @@ import shutil
 import tempfile
 import threading
 import time
+
+import media
+from makers import MAKERS
 
 TEAM = ("claude", "gpt", "gemini")
 RULES = """You are working in Trio Studio. Return a single JSON object as your final answer.
@@ -57,7 +62,11 @@ def cut(data, target=None):
     if not isinstance(shots, list) or not 1 <= len(shots) <= 40:
         raise ValueError("Use between 1 and 40 shots.")
     clean = [dict(seconds=seconds(s), shot=text(s, "shot", required=target is not None),
-                  voice=text(s, "voice"), fx=text(s, "fx")) for s in shots]
+                  voice=text(s, "voice"), fx=text(s, "fx"),
+                  **({"id": key(s["id"])} if target is None and "id" in s else {})) for s in shots]
+    ids = [s["id"] for s in clean if "id" in s]  # the page gives them, so that a picture stays with its shot
+    if len(set(ids)) != len(ids):
+        raise ValueError("Two shots have the same identifier.")
     if target is not None and sum(x["seconds"] for x in clean) != target:
         raise ValueError("The shot timings missed the brief.")
     return {"hook": text(data, "hook", required=target is not None), "shots": clean,
@@ -111,15 +120,31 @@ def key(value):
     return value
 
 
+class Job:
+    """One order for a maker. See makers/__init__.py."""
+    def __init__(self, film, shot, folder, most, call):
+        self.film, self.shot, self.folder, self.most, self.call = film, shot, folder, most, call
+        self.seconds = shot["seconds"]
+
+    def read(self, path):
+        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+            data = f.read(self.most + 1)
+        if len(data) > self.most:
+            raise ValueError("What came back is larger than Trio takes.")
+        return data
+
+
 class Closing(Exception):
     """Trio closes or loads a new version. A plan that waits goes on afterwards."""
 
 
 class Studio:
-    def __init__(self, root, ask, models, lock, turn, budget, traffic=None):
+    def __init__(self, root, ask, models, lock, turn, budget, traffic=None, call=None):
         """models(): the model of each AI. turn(when, check): a film plan's own line beside the research.
         budget(team): the AIs that may not plan now, each with the reason. traffic(team): the research
-        rounds that work now, and why a plan may not work beside them."""
+        rounds that work now, and why a plan may not work beside them.
+        call(ai, folder, prompt, stop, apps): one request of a maker, never sent twice."""
+        self.call = call
         self.root, self.ask, self.models = root, ask, models
         self.lock, self.turn, self.budget = lock, turn, budget
         self.traffic = traffic or (lambda team: {"working": [], "beside": ""})
@@ -158,6 +183,12 @@ class Studio:
                 self.kept.unlink(missing_ok=True)
                 self.problem = "A plan was interrupted, and its film is not there any more."
                 return
+            if "make" in old:  # nothing is ever sent a second time by itself
+                self.note(old["id"], dict(old["make"], state="unknown" if old.get("sent") else "stopped", why=
+                          "Trio was closed while this was made. It may have used your plan, and nothing is sent again by itself."
+                          if old.get("sent") else "Trio was closed before this began, so nothing was sent."))
+                self.kept.unlink(missing_ok=True)
+                return
             if old["waiting"] and film["version"] == old["version"]:
                 self.start(film, "wait", old["round"])
                 return
@@ -185,10 +216,12 @@ class Studio:
                 folder = self.folder(q["id"])
                 if "round" in q:
                     return read(folder / ("round-" + key(q["round"]) + ".json"))
+                if "media" in q:
+                    return self.file(folder, key(q["media"]), q.get("original") == "1")
                 p = read(folder / "film.json")
                 runs = sorted((f for f in folder.glob("round-*.json") if not f.is_symlink()),
                               key=lambda f: f.stat().st_mtime_ns, reverse=True)
-                return {"film": p, "rounds": [f.stem[6:] for f in runs]}
+                return {"film": p, "rounds": [f.stem[6:] for f in runs], "media": self.media(folder)}
             items, broken = [], 0
         if "ready" in q:  # may read the limits, so nothing else waits for it
             return self.traffic(team)
@@ -207,10 +240,31 @@ class Studio:
             return {"films": sorted(items, key=lambda x: x["updated"], reverse=True),
                     "active": self.active | {"for": self.seen[1].get("working", []) if self.active["waiting"] else []} if self.active else None, "unreadable": broken,
                     "problem": self.problem,
-                    "models": {a: m["model"] for a, m in self.models().items()}}
+                    "models": {a: m["model"] for a, m in self.models().items()},
+                    "makers": [{"key": m.KEY, "name": m.NAME, "makes": m.MAKES, "from": m.FROM, "runs": m.RUNS, "ai": m.AI}
+                               for m in MAKERS.values()]}
+
+    def media(self, folder):
+        f = folder / "media.json"
+        return read(f) if f.is_file() else []
+
+    def note(self, ident, entry):
+        """Write down how an order went, in the film's own list."""
+        folder = self.folder(ident)
+        write(folder / "media.json", [entry, *(x for x in self.media(folder) if x["id"] != entry["id"])])
+
+    def file(self, folder, ident, original):
+        x = next((x for x in self.media(folder) if x["id"] == ident and x["state"] == "done"), None)
+        if not x:
+            raise ValueError("This file could not be found.")
+        kind = x["kind"] if original or not x.get("even") else "mp3"
+        path = folder / "media" / f"{ident}.{kind}"
+        if path.is_symlink() or path.parent.is_symlink():
+            raise ValueError("This file could not be found.")
+        return path.read_bytes(), media.TYPES[kind]
 
     def do(self, q):
-        if not isinstance(q, dict) or q.get("do") not in ("create", "save", "pitch", "stop", "delete"):
+        if not isinstance(q, dict) or q.get("do") not in ("create", "save", "pitch", "stop", "delete", "make"):
             raise ValueError("Unknown Studio action.")
         with self.guard:
             if self.closed:
@@ -236,7 +290,7 @@ class Studio:
                     version = old["version"]
                     if type(q.get("version")) is not int or q["version"] != version:
                         raise ValueError("This film changed in another window. Export your edits before reloading.")
-                    if self.active and self.active["id"] == ident:
+                    if self.active and self.active["id"] == ident and not ("make" in self.active and q["do"] == "save"):
                         raise ValueError("Wait for this film’s round to finish, or stop it first.")
                     if q["do"] == "pitch":
                         if q.get("included_only") is not True:
@@ -246,6 +300,8 @@ class Studio:
                         if q.get("when") == "beside" and (no := self.traffic(old["team"])["beside"]):
                             raise ValueError(no)
                         return self.start(old, q.get("when", ""))
+                    if q["do"] == "make":
+                        return self.order(old, q)
                     if q["do"] == "delete":  # nothing is erased: the folder moves out of the list
                         trash = self.root.with_name(self.root.name + "-trash")
                         trash.mkdir(exist_ok=True)
@@ -256,17 +312,35 @@ class Studio:
                 write(folder / "film.json", saved)
                 return {"film": saved}
 
-    def start(self, film, when="", run=None):
+    def order(self, film, q):
+        """The person pressed Make for one shot."""
+        m = MAKERS.get(q.get("maker")) if isinstance(q.get("maker"), str) else None
+        shot = next((s for s in film["cut"]["shots"] if s.get("id") == key(q.get("shot"))), None)
+        if not m or not shot:
+            raise ValueError("Save the film first, then make it.")
+        if m.RUNS != "plan" or not m.AI or not self.call:
+            raise ValueError(f"{m.NAME} can't be started from here yet.")
+        if not shot[m.FROM]:
+            raise ValueError("Write what the shot shows first." if m.FROM == "shot" else "Write what one hears first.")
+        if q.get("when", "") not in ("", "wait", "beside"):
+            raise ValueError("Choose whether this waits.")
+        if q.get("when") == "beside" and (no := self.traffic([m.AI])["beside"]):
+            raise ValueError(no)
+        entry = {"id": secrets.token_hex(8), "shot": shot["id"], "maker": m.KEY, "name": m.NAME, "makes": m.MAKES,
+                 "text": shot[m.FROM], "time": time.time()}
+        return self.start(film, q.get("when", ""), entry["id"], entry)
+
+    def start(self, film, when="", run=None, make=None):
         if self.active:
             raise ValueError("One Studio round is already running.")
         ident, run = film["id"], run or secrets.token_hex(8)
         self.cancel.clear()
         self.problem = ""
         self.active = {"id": ident, "round": run, "step": "Checking plan reserves", "title": film["title"],
-                       "waiting": when == "wait", "version": film["version"]}
+                       "waiting": when == "wait", "version": film["version"]} | ({"make": make} if make else {})
         self.seen = (0, {})
         write(self.kept, self.active)
-        self.thread = threading.Thread(target=self.worker, args=(film, run, when), daemon=True)
+        self.thread = threading.Thread(target=self.maker if make else self.worker, args=(film, run, when), daemon=True)
         try:
             self.thread.start()
         except RuntimeError:
@@ -310,6 +384,58 @@ class Studio:
         if self.cancel.is_set():
             raise InterruptedError()
         return results
+
+    def maker(self, film, run, when):
+        """One picture or sound. Its request is sent once, and what is not known is called unknown."""
+        entry = dict(self.active["make"], state="failed", why="")
+        m, sent = MAKERS[entry["maker"]], False
+        try:
+            with self.turn(when, self.check):
+                with self.guard:
+                    self.active["waiting"] = False
+                    write(self.kept, self.active)
+                self.stage("Checking what is left")
+                if no := (self.budget([m.AI]) or {}).get(m.AI):
+                    raise ValueError(no)
+                shot = next(s for s in film["cut"]["shots"] if s.get("id") == entry["shot"])
+                with tempfile.TemporaryDirectory(prefix="trio-maker-") as tmp:
+                    def call(prompt, apps=()):
+                        nonlocal sent
+                        if sent:
+                            raise RuntimeError("a maker asked twice")
+                        self.stage(f"Making a {m.MAKES} with {m.NAME}")
+                        with self.guard:
+                            self.active["sent"] = sent = True
+                            write(self.kept, self.active)
+                        return self.call(m.AI, Path(tmp), prompt, self.cancel.is_set, apps)
+                    data = m.make(Job(film, shot, Path(tmp), media.MOST[m.MAKES], call))
+                    entry |= media.CHECK[m.MAKES](data)
+                    copy, said = media.even(data) if m.MAKES == "sound" else (None, "")
+                    folder = self.folder(film["id"]) / "media"
+                    folder.mkdir(exist_ok=True)
+                    for kind, body in ((entry["kind"], data), ("mp3", copy)):
+                        if body:
+                            with open(folder / f"{run}.{kind}", "xb") as f:
+                                f.write(body)
+                    entry |= {"state": "done", "size": len(data), "even": bool(copy), "why": said}
+        except Closing:
+            entry |= {"state": "stopped", "why": "Trio was closed before this began, so nothing was sent."}
+        except ValueError as exc:
+            entry["why"] = str(exc)
+        except Exception:
+            entry |= {"state": "unknown", "why": f"{m.NAME} gave no answer that Trio could use. It may have used your plan, and nothing is sent again by itself."} if sent else {
+                "why": "This could not start. Check the sign-in and the limits."}
+        finally:
+            with self.guard:
+                if self.cancel.is_set() and entry["state"] != "done":
+                    entry |= {"state": "stopped", "why": "You stopped it. It may still have used your plan." if sent else "You stopped it before anything was sent."}
+                try:
+                    self.note(film["id"], entry)
+                    self.kept.unlink(missing_ok=True)
+                except (OSError, ValueError):
+                    self.problem = "Could not save the latest picture or sound. Check the Studio folder and available space."
+                finally:
+                    self.active = None
 
     def worker(self, film, run, when):
         keep = False

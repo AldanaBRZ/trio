@@ -111,6 +111,16 @@ Trio cannot verify every provider-side setting or predict how much one request
 will consume. Use the manual editor if your sign-in or billing is uncertain.
 The Research scheduler retains its own existing limit decisions.
 
+**Pictures and sounds.** Every shot in the shot list has a line for a picture (ChatGPT or Gemini) and one
+for a sound (ChatGPT). Nothing is made by itself: you press the button, see whose plan it uses, and can stop
+it. A request is sent once. If its outcome is not known, Trio says so and does not send it again. Each AI
+works in an empty folder of its own. Trio takes only the one file that it asked for, checks what it is and
+keeps it in the film's folder. A sound's original is kept too; if `ffmpeg` is found, you hear a copy that is
+as loud as the others. For sounds, only the Sound app of your ChatGPT is on. All other GPT steps in Trio run
+without any connected app.
+
+To add a maker, write one small file in `makers/` and name it in `makers/__init__.py`. That file says how.
+
 "Delete film" moves its files to `studio-trash/` beside `studio/`. Nothing is erased.
 
 Films and saved rounds live under `studio/` inside `TRIO_HOME` (by default
