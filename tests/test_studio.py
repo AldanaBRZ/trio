@@ -225,7 +225,7 @@ class Integration(unittest.TestCase):
                 t.ask_ai("gpt", cfg, self.root, "Draft", "shots", 3, rules=studio.RULES)
             self.assertEqual(call.call_count, 1)
 
-    def busy(self, name="Loop depth"):
+    def busy(self, name="Slow answers"):
         """A research round that works, as far as the lines can tell."""
         line = self.t.Line("turn", name, "x")
         self.assertTrue(line.take())
@@ -244,7 +244,7 @@ class Integration(unittest.TestCase):
             asked.append((ai, field))
             return film()["cut"] if field == "shots" else {"reviews": {k: {"score": 5, "why": "x", "change": "y"} for k in json.loads(prompt[len(studio.REVIEW):])["alternatives"]}}
         s = studio.Studio(self.root / "studio", ask or fake, t.studio_models, t.workspace_lock, t.studio_turn, budget,
-                          lambda team: {"working": [{"name": "Loop depth", "part": "Round 10", "end": 1}] if t.at_work() else [],
+                          lambda team: {"working": [{"name": "Slow answers", "part": "Round 10", "end": 1}] if t.at_work() else [],
                                         "beside": t.studio_beside(team) if t.at_work() and team else ""})
         s.asked = asked
         self.addCleanup(s.close)
@@ -266,7 +266,7 @@ class Integration(unittest.TestCase):
         t, s, line = self.t, self.studio(), self.busy()
         run = self.plan(s, when="wait")
         self.until(t.studio_goes_first)
-        self.assertEqual(s.get({})["active"]["for"][0]["name"], "Loop depth")
+        self.assertEqual(s.get({})["active"]["for"][0]["name"], "Slow answers")
         self.assertFalse(s.busy())  # it is no reason to keep an old version
         self.assertIn("goes first", t.held_by_studio(["gpt"]))
         time.sleep(.7)
@@ -349,7 +349,7 @@ class Integration(unittest.TestCase):
         s.budget = lambda team: seen.append((t.at_work(), t.Line.holder(t.STUDIO), t.held_by_studio(["claude"]))) or {}
         run = self.plan(s, when="beside")
         s.thread.join(8)
-        self.assertEqual(seen[0], ({"turn": "Loop depth"}, "Trio Studio", ""))  # no study, and there is room for a round
+        self.assertEqual(seen[0], ({"turn": "Slow answers"}, "Trio Studio", ""))  # no study, and there is room for a round
         self.assertEqual(s.get({"id": self.film["id"], "round": run})["status"], "reviewed")
         # with a plan working, a round needs enough for both
         line = t.Line(t.STUDIO, "Trio Studio")
