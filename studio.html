@@ -11,7 +11,7 @@ header{margin-bottom:20px}.spread{justify-content:space-between}.line{flex-wrap:
 button,input,textarea,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
 button{font-weight:550;cursor:pointer;font-size:14px}button:hover:enabled{border-color:var(--accent);background:var(--soft)}button:disabled,fieldset:disabled{opacity:.55;cursor:default}
 .primary,.primary:hover:enabled{background:var(--fill);color:#fff;border-color:var(--fill)}.primary:hover:enabled{filter:brightness(1.13)}
-.next{color:var(--accent);border-color:var(--accent)}.stop{color:var(--stop)}.stop::before{content:"■ ";font-size:12px}
+.next{color:var(--accent);border-color:var(--accent)}.stop{color:var(--stop)}.stop::before{content:"■ ";font-size:12px}.quiet,.quiet:hover{background:none;border-color:transparent;box-shadow:none;font-weight:500}.quiet::before{content:none}.quiet:hover{text-decoration:underline}.row.end{margin-top:28px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 h1,h2,h3,p,fieldset{margin:0;overflow-wrap:anywhere}h1{font-size:25px;line-height:1.2;letter-spacing:-.03em}h2{font-size:18px;line-height:1.32}h3{font-size:16px}
 small,.small{color:var(--dim);font-size:13px;font-weight:400}.muted{color:var(--dim)}.strong{font-weight:650}.ok{color:var(--green)}a{color:var(--accent);text-underline-offset:3px}
@@ -65,7 +65,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 </aside>
 <section class="card" id="desk">
 <div class="spread" id="head"><div><p id="label">Trio Studio</p><h1 id="heading">Your first film</h1></div><div class="actions">
-<span id="saved" role="status"></span><button id="delete" class="stop" hidden>Delete film</button><button id="export">Export project</button><button id="save" class="next">Save film</button>
+<span id="saved" role="status"></span><button id="export">Export project</button><button id="save" class="next">Save film</button>
 </div></div>
 <nav class="tabs" aria-label="Film workflow">
 <button data-step="brief" aria-current="step">Brief</button><button data-step="pitches">Pitches</button>
@@ -84,6 +84,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <div class="nextstep"><div class="spread"><strong>Next step</strong><span id="estimate" class="small"></span></div>
 <p>Each writer proposes a timed cut, then critiques the others without seeing their names. Pick a draft or write your own.</p>
 <div class="row"><button id="pitch" class="primary">Plan with Trio</button><button id="manual">Write my own shots</button></div></div>
+<div class="row end"><button id="delete" class="stop quiet" hidden>Delete film</button></div>
 </div>
 <div class="pane" id="pitches" hidden>
 <div class="spread"><h2>Compare pitches</h2><button id="another" class="next">Plan another round</button></div>
@@ -168,6 +169,7 @@ function confirmAction(title,detail,action,guard=false,stop=false,traffic=null) 
   const busy=traffic?traffic.working:[];$("when").hidden=!busy.length;
   $("whenq").textContent="Research works now: "+rounds(busy);$("besideno").textContent=traffic?traffic.beside:"";
   $("beside").disabled=!!traffic?.beside;$("beside").checked=!traffic?.beside;$("waits").checked=!!traffic?.beside;
+  $("beside").onchange=$("waits").onchange=()=>{$("yes").textContent=busy.length&&$("waits").checked?"Wait in line":action;};$("beside").onchange();
   $("guard").hidden=!guard; $("included").checked=false;
   $("yes").disabled=guard; $("included").onchange=()=>{$("yes").disabled=!$("included").checked;};
   $("keep").onclick=()=>dialog.close("cancel");
@@ -343,7 +345,7 @@ async function pitch(){
   if(p!==saved||dirty)return;
   if(!await confirmAction("Plan with "+p.team.map(a=>names[a]).join(", ")+"?",
     "Send the written brief and cut to the selected tools for up to "+(2*p.team.length)+" requests. An AI with too little left is left out. Provider settings can still allow extra charges. No footage or screening notes are sent.",
-    "Use included plan limits",true,false,traffic))return;
+    "Start planning",true,false,traffic))return;
   if(p!==saved||dirty||busy)return;
   const when=$("when").hidden?"":$("beside").checked?"beside":"wait";
   busy=true;controls();
