@@ -37,9 +37,9 @@ fieldset{padding:0;border:0;min-width:0}legend{padding:0;margin-bottom:8px}
 .nextstep,.panel{display:grid;gap:12px;border-radius:13px;background:var(--soft);padding:17px}.nextstep{background:var(--tint)}.nextstep strong{color:var(--accent)}
 .panel{overflow-wrap:anywhere;min-width:0}.panel p{white-space:pre-wrap}.panel button{justify-self:start}
 .shot{border-top:1px solid var(--line);padding-top:17px}.shot input[type=number]{width:86px}.shot .row{gap:7px}
-.shot .grid label:first-child{grid-row:span 2}.shot .grid label:first-child textarea{min-height:183px}
-.make{display:grid;grid-template-columns:72px minmax(0,1fr);gap:4px 12px;align-items:start;font-size:14px}.make>b{padding-top:7px;font-weight:600}.make .row{gap:8px}.make select{width:auto;font-size:13px;padding:6px 9px}
-.make img{display:block;max-width:100%;border-radius:10px;background:var(--soft)}.make .thumb{padding:0;border:none;background:none;border-radius:10px}.make .thumb img{height:116px;width:auto;object-fit:cover}.make audio{height:38px;width:min(100%,330px)}.made{display:grid;gap:7px;margin-top:8px}.made+.made{border-top:1px solid var(--line);padding-top:10px}.made button{justify-self:start}
+.shot textarea{field-sizing:content;min-height:66px}.shot .grid .wide{grid-column:1/-1}
+.make{font-size:14px;min-width:0;padding-top:27px}.make .row{gap:8px}.make select{width:auto;font-size:13px;padding:6px 9px}
+.make img{display:block;max-width:100%;border-radius:10px;background:var(--soft)}.make .thumb{padding:0;border:none;background:none;border-radius:10px}.make .thumb img{height:132px;width:auto;object-fit:cover}.make audio{height:38px;width:min(100%,330px)}.made{display:grid;gap:7px;margin-top:8px}.made+.made{border-top:1px solid var(--line);padding-top:10px}.made button{justify-self:start}
 .mini{font-size:13px;padding:6px 9px}.time{font-size:14px;font-variant-numeric:tabular-nums;color:var(--dim)}
 .rule{border-top:1px solid var(--line);padding-top:14px}
 .slate{width:100%;max-height:490px;border-radius:12px;background:#131521;object-fit:contain;display:block}
@@ -50,7 +50,7 @@ dialog{color:var(--ink);max-width:min(480px,94vw)}dialog::backdrop{background:#1
 summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 0}
 #saved{font-size:13px;color:var(--dim)}#new{white-space:nowrap}#models{margin-top:7px}#footer{padding:7px 3px}
 @media(max-width:980px){main{grid-template-columns:198px minmax(0,1fr);gap:12px}.pair{grid-template-columns:1fr}.team label{flex:auto}.specs{grid-template-columns:1fr 1fr}.specs label:last-child{grid-column:1/-1}.tabs{gap:15px}}
-@media(max-width:720px){body{padding:12px}main{grid-template-columns:minmax(0,1fr)}aside{gap:8px}#films{display:flex;max-height:none;overflow-x:auto}#films button{min-width:145px;width:auto;max-width:190px;flex-shrink:0}#asidehint,.brand{display:none}.grid{grid-template-columns:1fr}.specs{grid-template-columns:1fr 1fr}.card{padding:14px}.tabs{gap:5px;justify-content:space-between}.tabs button{font-size:13px}.actions{gap:6px}header{margin-bottom:12px}.pane{gap:14px}.shot .grid label:first-child textarea{min-height:100px}#status{font-size:12px}.team label{width:100%}}
+@media(max-width:720px){body{padding:12px}main{grid-template-columns:minmax(0,1fr)}aside{gap:8px}#films{display:flex;max-height:none;overflow-x:auto}#films button{min-width:145px;width:auto;max-width:190px;flex-shrink:0}#asidehint,.brand{display:none}.grid{grid-template-columns:1fr}.specs{grid-template-columns:1fr 1fr}.card{padding:14px}.tabs{gap:5px;justify-content:space-between}.tabs button{font-size:13px}.actions{gap:6px}header{margin-bottom:12px}.pane{gap:14px}.make{padding-top:0}#status{font-size:12px}.team label{width:100%}}
 </style></head>
 <body>
 <header>
@@ -96,6 +96,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <div class="pane" id="edit" hidden>
 <div class="spread"><h2>Build your cut</h2><span class="time" id="total"></span></div>
 <label>Opening idea<input id="hook" maxlength="4000" placeholder="What earns the next few seconds?"></label>
+<div class="row" id="bulk" hidden><button id="allPictures"></button><button id="allSounds"></button></div>
 <div id="shots" class="stack"></div>
 <details id="lost" class="small" hidden><summary></summary><div></div></details>
 <div class="row"><button id="addShot" class="next">Add shot</button><button id="undo" hidden>Undo removal</button></div>
@@ -134,6 +135,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 </main>
 <dialog id="confirm"><form method="dialog"><h2 id="confirmTitle"></h2><p id="reason"></p>
 <label id="guard" class="check" hidden><input type="checkbox" id="included">I’ve checked the selected accounts use subscriptions with paid overages and automatic purchases off.</label>
+<label id="whoLabel" hidden>Made with<select id="who"></select></label>
 <fieldset id="when" hidden><legend id="whenq"></legend><div class="stack"><label class="check"><input type="radio" name="when" value="beside" id="beside"><span>Work beside it now<small id="besideno"></small></span></label>
 <label class="check"><input type="radio" name="when" value="wait" id="waits"><span>Wait until the round ends</span></label></div></fieldset>
 <div class="row"><button type="button" id="keep" value="cancel" autofocus>Cancel</button><button id="yes" value="yes" class="primary">Continue</button></div>
@@ -165,13 +167,16 @@ const fail = e => message(e.message || "Unable to complete that action.",true);
 const dialog = $("confirm");
 const clock=t=>new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false});
 const rounds=xs=>xs.map(x=>x.part.replace("Round","round")+" of "+x.name+(x.end?", about "+clock(x.end):"")).join(" and ");
-function confirmAction(title,detail,action,guard=false,stop=false,traffic=null) {
+function confirmAction(title,detail,action,guard=false,stop=false,traffic=null,who=null) {
   if(dialog.open) return Promise.resolve(false);
   $("confirmTitle").textContent=title; $("reason").textContent=detail;
   $("yes").textContent=action; $("yes").className=stop?"stop":"primary";
   const busy=traffic?traffic.working:[];$("when").hidden=!busy.length;
   $("whenq").textContent="Research works now: "+rounds(busy);$("besideno").textContent=traffic?traffic.beside:"";
-  $("beside").disabled=!!traffic?.beside;$("beside").checked=!traffic?.beside;$("waits").checked=!!traffic?.beside;
+  const wait=!!traffic?.beside||state.choices?.when==="wait";$("beside").disabled=!!traffic?.beside;$("beside").checked=!wait;$("waits").checked=wait;
+  $("whoLabel").hidden=!who;
+  if(who){$("who").replaceChildren(...who.makers.map(m=>new Option(m.name,m.key)));$("who").value=who.now;
+    $("who").onchange=()=>{const x=who.pick($("who").value);$("confirmTitle").textContent=x.title;$("reason").textContent=x.detail;const no=x.traffic.beside;$("besideno").textContent=no;$("beside").disabled=!!no;if(no)$("waits").checked=true;$("beside").onchange();};}
   $("beside").onchange=$("waits").onchange=()=>{$("yes").textContent=busy.length&&$("waits").checked?"Wait in line":action;};$("beside").onchange();
   $("guard").hidden=!guard; $("included").checked=false;
   $("yes").disabled=guard; $("included").onchange=()=>{$("yes").disabled=!$("included").checked;};
@@ -255,13 +260,13 @@ function shotList(select=0){
     row.append(secs,"s",up,down,remove);
     const heading=make("div","","row");heading.append(make("h3","Shot "+(i+1)),timing);top.append(heading,row);
     const grid=make("div","","grid");
-    for(const [k,name] of [["shot","Picture and action"],["voice","Voiceover or dialogue"],["fx","Sound effects"]]){
+    for(const [k,name,kind] of [["shot","Picture and action","picture"],["voice","Voiceover or dialogue"],["fx","Sound effects","sound"]]){
       const label=make("label",name),field=make("textarea");field.value=shot[k];field.maxLength=4000;
-      field.rows=k==="shot"?6:2;field.oninput=()=>{shot[k]=field.value;modified();};
-      label.append(field);grid.append(label);
+      field.rows=2;field.oninput=()=>{shot[k]=field.value;modified();};
+      label.append(field);grid.append(label);if(!kind){label.className="wide";continue;}
+      const place=make("div","","make");place.id=kind+i;grid.append(place);
     }
-    const extras=make("div","","stack");extras.id="made"+i;
-    box.append(top,grid,extras);$("shots").append(box);$("pick").append(new Option("",String(i)));
+    box.append(top,grid);$("shots").append(box);$("pick").append(new Option("",String(i)));
   });
   $("pick").selectedIndex=Math.min(select,shots.length-1);
   $("addShot").disabled=shots.length>=40;$("undo").hidden=!removed||shots.length>=40;total();updateDirection();drawMedia();
@@ -300,58 +305,79 @@ function facts(x,big=true){
     try{const a=make("a");a.href=await asset(x,true);a.download=x.makes+"-"+x.id.slice(0,6)+"."+x.kind;document.body.append(a);a.click();a.remove();}catch(e){fail(e);}}));
   return box;
 }
+const mine=(shot,kind)=>media.filter(x=>x.shot===shot.id&&x.makes===kind);
+const making=()=>{const m=state.active?.make;return m&&state.active.id===saved?.id?m.orders.slice(m.at):[];};
 function drawMedia(){
-  shots.forEach((shot,i)=>{
-    const home=$("made"+i),open=[...home.querySelectorAll("details[open]")].map(d=>d.dataset.of),pickd=Object.fromEntries([...home.querySelectorAll("select")].map(s=>[s.dataset.of,s.value]));
-    home.replaceChildren(...Object.entries(kinds).map(([kind,[title]])=>{
-      const line=make("div","","make"),side=make("div"),row=make("div","","row"),makers=(state.makers||[]).filter(m=>m.makes===kind),mine=media.filter(x=>x.shot===shot.id&&x.makes===kind);
-      const last=mine[0],best=mine.find(x=>x.state==="done"),menu=make("select");
-      menu.dataset.of=kind;menu.setAttribute("aria-label","Who makes the "+kind+" for shot "+(i+1));
-      menu.append(...makers.map(m=>new Option("with "+m.name,m.key)));if(pickd[kind])menu.value=pickd[kind];else if(best)menu.value=best.maker;
-      const go=button(best?"Make another":"Make "+kind,()=>order(i,makers.find(m=>m.key===menu.value)).catch(fail),"mini next order");
-      go.setAttribute("aria-label",(best?"Make another ":"Make ")+kind+" for shot "+(i+1));go.disabled=busy||!!state.active;
-      row.append(go,makers.length>1?menu:make("span","with "+(makers[0]?.name||"nobody yet"),"small"));if(!makers.length)go.disabled=true;
-      const now=state.active?.make;if(now?.shot===shot.id&&now.makes===kind)row.append(make("span",state.active.waiting?"Waits":"Working on it…","small"));
-      side.append(row);
-      if(best){
-        const box=make("div","","made");
-        if(kind==="picture"){const b=button("",()=>{more.open=!more.open;},"thumb"),im=show(best);im.style.height="";b.setAttribute("aria-label","Show the picture for shot "+(i+1)+" larger");b.append(im);box.append(b);}else box.append(show(best));
-        const old=make("span","Made from an earlier text of this shot.","small");old.dataset.old=best.text;old.dataset.from=makers.find(m=>m.key===best.maker)?.from||"shot";box.append(old);side.append(box);
-      }
-      if(last&&last.state!=="done")side.append(make("p",last.why,"small"));
-      const more=make("details","","small");more.dataset.of=kind;more.open=open.includes(kind);
-      if(mine.length){more.append(make("summary",mine.length>1?"Details of all "+mine.length:"Details"));const fill=()=>{if(more.open&&more.children.length===1)more.append(...mine.map(x=>facts(x,!(kind==="sound"&&x===best))));};more.ontoggle=fill;fill();side.append(more);}
-      line.append(make("b",title),side);return line;
-    }));
-  });
+  shots.forEach((shot,i)=>{for(const kind in kinds){
+    const home=$(kind+i),more0=home.querySelector("details"),pick0=home.querySelector("select")?.value;
+    const row=make("div","","row"),makers=(state.makers||[]).filter(m=>m.makes===kind),list_=mine(shot,kind);
+    const last=list_[0],best=list_.find(x=>x.state==="done"),menu=make("select");
+    menu.setAttribute("aria-label","Who makes the "+kind+" for shot "+(i+1));
+    menu.append(...makers.map(m=>new Option("with "+m.name,m.key)));
+    menu.value=pick0||state.choices?.[kind]||makers[0]?.key;if(menu.selectedIndex<0)menu.selectedIndex=0;
+    const go=button(best?"Make another":"Make "+kind,()=>order(makers.find(m=>m.key===menu.value),[i]).catch(fail),"mini next order");
+    go.setAttribute("aria-label",(best?"Make another ":"Make ")+kind+" for shot "+(i+1));go.disabled=busy||!!state.active||!makers.length;
+    row.append(go,makers.length>1?menu:make("span","with "+(makers[0]?.name||"nobody yet"),"small"));
+    const now=making().filter(x=>x.makes===kind),at=now.findIndex(x=>x.shot===shot.id);
+    if(at>=0)row.append(make("span",at||state.active.waiting?"Waits":"Working on it…","small"));
+    home.replaceChildren(row);
+    const more=make("details","","small");
+    if(best){
+      const box=make("div","","made");
+      if(kind==="picture"){const b=button("",()=>{more.open=!more.open;},"thumb"),im=show(best);im.style.height="";b.setAttribute("aria-label","Show the picture for shot "+(i+1)+" larger");b.append(im);box.append(b);}else box.append(show(best));
+      const old=make("span","Made from an earlier text of this shot.","small");old.dataset.old=best.text;old.dataset.from=makers.find(m=>m.key===best.maker)?.from||"shot";box.append(old);home.append(box);
+    }
+    if(last&&last.state!=="done")home.append(make("p",last.why,"small"));
+    if(list_.length){more.append(make("summary",list_.length>1?"Details of all "+list_.length:"Details"));more.open=!!more0?.open;
+      const fill=()=>{if(more.open&&more.children.length===1)more.append(...list_.map(x=>facts(x,!(kind==="sound"&&x===best))));};more.ontoggle=fill;fill();home.append(more);}
+  }});
   const lost=media.filter(x=>x.state==="done"&&!shots.some(s=>s.id===x.shot)),box=$("lost");
   box.hidden=!lost.length;box.firstElementChild.textContent=lost.length+(lost.length===1?" file":" files")+" from shots that are not in the list now";
   box.lastElementChild.replaceChildren(...lost.map(x=>facts(x)));oldText();
 }
 function oldText(){
-  shots.forEach((s,i)=>$("made"+i)?.querySelectorAll("[data-old]").forEach(x=>{x.hidden=x.dataset.old===s[x.dataset.from].trim();}));
+  shots.forEach((s,i)=>{for(const k in kinds)$(k+i)?.querySelectorAll("[data-old]").forEach(x=>{x.hidden=x.dataset.old===s[x.dataset.from].trim();});});
+  let any=false;
+  for(const [k,b] of [["picture",$("allPictures")],["sound",$("allSounds")]]){
+    const n=missing(k).length;b.hidden=!n;any||=!!n;b.textContent="Make the missing "+k+"s ("+n+")";b.className="next order";
+  }
+  $("bulk").hidden=!any;
 }
 async function loadMedia(){
   const p=saved;if(!p)return;
   const d=await request(null,{id:p.id});if(p.id===saved?.id){media=d.media;drawMedia();}
 }
-async function order(i,m){
-  const shot=shots[i];if(!m||busy||state.active)return;
-  if(!shot[m.from].trim())return message(m.from==="shot"?"Write what shot "+(i+1)+" shows first.":"Write the sound effects of shot "+(i+1)+" first.",true);
-  if(saved&&!saved.cut.shots.some(s=>s.id===shot.id))dirty=true;
+// Shots with a text and no picture or sound yet. One whose last try ended unknown is left to its own button.
+const from=kind=>kind==="picture"?"shot":"fx";
+const missing=kind=>shots.map((s,i)=>i).filter(i=>shots[i][from(kind)].trim()&&!mine(shots[i],kind).some(x=>x.state==="done")&&mine(shots[i],kind)[0]?.state!=="unknown");
+const listed=xs=>xs.length<2?xs.join(""):xs.slice(0,-1).join(", ")+" and "+xs[xs.length-1];
+async function order(m,which,all=false){
+  if(!m||busy||state.active||!which.length)return;
+  const kind=m.makes,one=kinds[kind][1];
+  if(!all&&!shots[which[0]][m.from].trim())return message(kind==="picture"?"Write what shot "+(which[0]+1)+" shows first.":"Write the sound effects of shot "+(which[0]+1)+" first.",true);
+  if(saved&&which.some(i=>!saved.cut.shots.some(s=>s.id===shots[i].id)))dirty=true;
   if(!await save())return;
-  const p=saved;let traffic;busy=true;controls();
-  try{traffic=await request(null,{ready:m.ai});}finally{busy=false;controls();}
+  const p=saved,ids=which.map(i=>shots[i].id),makers=all?state.makers.filter(x=>x.makes===kind):[m],traffic={};busy=true;controls();
+  try{for(const x of makers)traffic[x.key]=await request(null,{ready:x.ai});}finally{busy=false;controls();}
   if(p!==saved||dirty)return;
-  const last=media.find(x=>x.shot===shot.id&&x.makes===m.makes);
-  if(!await confirmAction("Make "+kinds[m.makes][1]+" for shot "+(i+1)+" with "+m.name+"?",
-    (last?.state==="unknown"?"It is not known how the last try ended, so this can use your plan a second time. ":"")+"This sends one request in your "+m.name+" plan, with "+(m.from==="shot"?"the film’s title, its brief and what this shot shows.":"what this shot shows and its sound effects, for "+Math.min(shot.seconds,180)+" seconds."),
-    "Make "+m.makes,false,false,traffic))return;
+  const what=kind==="picture"?"the film’s title, its brief and what the shot shows":"what the shot shows and its sound effects";
+  const unsure=all?shots.map((s,i)=>i).filter(i=>mine(shots[i],kind)[0]?.state==="unknown"&&!mine(shots[i],kind).some(x=>x.state==="done")):[];
+  const ask=k=>{
+    const x=makers.find(y=>y.key===k);if(all)m=x;
+    return {traffic:traffic[k],title:"Make "+(all?which.length+" "+kind+(which.length>1?"s":""):one+" for shot "+(which[0]+1))+" with "+x.name+"?",
+      detail:all?"This sends "+which.length+(which.length>1?" requests":" request")+" in your "+x.name+" plan, one after the other, for shot"+(which.length>1?"s ":" ")+listed(which.map(i=>i+1))+". Each has "+what+". If one goes wrong, the others go on. Stop ends the rest."+
+          (unsure.length?" Left out, because it is not known how the last try ended: shot"+(unsure.length>1?"s ":" ")+listed(unsure.map(i=>i+1))+".":"")
+        :(mine(shots[which[0]],kind)[0]?.state==="unknown"?"It is not known how the last try ended, so this can use your plan a second time. ":"")+"This sends one request in your "+x.name+" plan, with "+what+(kind==="sound"?", for "+Math.min(shots[which[0]].seconds,180)+" seconds.":".")};
+  };
+  const q=ask(m.key);
+  if(!await confirmAction(q.title,q.detail,"Make "+kind+(which.length>1?"s":""),false,false,q.traffic,makers.length>1?{makers,now:m.key,pick:ask}:null))return;
   if(p!==saved||dirty||busy)return;
   const when=$("when").hidden?"":$("beside").checked?"beside":"wait";
   busy=true;controls();
-  try{await request({do:"make",id:p.id,version:p.version,shot:shot.id,maker:m.key,when});message();await refresh();drawMedia();}finally{busy=false;controls();}
+  try{await request({do:"make",id:p.id,version:p.version,shots:ids,maker:m.key,when});message();await refresh();drawMedia();}finally{busy=false;controls();}
 }
+for(const [k,b] of [["picture","allPictures"],["sound","allSounds"]])$(b).onclick=()=>{
+  const makers=(state.makers||[]).filter(m=>m.makes===k);order(makers.find(m=>m.key===state.choices?.[k])||makers[0],missing(k),true).catch(fail);};
 $("shots").addEventListener("input",oldText);
 function collect(){
   return {title:$("title").value.trim(),brief:$("goal").value.trim(),audience:$("audience").value,
@@ -389,13 +415,15 @@ async function refresh(){
   if(d.active){const w=d.active.waiting&&d.active.step!=="Stopping";
     $("activity").textContent=d.active.title+" · "+(w?"Waiting for "+(rounds(d.active.for)||"the research round to end"):d.active.step);$("stop").textContent=w?"Stop waiting":d.active.make?"Stop":"Stop round";}
   for(const k in names){const m=$("model-"+k);if(m)m.textContent=d.models[k];}
-  if(lastMake && d.active?.round!==lastMake.id && saved?.id===lastActive){
-    const x=lastMake;await loadMedia();const y=media.find(z=>z.id===x.id);
-    if(y)message(y.state==="done"?"The "+y.makes+" is ready in the shot list.":y.why,y.state!=="done"&&y.state!=="stopped");
+  if(lastMake && d.active?.round!==lastMake.orders[0].id && saved?.id===lastActive){
+    const x=lastMake;await loadMedia();const ys=x.orders.map(o=>media.find(z=>z.id===o.id)).filter(Boolean),ok=ys.filter(y=>y.state==="done").length;
+    if(ys.length===1)message(ok?"The "+x.makes+" is ready in the shot list.":ys[0].why,!ok&&ys[0].state!=="stopped");
+    else if(ys.length)message(ok+" of "+ys.length+" "+x.makes+"s are ready in the shot list."+(ok<ys.length?" The shots say what happened to the others.":""),ok<ys.length&&!ys.some(y=>y.state==="stopped"));
   }else if(lastActive && !d.active && saved?.id===lastActive){
     if(current==="pitches")await showRounds();
     else if(!d.problem)message("The round has finished. Open Pitches for the result.");
   }
+  if(lastMake&&d.active?.make&&d.active.make.at!==lastMake.at&&saved?.id===d.active.id)await loadMedia();
   lastActive=d.active?.id||"";lastMake=d.active?.make||null;
 }
 function canLeave(){
@@ -447,7 +475,7 @@ async function pitch(){
 $("pitch").onclick=$("another").onclick=pitch;
 $("stop").onclick=async()=>{
   const job=state.active;
-  if(job&&await confirmAction(job.waiting?"Stop waiting?":job.make?"Stop making this "+job.make.makes+"?":"Stop this Studio round?",job.waiting?"It will not start. Your film and the research rounds stay as they are.":job.make?"The request may have used your plan already. Your film and the research rounds stay as they are.":"Completed steps can still be inspected. Your saved film and research rounds will stay intact.",job.waiting?"Stop waiting":job.make?"Stop":"Stop round",false,true)){
+  if(job&&await confirmAction(job.waiting?"Stop waiting?":job.make?"Stop making "+(job.make.orders.length>1?"the "+job.make.makes+"s?":"this "+job.make.makes+"?"):"Stop this Studio round?",job.waiting?"It will not start. Your film and the research rounds stay as they are.":job.make?"The request that is running may have used your plan already. "+(job.make.orders.length>1?"What is ready stays, and the rest is not sent. ":"")+"Your film and the research rounds stay as they are.":"Completed steps can still be inspected. Your saved film and research rounds will stay intact.",job.waiting?"Stop waiting":job.make?"Stop":"Stop round",false,true)){
     try{await request({do:"stop",id:job.id,round:job.round});await refresh();}catch(e){fail(e);}
   }
 };

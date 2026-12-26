@@ -184,9 +184,11 @@ class Studio:
                 self.problem = "A plan was interrupted, and its film is not there any more."
                 return
             if "make" in old:  # nothing is ever sent a second time by itself
-                self.note(old["id"], dict(old["make"], state="unknown" if old.get("sent") else "stopped", why=
-                          "Trio was closed while this was made. It may have used your plan, and nothing is sent again by itself."
-                          if old.get("sent") else "Trio was closed before this began, so nothing was sent."))
+                for x in old["make"]["orders"][old["make"]["at"]:]:
+                    was = old.get("sent") == x["id"]
+                    self.note(old["id"], dict(x, state="unknown" if was else "stopped", why=
+                              "Trio was closed while this was made. It may have used your plan, and nothing is sent again by itself."
+                              if was else "Trio was closed before this began, so nothing was sent."))
                 self.kept.unlink(missing_ok=True)
                 return
             if old["waiting"] and film["version"] == old["version"]:
@@ -242,7 +244,7 @@ class Studio:
                     "problem": self.problem,
                     "models": {a: m["model"] for a, m in self.models().items()},
                     "makers": [{"key": m.KEY, "name": m.NAME, "makes": m.MAKES, "from": m.FROM, "runs": m.RUNS, "ai": m.AI}
-                               for m in MAKERS.values()]}
+                               for m in MAKERS.values()], "choices": self.choices()}
 
     def media(self, folder):
         f = folder / "media.json"
@@ -313,22 +315,33 @@ class Studio:
                 return {"film": saved}
 
     def order(self, film, q):
-        """The person pressed Make for one shot."""
+        """The person pressed Make, for one shot or for several."""
         m = MAKERS.get(q.get("maker")) if isinstance(q.get("maker"), str) else None
-        shot = next((s for s in film["cut"]["shots"] if s.get("id") == key(q.get("shot"))), None)
-        if not m or not shot:
+        want = q.get("shots")
+        if not isinstance(want, list) or not 1 <= len(want) <= 40 or len({key(x) for x in want}) != len(want):
+            raise ValueError("Choose the shots.")
+        shots = [s for s in film["cut"]["shots"] if s.get("id") in want]
+        if not m or len(shots) != len(want):
             raise ValueError("Save the film first, then make it.")
         if m.RUNS != "plan" or not m.AI or not self.call:
             raise ValueError(f"{m.NAME} can't be started from here yet.")
-        if not shot[m.FROM]:
+        if not all(s[m.FROM] for s in shots):
             raise ValueError("Write what the shot shows first." if m.FROM == "shot" else "Write what one hears first.")
         if q.get("when", "") not in ("", "wait", "beside"):
             raise ValueError("Choose whether this waits.")
         if q.get("when") == "beside" and (no := self.traffic([m.AI])["beside"]):
             raise ValueError(no)
-        entry = {"id": secrets.token_hex(8), "shot": shot["id"], "maker": m.KEY, "name": m.NAME, "makes": m.MAKES,
-                 "text": shot[m.FROM], "time": time.time()}
-        return self.start(film, q.get("when", ""), entry["id"], entry)
+        write(self.root / "choices.json", self.choices() | {m.MAKES: m.KEY} | ({"when": q["when"]} if q.get("when") else {}))
+        orders = [{"id": secrets.token_hex(8), "shot": s["id"], "maker": m.KEY, "name": m.NAME, "makes": m.MAKES,
+                   "text": s[m.FROM], "time": time.time()} for s in shots]
+        return self.start(film, q.get("when", ""), orders[0]["id"], {"makes": m.MAKES, "name": m.NAME, "orders": orders, "at": 0})
+
+    def choices(self):
+        """What the person chose last: who makes pictures and sounds, and if that waits for a round."""
+        try:
+            return read(self.root / "choices.json")
+        except (OSError, ValueError):
+            return {}
 
     def start(self, film, when="", run=None, make=None):
         if self.active:
@@ -386,56 +399,83 @@ class Studio:
         return results
 
     def maker(self, film, run, when):
-        """One picture or sound. Its request is sent once, and what is not known is called unknown."""
-        entry = dict(self.active["make"], state="failed", why="")
-        m, sent = MAKERS[entry["maker"]], False
+        """Pictures or sounds, one after the other. One that goes wrong does not stop the others."""
+        orders, over = self.active["make"]["orders"], ""
         try:
             with self.turn(when, self.check):
                 with self.guard:
                     self.active["waiting"] = False
                     write(self.kept, self.active)
-                self.stage("Checking what is left")
-                if no := (self.budget([m.AI]) or {}).get(m.AI):
-                    raise ValueError(no)
-                shot = next(s for s in film["cut"]["shots"] if s.get("id") == entry["shot"])
-                with tempfile.TemporaryDirectory(prefix="trio-maker-") as tmp:
-                    def call(prompt, apps=()):
-                        nonlocal sent
-                        if sent:
-                            raise RuntimeError("a maker asked twice")
-                        self.stage(f"Making a {m.MAKES} with {m.NAME}")
-                        with self.guard:
-                            self.active["sent"] = sent = True
-                            write(self.kept, self.active)
-                        return self.call(m.AI, Path(tmp), prompt, self.cancel.is_set, apps)
-                    data = m.make(Job(film, shot, Path(tmp), media.MOST[m.MAKES], call))
-                    entry |= media.CHECK[m.MAKES](data)
-                    copy, said = media.even(data) if m.MAKES == "sound" else (None, "")
-                    folder = self.folder(film["id"]) / "media"
-                    folder.mkdir(exist_ok=True)
-                    for kind, body in ((entry["kind"], data), ("mp3", copy)):
-                        if body:
-                            with open(folder / f"{run}.{kind}", "xb") as f:
-                                f.write(body)
-                    entry |= {"state": "done", "size": len(data), "even": bool(copy), "why": said}
+                for i, order in enumerate(orders):
+                    with self.guard:
+                        self.active["make"]["at"] = i
+                        write(self.kept, self.active)
+                    over = self.one(film, order, f" {i + 1} of {len(orders)}" if len(orders) > 1 else "")
+                    if over:
+                        break
         except Closing:
-            entry |= {"state": "stopped", "why": "Trio was closed before this began, so nothing was sent."}
+            over = "Trio was closed before this began, so nothing was sent."
+        except InterruptedError:
+            over = "You stopped it before anything was sent."
         except ValueError as exc:
-            entry["why"] = str(exc)
+            over = str(exc)
         except Exception:
-            entry |= {"state": "unknown", "why": f"{m.NAME} gave no answer that Trio could use. It may have used your plan, and nothing is sent again by itself."} if sent else {
-                "why": "This could not start. Check the sign-in and the limits."}
+            over = "This could not start. Check the sign-in and the limits."
         finally:
             with self.guard:
-                if self.cancel.is_set() and entry["state"] != "done":
-                    entry |= {"state": "stopped", "why": "You stopped it. It may still have used your plan." if sent else "You stopped it before anything was sent."}
                 try:
-                    self.note(film["id"], entry)
+                    known = {x["id"] for x in self.media(self.folder(film["id"]))}
+                    for x in orders:
+                        if x["id"] not in known:
+                            self.note(film["id"], dict(x, state="stopped" if "before" in over else "failed", why=over))
                     self.kept.unlink(missing_ok=True)
                 except (OSError, ValueError):
                     self.problem = "Could not save the latest picture or sound. Check the Studio folder and available space."
                 finally:
                     self.active = None
+
+    def one(self, film, order, number):
+        """One order. Its request is sent once, and what is not known is called unknown. Returns why the
+        others can't be made either, or ""."""
+        entry = dict(order, state="failed", why="", time=time.time())
+        m, sent = MAKERS[entry["maker"]], False
+        try:
+            self.stage("Checking what is left")
+            if no := (self.budget([m.AI]) or {}).get(m.AI):
+                return no
+            shot = next(s for s in film["cut"]["shots"] if s.get("id") == entry["shot"])
+            with tempfile.TemporaryDirectory(prefix="trio-maker-") as tmp:
+                def call(prompt, apps=()):
+                    nonlocal sent
+                    if sent:
+                        raise RuntimeError("a maker asked twice")
+                    self.stage(f"Making {m.MAKES}{number} with {m.NAME}")
+                    with self.guard:
+                        self.active["sent"], sent = entry["id"], True
+                        write(self.kept, self.active)
+                    return self.call(m.AI, Path(tmp), prompt, self.cancel.is_set, apps)
+                data = m.make(Job(film, shot, Path(tmp), media.MOST[m.MAKES], call))
+                entry |= media.CHECK[m.MAKES](data)
+                copy, said = media.even(data) if m.MAKES == "sound" else (None, "")
+                folder = self.folder(film["id"]) / "media"
+                folder.mkdir(exist_ok=True)
+                for kind, body in ((entry["kind"], data), ("mp3", copy)):
+                    if body:
+                        with open(folder / f"{entry['id']}.{kind}", "xb") as f:
+                            f.write(body)
+                entry |= {"state": "done", "size": len(data), "even": bool(copy), "why": said}
+        except InterruptedError:
+            pass
+        except ValueError as exc:
+            entry["why"] = str(exc)
+        except Exception:
+            entry |= {"state": "unknown", "why": f"{m.NAME} gave no answer that Trio could use. It may have used your plan, and nothing is sent again by itself."} if sent else {
+                "why": "This could not start. Check the sign-in and the limits."}
+        stop = self.cancel.is_set()
+        if stop and entry["state"] != "done":
+            entry |= {"state": "stopped", "why": "You stopped it. It may still have used your plan." if sent else "You stopped it before anything was sent."}
+        self.note(film["id"], entry)
+        return "You stopped it before anything was sent." if stop else ""
 
     def worker(self, film, run, when):
         keep = False

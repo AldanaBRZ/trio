@@ -114,7 +114,8 @@ The Research scheduler retains its own existing limit decisions.
 **Pictures and sounds.** Every shot in the shot list has a line for a picture (ChatGPT or Gemini) and one
 for a sound (ChatGPT). Nothing is made by itself: you press the button, see whose plan it uses, and can stop
 it. A request is sent once. If its outcome is not known, Trio says so and does not send it again. Each AI
-works in an empty folder of its own. Trio takes only the one file that it asked for, checks what it is and
+works in an empty folder of its own. "Make the missing pictures" (or sounds) asks once and then makes them one
+after the other: one that goes wrong does not stop the others, and "Stop" ends the rest. Trio takes only the one file that it asked for, checks what it is and
 keeps it in the film's folder. A sound's original is kept too; if `ffmpeg` is found, you hear a copy that is
 as loud as the others. For sounds, only the Sound app of your ChatGPT is on. All other GPT steps in Trio run
 without any connected app.

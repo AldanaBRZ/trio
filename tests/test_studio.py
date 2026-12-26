@@ -515,7 +515,7 @@ class Makers(unittest.TestCase):
         return [{"type": "thread.started", "thread_id": thread}]
 
     def make(self, maker, **more):
-        return self.s.do({"do": "make", "id": self.film["id"], "version": 1, "shot": self.shot, "maker": maker} | more)["round"]
+        return self.s.do({"do": "make", "id": self.film["id"], "version": 1, "shots": [self.shot], "maker": maker} | more)["round"]
 
     def got(self, run):
         self.s.thread.join(8)
@@ -553,7 +553,7 @@ class Makers(unittest.TestCase):
         self.assertNotIn("SECRET", json.dumps(x))
         entry = {"id": "c" * 16, "shot": self.shot, "maker": "chatgpt-sound", "name": "ChatGPT", "makes": "sound", "text": "Tock", "time": 1}
         for sent, state in ((True, "unknown"), (False, "stopped")):
-            studio.write(self.s.kept, {"id": self.film["id"], "round": "c" * 16, "waiting": not sent, "version": 1, "make": entry, "sent": sent})
+            studio.write(self.s.kept, {"id": self.film["id"], "round": "c" * 16, "waiting": not sent, "version": 1, "make": {"orders": [dict(entry, id="d" * 16), entry], "at": 1}, "sent": sent and "c" * 16})
             self.s = self.new()
             self.s.resume()
             self.assertIsNone(self.s.active)
@@ -634,13 +634,48 @@ class Makers(unittest.TestCase):
         self.no = {"gpt": "GPT has 12% of its week left."}
         x = self.got(self.make("chatgpt-sound", version=2))
         self.assertEqual((x["state"], x["why"], len(self.sent)), ("failed", self.no["gpt"], 1))
-        for bad in ({"maker": "blender"}, {"maker": None}, {"shot": "b" * 16}, {"shot": None}, {"version": 1}, {"when": "now"}):
+        for bad in ({"maker": "blender"}, {"maker": None}, {"shots": ["b" * 16]}, {"shots": None}, {"shots": []}, {"shots": [self.shot] * 2}, {"shots": [None]}, {"version": 1}, {"when": "now"}):
             with self.assertRaises(ValueError):
                 self.make(**({"maker": "chatgpt-picture", "version": 2} | bad))
         paid = type("Paid", (), dict(KEY="paid", NAME="Paid", MAKES="picture", FROM="shot", RUNS="money", AI=None))
         with patch.dict(studio.MAKERS, paid=paid), self.assertRaisesRegex(ValueError, "yet"):
             self.make("paid", version=2)
         self.assertEqual(len(self.sent), 1)
+
+    def test_several_one_after_the_other(self):
+        ids = [c * 16 for c in "abcd"]
+        f = film()
+        f["cut"]["shots"] = [dict(seconds=2, shot=f"Shot {c}", voice="", fx="") | {"id": c} for c in ids]
+        self.film = self.s.do({"do": "create", "film": f})["film"]
+        states = lambda: {x["shot"][0]: x["state"] for x in self.s.get({"id": self.film["id"]})["media"]}
+
+        def odd(stop):
+            n = len(self.sent)
+            self.assertEqual(self.s.active["make"]["at"], n - 1)
+            self.assertIn(f"picture {n} of 4", self.s.active["step"])
+            if n == 2:
+                raise RuntimeError
+            self.jpg = b"no picture" if n == 3 else good
+        good, self.gate = self.jpg, odd
+        self.got(self.make("gemini-picture", shots=ids))
+        self.assertEqual((states(), len(self.sent)), (dict(a="done", b="unknown", c="failed", d="done"), 4))
+        self.assertEqual(self.s.get({})["choices"], {"picture": "gemini-picture"})
+        # the person stops at the second one, or the plan runs low before it
+        for how in ("stop", "low"):
+            self.film, self.sent = self.s.do({"do": "create", "film": f})["film"], []
+
+            def end(stop):
+                if how == "stop" and len(self.sent) == 2:
+                    self.s.do({"do": "stop", "id": self.film["id"], "round": self.s.active["round"]})
+                    raise RuntimeError
+                if how == "low":
+                    self.no = {"gemini": "Gemini has 9% of its week left."}
+            self.gate, self.jpg = end, good
+            self.got(self.make("gemini-picture", shots=ids))
+            rest = "stopped" if how == "stop" else "failed"
+            self.assertEqual((states(), len(self.sent)), (dict(a="done", b=rest, c=rest, d=rest), 2 if how == "stop" else 1))
+            self.assertFalse(self.s.kept.exists())
+        self.assertIn("9%", self.s.get({"id": self.film["id"]})["media"][0]["why"])
 
     def test_shot_identifiers(self):
         shots = [dict(seconds=1, shot="x", voice="", fx="", id="a" * 16)] * 2
