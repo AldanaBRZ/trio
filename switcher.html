@@ -1,0 +1,28 @@
+<style nonce="{{NONCE}}">
+#workspaces{display:inline-flex;flex-wrap:wrap;align-items:center;margin:0 auto 0 0;gap:3px;padding:3px;background:var(--card);border:1px solid var(--line);border-radius:14px}
+#workspaces a{font:600 14px/1.35 "Segoe UI",system-ui,sans-serif;letter-spacing:-.01em;color:var(--dim);text-decoration:none;padding:7px 13px;border-radius:10px}
+#workspaces a[aria-current]{background:var(--fill);color:#fff}
+#workspaces a:not([aria-current]):hover{background:var(--soft);color:var(--ink)}
+#workspaces a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:700px){#workspaces{order:-2;margin-right:0}#workspaces a{font-size:13px;padding:7px 10px}}
+</style>
+<nav id="workspaces" aria-label="Trio workspaces">{{LINKS}}</nav>
+<script nonce="{{NONCE}}">
+(() => {
+  // URLs, including existing #all and #study links, stay usable without browser storage.
+  const key = "trio-view-{{MODE}}";
+  try {
+    for (const link of document.querySelectorAll("#workspaces a")) {
+      if (link.hasAttribute("aria-current")) {
+        link.addEventListener("click", e => e.preventDefault());
+        continue;
+      }
+      const hash = sessionStorage.getItem("trio-view-" + link.dataset.mode);
+      if (hash && /^#[a-zA-Z0-9_-]+$/.test(hash)) link.hash = hash;
+    }
+    addEventListener("pagehide", () => {
+      try { sessionStorage.setItem(key, location.hash); } catch {}
+    });
+  } catch {}
+})();
+</script>

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Trio</title>
+<html lang="en"><head><meta charset="utf-8"><title>Trio Research</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style nonce="{{NONCE}}">
 :root{color-scheme:light dark;--bg:#f1f3f9;--card:#fff;--ink:#1f2138;--dim:#5b5e78;--line:#e1e4ee;--soft:#f3f4fa;--claude:#f47230;--gpt:#00b894;--gemini:#257de0;--plum:#7a3b78;--accent:var(--plum);--fill:#7a3b78;--warn:#f8ebf7;--warnline:#c78500;--good:#17652b;--bad:#b3261e;--s1:#6a4ce2;--s2:#c78500;--s3:#e24d8b;--i0:#6a4ce2;--i1:#c23a77;--i2:#946300;--i3:#0f7c95;--i4:#5b7a10;--i5:#c4482f;--i6:#7a3b78;--lowtext:#8a5a00;--lift:0 1px 2px #1f21380a,0 8px 24px #1f21380f;--tint:10%}
@@ -129,7 +129,7 @@ button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration
 @media (max-width:560px){#steps{flex-wrap:wrap;gap:8px}#steps li{flex:1 0 22%}#steps li::before{display:none}}
 @media (prefers-reduced-motion:reduce){.party{display:none}*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
-<header><h1><svg id="mark" width="34" height="32" viewBox="0 0 34 32" aria-hidden="true"><circle cx="17" cy="11" r="9" fill="var(--claude)"/><circle cx="11" cy="21" r="9" fill="var(--gpt)"/><circle cx="23" cy="21" r="9" fill="var(--gemini)"/></svg><span id="word">Trio</span></h1><span id="hneeds" class="hb"></span><span id="hbar" class="hb"><button id="hlimits" aria-label="What is left of each plan. Opens all limits"></button><button id="haway" aria-controls="night">While I'm away</button><button id="hnew" class="main" aria-controls="new">New study</button></span>
+<header><h1 aria-label="Trio Research"><svg id="mark" width="34" height="32" viewBox="0 0 34 32" aria-hidden="true"><circle cx="17" cy="11" r="9" fill="var(--claude)"/><circle cx="11" cy="21" r="9" fill="var(--gpt)"/><circle cx="23" cy="21" r="9" fill="var(--gemini)"/></svg><span id="word" hidden>Trio Research</span></h1>{{SWITCHER}}<span id="hneeds" class="hb"></span><span id="hbar" class="hb"><button id="hlimits" aria-label="What is left of each plan. Opens all limits"></button><button id="haway" aria-controls="night">While I'm away</button><button id="hnew" class="main" aria-controls="new">New study</button></span>
 <span id="crumb" class="st"><button id="all">All studies</button><span class="dim" aria-hidden="true">/</span><span id="mypic"></span><b id="study"></b></span>
 <span id="stops" class="st"><button id="stop" class="stop" hidden>Stop after this step</button> <button id="stopnow" class="stop" hidden>Stop now</button></span><button id="briefgo" class="st">Brief</button><details id="settings" class="st"><summary>Settings</summary><div>
 <div id="setmore"><label id="many"><span>Rounds in a row</span><input id="rounds" type="number" min="1" max="50" value="1"></label><button id="pitch">Pitch topics</button><button id="rename" aria-label="Rename this study">Rename</button><button id="detailsgo">Details</button><details id="pickicon"><summary>Picture</summary><div></div></details></div>

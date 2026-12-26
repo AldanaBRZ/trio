@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""trio: Claude, GPT and Gemini doing research together, each checking the others.
+"""Trio Research and Studio. Claude, GPT and Gemini check each other's work.
 
 Drives the three vendors' own command-line tools (claude, codex, agy), signed in
-with your subscriptions. No API keys: they are removed from the environment, so
-nothing can be billed to one by accident. Python 3.11+, standard library only.
+with your subscriptions. Common API keys are removed from the environment.
+Check saved logins and disable paid overages. Python 3.11+, standard library only.
 
   trio.py doctor                   check the three tools are installed and answer
   trio.py init DIR [--from REPO]   start a study (REPO: a folder or a git URL)
@@ -24,6 +24,7 @@ import argparse, concurrent.futures as cf, contextlib, datetime as dt, fcntl, ha
 import http.server, json, math, os, re, secrets, shutil, signal, socket, subprocess, sys
 import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
+import workspaces
 
 CONFIG = """\
 # Strongest model each plan offers, and a cheaper one for routine work. A choice made on the
@@ -335,7 +336,10 @@ need a design choice or judgement after all, do not make it: say so in open_prob
 
 AIS = ("claude", "gpt", "gemini")
 KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY",
-        "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_API_KEY")
+        "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_API_KEY", "GEMINI_ACCESS_TOKEN",
+        "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_GENAI_USE_VERTEXAI", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN", "AZURE_OPENAI_API_KEY")
 # Agents may not change these: the goal, the record, and files the CLIs load as settings.
 PROTECTED = ("BRIEF.md", "LOG.md", "results", "CLAUDE.md", "AGENTS.md", "GEMINI.md",
              ".claude", ".codex", ".agents", ".gemini", ".mcp.json", ".gitignore")
@@ -390,7 +394,7 @@ Take it into account, then carry on with the task in _trio/TASK.md from where yo
 Finish with the JSON it asks for."""
 
 
-def command(ai, cfg, last, prompt=ASK, session=None):
+def command(ai, cfg, last, prompt=ASK, session=None, *, planning=False):
     """The command line for one unattended step, limited to the current folder.
     With `session`, it carries on that conversation instead of starting a new one."""
     m, e = cfg["model"], cfg["effort"]
@@ -401,16 +405,19 @@ def command(ai, cfg, last, prompt=ASK, session=None):
         cmd = ["claude", "-p", prompt, "--model", m, "--effort", e,
                "--output-format", "stream-json", "--verbose",
                "--permission-mode", "acceptEdits", "--permission-prompts", "none",
-               "--allowedTools", "WebSearch,WebFetch", "--setting-sources", "user",
+               *(["--tools", "Read", "--restricted"] if planning else ["--allowedTools", "WebSearch,WebFetch"]),
+               "--setting-sources", "user",
                "--strict-mcp-config", "--settings", json.dumps(settings)]
         cmd += ["--resume", session] if session else []
-        return cmd + (["--fallback-model", cfg["fallback"]] if cfg.get("fallback") else [])
+        return cmd + (["--fallback-model", cfg["fallback"]] if cfg.get("fallback") and not planning else [])
     if ai == "gpt":
-        return ["codex", "exec", "-m", m, "--effort", e, "-s", "workspace-write",
-                "--web-search", "live", "--skip-git-repo-check", "--json",
+        return ["codex", "exec", "-m", m, "--effort", e, "-s", "read-only" if planning else "workspace-write",
+                "-c", 'forced_login_method="chatgpt"', "-c", 'model_provider="openai"',
+                "--web-search", "disabled" if planning else "live", "--skip-git-repo-check", "--json",
                 "-o", str(last), *(["resume", session] if session else []), prompt]
     # --no-server: otherwise the work goes on in a shared server after agy is stopped
     return ["agy", "-p", prompt, "--model", m, "--effort", e, "--sandbox", "--no-server",
+            "--settings", '{"useG1Credits":false,"allowNonWorkspaceAccess":false}' if planning else '{"useG1Credits":false}',
             "--output-format", "stream-json", *(["--conversation", session] if session else [])]
 
 
@@ -545,20 +552,20 @@ def refused(error):
         r"(unknown|invalid|unsupported|unrecogni[sz]ed) (\w+ )?model", e) and not re.search(r"limit|quota|capacity|overloaded|busy|tempor", e))
 
 
-def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, used=None):
+def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, used=None, *, rules=None):
     """Give one AI a task in its folder. Returns its closing JSON, which has key `need`.
     `used` is a dict that gets the name of the model that answered, if the tool tells.
     poll() may return ("off", "") to stop it, or ("nudge", text) to tell it something."""
     todo = folder / "_trio" / "TASK.md"
-    todo.write_text(RULES + "\n# Your task\n" + task + "\n")
+    todo.write_text((RULES if rules is None else rules) + "\n# Your task\n" + task + "\n")
     env = {k: v for k, v in os.environ.items() if k not in KEYS}
     prompt, session, tries = ASK, None, 0
     with tempfile.TemporaryDirectory() as tmp:
         last = Path(tmp) / "last.txt"
-        while tries < 2:  # a second try covers a reply without the JSON
+        while tries < (1 if rules is not None else 2):  # Studio has a fixed call budget
             last.unlink(missing_ok=True)
             try:
-                got, cut = run_cli(ai, command(ai, cfg, last, prompt, session), folder, env,
+                got, cut = run_cli(ai, command(ai, cfg, last, prompt, session, planning=rules is not None), folder, env,
                                    minutes, last, poll)
             except FileNotFoundError as e:
                 raise Unavailable(f"{e.filename} is not installed")
@@ -2893,7 +2900,11 @@ def limits_gpt(run):
             rows.append({"name": {300: "5-hour", 10080: "Week"}.get(mins, f"{mins} min"),
                          "left": 100 - w["usedPercent"], "resets": w.get("resetsAt")})
     c = r.get("credits") or {}
-    balance = float(c["balance"]) if c.get("hasCredits") and c.get("balance") else None
+    # Distinguish an explicit zero from missing or contradictory credit data.
+    # Studio requires an explicit zero. Research can still show a known balance.
+    amount = float(c["balance"]) if c.get("balance") is not None else None
+    no_credits = c.get("hasCredits") is False and c.get("unlimited", False) is False
+    balance = amount or (0 if no_credits else None)
     free, resets = full.get("rateLimitResetCredits"), None
     if isinstance(free, dict) and free.get("availableCount") is not None:
         # Soonest first. None is one that does not expire. The list can be shorter than
@@ -2979,7 +2990,7 @@ class Limits:
 DOCS = {"LOG": "LOG.md", "CLAIMS": "CLAIMS.md", "PITCHES": "PITCHES.md", "BRIEF": "BRIEF.md"}
 
 
-PARTS_OF_PAGE = ("trio.py", "view.py", "page.html")
+PARTS_OF_PAGE = workspaces.FILES
 HERE = Path(__file__).resolve().parent
 
 
@@ -4089,6 +4100,63 @@ class Server(http.server.ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address
 
 
+@contextlib.contextmanager
+def workspace_lock(path):
+    """Keep edits from two Trio servers from overwriting one another."""
+    with path.open("a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+@contextlib.contextmanager
+def workspace_turn(name):
+    line = Line("turn", name, "workspace:" + name, turn_rank)
+    try:
+        if not line.take():
+            raise ValueError("Another round has the turn. Try again when it finishes.")
+        yield
+    finally:
+        line.leave()
+
+
+def workspace_budget(team):
+    """Fresh plan readings only. Research overrides, stale readings and credits never qualify."""
+    if "claude" in team:
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                status = subprocess.run(["claude", "auth", "status"], cwd=d, capture_output=True,
+                                        stdin=subprocess.DEVNULL, check=True, timeout=20,
+                                        env={k: v for k, v in os.environ.items() if k not in KEYS})
+                authorized = json.loads(status.stdout).get("authMethod") == "claude.ai"
+        except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+            authorized = False
+        if not authorized:
+            raise ValueError("Sign in to Claude Code with a Claude subscription or deselect Claude.")
+    if "gpt" in team:
+        try:
+            with codex_server() as ask:
+                authorized = ask("account/read", {"refreshToken": False})["account"]["type"] == "chatgpt"
+        except Exception:
+            authorized = False
+        if not authorized:
+            raise ValueError("Sign in to Codex with ChatGPT or deselect GPT.")
+    limits = Limits()
+    limits.listed = {a: time.time() for a in team}
+    with cf.ThreadPoolExecutor(max_workers=len(team)) as pool:
+        list(pool.map(limits.read, team))
+    keep = plan(own=True)["keep"]
+    for ai in team:
+        info = limits.last.get(ai, {})
+        values = {r["name"]: r.get("left") for r in info.get("rows", [])}
+        if info.get("failed") or any(values.get(k) is None for k in ("5-hour", "Week")):
+            raise ValueError(f"{NAMES[ai]} did not report both plan limits. Retry later or deselect it.")
+        if ai == "gpt" and info.get("balance") != 0:
+            raise ValueError("Codex could not confirm zero spendable credits. Deselect GPT or check the account.")
+        floor = max(KEEP, keep[ai])
+        if any(not isinstance(v, (int, float)) or not floor < v <= 100 for v in values.values()):
+            raise ValueError(f"{NAMES[ai]} must have more than {floor}% left on its plan. Wait for a reset.")
+
+
 def make_server(path, handed=None, ports=PORTS, options=()):
     """The page's server, on this computer only. Returns it and a function that makes a
     link. A link works once. It gives the browser a cookie that scripts cannot read, so the
@@ -4099,7 +4167,10 @@ def make_server(path, handed=None, ports=PORTS, options=()):
     page = house.page() if path else None
     key, ticket = handed["secrets"] if handed else (secrets.token_urlsafe(32),
                                                     secrets.token_urlsafe(32))
-    html = (HERE / "page.html").read_text(encoding="utf-8")
+    pages = workspaces.pages(HERE)
+    apps = {"/api/" + m.key: m.factory(home() / m.key, ask_ai, tomllib.loads(CONFIG)["ai"],
+                                     workspace_lock, workspace_turn, workspace_budget)
+            for m in workspaces.MODES if m.factory}
 
     def same(a, b):
         return hmac.compare_digest((a or "").encode(), b.encode())
@@ -4116,6 +4187,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                          ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
                          ("Content-Security-Policy", "default-src 'none'; connect-src 'self'; "
                           f"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+                          + ("media-src blob:; " if self.path.split("?")[0] == "/studio" else "") +
                           "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"), *headers):
                 self.send_header(k, v)
             self.end_headers()
@@ -4138,18 +4210,21 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                 links.discard(q["link"])
                 return self.send(303, "", "text/plain", headers=(("Location", "/"), (
                     "Set-Cookie", f"{name}={ticket}; Path=/; HttpOnly; SameSite=Strict")))
-            if url.path in ("/", "/open"):
+            if url.path in pages or url.path == "/open":
                 cookies = dict(c.strip().partition("=")[::2]
                                for c in self.headers.get("Cookie", "").split(";"))
                 if not self.right_host() or not same(cookies.get(name), ticket):
                     return self.send(403, "This page has been closed. Press Enter in the Trio "
                                      "window, or double-click Trio again.", "text/plain")
                 nonce = secrets.token_urlsafe(16)
+                html = pages.get(url.path, pages["/"])
                 return self.send(200, html.replace("{{NONCE}}", nonce).replace("{{KEY}}", key),
                                  "text/html", nonce)
             if not self.allowed():
                 return None
             try:
+                if url.path in apps:
+                    return self.send(200, apps[url.path].get(q))
                 if url.path == "/home":
                     return self.send(200, house.look())
                 if url.path == "/brief":
@@ -4173,9 +4248,14 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                 return None
             try:
                 size = int(self.headers.get("Content-Length", 0))
-                if size > 1_000_000:
+                if not 0 < size <= 1_000_000:
                     raise ValueError("Too long.")
                 q = json.loads(self.rfile.read(size))
+                path = urllib.parse.urlsplit(self.path).path
+                if path in apps:
+                    return self.send(200, apps[path].do(q))
+                if path != "/do":
+                    return self.send(404, {"error": "not found"})
                 if q.get("do") == "load-new":
                     check_new()
                     self.send(200, {})
@@ -4219,7 +4299,10 @@ def make_server(path, handed=None, ports=PORTS, options=()):
 
     def check_new():
         """Do not swap to a version that cannot even start."""
-        p = subprocess.run([sys.executable, "-B", "-c", "import trio, view", ], cwd=HERE,
+        if any(app.busy() for app in apps.values()):
+            raise ValueError("Let the active workspace finish or stop its round before reloading.")
+        p = subprocess.run([sys.executable, "-B", "-c",
+                            "import trio, view, workspaces; workspaces.pages(trio.HERE)"], cwd=HERE,
                            capture_output=True, text=True, timeout=30)
         if p.returncode:
             raise ValueError("The new version does not start, so this one stays: "
@@ -4243,6 +4326,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
         links.add(code := secrets.token_urlsafe(24))
         return f"http://{HOST}:{server.server_port}/open?link={code}"
     server.house = house
+    server.apps = apps
     return server, link, page
 
 
@@ -4282,6 +4366,8 @@ def ui(path, handed=None, no_open=False):
                 threading.Event().wait()
     finally:
         server.shutdown()
+        for app in server.apps.values():
+            app.close()
         kids = [c for _, _, c in server.house.children()]
         for c in kids:
             c.terminate()
