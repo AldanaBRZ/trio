@@ -726,6 +726,7 @@ class Web(Base):
 
     def test_new_version_loads_and_the_run_goes_on(self):
         for f in self.m.PARTS_OF_PAGE: (self.t / f).parent.mkdir(exist_ok=True); shutil.copy(HERE.parent / f, self.t / f)
+        g = self.t / "makers/google.py"; g.write_text(g.read_text().replace('    if urllib.parse.urlsplit(url).scheme != "https":', '    if key: return b"{}"\n    if urllib.parse.urlsplit(url).scheme != "https":', 1)); secret = "AI" "zaINVENTED-key_for.a.test-0123456789"  # Google's stand-in
         p = subprocess.Popen([sys.executable, "-u", self.t / "trio.py", "ui", self.d, "--no-open"], env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.addCleanup(lambda: (p.poll() is None and p.kill(), p.stdout.close(), p.stdin.close(), p.wait()))
         link = next(m for m in (re.search(r"localhost:(\d+)(/open\S+)", p.stdout.readline()) for _ in range(9)) if m); self.port = int(link[1])
@@ -735,14 +736,19 @@ class Web(Base):
         def tries():
             try: return look()
             except (OSError, http.client.HTTPException): return None
+        paid = lambda: json.loads(self.req("GET", "/api/studio")[1])["google"]["on"]; self.assertFalse(paid()); self.assertEqual(self.req("POST", "/api/studio", {"do": "google", "key": secret + "!", "limit": 5})[0], 400); r = self.req("POST", "/api/studio", {"do": "google", "key": secret, "limit": 5}); self.assertEqual((r[0], paid()), (200, True)); self.assertNotIn(secret, r[1])
         (self.ctl / "hang-gpt").touch(); self.req("POST", "/do", {"do": "pitch"}); kid = self.kid("gpt"); self.assertFalse(look()["update"])
         (self.t / "page.html").write_text((self.t / "page.html").read_text().replace("<title>Trio", "<title>Newer")); self.assertTrue(look()["update"])
         good = (self.t / "view.py").read_text(); (self.t / "view.py").write_text("oops("); self.assertEqual(self.req("POST", "/do", {"do": "load-new"})[0], 400); self.assertTrue(look()["busy"]); (self.t / "view.py").write_text(good)
         self.assertEqual(self.req("POST", "/do", {"do": "load-new"})[0], 200); time.sleep(0.6)
         self.assertFalse(self.until(tries)["update"]); self.assertIn("<title>Newer", self.req("GET", "/studies", key=None, cookie=cookie)[1])
         self.assertTrue(look()["busy"]); self.assertTrue(alive(kid))
-        for f in Path(f"/proc/{p.pid}").glob("[ce][mn][dv]*"): self.assertNotIn(self.key.encode(), f.read_bytes())
+        self.assertTrue(paid())  # the new version has the key, by a pipe and not by a file
+        self.assertNotIn(self.key, Path(f"/proc/{p.pid}/cmdline").read_text()); self.assertNotIn(secret, Path(f"/proc/{p.pid}/cmdline").read_text())
+        for f in ("environ", "mem"): self.assertRaises(PermissionError, Path(f"/proc/{p.pid}/{f}").read_bytes)
+        for x in ("/", "/studio", "/look?from=-1", "/api/studio", "/api/studio?key=1", "/api/studio?google=1", "/studies"): self.assertNotIn(secret, self.req("GET", x)[1])
         p.send_signal(signal.SIGHUP); p.wait(40); self.until(lambda: not alive(kid))  # closing the window still stops them
+        self.assertNotIn(secret, p.stdout.read()); self.assertFalse([f for f in self.t.rglob("*") if f.is_file() and not f.is_symlink() and secret.encode() in f.read_bytes()])
 
     def test_run_approve_stop_now(self):
         look = lambda: json.loads(self.req("GET", "/look?from=-1")[1])

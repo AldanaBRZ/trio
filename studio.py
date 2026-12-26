@@ -21,7 +21,7 @@ import time
 import draft
 import hand
 import media
-from makers import MAKERS, pc, scenes
+from makers import MAKERS, google, pc, scenes
 
 TEAM = ("claude", "gpt", "gemini")
 HAND = ("hand", "hand-folder", "hand-take", "hand-skip", "hand-end")
@@ -128,7 +128,8 @@ def key(value):
 
 class Job:
     """One order for a maker. See makers/__init__.py."""
-    def __init__(self, film, shot, folder, most, call, ask=None, extra=None):
+    def __init__(self, film, shot, folder, most, call, ask=None, extra=None, pay=None, google=None, check=None):
+        self.pay, self.google, self.check = pay, google, check
         self.film, self.shot, self.folder, self.most, self.call = film, shot, folder, most, call
         self.ask, self.extra = ask, extra or {}
         self.seconds = shot["seconds"]
@@ -165,6 +166,7 @@ class Studio:
         self.cancel = threading.Event()
         self.closed = False
         self.problem = ""
+        self.google = google.Account(root.with_name("google.json"))  # what was spent; the key itself is only in memory
         self.wait = None  # what the person makes by hand on another website now
 
     def folder(self, ident):
@@ -201,7 +203,7 @@ class Studio:
                 for x in old["make"]["orders"][old["make"]["at"]:]:
                     was = old.get("sent") == x["id"]
                     self.note(old["id"], dict(x, state="unknown" if was else "stopped", why=
-                              "Trio was closed while this was made. It may have used your plan, and nothing is sent again by itself."
+                              f"Trio was closed while this was made. It may have {'cost money' if x.get('paid') else 'used your plan'}, and nothing is sent again by itself."
                               if was else "Trio was closed before this began, so nothing was sent."))
                 self.kept.unlink(missing_ok=True)
                 return
@@ -242,6 +244,14 @@ class Studio:
                     return read(folder / ("round-" + key(q["round"]) + ".json"))
                 if "draft" in q:
                     return self.look(read(folder / "film.json"), q)
+                if "price" in q:
+                    film, m = read(folder / "film.json"), MAKERS.get(q["price"])
+                    shots = [{"id": "", "seconds": film["seconds"]}] if m and m.MAKES == "music" else [s for s in film["cut"]["shots"] if s.get("id") == q.get("shot")]
+                    if not m or m.RUNS != "money" or not shots:
+                        raise ValueError("Save the film first, then make it.")
+                    now = self.google.state()
+                    return {"cost": self.price(film, m, shots), "seconds": google.long(shots[0]), "left": round(max(0, now["limit"] - now["spent"]), 2), "limit": now["limit"],
+                            "picture": m.MAKES == "clip" and bool(draft.latest(self.media(folder), shots[0]["id"], "picture", text=shots[0]["shot"]))}
                 if "media" in q:
                     return self.file(folder, key(q["media"]), q.get("original") == "1")
                 p = read(folder / "film.json")
@@ -267,6 +277,7 @@ class Studio:
                     "active": self.active | self.bar() | {"for": self.seen[1].get("working", []) if self.active["waiting"] else []} if self.active else None, "unreadable": broken,
                     "problem": self.problem,
                     "models": {a: m["model"] for a, m in self.models().items()},
+                    "google": self.google.state(),
                     "makers": [{"key": m.KEY, "name": m.NAME, "makes": m.MAKES, "from": m.FROM, "runs": m.RUNS, "ai": m.AI, "of": getattr(m, "OF", "")}
                                for m in MAKERS.values() if self.offers(m)],
                     "drafts": any(self.has(t) for t in pc.TOOLS if t != "blender"), "choices": self.choices()}
@@ -405,7 +416,7 @@ class Studio:
         return path.read_bytes(), media.TYPES[kind]
 
     def do(self, q):
-        if not isinstance(q, dict) or q.get("do") not in ("create", "save", "pitch", "stop", "delete", "make", "draft", *HAND):
+        if not isinstance(q, dict) or q.get("do") not in ("create", "save", "pitch", "stop", "delete", "make", "draft", "google", *HAND):
             raise ValueError("Unknown Studio action.")
         with self.guard:
             if self.closed:
@@ -417,6 +428,8 @@ class Studio:
                 self.active["step"] = "Stopping"
                 return {}
             self.root.mkdir(parents=True, exist_ok=True)
+            if q["do"] == "google":
+                return self.connect(q)
             if q["do"] in HAND:
                 return self.by_hand(q)
             with self.lock(self.root / ".edit"):
@@ -459,6 +472,22 @@ class Studio:
                 write(folder / "film.json", saved)
                 return {"film": saved}
 
+    def connect(self, q):
+        """The person's own key, their limit for a month, or neither of them any more."""
+        if self.active and "make" in self.active and MAKERS[self.active["make"]["orders"][0]["maker"]].RUNS == "money":
+            raise ValueError("Wait until Google has finished, or stop it first.")
+        if q.get("remove") is True:
+            self.google.remove()
+        elif "key" in q:
+            self.google.connect(q["key"], q.get("limit"))
+        else:
+            self.google.limit(q.get("limit"))
+        return {"google": self.google.state()}
+
+    def price(self, film, m, shots):
+        """What the page asks about, and what the person agreed to."""
+        return round(sum(m.cost(s) for s in shots), 2)
+
     def order(self, film, q):
         """The person pressed Make, for one shot or for several."""
         m = MAKERS.get(q.get("maker")) if isinstance(q.get("maker"), str) else None
@@ -466,15 +495,23 @@ class Studio:
         if not isinstance(want, list) or not 1 <= len(want) <= 40 or len({key(x) for x in want}) != len(want):
             raise ValueError("Choose the shots.")
         shots = [s for s in film["cut"]["shots"] if s.get("id") in want]
+        if m and m.MAKES == "music" and m.RUNS == "money" and want == [film["id"]]:
+            shots = [{"id": "", "seconds": film["seconds"], "music": film["cut"]["music"]}]  # the music belongs to the whole film
         if not m or len(shots) != len(want):
             raise ValueError("Save the film first, then make it.")
-        if not (self.has(m.TOOL) and self.card if m.RUNS == "pc" else m.RUNS == "plan" and self.call):
+        if not (self.has(m.TOOL) and self.card if m.RUNS == "pc" else self.google.key if m.RUNS == "money" else m.RUNS == "plan" and self.call):
             raise ValueError(f"{m.NAME} can't be started from here yet.")
         of = getattr(m, "OF", "")
         if m.MAKES == "scene" or of:
             return self.scene(film, q, m, shots)
         if not all(s[m.FROM] for s in shots):
             raise ValueError("Write what the shot shows first." if m.FROM == "shot" else "Write what one hears first.")
+        if m.RUNS == "money":
+            if q.get("cost") != self.price(film, m, shots):
+                raise ValueError("The price is another one now. Look at it again.")
+            if draft.quiet(shots[0][m.FROM]) if m.MAKES == "music" else film["format"] not in ("16:9", "9:16"):
+                raise ValueError("The music direction asks for silence." if m.MAKES == "music" else "Google makes videos only in 16:9 and 9:16.")
+            q = q | {"when": ""}
         if m.RUNS == "pc":
             if m.MAKES == "voice" and not all(pc.spoken(s["voice"], m.LANG) for s in shots):
                 raise ValueError(f"There is no {'English' if m.LANG == 'en' else 'Spanish'} text for this voice.")
@@ -487,7 +524,7 @@ class Studio:
             raise ValueError(no)
         write(self.root / "choices.json", self.choices() | {m.MAKES: m.KEY} | ({"when": q["when"]} if q.get("when") else {}))
         orders = [{"id": secrets.token_hex(8), "shot": s["id"], "maker": m.KEY, "name": m.NAME, "makes": m.MAKES,
-                   "text": s[m.FROM], "time": time.time()} for s in shots]
+                   "text": s[m.FROM], "time": time.time()} | ({"paid": m.cost(s)} | ({"own": True} if m.MAKES == "clip" else {}) if m.RUNS == "money" else {}) for s in shots]
         return self.start(film, q.get("when", ""), orders[0]["id"], {"makes": m.MAKES, "name": m.NAME, "orders": orders, "at": 0})
 
     def scene(self, film, q, m, shots):
@@ -542,6 +579,8 @@ class Studio:
         return {"round": run}
 
     def offers(self, m):
+        if m.RUNS == "money":
+            return bool(self.google.key)
         return self.has(m.TOOL) if m.RUNS == "pc" else self.has(getattr(m, "NEEDS", "")) or not hasattr(m, "NEEDS")
 
     def has(self, tool):
@@ -854,7 +893,8 @@ class Studio:
         """Pictures or sounds, one after the other. One that goes wrong does not stop the others."""
         orders, over = self.active["make"]["orders"], ""
         try:
-            with self.turn(when, self.check):
+            paid = MAKERS[orders[0]["maker"]].RUNS == "money"  # it uses no plan, so it needs no line beside the research
+            with contextlib.nullcontext() if paid else self.turn(when, self.check):
                 with self.guard:
                     self.active["waiting"] = False
                     write(self.kept, self.active)
@@ -879,6 +919,7 @@ class Studio:
                     known = {x["id"] for x in self.media(self.folder(film["id"]))}
                     for x in orders:
                         if x["id"] not in known:
+                            x = {k: v for k, v in x.items() if k != "paid"}
                             self.note(film["id"], dict(x, state="stopped" if "before" in over else "failed", why=over))
                     self.kept.unlink(missing_ok=True)
                 except (OSError, ValueError):
@@ -890,12 +931,13 @@ class Studio:
         """One order. Its request is sent once, and what is not known is called unknown. Returns why the
         others can't be made either, or ""."""
         entry = dict(order, state="failed", why="", time=time.time())
+        entry.pop("paid", None)
         m, sent = MAKERS[entry["maker"]], False
         try:
             self.stage("Checking what is left")
-            if no := (self.budget([m.AI]) or {}).get(m.AI):
+            if m.AI and (no := (self.budget([m.AI]) or {}).get(m.AI)):
                 return no
-            shot = next(s for s in film["cut"]["shots"] if s.get("id") == entry["shot"])
+            shot = next((s for s in film["cut"]["shots"] if s.get("id") == entry["shot"]), None) if entry["shot"] else {"id": "", "seconds": film["seconds"]}
             with tempfile.TemporaryDirectory(prefix="trio-maker-") as tmp:
                 def call(prompt, apps=()):
                     nonlocal sent
@@ -918,11 +960,43 @@ class Studio:
                     (Path(tmp) / "_trio").mkdir()
                     return self.ask(m.AI, self.models()[m.AI], Path(tmp), prompt, field, 15,
                                     poll=lambda _: ("off", "") if self.cancel.is_set() else None, rules=rules)
+
+                def pay(send):
+                    """Writes down the price, sends the one request, and waits for it. A stop ends only the waiting."""
+                    nonlocal sent
+                    self.google.reserve(entry["id"], order["paid"], f"{m.NAME}: {film['title']}")
+                    entry["paid"] = order["paid"]
+                    self.stage(f"Making {m.MAKES}{number} with {m.NAME}")
+                    with self.guard:
+                        self.active["sent"], sent = entry["id"], True
+                        write(self.kept, self.active)
+                    got = {}
+
+                    def work():
+                        try:
+                            got["back"] = send(self.google)
+                        except Exception as exc:
+                            got["error"] = exc
+                    t = threading.Thread(target=work, daemon=True)
+                    t.start()
+                    while t.is_alive():
+                        t.join(0.3)
+                        if self.cancel.is_set():
+                            raise InterruptedError()
+                    if "error" in got:
+                        if isinstance(got["error"], google.Free):
+                            self.google.free(entry["id"])
+                            entry.pop("paid", None)
+                        raise got["error"]
+                    return got["back"]
                 back = {}
+                if m.RUNS == "money" and m.MAKES == "clip" and (pic := draft.latest(self.media(self.folder(film["id"])), shot["id"], "picture", text=shot["shot"])):
+                    data, kind = self.file(self.folder(film["id"]), pic["id"], True)
+                    back = {"picture": (kind, data)}
                 if "was" in order:
                     back = {"repair": {"program": read(self.folder(film["id"]) / "media" / f"{key(order['was'])}.json")["code"]}
                             | ({"what the person wants changed": order["wish"]} if order["wish"] else {"what Blender said": order["wrong"]})}
-                data = m.make(Job(film, shot, Path(tmp), media.MOST[m.MAKES], call, ask, back))
+                data = m.make(Job(film, shot, Path(tmp), media.MOST[m.MAKES], call, ask, back, pay, self.google, self.check))
                 entry |= media.CHECK[m.MAKES](data)
                 copy, said = media.even(data) if m.MAKES == "sound" else (None, "")
                 folder = self.folder(film["id"]) / "media"
@@ -937,11 +1011,11 @@ class Studio:
         except ValueError as exc:
             entry["why"] = str(exc)
         except Exception:
-            entry |= {"state": "unknown", "why": f"{m.NAME} gave no answer that Trio could use. It may have used your plan, and nothing is sent again by itself."} if sent else {
+            entry |= {"state": "unknown", "why": f"{m.NAME} gave no answer that Trio could use. It may have {'cost money' if m.RUNS == 'money' else 'used your plan'}, and nothing is sent again by itself."} if sent else {
                 "why": "This could not start. Check the sign-in and the limits."}
         stop = self.cancel.is_set()
         if stop and entry["state"] != "done":
-            entry |= {"state": "stopped", "why": "You stopped it. It may still have used your plan." if sent else "You stopped it before anything was sent."}
+            entry |= {"state": "stopped", "why": ("You stopped it. It counts as paid, because Google may have made it." if m.RUNS == "money" else "You stopped it. It may still have used your plan.") if sent else "You stopped it before anything was sent."}
         self.note(film["id"], entry)
         return "You stopped it before anything was sent." if stop else ""
 

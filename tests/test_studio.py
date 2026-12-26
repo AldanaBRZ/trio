@@ -3,6 +3,9 @@ import contextlib
 import http.client
 import io
 import json
+import urllib.error
+import math
+import base64
 import os
 import re
 from pathlib import Path
@@ -588,6 +591,87 @@ open("/film/out." + ("mp4" if job["clip"] else "png"), "wb").write(mp4 if job["c
             self.code = code; z = self.order("claude-scene"); z = self.order("blender-picture", scene=z["id"]); self.assertEqual((z["state"], "fault" in z), ("failed", False), z); self.assertIn(why, z["why"])
         self.code = "# slow, so that one can stop it"; z = self.order("claude-scene"); threading.Timer(1.5, lambda: self.s.do({"do": "stop", "id": self.film["id"], "round": self.s.active["round"]})).start(); began = time.time(); z = self.order("blender-clip", scene=z["id"]); self.assertEqual(z["state"], "stopped"); self.assertLess(time.time() - began, 10)
         with patch.object(studio.scenes, "MEMORY", 1000): z = self.order("blender-clip", scene=z["scene"]); self.assertIn("too much memory", z["why"])
+
+    GKEY = "AI" "zaINVENTED-key_for.a.test-0123456789"
+
+    def google(self, limit=5, **answers):
+        """Google's stand-in: it answers by the start of the path, and notes what it was asked."""
+        g, self.asked = studio.google, []
+        file = "files/abc-1"; clip = {"id": "v1_x", "steps": [{"type": "user_input", "content": [{"type": "video", "uri": "no"}]}, {"type": "model_output", "content": [{"type": "video", "uri": g.ROOT + file + ":download?alt=media"}]}]}
+        song = {"id": "v1_y", "steps": [{"type": "model_output", "content": [{"type": "text", "text": "x"}, {"type": "audio", "data": base64.b64encode(self.wav).decode()}]}]}
+        self.answers = {"GET models": b"{}", "GET " + file: b'{"state": "ACTIVE"}', "GET " + file + ":download?alt=media": self.mp4(4), "DELETE ": b"", "clip": clip, "song": song} | answers
+
+        def send(method, url, key=None, body=None, limit=30, most=0):
+            self.asked.append((method, url, key, body)); path = f"{method} {url.removeprefix(g.ROOT)}"
+            got = self.answers["song" if body["model"] == g.SONG else "clip"] if body else next(v for k, v in sorted(self.answers.items(), key=lambda x: -len(x[0])) if path.startswith(k))
+            got = got.pop(0) if isinstance(got, list) else got
+            if isinstance(got, Exception): raise got
+            return json.dumps(got).encode() if isinstance(got, dict) else got
+        self.s.google.send = send
+        self.film["cut"]["music"] = "A quiet pulse"; self.film = self.s.do({"do": "save", "id": self.film["id"], "version": self.film["version"], "film": {k: v for k, v in self.film.items() if k not in ("id", "version", "updated")}})["film"]
+        self.s.do({"do": "google", "key": f" {self.GKEY}\n", "limit": limit})
+
+    def error(self, code, name="", to=""): return urllib.error.HTTPError("https://secret/" + self.GKEY, code, "x", {"Location": to}, io.BytesIO(json.dumps({"error": {"code": name, "message": "SECRET-TEXT"}}).encode()))
+
+    def pay(self, maker="google-clip-720p", shot=None):
+        shot = self.film["id"] if maker == "google-music" else shot or self.shot
+        p = self.s.get({"id": self.film["id"], "price": maker, "shot": shot}); self.s.do({"do": "make", "id": self.film["id"], "version": self.film["version"], "shots": [shot], "maker": maker, "cost": p["cost"]}); self.s.thread.join(20); self.assertIsNone(self.s.active)
+        return p, self.s.media(self.s.folder(self.film["id"]))[0]
+
+    def test_google_is_paid_once(self):
+        paid = lambda: [m["key"] for m in self.s.get({})["makers"] if m["runs"] == "money"]; self.assertEqual(paid(), [])
+        for bad in ({}, {"key": "x"}, {"key": 5, "limit": 5}, {"key": self.GKEY + " a", "limit": 5}, {"limit": 0}, {"limit": True}, {"limit": 501}, {"limit": "5"}, {"limit": float("nan")}):
+            with self.assertRaises(ValueError): self.s.do({"do": "google", **bad})
+        self.google(); self.assertEqual(paid(), ["google-clip-360p", "google-clip-720p", "google-clip-1080p", "google-music"]); self.assertEqual(self.s.get({})["google"], {"on": True, "known": True, "limit": 5, "spent": 0})
+        with self.assertRaisesRegex(ValueError, "price is another"): self.s.do({"do": "make", "id": self.film["id"], "version": self.film["version"], "shots": [self.shot], "maker": "google-clip-720p", "cost": 0.01})
+        def turn(when, check): raise ValueError("research works")
+        self.s.turn = turn  # a paid use needs no place beside the research
+        self.asked.clear(); p, x = self.pay(); long = studio.google.long(self.film["cut"]["shots"][0]); self.assertEqual((p["cost"], p["seconds"], p["picture"]), (math.ceil((long * .0696 + .01) * 100) / 100, long, False))
+        self.assertEqual((x["state"], x["paid"], x["own"], x["seconds"]), ("done", p["cost"], True, 4.0)); posts = [b for m, _, _, b in self.asked if m == "POST"]; self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0]["response_format"], {"type": "video", "aspect_ratio": self.film["format"], "resolution": "720p", "duration": f"{long}s", "delivery": "uri"}); self.assertIn(self.film["cut"]["shots"][0]["shot"], posts[0]["input"])
+        self.assertEqual([u.removeprefix(studio.google.ROOT) for m, u, _, _ in self.asked if m == "DELETE"], ["files/abc-1", "interactions/v1_x"]); self.assertEqual(self.s.get({})["google"]["spent"], p["cost"])
+        p, y = self.pay("google-music"); self.assertEqual((y["state"], y["shot"], y["makes"], p["cost"]), ("done", "", "music", .1)); self.assertEqual(draft.music(self.film, self.s.media(self.s.folder(self.film["id"])))["id"], y["id"])
+        everything = b"".join(f.read_bytes() for f in self.tmp.rglob("*") if f.is_file()) + repr(self.s.get({})).encode() + repr(self.s.get({"id": self.film["id"]})).encode(); self.assertNotIn(self.GKEY[:12].encode(), everything); self.assertNotIn(self.GKEY, repr([b for _, _, _, b in self.asked]) + repr([u for _, u, _, _ in self.asked]))
+        self.s.do({"do": "google", "remove": True}); self.assertEqual((paid(), self.s.google.key, self.s.get({})["google"]["on"]), ([], "", False))
+        with self.assertRaises(ValueError): self.s.do({"do": "make", "id": self.film["id"], "version": self.film["version"], "shots": [self.shot], "maker": "google-clip-720p", "cost": p["cost"]})
+
+    def test_google_when_it_goes_wrong(self):
+        self.google(); spent = lambda: self.s.get({})["google"]["spent"]
+        for exc, words in ((self.error(402, "payment_required"), "balance at Google is used up"), (self.error(401), "does not accept this key"), (self.error(400, "prohibited_content"), "safety rules, so it cost nothing"), (self.error(429), "too much for now"), (self.error(500, "<b>"), r"could not do this \(500\)"), (urllib.error.URLError(ConnectionRefusedError()), "nothing was sent")):
+            self.answers["clip"] = exc; _, x = self.pay(); self.assertEqual((x["state"], x.get("paid"), spent()), ("failed", None, 0)); self.assertRegex(x["why"], words); self.assertNotIn("SECRET", x["why"])
+        self.answers["clip"] = TimeoutError(); self.asked.clear(); p, x = self.pay(); self.assertEqual((x["state"], x["paid"], spent()), ("unknown", p["cost"], p["cost"])); self.assertIn("may have cost money", x["why"]); self.assertEqual(sum(m == "POST" for m, *_ in self.asked), 1)
+        self.answers["clip"] = {"steps": []}; _, x = self.pay(); self.assertEqual((x["state"], spent()), ("failed", round(2 * p["cost"], 2)))
+        for uri in ("https://evil.example/files/abc-1", "files/../x", studio.google.ROOT + "files/abc-1:download?alt=media&x=1", 5, None):
+            self.answers["clip"] = {"steps": [{"type": "model_output", "content": [{"type": "video", "uri": uri}]}]}; self.asked.clear(); _, x = self.pay("google-clip-360p"); self.assertIn("not one that Trio may open", x["why"]); self.assertEqual([m for m, *_ in self.asked], ["POST"])
+        self.s.do({"do": "google", "limit": 50}); ok = {"steps": [{"type": "model_output", "content": [{"type": "video", "uri": "files/abc-1"}]}]}; self.answers["clip"] = ok; down = "GET files/abc-1:download?alt=media"; self.answers[down] = self.error(302, to="https://storage.googleapis.com/x?sig=1"); self.answers["GET https://storage"] = self.mp4(4)
+        self.asked.clear(); _, x = self.pay(); self.assertEqual(x["state"], "done"); self.assertEqual([k for _, u, k, _ in self.asked if "storage" in u], [None])
+        self.answers[down] = self.error(302, to="https://googleapis.com.evil.example/x"); self.asked.clear(); _, x = self.pay(); self.assertIn("could not fetch it", x["why"]); self.assertFalse([u for _, u, _, _ in self.asked if "evil" in u]); self.assertFalse([m for m, *_ in self.asked if m == "DELETE"])
+        with patch.object(studio.google.time, "sleep"): self.answers[down] = [self.error(503), OSError(), self.mp4(4)]; _, x = self.pay(); self.assertEqual(x["state"], "done")
+        now = spent(); self.s.do({"do": "google", "limit": math.ceil(now)}); self.s.google.reserve("rest", round(math.ceil(now) - now, 2), "x"); self.asked.clear(); _, x = self.pay("google-music"); self.assertEqual((x["state"], self.asked, "paid" in x), ("failed", [], False)); self.assertIn("$0.00 of your limit", x["why"])
+        with self.assertRaises((ValueError, RuntimeError)): self.s.google.reserve("rest", 0, "x")
+        with patch.object(studio.google.Account, "month", lambda s: "2027-01"): self.assertEqual(spent(), 0)
+
+    def test_google_stopped_and_from_a_picture(self):
+        self.google(); gate = threading.Event(); real = self.s.google.send
+        self.s.google.send = lambda m, *a, **k: (gate.wait(10) if m == "POST" else None, real(m, *a, **k))[1]
+        threading.Timer(1, lambda: self.s.do({"do": "stop", "id": self.film["id"], "round": self.s.active["round"]})).start(); began = time.time(); p, x = self.pay(); gate.set()
+        self.assertEqual((x["state"], self.s.get({})["google"]["spent"]), ("stopped", p["cost"])); self.assertIn("counts as paid", x["why"]); self.assertLess(time.time() - began, 6)
+        folder = self.s.folder(self.film["id"]); (folder / "media").mkdir(exist_ok=True); (folder / "media" / ("c" * 16 + ".jpg")).write_bytes(self.jpg)
+        self.s.note(self.film["id"], {"id": "c" * 16, "shot": self.shot, "maker": "x", "name": "x", "makes": "picture", "text": self.film["cut"]["shots"][0]["shot"], "time": 1, "state": "done", "kind": "jpg", "why": "", "size": 9})
+        self.asked.clear(); p, x = self.pay(); self.assertTrue(p["picture"]); put = [b for m, _, _, b in self.asked if m == "POST"][-1]["input"]; self.assertEqual((put[0]["mime_type"], base64.b64decode(put[0]["data"]), put[1]["type"]), ("image/jpeg", self.jpg, "text"))
+        part = draft.parts(self.film, self.s.media(folder), "en", True)[0]; self.assertEqual((part["clip"]["id"], part["picture"]["id"]), (x["id"], "c" * 16))
+
+    def test_the_key_is_closed_to_other_programs(self):
+        code = "import sys, time; sys.path.insert(0, %r)\nfrom makers import google; from pathlib import Path\na = google.Account(Path(%r)); a.hold(sys.stdin.readline().strip()); print('ready', flush=True); sys.stdin.readline()" % (str(ROOT), str(self.tmp / "g.json"))
+        p = subprocess.Popen([sys.executable, "-B", "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True); self.addCleanup(p.stdout.close); self.addCleanup(p.wait); self.addCleanup(p.stdin.close)
+        p.stdin.write(self.GKEY + "\n"); p.stdin.flush(); self.assertEqual(p.stdout.readline(), "ready\n")
+        for name in ("mem", "environ", "maps", "fd"):
+            look = "import os,sys; f=sys.argv[1]; print(os.listdir(f) if f.endswith('fd') else open(f,'rb').read(1))"
+            r = subprocess.run([sys.executable, "-c", look, f"/proc/{p.pid}/{name}"], capture_output=True, text=True); self.assertIn("PermissionError", r.stderr, name)
+        self.assertNotIn(self.GKEY, Path(f"/proc/{p.pid}/cmdline").read_text())
+        from makers import google; a = google.Account(self.tmp / "g.json"); a.send = lambda *x, **k: b"{}"
+        with patch.object(google, "closed", lambda: False), self.assertRaisesRegex(ValueError, "did not keep"): a.connect(self.GKEY, 5)
+        self.assertEqual((a.key, a.state()["on"]), ("", False))
 
     def test_dropped_file_reaches_the_shot(self):
         with patch.dict(os.environ, TRIO_HOME=str(self.tmp / "home")):

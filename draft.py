@@ -28,9 +28,9 @@ def languages(film):
 
 def latest(media, shot, makes, **like):
     """The newest one that fits its text. One that the person put there by hand fits as it is,
-    and a clip that was drawn from a scene needs no picture."""
+    and a clip that was drawn from a scene, or paid for, is not made again for a new picture."""
     return next((x for x in media if x["shot"] == shot and x["makes"] == makes and x["state"] == "done"
-                 and (x.get("hand") or all(x.get(k) == v or k == "of" and x.get("scene") for k, v in like.items()))), None)
+                 and (x.get("hand") or all(x.get(k) == v or k == "of" and (x.get("scene") or x.get("paid")) for k, v in like.items()))), None)
 
 
 def parts(film, media, lang, move):

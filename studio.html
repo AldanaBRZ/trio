@@ -64,6 +64,10 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <main><aside>
 <div class="spread"><h2>Films</h2><button class="mini" id="import">Import project</button><input id="projectFile" type="file" accept=".json,application/json" hidden></div>
 <div id="films"></div>
+<details id="google" class="small"><summary>Google, paid for each use</summary><div class="stack"><p id="googleNow"></p>
+<div id="googleKey" class="stack"><label>Key from Google AI Studio<input id="gkey" type="password" autocomplete="off" spellcheck="false" maxlength="300"></label><span>After a restart of the PC you paste it again.</span></div>
+<label>Most for one month, in dollars<input id="glimit" type="number" min="1" max="500" step="1" value="5"></label>
+<div class="row"><button id="gsave" class="mini next">Connect Google</button><button id="gremove" class="mini" hidden>Remove key</button></div></div></details>
 <div class="small" id="asidehint">Studio keeps projects on this computer, separate from your research studies. Switch workspaces without stopping a round.</div>
 </aside>
 <section class="card" id="desk">
@@ -102,7 +106,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <div id="shots" class="stack"></div>
 <details id="lost" class="small" hidden><summary></summary><div></div></details>
 <div class="row"><button id="addShot" class="next">Add shot</button><button id="undo" hidden>Undo removal</button></div>
-<div class="grid"><div class="stack"><label>Music direction<textarea id="music" rows="3" maxlength="4000" placeholder="Original instrumental, mood, cues, or silence"></textarea></label><div id="tune"></div><div id="handfilm"></div></div>
+<div class="grid"><div class="stack"><label>Music direction<textarea id="music" rows="3" maxlength="4000" placeholder="Original instrumental, mood, cues, or silence"></textarea></label><div id="tune"></div><div id="paidmusic" class="row"></div><div id="handfilm"></div></div>
 <label>First-viewing question<textarea id="question" rows="3" maxlength="4000" placeholder="What did you think was happening?"></textarea></label></div>
 <div class="rule stack">
 <h3>Prepare a take</h3>
@@ -302,7 +306,7 @@ function facts(x,big=true){
   if(x.state==="done"&&big)box.append(show(x));
   box.append(make("span",[x.name,new Date(x.time*1000).toLocaleString([],{dateStyle:"medium",timeStyle:"short",hour12:false}),
     x.state==="done"?(x.width?x.width+" × "+x.height:x.seconds+" s"):{stopped:"Stopped",failed:"Did not work",unknown:"Outcome unknown"}[x.state],
-    x.state==="done"&&x.size>9999?(x.size/1e6).toFixed(1)+" MB":""].filter(Boolean).join(" · "),"small"));
+    x.state==="done"&&x.size>9999?(x.size/1e6).toFixed(1)+" MB":"",x.paid?"counted as "+usd(x.paid):""].filter(Boolean).join(" · "),"small"));
   if(x.why)box.append(make("span",x.why,"small"));
   if(x.makes!=="film"&&!x.hand)box.append(make("span","Made from: "+x.text,"small"));
   if(x.state==="done")box.append(button("Save the original",async()=>{
@@ -321,7 +325,8 @@ function drawMedia(){
     menu.append(...makers.map(m=>new Option("with "+m.name,m.key)));
     menu.value=pick0||state.choices?.[kind]||makers[0]?.key;if(menu.selectedIndex<0)menu.selectedIndex=0;
     const go=button(best?"Make another":"Make "+kind,()=>order(makers.find(m=>m.key===menu.value),[i]).catch(fail),"mini next order");
-    go.setAttribute("aria-label",(best?"Make another ":"Make ")+kind+" for shot "+(i+1));go.disabled=busy||!!state.active||!makers.length;if(kind==="clip"&&!mine(shot,"picture").some(x=>x.state==="done")){if(!list_.length){home.replaceChildren();continue;}home.dataset.no="1";}else delete home.dataset.no;
+    go.setAttribute("aria-label",(best?"Make another ":"Make ")+kind+" for shot "+(i+1));go.disabled=busy||!!state.active||!makers.length;if(kind==="clip"&&!makers.some(m=>m.runs==="money")&&!mine(shot,"picture").some(x=>x.state==="done")){if(!list_.length){home.replaceChildren();continue;}home.dataset.no="1";}else delete home.dataset.no;
+    const needs=()=>{if(kind==="clip"&&makers.find(m=>m.key===menu.value)?.runs==="pc"&&!mine(shot,"picture").some(x=>x.state==="done"))go.disabled=true;else go.disabled=busy||!!state.active||!makers.length;};menu.onchange=needs;needs();
     if(!home.dataset.no)row.append(go,makers.length>1?menu:make("span","with "+(makers[0]?.name||"nobody yet"),"small"));  // Wan moves a picture, so without one there is nothing to press
     const now=making().filter(x=>x.makes===kind),at=now.findIndex(x=>x.shot===shot.id);
     if(state.active?.draft&&state.active.id===saved?.id&&state.active.now?.shot===shot.id&&state.active.now.makes===kind&&!state.active.waiting)row.append(make("span","Working on it…","small"));
@@ -340,7 +345,7 @@ function drawMedia(){
     const v=$("voice"+i).parentElement;v.previousElementSibling.classList.toggle("wide",!v.textContent);
   });
   const tune=media.find(x=>x.makes==="music"),cut=media.find(x=>x.makes==="film");
-  $("tune").replaceChildren(...(tune?[facts(tune)]:[]));drawHand();shots.forEach(drawScene);$("film").hidden=!cut;$("film").replaceChildren(...(cut?[make("h3",cut.state==="done"?"Your draft film":"Your draft film is not ready"),facts(cut)]:[]));
+  $("tune").replaceChildren(...(tune?[facts(tune)]:[]));drawHand();shots.forEach(drawScene);drawPaidMusic();drawGoogle();$("film").hidden=!cut;$("film").replaceChildren(...(cut?[make("h3",cut.state==="done"?"Your draft film":"Your draft film is not ready"),facts(cut)]:[]));
   const lost=media.filter(x=>x.state==="done"&&x.makes!=="scene"&&x.shot&&!shots.some(s=>s.id===x.shot)),box=$("lost");
   box.hidden=!lost.length;box.firstElementChild.textContent=lost.length+(lost.length===1?" file":" files")+" from shots that are not in the list now";
   box.lastElementChild.replaceChildren(...lost.map(x=>facts(x)));oldText();
@@ -398,6 +403,50 @@ async function scene(m,i,old=null,wish=""){
   if(!await confirmAction(old?(wish?"Change the scene of shot ":"Repair the scene of shot ")+(i+1)+" with "+m.name+"?":"Write a Blender scene for shot "+(i+1)+" with "+m.name+"?",
     "This sends one request in your "+m.name+" plan, with "+(old?"the program and "+(wish?"what should change":"what Blender said"):"the film’s title, its brief and what the shot shows")+". Nothing runs yet: first you read what the scene does.",old?"Send it":"Write the scene",false,false,ready))return;
   await sendOrder(p,{do:"make",shots:[shots[i].id],maker:m.key,when:$("when").hidden?"":$("beside").checked?"beside":"wait",...(old?{scene:old.id,wish}:{})});
+}
+const usd=x=>"$"+x.toFixed(2);
+function drawGoogle(){
+  const g=state.google;$("google").hidden=!g;if(!g)return;
+  $("googleKey").hidden=g.on;$("gremove").hidden=!g.on;$("gsave").textContent=g.on?"Save the limit":"Connect Google";
+  $("googleNow").textContent=g.on?"Connected. "+usd(g.spent)+" of your "+usd(g.limit)+" for this month is used."
+    :(g.known?"To use it again, paste your key. ":"With your own key, Gemini Omni makes videos and Lyria makes music. Each use costs money, and you see the price first. ")+"The key goes into no file, and none of the three AIs can see it.";
+  if(g.known&&document.activeElement!==$("glimit")&&$("glimit").dataset.was!==String(g.limit)){$("glimit").value=g.limit;$("glimit").dataset.was=String(g.limit);}
+  for(const id of ["gsave","gremove"])$(id).disabled=busy;
+}
+$("gsave").onclick=async()=>{
+  const key=$("gkey").value;if(busy)return;if(!state.google.on&&!key.trim())return message("Paste the key first.",true);
+  busy=true;controls();$("gkey").value="";
+  try{const r=await request({do:"google",limit:Number($("glimit").value),...(state.google.on?{}:{key})});state.google=r.google;await refresh();message(r.google.on?"Google is connected. Your limit for this month is "+usd(r.google.limit)+".":"");}
+  catch(e){fail(e);}finally{busy=false;controls();drawGoogle();drawMedia();}
+};
+$("gremove").onclick=async()=>{
+  if(busy||!await confirmAction("Remove Google’s key from Trio?","Trio forgets the key at once. What is made already stays. To end the key itself, delete it in Google AI Studio.","Remove key"))return;
+  busy=true;controls();try{const r=await request({do:"google",remove:true});state.google=r.google;await refresh();message("The key is removed.");}catch(e){fail(e);}finally{busy=false;controls();drawGoogle();drawMedia();}
+};
+async function pay(m,i){
+  if(busy||state.active)return;
+  if(!(i<0?$("music").value:shots[i].shot).trim())return message(i<0?"Write the music direction first.":"Write what shot "+(i+1)+" shows first.",true);
+  if(!saved||i>=0&&!saved.cut.shots.some(s=>s.id===shots[i].id))dirty=true;if(!await save())return;
+  const p=saved,id=i<0?p.id:shots[i].id;let d;busy=true;controls();
+  try{d=await request(null,{id:p.id,price:m.key,shot:id});}finally{busy=false;controls();}
+  if(d.cost>d.left)return message("This would cost about "+usd(d.cost)+", and "+usd(d.left)+" of your limit for this month is left.",true);
+  const last=media.find(x=>x.shot===(i<0?"":id)&&x.makes===m.makes);
+  if(!await confirmAction((i<0?"Make the music":"Make a clip for shot "+(i+1))+" with "+m.name+" for about "+usd(d.cost)+"?",
+    (last?.state==="unknown"?"It is not known how the last try ended, so this can cost money a second time. ":"")+"Google is paid from your prepaid balance. Afterwards about "+usd(d.left-d.cost)+" of your "+usd(d.limit)+" for this month is left.\n\n"+
+    (i<0?"Google gets your music direction and the length.":"Google gets what the shot shows, its sounds and the film’s title, and makes "+d.seconds+" seconds with sound."+(d.picture?" The clip starts from the picture of this shot, so Google gets that too.":""))+
+    " One request is sent, and never a second one by itself.","Pay "+usd(d.cost)+" and make it"))return;
+  if(p!==saved||dirty||busy)return;busy=true;controls();
+  try{await request({do:"make",id:p.id,version:p.version,shots:[id],maker:m.key,cost:d.cost,when:""});message();await refresh();await ended();}finally{busy=false;controls();}
+}
+// An order can be over before the page asks again. Then its outcome is told here.
+async function ended(){
+  if(state.active)return drawMedia();
+  await loadMedia();const x=[...media].sort((a,b)=>b.time-a.time)[0];if(x&&x.state!=="done"&&x.why)message(x.why,true);
+}
+function drawPaidMusic(){
+  const m=(state.makers||[]).find(x=>x.key==="google-music"),home=$("paidmusic");if(!m)return home.replaceChildren();
+  const b=button("Make music with Lyria",()=>pay(m,-1).catch(fail),"mini");b.disabled=busy||!!state.active;
+  home.replaceChildren(b,...(making().some(x=>x.makes==="music")?[make("span","Working on it…","small")]:[]));
 }
 async function drawIt(m,x,i){
   if(busy||state.active)return;if(!await save())return;
@@ -500,6 +549,7 @@ const missing=kind=>shots.map((s,i)=>i).filter(i=>shots[i][from(kind)].trim()&&!
 const listed=xs=>xs.length<2?xs.join(""):xs.slice(0,-1).join(", ")+" and "+xs[xs.length-1];
 async function order(m,which,all=false){
   if(!m||busy||state.active||!which.length)return;
+  if(m.runs==="money")return pay(m,which[0]);
   const kind=m.makes,one=kinds[kind][1];
   if(!all&&!shots[which[0]][m.from].trim())return message("Write what shot "+(which[0]+1)+({shot:" shows",voice:" says",fx:" sounds like"})[m.from]+" first.",true);
   if(saved&&which.some(i=>!saved.cut.shots.some(s=>s.id===shots[i].id)))dirty=true;
@@ -523,7 +573,7 @@ async function order(m,which,all=false){
   if(p!==saved||dirty||busy)return;
   const when=$("when").hidden?"":$("beside").checked?"beside":"wait";
   busy=true;controls();
-  try{await request({do:"make",id:p.id,version:p.version,shots:ids,maker:m.key,when});message();await refresh();drawMedia();}finally{busy=false;controls();}
+  try{await request({do:"make",id:p.id,version:p.version,shots:ids,maker:m.key,when});message();await refresh();await ended();}finally{busy=false;controls();}
 }
 for(const [k,b] of [["picture","allPictures"],["sound","allSounds"]])$(b).onclick=()=>{
   const makers=(state.makers||[]).filter(m=>m.makes===k);order(makers.find(m=>m.key===state.choices?.[k])||makers[0],missing(k),true).catch(fail);};

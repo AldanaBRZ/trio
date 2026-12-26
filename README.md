@@ -178,6 +178,17 @@ graphics card can be used from there. Trio sets the size, the length (up to 10 s
 file that it asked for, and closes Blender. If the scene has a fault, you see what Blender said and can let the AI repair
 it, or write what should change. Blender on Windows is not used for this, because nothing would seal it.
 
+**Google, paid for each use.** With your own key from [Google AI Studio](https://aistudio.google.com/), Gemini Omni
+makes clips with sound and Lyria makes music. Open "Google, paid for each use" at the side of Studio, paste the key and
+choose the most that a month may cost. The page shows the price before each use, and stops at your limit. What a use costs
+is written down before the one request goes out. If Google refuses it, it is taken off again; if nobody knows how it
+ended, it stays counted, and nothing is ever sent twice by itself. The prices are in `makers/google.py`, so your bill at
+Google is what counts: set a limit there too.
+The key is only in the memory of the page's program, because the AIs can read files here. It is in no file and no log,
+other programs can't read that memory, and after a restart of the computer you paste it again. "Load it" keeps it.
+Google gets the text of the shot, the film's title and, for a clip, the picture of the shot. Trio asks Google to delete a
+finished clip once it is here. Google makes clips in 16:9 and 9:16, from 3 to 15 seconds.
+
 To add a maker, write one small file in `makers/` and name it in `makers/__init__.py`. That file says how.
 
 "Delete film" moves its files to `studio-trash/` beside `studio/`. Nothing is erased.

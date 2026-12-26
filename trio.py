@@ -20,6 +20,9 @@ Check saved logins and disable paid overages. Python 3.11+, standard library onl
   trio.py scout                    look for new topics now, with the cheaper models
 To stop cleanly after the current step, create a file called STOP in DIR/.trio.
 """
+import ctypes, sys
+if __name__ == "__main__" and sys.argv[1:2] == ["ui"] and "--handed" in sys.argv:
+    ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # what the earlier page hands over is closed to other programs at once
 import argparse, concurrent.futures as cf, contextlib, datetime as dt, difflib, fcntl, hashlib, hmac
 import http.server, json, math, os, re, secrets, shutil, signal, socket, subprocess, sys
 import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
@@ -5286,6 +5289,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
         server.socket.close()
         server.socket = socket.socket(fileno=handed["socket"])
         server.named()
+        if "/api/studio" in apps:
+            apps["/api/studio"].google.hold(handed.get("google", ""))
         if handed.get("child") and page:  # from a version that knew one study
             page.child = Child(handed["child"])
         if page:
@@ -5325,7 +5330,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
         children = [(path_, k, c.pid) for path_, k, c in house.children()]
         os.set_inheritable(server.socket.fileno(), True)
         r, w = os.pipe()  # a pipe, because files and the environment can be read by others
-        os.write(w, json.dumps({"secrets": [key, ticket], "socket": server.socket.fileno(),
+        os.write(w, json.dumps({"secrets": [key, ticket], "google": apps["/api/studio"].google.key if "/api/studio" in apps else "", "socket": server.socket.fileno(),
                                 "children": children, "why": page.why if page else ""}).encode())
         os.close(w)
         os.set_inheritable(r, True)
