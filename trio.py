@@ -836,6 +836,33 @@ def is_routine(best, others):
     return True, "its author and every critic called it routine"
 
 
+CLOSE = 0.5  # points out of 10: plans this near to the best one count as equally good
+
+
+def who_leads(ranked, led, able, seed):
+    """Which plan goes ahead, and why in one line. Of the plans close to the best score it is the one whose AI has
+    led least in all studies, then the higher score, then chance that is fixed by `seed`. `able`: who can lead now."""
+    best = max(r["score"] for r in ranked)
+    near = [r for r in ranked if best - r["score"] <= CLOSE + 1e-9]
+    pool = [r for r in near if r["author"] in able] or near  # if none of them can, the round waits for the one chosen
+    count = lambda r: led.get(r["author"], 0)
+    key = lambda r: (count(r), -r["score"], hashlib.sha256(f"{seed} {r['author']}".encode()).digest())
+    first, *rest = sorted(pool, key=key)
+    top = first["score"] == best
+    if len(near) == 1:
+        why = "its plan had the best score"
+    elif not rest:
+        why = "of the AIs with a close plan, only it can lead now"
+    elif count(first) < count(rest[0]):
+        why = "its plan had the best score, and of the AIs with a close plan it has led least" if top else \
+            "its plan was within half a point of the best, and it has led least"
+    elif first["score"] > rest[0]["score"]:
+        why = "no AI with a close plan has led less, and its plan scored higher"
+    else:
+        why = "the scores were equal and so was how often they have led, so chance decided"
+    return first, f"{NAMES[first['author']]} leads: {why}."
+
+
 def score_changes(ranked):
     """Lines for the log: what the discussion did to the scores. No names, the AIs read it."""
     if not ranked or "first_score" not in ranked[0]:
@@ -1157,6 +1184,19 @@ def studies():
     made = str(studies_folder().resolve())
     return [{"auto": x["name"] == Path(x["path"]).name and str(Path(x["path"]).parent) != made} | x
             for x in read_json(home() / "studies.json", [])]
+
+
+def led_everywhere():
+    """How often each AI has done the work, in all studies together. Fixes count, and so do rounds that run now."""
+    out = {}
+    for x in studies():
+        meta = Path(x["path"]) / ".trio"
+        state, now_ = read_json(meta / "state.json", None) or {}, read_json(meta / "open.json", None) or {}
+        for a, n in (state.get("led") or {}).items():
+            out[a] = out.get(a, 0) + n
+        if now_.get("lead") and now_.get("n", 0) > state.get("round", 0):
+            out[now_["lead"]] = out.get(now_["lead"], 0) + 1
+    return out
 
 
 def studies_folder():
@@ -2958,7 +2998,8 @@ class Study:
             f"\"{old['proposals'][0]['proposal']['title']}\"")
         best = {k: v for k, v in old["proposals"][0].items() if k in ("author", "id", "proposal", "score")}
         best |= {"reviews": [], "asked": []}
-        rec = {"round": n, "began": time.time(), "proposals": [best], "audits": [], "steps": self.steps, "fix_of": was, "small": old.get("small") is True, "known": self.known_now(old.get("problems") or problems_after([], old["audits"][-1])),
+        rec = {"round": n, "began": time.time(), "proposals": [best], "audits": [], "steps": self.steps, "fix_of": was, "small": old.get("small") is True,
+               "why_lead": f"{NAMES[lead]} leads: a fix stays with the AI that did the work.", "known": self.known_now(old.get("problems") or problems_after([], old["audits"][-1])),
                "problems": old.get("problems") or problems_after([], old["audits"][-1]),
                "routine": {"cheaper": False, "why": "fixes always go to the main model"}}
         self.step("fix")
@@ -2967,8 +3008,9 @@ class Study:
 
     # -- one round
 
-    def propose(self, task):
-        """Everyone proposes alone, attacks the others' proposals, and then discusses."""
+    def propose(self, task, turns=False):
+        """Everyone proposes alone, attacks the others' proposals, and then discusses. The best comes first. With
+        `turns`, for a round of work, the first of the close ones is who has led least in all studies."""
         known = self.known_now()
 
         def one(a):
@@ -3001,11 +3043,14 @@ class Study:
                     if c != a and isinstance(r, dict) and r.get("id") == ids[a]]
             result.append({"author": a, "id": ids[a], "proposal": p, "reviews": revs,
                            "score": mean_score(revs), "asked": sorted(set(props) - {a})})
-        # On a tie, prefer whoever has led least, so no AI takes over the study.
-        led = self.state["led"]
+        own = self.state["led"]
+        led, able, seed = led_everywhere(), self.awake(), f"{self.dir} {self.state['round'] + 1}"
 
         def rank():
-            return sorted(result, key=lambda r: (-r["score"], led.get(r["author"], 0)))
+            if not turns:
+                return sorted(result, key=lambda r: (-r["score"], own.get(r["author"], 0)))
+            first, first["why_lead"] = who_leads(result, led, able, seed)
+            return [first] + sorted((r for r in result if r is not first), key=lambda r: -r["score"])
         if self.option("discuss"):
             self.check_stop()
             favourite = rank()[0]["author"]
@@ -3121,7 +3166,7 @@ class Study:
         say(f"round {n}: proposing")
         names = [j["id"] for j in self.waiting()]
         ranked = self.propose(PROPOSE + ("\nExperiments that wait for the person's approval, so without a result yet: "
-                                         + ", ".join(names) if names else "") + self.about_checks(bool(choice) and choice["how"] == "smaller"))
+                                         + ", ".join(names) if names else "") + self.about_checks(bool(choice) and choice["how"] == "smaller"), turns=True)
         best = ranked[0]
         rec = {"round": n, "began": time.time(), "proposals": ranked, "audits": [], "steps": self.steps, "problems": [], "known": self.known_now()}
         if choice and choice["how"] == "smaller":
@@ -3142,6 +3187,7 @@ class Study:
         if easy and not self.option("cheaper"):
             easy, why = False, "using cheaper models for easy work is switched off"
         rec["routine"] = {"cheaper": easy, "why": why}
+        rec["why_lead"] = best["why_lead"]
         say(f"round {n}: the work goes to the {'cheaper' if easy else 'main'} model, because {why}")
         return self.carry({"n": n, "at": "work", "rec": rec, "best": best, "lead": lead,
                            "easy": easy, "tries": self.cfg["loop"]["max_fixes"]})
@@ -4009,7 +4055,7 @@ class Page:
                                                          [i | {"id": j["id"]} for j, i in runs],
                                                          (s.meta / "open.json").exists(), s.paused(),
                                                          s.option("discuss")),
-                "small": ((read_json(s.meta / "open.json", None) or {}).get("rec") or {}).get("small") is True, "goon": self.weigh(s, self.go_on(s, story, busy, on), story, on), "ready": ready,
+                "small": (now_ := (read_json(s.meta / "open.json", None) or {}).get("rec") or {}).get("small") is True, "why_lead": now_.get("why_lead") or "", "goon": self.weigh(s, self.go_on(s, story, busy, on), story, on), "ready": ready,
                 "gaps": bool(re.search(r"(?m)^\((the result that would settle it|models, data, code, hardware)",
                                        (s.dir / "BRIEF.md").read_text())),
                 "turn": "" if busy else Line.holder("turn"), "receipt": story.receipt(inbox, busy, on),
@@ -4377,7 +4423,7 @@ class Page:
                 rec = json.loads(p.read_text())
                 did, last = rec["summary"], rec["audits"][-1]
                 self.records[p] = (mark, {
-                    "round": rec["round"], "rule": rec.get("rule") or "full", "fix_of": rec.get("fix_of"), "lead": rec["lead"], "passed": rec["passed"], "accepted": rec.get("accepted"),
+                    "round": rec["round"], "rule": rec.get("rule") or "full", "why_lead": rec.get("why_lead") or "", "fix_of": rec.get("fix_of"), "lead": rec["lead"], "passed": rec["passed"], "accepted": rec.get("accepted"),
                     "acceptable": " and ".join(NAMES[a] for a, v in last.items() if v.get("verdict") != "pass" or v.get("blocking")) if acceptable(rec) else "",
                     "harm_said": all(isinstance(v.get("harm"), bool) for v in last.values() if v.get("verdict") != "pass" or v.get("blocking")),
                     "title": str(rec["proposals"][0]["proposal"]["title"]),

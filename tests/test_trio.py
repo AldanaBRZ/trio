@@ -80,7 +80,7 @@ elif "Give your two best" in task or "ideas.json holds" in task:
 elif "single most valuable" in task or "research question in AI" in task: r = {"title": {"claude": "Alpha", "gpt": "Beta", "gemini": "Gamma"}[me], "plan": "p", "why": "w", "could_fail_because": "c", "needs_human": None, "needs_result": (__import__("re").search(r"without a result yet: (\S+)", task) or [0, None])[1] if (ctl / "dull").exists() else None}
 elif phase == "reply": r = {"replies": [{"review": "R1", "answer": "conceded"}, "odd"], "plan": "better plan" if me == "gemini" else None}
 elif phase == "rescore": r = {"scores": [{"id": p["id"], "score": 9 if p["proposal"]["title"] == "Gamma" else 5, "why": "good evidence"} for p in json.load(open("_trio/discussion.json"))] + [{"id": "P9", "score": 10}, 7, {"id": "P1", "score": 99}]}
-elif "Score 0-10" in task: r = {"reviews": [{"id": p["id"], "score": 5, "strongest_objection": "o"} for p in json.load(open("_trio/proposals.json"))]}
+elif "Score 0-10" in task: r = {"reviews": [{"id": p["id"], "score": 5.2 if p["title"] == "Alpha" else 5, "strongest_objection": "o"} for p in json.load(open("_trio/proposals.json"))]}
 elif "Try to break it" in task and (ctl / "audit.json").exists():
     r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []} | json.loads((ctl / "audit.json").read_text()).get(me, {})
     k = Path("_trio/known.json"); (ctl / f"seen-{me}.json").write_text(k.read_text() if k.exists() else "[]")
@@ -1304,6 +1304,22 @@ class Many(Web):
         self.small_round(audit=dict.fromkeys(trio.AIS, {"small": True, "known": [{"text": "A rare one", "place": "a.py:1", "when": "in a pilot"}]})); (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh", "role": "pilot"}]}))
         self.say_audit(dict.fromkeys(trio.AIS, {})); self.at(self.d, "run", "--rounds", "1"); r = json.loads((self.d / ".trio/rounds/003.json").read_text()); self.assertEqual((r["rule"], r["passed"]), ("full", False)); self.assertTrue(any(k.get("unanswered") for k in r["known"]))
         self.assertIn(trio.FROM_CHECK.strip()[:60], "".join(p.read_text().replace("\\n", "\n").replace('\\"', '"') for p in self.ctl.glob("seen-*-*")))
+
+    def test_lead_close_plans_take_turns(self):
+        W = lambda c, g, m, led={}, able=trio.AIS, seed="s 1": trio.who_leads([{"author": a, "score": x} for a, x in zip(trio.AIS, (c, g, m))], led, able, seed); who = lambda *a, **k: W(*a, **k)[0]["author"]; L = {"claude": 9, "gpt": 1, "gemini": 3}
+        self.assertEqual(who(9, 8.4, 8.4, L), "claude"); self.assertEqual(who(9, 8.5, 8.6, L), "gpt"); self.assertEqual(who(9, 8.4, 8.5, L), "gemini"); self.assertEqual(who(8.5, 6.5, 8.5, L), "gemini")  # measured from the best score, half a point counts
+        self.assertEqual(who(8.5, 8.0, 7.5, L), "gpt"); self.assertEqual(who(8.4, 8.5, 8.3), "gpt"); self.assertEqual(who(9, 8.6, 8.7, L, ("claude", "gemini")), "gemini"); self.assertEqual(who(9, 8.6, 5, L, ("gemini",)), "gpt"); self.assertEqual(who(9, 8, 8, L, ("gpt",)), "claude")
+        got = [who(8, 8, 8, seed=f"s {i}") for i in range(60)]; self.assertEqual(set(got), set(trio.AIS)); self.assertEqual(got, [who(8, 8, 8, seed=f"s {i}") for i in range(60)])
+        rows = [{"author": a, "score": 8} for a in trio.AIS]; self.assertEqual(trio.who_leads(rows, {}, trio.AIS, "x")[0], trio.who_leads(rows[::-1], {}, trio.AIS, "x")[0])  # never the order of the names
+        for args, say in (((9, 8.5, 5, L), "within half a point of the best, and it has led least"), ((9, 5, 5), "Claude leads: its plan had the best score."), ((8, 8, 8), "chance decided"), ((9, 8.8, 5), "scored higher"), ((9, 8.8, 5, L, ("claude",)), "only it can lead now")): self.assertIn(say, W(*args)[1])
+
+    def test_lead_counts_all_studies(self):
+        self.fast(); self.at(self.d, "run", "--rounds", "1"); a = json.loads((self.d / ".trio/rounds/001.json").read_text()); self.assertIn(f"{trio.NAMES[a['lead']]} leads: ", a["why_lead"])
+        with mock.patch.dict(os.environ, {"TRIO_HOME": str(self.t / "home")}):
+            self.assertEqual(trio.led_everywhere(), {a["lead"]: 1}); o = self.d / ".trio/open.json"; o.write_text(json.dumps({"n": 2, "lead": "gemini"})); self.assertEqual(sum(trio.led_everywhere().values()), 2)
+            o.write_text(json.dumps({"n": 1, "lead": a["lead"]})); self.assertEqual(trio.led_everywhere(), {a["lead"]: 1}); o.unlink()  # not twice while it is written down
+        self.assertEqual(json.loads(self.req("GET", "/research")[1])["rounds"][0]["why_lead"], a["why_lead"]); s = self.d / ".trio/state.json"; x = json.loads(s.read_text()); x["led"] = {"claude": 5, "gpt": 5, "gemini": 0}; s.write_text(json.dumps(x))
+        self.at(self.d, "run", "--rounds", "1"); b = json.loads((self.d / ".trio/rounds/002.json").read_text()); self.assertEqual((b["lead"], b["proposals"][0]["author"]), ("gemini", "gemini"))
 
     def test_many_old_rounds_in_the_summary(self):
         self.fast(); f = self.d / ".trio/config.toml"; f.write_text(re.sub(r"max_fixes = \d", "max_fixes = 0", f.read_text())); (self.ctl / "block").touch(); (self.ctl / "always").touch(); self.at(self.d, "run", "--rounds", "2"); g = [self.d / f".trio/rounds/{n:03}.json" for n in (1, 2)]

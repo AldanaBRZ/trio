@@ -22,7 +22,9 @@ Anthropic, OpenAI or Google.
 1. **Propose.** Each AI proposes the next step alone.
 2. **Criticise.** Each attacks the others' proposals, without being told who wrote them.
 3. **Discuss** (optional). Authors answer their critics, who may then change their scores. The
-   best-scored proposal goes ahead, led by its author.
+   best-scored proposal goes ahead, led by its author. If others are within half a point of it, they
+   take turns: the AI that has led least in all your studies goes first. A fix stays with the AI
+   that did the work. The page says why an AI leads.
 4. **Work.** The lead does it in its own copy of the study, with the objections in hand.
 5. **Audit.** The other two try to break it. A fault stops the work if, in normal use, it could change
    a result, mislead you, lose data or touch safety. An unlikely one goes on the list of known faults.
