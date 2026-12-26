@@ -71,6 +71,7 @@ elif "Try to break it" in task and (ctl / "block").exists() and ((ctl / "always"
 elif "Try to break it" in task: r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []}
 else:
     Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho in $(date +%s%N) $TRIO_OUT >> $FAKE/jobs; while [ -e $FAKE/slow ]; do sleep .1; done; echo out $(date +%s%N) $TRIO_OUT >> $FAKE/jobs\necho 42 > $TRIO_OUT/n\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\necho '{\"answer\": \"It was 42.\"}' > $TRIO_OUT/answer.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
+if "verdict" in r and (ctl / "advice").exists(): r |= json.loads((ctl / "advice").read_text()).get(me, {})
 if "verdict" in r and (ctl / "earlier").exists() and Path("_trio/problems.json").exists():
     r["earlier"] = json.loads((ctl / "earlier").read_text()).get(me, [])
 if "summary" in r and (ctl / "short").exists(): r |= json.loads((ctl / "short").read_text())
@@ -317,6 +318,20 @@ class Web(Base):
         d = self.look(); self.assertEqual((d["jobs"], d["needs"]), ([], [])); self.assertEqual(json.loads(self.req("GET", "/research")[1])["declined"], [{"id": "r1-pilot", "kind": "", "reason": "no", "undo": True}])
         self.assertEqual(self.req("POST", "/do", {"do": "approve", "id": j["id"]})[0], 400); self.assertFalse((self.d / "results/r1-pilot").exists())
 
+    def test_go_on_says_what_happened_and_what_it_costs(self):
+        (self.ctl / "advice").write_text(json.dumps({"gpt": {"way": "fix", "way_why": "Only one small fault is left.", "plain": [{"text": "A small slip in the text.", "weight": "detail"}]},
+            "gemini": {"way": "fix", "way_why": "It is close.", "plain": [{"text": "The same start number can hide a difference.", "weight": "could change the conclusion"}, {"text": "w " * 60, "weight": "detail"}, "odd"]}}))
+        self.parked(); g = self.look()["goon"]; d = g["decision"]
+        self.assertEqual([(x["text"], x["by"], x["big"]) for x in d["weak"]], [("The same start number can hide a difference.", ["gemini"], True), ("A small slip in the text.", ["gpt"], False)])
+        self.assertEqual((d["advice"]["how"], sorted(d["advice"]["by"])), ("fix", ["gemini", "gpt"])); self.assertIn("Only one small fault is left.", d["advice"]["why"])
+        self.assertIn("1 problem in all. 0 are fixed, 1 is left.", d["happened"]); self.assertIn("nothing starts in this study", d["meanwhile"]); self.assertFalse(d["hand"])
+        self.assertTrue(all(w["what"] and "takes" in w and "time" in w for w in g["ways"])); self.assertIn("The same start number", self.look()["needs"][0]["text"])
+        f = self.d / ".trio/rounds/001.json"; r = json.loads(f.read_text()); r["audits"][-1]["gpt"]["way"] = "smaller"; f.write_text(json.dumps(r)); time.sleep(.01); os.utime(f)
+        a = self.look()["goon"]["decision"]["advice"]; self.assertEqual((a["how"], a["by"]), ("", [])); self.assertIn("do not agree", a["why"])
+    def test_go_on_without_any_plain_sentence(self):
+        self.parked(); d = self.look()["goon"]["decision"]; self.assertEqual((d["weak"], d["advice"]["how"]), ([], "")); self.assertIn("no suggestion", d["advice"]["why"])
+        (self.d / ".trio/told.json").write_text(json.dumps({"weak": {"1": [{"text": "Written afterwards.", "big": True}]}})); d = self.look()["goon"]["decision"]
+        self.assertEqual((d["weak"][0]["text"], d["hand"]), ("Written afterwards.", True))
     def parked(self):
         f = self.d / ".trio/config.toml"; f.write_text(re.sub(r"(?m)^discuss = true", "discuss = false", re.sub(r"max_fixes = \d", "max_fixes = 0", f.read_text())))
         (self.ctl / "block").touch(); self.cli("run", "--rounds", "1"); rec = json.loads((self.d / ".trio/rounds/001.json").read_text()); self.assertEqual((rec["passed"], rec["lead"]), (False, "claude")); return rec
@@ -397,7 +412,7 @@ class Web(Base):
         self.assertEqual([x["mark"] for x in d["story"]["steps"]], ["done"] * 5 + ["skipped", "done"]); self.assertIn("passed the audit", d["story"]["now"])
         x = research()["rounds"][0]; self.assertEqual((x["plain"], x["passed"], x["lead"], x["fixes"]), ("They tried a thing.", True, "gemini", 0))
         self.cli("approve", "r1-pilot"); self.assertEqual(look()["needs"], []); c = research()["results"][0]; self.assertEqual((c["ok"], c["answer"], c["charts"][0]["series"][0]["points"][0]["n"]), (True, "It was 42.", 5))
-        (self.d / "results/r1-pilot/chart.json").write_text("{}"); self.assertIn("no longer what", look()["needs"][0]["text"]); c = research()["results"][0]; self.assertEqual((c["ok"], c["answer"], c["charts"]), (False, "", []))
+        (self.d / "results/r1-pilot/chart.json").write_text("{}"); self.assertIn("after the experiment had ended", look()["needs"][0]["text"]); c = research()["results"][0]; self.assertEqual((c["ok"], c["answer"], c["charts"]), (False, "", []))
         self.cli("off", "gpt"); self.cli("off", "claude"); self.assertTrue(any("two AIs must be on" in n["text"] for n in look()["needs"]))
 
     def test_new_version_loads_and_the_run_goes_on(self):

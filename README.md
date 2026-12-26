@@ -63,6 +63,10 @@ plans offered in December 2026, so you may have to change them, there or under S
   hand when something needs you.
 - **The columns** show what each AI does in plain words, the tightest limit of its plan if
   its tool reports that, and a switch. Two AIs must stay on.
+- **Every decision** starts with the same short block: what happened, up to three plain sentences on
+  what is wrong or uncertain, a suggestion with its reason, and what each choice costs in time and in
+  the plans. The auditors write the sentences and the suggestion in their normal audit. If they
+  disagree, nothing is suggested.
 - **"Needs you"** comes to the top when an experiment, a question or a round that was set aside
   waits for you.
 - **Tell them something** opens the message box, which nudges one or all of them at any time. An AI in the

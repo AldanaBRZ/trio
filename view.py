@@ -534,6 +534,30 @@ def known(rounds, mains, hand):
     return {"answer": answer, "why": why, "findings": rows[:3], "missing": missing, "word": few(hand.get("word"), 40)}
 
 
+def weak(audits):
+    """What went wrong or is uncertain, in the auditors' own plain sentences. The lead has no say in it.
+    First what could change the conclusion, and the auditors in turn, so that each is heard."""
+    rows = []
+    for by, v in audits.items():
+        mine = v.get("plain") if isinstance(v, dict) and isinstance(v.get("plain"), list) else []
+        for n, x in enumerate(x for x in mine[:3] if isinstance(x, dict)):
+            if t := few(x.get("text"), 32):
+                rows.append((x.get("weight") != "could change the conclusion", n, {"text": t, "by": [by]}))
+    return [x | {"big": not small} for small, _, x in sorted(rows, key=lambda r: r[:2])]
+
+
+def advice(audits, ways):
+    """The way that the auditors suggest, with their reason. If they differ, nothing is suggested and both are shown."""
+    said = [(by, str(v.get("way") or ""), few(v.get("way_why"), 40)) for by, v in audits.items() if isinstance(v, dict)]
+    said = [(by, way if way in ways else "", why) for by, way, why in said if why]
+    if not said:
+        return {"how": "", "by": [], "why": "The auditors gave no suggestion for this."}
+    if len({way for _, way, _ in said}) > 1:
+        return {"how": "", "by": [], "why": "The auditors do not agree. " + " ".join(
+            f"{NAMES[by]}: {ways.get(way, 'no way is clearly better')}. {why}" for by, way, why in said)}
+    return {"how": said[0][1], "by": [by for by, _, _ in said], "why": " ".join(why for _, _, why in said)}
+
+
 def faults(rounds, hand):
     """What became of the faults in each round that was set aside, by its number. "Fixed" only for one
     more fix of that very round, or where `hand` says so. Going on from a round is not proof of a fix."""
