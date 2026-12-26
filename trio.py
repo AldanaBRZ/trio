@@ -1141,6 +1141,19 @@ def beside(ais):
     return ""
 
 
+@contextlib.contextmanager
+def scout_file():
+    """What the scout keeps, to change it. Only one program at a time can."""
+    home().mkdir(parents=True, exist_ok=True)
+    with open(home() / "scout.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        p = scout_plan()
+        was = json.dumps(p)
+        yield p
+        if json.dumps(p) != was:
+            write_json(home() / "scout.json", p)
+
+
 def scout():
     import view
     d, known, at = home() / "scout", studies(), home() / "scout-now.json"
@@ -1148,7 +1161,8 @@ def scout():
         init(d, None, listed=False)
     s = Study(d)
     s.lock()
-    write_json(home() / "scout.json", scout_plan() | {"last": dt.date.today().isoformat(), "note": ""})
+    with scout_file() as p:
+        p |= {"last": dt.date.today().isoformat(), "note": ""}
     briefs = [f.read_text() for x in known if (f := Path(x["path"]) / "BRIEF.md").exists()]
     have = this_pc()
     taken = [t for b in briefs if view.ready(b) and (t := view.question(b))] + [i["title"] for i in scout_plan()["ideas"]]
@@ -1180,7 +1194,7 @@ def scout():
     finally:
         at.unlink(missing_ok=True)
         (home() / "scout-say.json").unlink(missing_ok=True)
-    p, new = scout_plan(), []
+    new = []
     for a, out in got.items():
         for x in (out["ideas"] if isinstance(out["ideas"], list) else [])[:2]:
             if isinstance(x, dict) and x.get("title") and x.get("question"):
@@ -1190,9 +1204,10 @@ def scout():
                     "short": view.idea(x) | {"name": good_name(x.get("short_name"))}})
     left = [f"{NAMES[a]} was left out: {low[a]}." if a in low else f"{NAMES[a]} gave no answer."
             for a in AIS if a not in got]
-    write_json(home() / "scout.json", p | {"ideas": new + p["ideas"], "note": " ".join(
-        [f"{len(new)} new idea{'' if len(new) == 1 else 's'}."] + left),
-        "took": (p.get("took", []) + [round(time.time() - began)] * bool(got))[-5:]})
+    with scout_file() as p:
+        p |= {"ideas": new + p["ideas"], "note": " ".join(
+            [f"{len(new)} new idea{'' if len(new) == 1 else 's'}."] + left),
+            "took": (p.get("took", []) + [round(time.time() - began)] * bool(got))[-5:]}
     say(f"the scout found {len(new)} ideas")
 
 
@@ -1453,12 +1468,10 @@ def shorten():
     found = small_step(s, SHORTEN, "ideas", use, [("ideas.json", [
         {k: i.get(k) for k in ("id", "title", "question", "why", "prior", "first")} for i in texts.values()])]
         ) if texts else {}
-    p = scout_plan()
-    for i in p["ideas"]:
-        if i["id"] in found:
-            i["short"] = found[i["id"]]
-    if found:
-        write_json(home() / "scout.json", p)
+    with scout_file() as p:
+        for i in p["ideas"]:
+            if i["id"] in found:
+                i["short"] = found[i["id"]]
     print(f"{len(found)} of {len(texts)} ideas now have a short form")
 
 
@@ -2481,6 +2494,18 @@ class Study:
             f.unlink()
             raise ValueError("That experiment has already started. You can still stop it.")
 
+    def undecline(self, job):
+        """Take the no back. Only until the next round starts, because then the AIs are told."""
+        f, there = self.meta / f"declined-{job}", lambda: any(
+            j["id"] == job and j["status"] == "waiting" for j in json.loads(self.state_file.read_text())["jobs"])
+        if (why := self.declined(job)) is None or not there():
+            raise ValueError("The AIs have been told already, so this cannot be undone here.")
+        f.unlink(missing_ok=True)
+        time.sleep(0.5)
+        if not there():  # a round began in the same moment
+            f.write_text(why)
+            raise ValueError("The AIs have been told already, so this cannot be undone here.")
+
     def settle(self):
         """Between rounds: take in what experiments wrote and what the person declined."""
         for j in self.state["jobs"]:
@@ -3067,7 +3092,7 @@ class Page:
                             "charts": charts, "odd": odd, "files": list(j.get("files", {})),
                             "seconds": run.get("seconds"), "exit": run.get("exit"),
                             "tail": tail if j["status"] == "failed" else ""})
-        no = [{"id": j["id"], "reason": why} for j in reversed(s.state["jobs"])
+        no = [{"id": j["id"], "reason": why, "undo": j["status"] == "waiting"} for j in reversed(s.state["jobs"])
               if (why := s.declined(j["id"])) is not None]
         return {"question": self.view.question((s.dir / "BRIEF.md").read_text()),
                 "declined": no, "running": [j["id"] for j in s.state["jobs"] if j["status"] == "waiting" and (
@@ -3160,6 +3185,8 @@ class Page:
                 self.start(s, "run", "--rounds", "1")
         elif what == "decline":
             s.decline(str(q.get("id")), str(q.get("reason") or ""))
+        elif what == "undecline":
+            s.undecline(str(q.get("id")))
         elif what == "brief":
             tmp = s.meta / "brief.tmp"
             tmp.write_text(str(q["text"]))
@@ -3168,9 +3195,11 @@ class Page:
             raise ValueError("That cannot be done right now.")
 
 
+OPEN = ("new", "kept")  # the scout's ideas that still wait for the person
 CLOSED = "closed. Unfinished steps start again next time"
-HOUSE = ("night-start", "night-end", "night-seen", "limits-now", "new-study", "rename", "forget", "plan", "scout", "drop-idea", "keep-idea", "look-now", "scout-say",
-         "scout-now", "scout-stop", "pc", "library-out")
+HOUSE = ("night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
+         "scout", "drop-idea", "keep-idea", "undo-idea", "idea-study", "look-now", "scout-say",
+         "scout-now", "scout-stop", "pc", "library-out", "library-in")
 
 
 class Home:
@@ -3180,6 +3209,7 @@ class Home:
         self.path, self.limits, self.pages, self.guard = path, Limits(), {}, threading.Lock()
         self.version, self.looker, self.trouble, self.namers = version(), None, "", {}
         self.keeper = None  # the program that runs the night plan
+        self.off_list = {}  # studies taken off the list, for Undo: id -> (place, entry)
         import view
         self.view = view
         if path:
@@ -3222,8 +3252,8 @@ class Home:
     def set_night(self, q):
         what, f = q["do"], home() / "night.json"
         n = read_json(f, None)
-        if what == "night-seen":
-            return write_json(f, n | {"seen": True}) if n and not night() else None
+        if what in ("night-seen", "night-unseen"):
+            return write_json(f, n | {"seen": what == "night-seen"}) if n and not night() else None
         if what == "night-end":
             if night():
                 write_json(f, n | {"on": False, "stop": True, "ended": time.time()})
@@ -3269,7 +3299,7 @@ class Home:
                 text = (home() / "scout.log").read_text(errors="replace").strip()
                 self.trouble = "" if text.endswith(CLOSED) else text[-300:]  # the person stopped it
             self.looker = None
-        p, now, day = scout_plan(), read_json(home() / "scout-now.json") if busy else None, dt.date.today()
+        p, now, day = self.made(), read_json(home() / "scout-now.json") if busy else None, dt.date.today()
         found, answers, ask = {}, said(), []
         if now and now["state"] == "searching":
             found = self.view.searches(tail_events(d / ".trio" / "feed.jsonl"), now["since"] - 1)
@@ -3281,7 +3311,36 @@ class Home:
         return p | {"busy": busy, "trouble": self.trouble, "now": now, "ais": found, "ask": ask,
                     "pc": this_pc(), "usual": took[len(took) // 2] if len(took) > 1 else None,
                     "next": (day + dt.timedelta(days=(p["day"] - day.weekday() - 1) % 7 + 1)).isoformat(),
-                    "ideas": [i for i in p["ideas"] if i["state"] in ("new", "kept")][:30]}
+                    "ideas": [i | {"at": n} for n, i in enumerate(p["ideas"]) if i["state"] in OPEN][:30],
+                    "earlier": self.earlier(p["ideas"])}
+
+    def made(self):
+        """The scout's plan. An open idea that is a study by now, also one made by hand, leaves the list."""
+        p = scout_plan()
+        if not any(i["state"] in OPEN for i in p["ideas"]):
+            return p
+        plain, known = lambda t: " ".join(re.findall(r"\w+", str(t or "").lower())), {}
+        for x in self.listed():
+            f = Path(x["path"]) / "BRIEF.md"
+            for t in (x["name"], self.view.question(f.read_text()) if f.exists() else ""):
+                if plain(t):
+                    known.setdefault(plain(t), x)
+        def study(i):
+            return next((known[k] for t in (i["question"], i["title"], (i.get("short") or {}).get("name"))
+                         if (k := plain(t)) in known), None)
+        if any(i["state"] in OPEN and study(i) for i in p["ideas"]):
+            with scout_file() as p:
+                for i in p["ideas"]:
+                    if i["state"] in OPEN and (x := study(i)):
+                        i |= {"was": i["state"], "state": "used", "study": x["path"], "name": x["name"]}
+        return p
+
+    def earlier(self, ideas):
+        """What became of the ideas that are not open any more."""
+        here = {x["path"]: x for x in self.listed()}
+        return [{"id": i["id"], "title": i["title"], "state": i["state"], "at": n, "was": i.get("was", "new"),
+                 "study": x["id"] if x else None, "name": x["name"] if x else i.get("name", "")}
+                for n, i in enumerate(ideas) if i["state"] not in OPEN for x in [here.get(i.get("study"))]][:100]
 
     def say_scout(self, q):
         f, what = home() / "scout-say.json", q["do"]
@@ -3343,19 +3402,33 @@ class Home:
             p.poll()
 
     def set_scout(self, q):
-        p = scout_plan()
-        if q["do"] == "scout":
-            day = q.get("day")
-            if isinstance(day, bool) or day not in range(7) or not isinstance(q.get("on"), bool):
-                raise ValueError("Choose a day.")
-            if q["on"] and not p["on"]:  # the first look is on the next chosen day, not at once
-                p["last"] = dt.date.today().isoformat()
-            p |= {"on": q["on"], "day": day}
-        else:
-            for i in p["ideas"]:
-                if i["id"] == q.get("id"):
-                    i["state"] = "kept" if q["do"] == "keep-idea" else "dropped"
-        write_json(home() / "scout.json", p)
+        what = q["do"]
+        with scout_file() as p:
+            if what == "scout":
+                day = q.get("day")
+                if isinstance(day, bool) or day not in range(7) or not isinstance(q.get("on"), bool):
+                    raise ValueError("Choose a day.")
+                if q["on"] and not p["on"]:  # the first look is on the next chosen day, not at once
+                    p["last"] = dt.date.today().isoformat()
+                p |= {"on": q["on"], "day": day}
+                return
+            i = next((i for i in p["ideas"] if i["id"] == q.get("id")), None)
+            if not i or (what == "undo-idea") == (i["state"] in OPEN) or (
+                    what == "undo-idea" and i["state"] == "used" and not i.get("hand")):
+                raise ValueError("That idea is not there any more.")
+            if what == "keep-idea":
+                i["state"] = "kept"
+            elif what == "drop-idea":
+                i |= {"was": i["state"], "state": "dropped"}
+            elif what == "undo-idea":  # back where it was, with the same text
+                i["state"] = i.pop("was", "new")
+                for k in ("study", "name", "hand"):
+                    i.pop(k, None)
+            else:
+                x = next((x for x in self.listed() if x["id"] == q.get("study")), None)
+                if not x:
+                    raise ValueError("That study is not in the list.")
+                i |= {"was": i["state"], "state": "used", "study": x["path"], "name": x["name"], "hand": True}
 
     def plan(self):
         p, used, all_ = plan(own=True), used_by(), self.listed()
@@ -3381,9 +3454,9 @@ class Home:
     def do(self, q):
         if q["do"] == "plan":
             self.set_plan(q)
-        elif q["do"] in ("night-start", "night-end", "night-seen"):
+        elif q["do"] in ("night-start", "night-end", "night-seen", "night-unseen"):
             self.set_night(q)
-        elif q["do"] in ("scout", "drop-idea", "keep-idea"):
+        elif q["do"] in ("scout", "drop-idea", "keep-idea", "undo-idea", "idea-study"):
             self.set_scout(q)
         elif q["do"] in ("scout-say", "scout-now", "scout-stop"):
             self.say_scout(q)
@@ -3401,10 +3474,30 @@ class Home:
             if not any(x["id"] == q.get("id") for x in library()):
                 raise ValueError("That entry is not in the library.")
             append(home() / "library.jsonl", {"id": q["id"], "out": True})
+        elif q["do"] == "library-in":
+            f = home() / "library.jsonl"
+            if not f.exists() or not any(x.get("id") == q.get("id") and x.get("title") is not None
+                                         for x in map(json.loads, f.read_text().splitlines())):
+                raise ValueError("That entry is not known.")
+            append(f, {"id": q["id"], "out": False})
         elif q["do"] == "forget":
-            gone = {x["path"] for x in self.listed() if x["id"] == q.get("study")}
+            gone = {x["path"]: x["id"] for x in self.listed() if x["id"] == q.get("study")}
             with study_list() as known:
+                for n, x in enumerate(known):
+                    if x["path"] in gone:
+                        self.off_list[gone[x["path"]]] = n, x
                 known[:] = [x for x in known if x["path"] not in gone]
+            with scout_file() as p:  # its idea does not come back, and keeps the last name
+                for i in p["ideas"]:
+                    if i.get("study") in gone:
+                        i["name"] = self.off_list[gone[i["study"]]][1]["name"]
+        elif q["do"] == "unforget":
+            n, x = self.off_list.pop(q.get("study"), (0, None))
+            if not x:
+                raise ValueError("That study is not known any more. Open it once with its folder.")
+            with study_list() as known:
+                if not any(y["path"] == x["path"] for y in known):
+                    known.insert(n, x | {"name": free_name(x["name"], known)})
         elif q["do"] == "rename":
             name = " ".join(str(q.get("name") or "").split())[:60]
             path = next((x["path"] for x in self.listed() if x["id"] == q.get("id")), None)
@@ -3455,6 +3548,11 @@ class Home:
         old = self.page() if self.path else None  # the models that were chosen there
         if old and (m := old.study().meta / "models.json").exists():
             shutil.copy(m, d / ".trio" / "models.json")
+        if idea:
+            with scout_file() as p:
+                for i in p["ideas"]:
+                    if i["id"] == idea:
+                        i |= {"was": i["state"], "state": "used", "study": str(d.resolve()), "name": name}
 
     def children(self):
         return [(path, k, c) for path, p in self.pages.items()

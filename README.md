@@ -128,6 +128,11 @@ stops other programs. An experiment's results go into its study before its next 
   has checked them yet. Start a study puts all that the scout found into the new brief, marked as
   material to check, and shows you the brief first. It never starts a study by itself.
   `trio.py shorten` makes short forms for ideas from an older version.
+- **Ideas that you decided on** leave the scout's list: after "Not for me", and once there is a study
+  from them, also one that you made by hand. "Earlier ideas" shows what became of each.
+- **Undo.** After "Not for me", "Take out" in the library, "Take it off this list" and closing the
+  report of your time away, a line with Undo stays in that place. It goes about 15 seconds after you
+  left it. An experiment that you declined can wait for you again until the next round starts.
 - **What this PC has** is one text for all new studies and for the scout. Leave out private names.
 
 ## From a terminal

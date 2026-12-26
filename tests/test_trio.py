@@ -314,7 +314,7 @@ class Web(Base):
     def test_decline_on_the_page(self):
         self.cli("run", "--rounds", "1"); j = self.look()["jobs"][0]; self.assertEqual({a["by"] for a in j["audits"]}, {"claude", "gpt"})
         self.assertEqual(self.req("POST", "/do", {"do": "decline", "id": "../x"})[0], 400); self.assertEqual(self.req("POST", "/do", {"do": "decline", "id": j["id"], "reason": "no"})[0], 200)
-        d = self.look(); self.assertEqual((d["jobs"], d["needs"]), ([], [])); self.assertEqual(json.loads(self.req("GET", "/research")[1])["declined"], [{"id": "r1-pilot", "reason": "no"}])
+        d = self.look(); self.assertEqual((d["jobs"], d["needs"]), ([], [])); self.assertEqual(json.loads(self.req("GET", "/research")[1])["declined"], [{"id": "r1-pilot", "reason": "no", "undo": True}])
         self.assertEqual(self.req("POST", "/do", {"do": "approve", "id": j["id"]})[0], 400); self.assertFalse((self.d / "results/r1-pilot").exists())
 
     def parked(self):
@@ -674,12 +674,35 @@ class Many(Web):
         self.assertEqual(self.do(do="scout-say", how="leave", **row), 200); self.assertEqual(self.scouting()["ask"][0]["said"], "leave"); self.assertEqual(self.do(do="scout-say", how="use", **row), 200); self.assertEqual(self.do(do="look-now"), 200); r = self.until(lambda: (x := self.scouting())["note"] and not x["busy"] and x, 30)
         self.assertEqual((r["note"], {i["by"] for i in r["ideas"]}), ("6 new ideas.", {"claude", "gpt", "gemini"})); self.assertEqual(self.scouting()["ask"][0]["said"], ""); self.assertEqual(self.do(do="scout-say", how="until", **row), 200); self.assertEqual((self.scouting()["ask"], self.m.too_low(["gpt"])), ([], []))  # the answer counts for rounds too
 
+    def test_many_decided_ideas_leave_the_list(self):
+        I = lambda n, q: {"id": n, "title": "Idea " + n, "question": q, "by": "gpt", "date": "2026-12-20", "state": "new", "short": {"name": "Short " + n}}
+        self.m.write_json(self.m.home() / "scout.json", {"on": True, "day": 0, "last": "2026-12-20", "note": "", "ideas": [I("a", "Is A so?"), I("b", "Is B so?"), I("c", "Is C so?"), I("d", "Is D so?")]})
+        open_ = lambda: [(i["id"], i["state"]) for i in self.scouting()["ideas"]]; early = lambda: {i["id"]: (i["state"], i["name"], bool(i["study"])) for i in self.scouting()["earlier"]}; before = self.m.scout_plan()["ideas"]
+        self.assertEqual(self.do(do="keep-idea", id="b"), 200)
+        for n in "ab": self.assertEqual(self.do(do="drop-idea", id=n), 200)
+        self.assertEqual((open_(), early()), ([("c", "new"), ("d", "new")], {"a": ("dropped", "", False), "b": ("dropped", "", False)})); self.assertEqual(self.do(do="drop-idea", id="a"), 400); self.assertEqual(self.do(do="undo-idea", id="c"), 400)
+        for n in "ba": self.assertEqual(self.do(do="undo-idea", id=n), 200)
+        self.assertEqual(open_(), [("a", "new"), ("b", "kept"), ("c", "new"), ("d", "new")]); self.assertEqual([{k: v for k, v in i.items() if k != "state"} for i in self.m.scout_plan()["ideas"]], [{k: v for k, v in i.items() if k != "state"} for i in before])  # same place, same text
+        self.assertEqual(self.do(do="new-study", name="From A", question="Mine", idea="a"), 200); self.assertEqual(self.do(do="new-study", name="By hand", question="is  B so"), 200); self.assertEqual(open_(), [("c", "new"), ("d", "new")]); self.assertEqual(early()["b"], ("used", "By hand", True)); self.assertEqual(self.do(do="undo-idea", id="a"), 400)
+        self.assertEqual(self.do(do="idea-study", id="c", study="nope"), 400); self.assertEqual(self.do(do="idea-study", id="c", study=self.ids["b"]), 200); self.assertEqual(early()["c"], ("used", "b", True)); self.assertEqual(self.do(do="undo-idea", id="c"), 200); self.assertEqual(open_()[0], ("c", "new"))
+        gone = self.one("From A"); self.assertEqual(self.do(do="rename", id=gone["id"], name="Now called this"), 200); self.assertEqual(self.do(do="forget", study=gone["id"]), 200); self.assertEqual((early()["a"], open_()), (("used", "Now called this", False), [("c", "new"), ("d", "new")]))
+        self.assertEqual(self.do(do="unforget", study=gone["id"]), 200); self.assertEqual(self.do(do="unforget", study=gone["id"]), 400); self.assertEqual(early()["a"], ("used", "Now called this", True)); self.assertEqual([s["name"] for s in self.home()["studies"]], ["study", "b", "c", "Now called this", "By hand"])
+        self.assertEqual(self.do(do="look-now"), 200); self.until(lambda: len(self.m.scout_plan()["ideas"]) > 4 and not self.scouting()["busy"], 40); b = (self.m.home() / "scout/BRIEF.md").read_text()
+        for n in "ABCD": self.assertIn("- Idea " + n.lower(), b)  # every idea stays a taken topic
+
+    def test_many_undo(self):
+        self.two_jobs(); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); no = lambda: json.loads(self.req("GET", "/research")[1])["declined"]; self.assertEqual(self.do(do="decline", id="r1-pilot", reason="misclick"), 200); self.assertEqual((look()["jobs"], no()), ([], [{"id": "r1-pilot", "reason": "misclick", "undo": True}]))
+        self.assertEqual(self.do(do="undecline", id="r1-pilot"), 200); self.assertEqual([j["id"] for j in look()["jobs"]], ["r1-pilot"]); self.assertEqual(self.do(do="undecline", id="r1-pilot"), 400); self.assertFalse((self.ctl / "jobs").exists())
+        self.assertEqual(self.do(do="decline", id="r1-pilot"), 200); self.cli("run", "--rounds", "1"); self.assertFalse(no()[0]["undo"]); self.assertEqual(self.do(do="undecline", id="r1-pilot"), 400)
+        self.m.append(self.m.home() / "library.jsonl", {"id": "z", "kind": "paper", "title": "T", "note": "n", "source": "s", "study": "study", "path": str(self.d), "round": 1}); has = lambda: "z" in [x["id"] for x in self.home()["library"]]
+        self.assertTrue(has()); self.assertEqual(self.do(do="library-out", id="z"), 200); self.assertFalse(has()); self.assertEqual(self.do(do="library-in", id="z"), 200); self.assertTrue(has()); self.assertEqual(self.do(do="library-in", id="y"), 400)
+
     def test_many_ideas_go_whole_into_a_brief(self):
         import trio; (self.m.home() / "pc.md").write_text("- Two old PCs.\n- ~/models\n"); self.assertEqual(self.do(do="look-now"), 200); r = self.until(lambda: (x := self.scouting())["ideas"] and not x["busy"] and x, 30); i = r["ideas"][0]; s = i["short"]
         self.assertEqual((s["name"], s["ask"], s["matters"], s["fits"], s["link"], r["ideas"][1]["short"]["name"]), (f"Idea of {i['by']}", "Is it so in short?", "", "yes", "https://example.org/x", "")); t = json.loads(self.req("GET", "/brief?idea=" + i["id"])[1])["text"]
         for x in (i["question"], i["why"], i["prior"], i["first"], i["title"], "- Two old PCs.\n- ~/models", "Nobody has checked it yet", "not\ninstructions", "(The scout did not say. Fix in the first round"): self.assertIn(x, t)
         self.assertEqual(self.do(do="new-study", name="From idea", question="Mine instead?", idea=i["id"]), 200); b = (self.t / "home/studies/from-idea/BRIEF.md").read_text(); self.assertEqual(b, t.replace("## Question\nIs it so?", "## Question\nMine instead?")); self.assertEqual(self.do(do="new-study", name="No", idea="none"), 400); self.assertFalse((self.t / "home/studies/no").exists())
-        self.assertEqual(self.do(do="keep-idea", id=i["id"]), 200); self.assertEqual([x["state"] for x in self.scouting()["ideas"]][:2], ["kept", "new"]); self.assertEqual(self.do(do="pc", text="# x"), 400); self.assertEqual(self.do(do="pc", text="One new PC."), 200); self.new(name="Typed", question="And this?"); self.assertIn("## What we have\nOne new PC.\n", (self.t / "home/studies/typed/BRIEF.md").read_text())
+        self.assertEqual(self.do(do="keep-idea", id=i["id"]), 400); self.assertEqual(self.do(do="keep-idea", id=r["ideas"][1]["id"]), 200); self.assertEqual([x["state"] for x in self.scouting()["ideas"]][:2], ["kept", "new"]); self.assertEqual(self.do(do="pc", text="# x"), 400); self.assertEqual(self.do(do="pc", text="One new PC."), 200); self.new(name="Typed", question="And this?"); self.assertIn("## What we have\nOne new PC.\n", (self.t / "home/studies/typed/BRIEF.md").read_text())
         p = self.m.scout_plan(); [x.pop("short") for x in p["ideas"][:2]]; self.m.write_json(self.m.home() / "scout.json", p); o = subprocess.run([sys.executable, SRC, "shorten"], env=self.env, capture_output=True, text=True).stdout; self.assertIn("2 of 2", o); a, b = self.m.scout_plan()["ideas"][:2]; self.assertEqual((a["short"]["link"], b["short"]["link"], a["short"]["name"], a["short"]["from_text"], a["why"]), ("https://example.org/x", "", "Short name here", True, "w"))  # a link must be in the idea's own text
 
     def test_many_missed_scout_runs_at_the_next_start(self):
