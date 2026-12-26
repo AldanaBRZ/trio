@@ -81,6 +81,12 @@ def estimate(film, todo, times):
                  + times["join"] * len(long))
 
 
+def between(seconds, films):
+    """From when to when a draft of that length may take. films: how long earlier ones took, as a part of what was expected."""
+    low, high = (min(films) * 0.95, max(films) * 1.1) if films else (0.9, 1.4)
+    return [round(seconds * low), round(seconds * high)]
+
+
 def even(said, most=40):
     """Where to end the lines of one sentence, so that they are about as long as each other and no word stands alone."""
     size = [0]

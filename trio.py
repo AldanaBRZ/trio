@@ -24,6 +24,7 @@ import argparse, concurrent.futures as cf, contextlib, datetime as dt, difflib, 
 import http.server, json, math, os, re, secrets, shutil, signal, socket, subprocess, sys
 import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
+import front
 import workspaces
 
 CONFIG = """\
@@ -293,8 +294,8 @@ End with only this JSON:
  "earlier": [{"id": "P1", "fixed": true or false, "why": "..."}],
  "blocking": ["..."], "minor": ["..."],
  "wording": [{"file": "...", "sentence": "...", "true": "..."}],
- "known": [{"text": "the fault in one plain sentence of at most 30 everyday words", "place": "file and
- lines", "when": "when it would matter, at most 25 words"}],
+ "known": [{"text": "what could go wrong, in one sentence of at most 25 everyday words, for a
+ reader who does not program", "place": "file and lines, and what exactly is wrong there", "when": "when it would matter, at most 25 words"}],
  "known_now": [{"id": "...", "fixed": true or false, "realistic": true or false, "why": "..."}],
  "plain": [{"text": "one sentence of at most 25 everyday words", "weight":
  "could change the conclusion" or "detail"}],
@@ -969,6 +970,11 @@ def known_faults(records, hand, chosen):
             elif not p["fixed"]:
                 out[k] = {"id": k, "text": "", "place": "", "when": "", "full": p["text"], "by": [p["by"]], "round": n,
                           "root": top, "aside": not kept(r), "fixed": 0}
+            # an auditor who blocks lists the same points once more in plain words, in the same order
+            a = last.get(p["by"]) or {}
+            block, plain = (a.get(x) if isinstance(a.get(x), list) else [] for x in ("blocking", "plain"))
+            if k in out and p["text"] in block and len(block) == len(plain) and isinstance(x := plain[block.index(p["text"])], dict):
+                out[k]["plain"] = str(x.get("text") or "")[:400]
         for x in r.get("known") or []:
             if x["id"] in out:
                 if x["fixed"] and (kept(r) or out[x["id"]]["aside"] and out[x["id"]]["root"] == top):
@@ -980,7 +986,9 @@ def known_faults(records, hand, chosen):
         if not f["fixed"] and isinstance(m := gone.get(str(f["round"])), int):
             f["fixed"] = m
         w = words.get(f["id"]) if isinstance(words.get(f["id"]), dict) else {}
-        f |= {k: str(w[k]) for k in ("text", "place", "when") if w.get(k)}
+        if w.get("text") and f["text"]:  # what the AIs read stays in the auditor's words
+            f["plain"] = str(w["text"])
+        f |= {k: str(w[k]) for k in ("text", "place", "when") if w.get(k) and not f[k]}
         f["note"] = m if isinstance(m := gone.get(str(f["round"])), str) else ""
     for k, to in same.items():
         if k in out and to in out and k != to:
@@ -2122,6 +2130,15 @@ def card_load():
     try:
         return int(subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
                                   capture_output=True, text=True, timeout=10, check=True).stdout.split()[0])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def card_now():
+    """How much of the graphics card's memory is taken, in GB, or None if there is no such card."""
+    try:
+        return round(int(subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                                        capture_output=True, text=True, timeout=10, check=True).stdout.split()[0]) / 1000, 1)
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
 
@@ -3589,12 +3606,22 @@ def models_gemini(run):
     return [{"id": k, "efforts": sorted(v, key=LEVELS.index)} for k, v in found.items()]
 
 
+def plan_claude(run):
+    """Only the plan's name. The same answer has the person's address, which goes no further."""
+    return json.loads(run(["claude", "auth", "status", "--json"])).get("planTier")
+
+
+def plan_gpt(run):
+    with codex_server() as ask:
+        return ask("account/rateLimits/read")["rateLimits"].get("planType")
+
+
 class Limits:
     """The last reading for each AI. Kept in memory and read again when asked."""
 
     def __init__(self):
         self.last, self.going, self.guard = {}, set(), threading.Lock()
-        self.models, self.listed = {}, {}
+        self.models, self.listed, self.plans = {}, {}, {}
 
     def refresh(self, ai, age=0):
         """Read again in the background, unless the last reading is younger than `age`."""
@@ -3618,6 +3645,9 @@ class Limits:
                 self.listed[ai] = time.time()
             except Exception:
                 pass  # tried again at the next reading; until then the older list stays
+            with contextlib.suppress(Exception):  # Gemini's tool does not say it
+                if ai != "gemini":
+                    self.plans[ai] = front.plan_name({"claude": plan_claude, "gpt": plan_gpt}[ai](run))
         new = {"tried": time.time()}
         try:
             rows, balance, resets = {"claude": limits_claude, "gpt": limits_gpt,
@@ -4077,19 +4107,19 @@ class Page:
     def needs(self, s, busy, on, asked, story):
         """What waits for the person. `go` is the tab that has it."""
         said = {r["round"]: r for r in self.rounds(s)} if asked else {}
-        out = [{"text": "An experiment waits for your approval. " + (self.about(said, j) or f"Its name is {j['id']}."),
+        out = [{"short": "an experiment is ready and waits for your yes.", "text": "An experiment waits for your approval. " + (self.about(said, j) or f"Its name is {j['id']}."),
                 "go": "Experiments"} for j in asked]
         for x in self.live(s):
             if x.get("state") == "stuck":
-                out.append({"text": f"The experiment {x['id']} looks stuck: nothing new since {dt.datetime.fromtimestamp(x['last']):%H:%M}. "
+                out.append({"short": "an experiment looks stuck. Wait, or stop it.", "text": f"The experiment {x['id']} looks stuck: nothing new since {dt.datetime.fromtimestamp(x['last']):%H:%M}. "
                                     "You can wait, or stop it. Stopping loses what it has computed so far.", "go": "Experiments"})
         if story.question and not busy:
-            out.append({"text": "They ask: " + story.question + (
+            out.append({"short": "your answer is saved. Start a round to go on." if story.answered else "they ask you something.", "text": "They ask: " + story.question + (
                 "\nYour answer is saved. Press \"Run 1 round\" to go on." if story.answered else
                 "\nAnswer in the message box, then press \"Run 1 round\"."), "go": "say"})
         for x in (read_json(s.meta / "waits.json", []) if busy else []):
             name, till = NAMES[x["ai"]], f" until {when(x['resets'])}" if x["resets"] else ""
-            out.append({"text": x["text"] + ", so this study waits" + till + "."
+            out.append({"short": f"{name} is low. Choose if this round uses it.", "text": x["text"] + ", so this study waits" + till + "."
                         + until(x | {"resets": None}, self.limits), "go": "", "decision": self.about_low(s, x, on), "ask": [
                 {"label": f"Use {name} for this round", "do": "once", "ai": x["ai"], "row": x["row"], "how": "use"}]
                 + [{"label": f"Leave {name} out of this round", "do": "once", "ai": x["ai"], "row": x["row"], "how": "leave"}
@@ -4099,7 +4129,7 @@ class Page:
         if g and not busy and not g["began"] and not g["chosen"]:
             last = next(r for r in self.rounds(s) if r["round"] == g["round"])
             main = f" The main problem: {last['weak'][0]['text']}" if last["weak"] else ""
-            out.append({"text": f"Rounds {f[-2]} and {f[-1]} did not pass the audit, so this study has "
+            out.append({"short": f"round {g['round']} was set aside. Choose how to go on.", "text": f"Rounds {f[-2]} and {f[-1]} did not pass the audit, so this study has "
                                 "stopped. How do you want to go on?" if len(f := s.failures()) > 1
                                 and s.held_up() else
                                 f"Round {g['round']} was set aside because its lead could not go on. "
@@ -4107,15 +4137,15 @@ class Page:
                                 f"Round {g['round']} did not pass the audit and was set aside.{main} "
                                 "How do you want to go on?", "go": "goon"})
         if len(on) < 2:
-            out.append({"text": "At least two AIs must be on, because no work is kept until "
+            out.append({"short": "at least two AIs must be on.", "text": "At least two AIs must be on, because no work is kept until "
                                 "another AI has checked it. Switch one on to go on.", "go": ""})
         changed = s.changed_results(self.digest)
         if changed:
             jobs = sorted({j for j, _ in changed})
-            out.append({"text": f"Someone or something changed the results of {' and '.join(jobs)} after the experiment had ended. "
+            out.append({"short": "results were changed after their experiment. Do not trust them.", "text": f"Someone or something changed the results of {' and '.join(jobs)} after the experiment had ended. "
                                 "Do not trust them.", "files": [f for _, f in changed[:40]], "go": "Experiments"})
         if self.why:
-            out.append({"text": "The last start ended with a problem:\n" + self.why, "go": ""})
+            out.append({"short": "the last start ended with a problem.", "text": "The last start ended with a problem:\n" + self.why, "go": ""})
         return out
 
     def rounds(self, s):
@@ -4308,7 +4338,7 @@ class Page:
 
 OPEN = ("new", "kept")  # the scout's ideas that still wait for the person
 CLOSED = "closed. Unfinished steps start again next time"
-HOUSE = ("work", "work-pause", "anyway", "stop-all", "switch-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
+HOUSE = ("plan-name", "work", "work-pause", "anyway", "stop-all", "switch-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
          "scout", "drop-idea", "keep-idea", "undo-idea", "idea-study", "look-now", "scout-say",
          "scout-now", "scout-stop", "pc", "library-out", "library-in")
 
@@ -4320,6 +4350,7 @@ class Home:
         self.path, self.limits, self.pages, self.guard = path, Limits(), {}, threading.Lock()
         self.version, self.looker, self.trouble, self.namers = version(), None, "", {}
         self.keeper = None  # the program that runs the night plan
+        self.card_seen = (0, None)
         self.off_list = {}  # studies taken off the list, for Undo: id -> (place, entry)
         import view
         self.view = view
@@ -4364,6 +4395,46 @@ class Home:
                 "plan": self.plan(), "work": self.work(), "night": self.night(), "library": self.library(), "scout": self.scout(),
                 "cost": {"time": step_times(self.times()[0], True, 2)["round"], "takes": takes(AIS)},
                 "update": version() != self.version}
+
+    def front(self, apps):
+        """The first page. Each mode gives its own card, in the same shape, so a new mode is one more entry."""
+        look = self.look()
+        cards = [{"key": m.key, "name": m.label, "path": m.path} | (
+            front.research(look, NAMES) if m.key == "research" else apps["/api/" + m.key].front()) for m in workspaces.MODES if m.key != "home"]
+        needs = [x | {"mode": c["name"], "path": c["path"]} for c in cards for x in c.pop("needs")]
+        latest = [x | {"path": c["path"]} for c in cards for x in c.pop("latest")]
+        return {"modes": cards, "needs": needs, "latest": sorted(latest, key=lambda x: -x["when"])[:4],
+                "left": front.left(look, self.plan_names(), NAMES), "pc": self.this_card() | {"tools": [
+                    x | {"mode": c["name"]} for c in cards for x in c.pop("tools", [])]}, "update": look["update"]}
+
+    def plan_names(self):
+        """As the companies' tools say it, else as the person wrote it."""
+        mine = read_json(home() / "plans.json", {})
+        return {a: self.limits.plans.get(a) or mine.get(a, "") for a in AIS}
+
+    def this_card(self):
+        """The graphics card: who has it, until when, and what waits for it."""
+        who, waits, ends = Line.holder("card"), [], []
+        for x in self.listed():
+            for f in (Path(x["path"]) / ".trio" / "jobs").glob("*.json"):
+                i = read_json(f, {}) or {}
+                if i.get("status") == "running" and x["name"] == who:
+                    ends.append((i.get("progress") or {}).get("end") or 0)
+                elif i.get("status") == "waiting" and locked(Path(x["path"]) / ".trio" / "lock"):
+                    waits.append(x["name"])
+        if not who and time.time() - self.card_seen[0] > 20:
+            self.card_seen = time.time(), card_now()
+        return {"who": who, "end": max(ends, default=0) or None, "waits": waits, "other": None if who else self.card_seen[1]}
+
+    def choices(self):
+        """For the settings on the first page: the models of each AI, and what each study has chosen."""
+        out = {a: {"list": self.limits.models.get(a, []), "studies": {}, "asks": not self.limits.plans.get(a)} for a in AIS}
+        for x in self.listed():
+            with contextlib.suppress(SystemExit, OSError, ValueError, KeyError):
+                p = self.page(x["id"])
+                for a in AIS:
+                    out[a]["studies"][x["id"]] = p.models(p.study(), a)["choice"]
+        return out
 
     def night(self):
         """The card for the time away: the plan, what happens now, or the report afterwards."""
@@ -4630,6 +4701,10 @@ class Home:
     def do(self, q):
         if q["do"] == "plan":
             self.set_plan(q)
+        elif q["do"] == "plan-name":
+            if q.get("ai") not in AIS or not isinstance(q.get("name"), str) or len(q["name"]) > 30:
+                raise ValueError("Use at most 30 letters.")
+            write_json(home() / "plans.json", read_json(home() / "plans.json", {}) | {q["ai"]: front.plan_name(q["name"])})
         elif q["do"] in ("work", "work-pause"):
             self.set_work(q)
         elif q["do"] == "switch-all":
@@ -4970,7 +5045,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                          ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
                          ("Content-Security-Policy", "default-src 'none'; connect-src 'self'; "
                           f"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
-                          + ("media-src blob:; img-src blob:; " if self.path.split("?")[0] == "/studio" else "") +
+                          + ("media-src blob:; img-src blob:; " if self.path.split("?")[0] in ("/", "/studio") else "") +
                           "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"), *headers):
                 self.send_header(k, v)
             self.end_headers()
@@ -5011,6 +5086,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     return self.send(200, *got) if isinstance(got, tuple) else self.send(200, got)
                 if url.path == "/home":
                     return self.send(200, house.look())
+                if url.path == "/front":
+                    return self.send(200, house.choices() if "settings" in q else house.front(apps))
                 if url.path == "/brief":
                     return self.send(200, {"text": house.brief(q.get("idea"))})
                 page = house.page(q.get("study"))

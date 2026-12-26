@@ -55,7 +55,7 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center}header h1{margin-r
 #cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .claude{--me:var(--claude)}.gpt{--me:var(--gpt)}.gemini{--me:var(--gemini)}
 .ai{padding:0;display:grid;grid-row:span 4;grid-template-rows:subgrid;row-gap:0;overflow:hidden;background:linear-gradient(color-mix(in srgb,var(--me) var(--tint),var(--card)),var(--card) 90px);transition:border-color .3s}.ai.on{border-color:var(--me);box-shadow:var(--lift),0 0 0 1px var(--me)}.ai.off>:not(.head){opacity:.5}
-.head{display:flex;gap:10px;align-items:center;padding:14px 16px 4px}.head h2{font-size:18px}.head small{margin-right:auto;overflow-wrap:anywhere}.head button{font-size:13px;padding:3px 10px}
+.head{display:flex;gap:10px;align-items:center;padding:14px 16px 4px}.head h2{font-size:18px}.head small{margin-right:auto;overflow-wrap:anywhere}.ai .head{flex-wrap:wrap;gap:2px 10px}.ai .head h2{margin-right:auto;white-space:nowrap}.ai .head small{order:3;flex:1 0 100%;margin:0;padding-left:42px}.head button{font-size:13px;padding:3px 10px}
 .dot{display:inline-flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;border-radius:50%;background:color-mix(in srgb,var(--me,var(--line)) 20%,var(--card));box-shadow:inset 0 0 0 2px var(--me,var(--line));font-size:13px;font-weight:700}
 .pick{padding:0 16px;font-size:13px}.pick>div{display:grid;gap:10px;padding:8px 0 6px}.pick>div>div{display:grid;gap:4px}.pick select{padding:4px 8px;max-width:100%}
 .doing{padding:8px 16px 10px;min-height:66px;line-height:1.4}.doing b{display:block;font-weight:600}.ai.on .doing b::after{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-left:8px;background:var(--me);animation:blink 1.6s infinite}
@@ -142,7 +142,7 @@ button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration
 <div id="alert" class="card" role="alert" hidden></div><p id="heard" class="unseen" role="status"></p>
 <div id="home" hidden><div id="parts"><section id="night" class="card" hidden aria-label="While I'm away"><div class="row head2"><h2>While I'm away</h2><span id="nightmark" class="pill mid" role="status"></span></div><p id="nightsays"></p><div id="nightnow"></div>
 <div id="nightmake"><form id="nightform"><label>Until <input type="datetime-local" id="nightend" required></label><small id="nightendnote"></small>
-<h3>Studies</h3><div id="nightlist"></div><small>They work in the way that you set on the home page, with the same main study and the same order.</small>
+<h3>Studies</h3><div id="nightlist"></div><small>They work in the way that you set on the page of all studies, with the same main study and the same order.</small>
 <h3>How far each AI may be used</h3><div id="nightkeep" class="fields"></div><label>If one gets that low <select id="nightlow"><option value="without">go on without it, if two others have enough</option><option value="wait">wait until it resets</option></select></label>
 <h3>Before you go</h3><ul id="nightbefore"></ul><small>It never approves an experiment and never uses a free reset.</small><div class="row"><button class="main">Start</button></div></form></div></section><form id="new" class="card" hidden><h2>New study</h2><label>Name (optional)<input id="newname" maxlength="60" autocomplete="off" aria-describedby="namehint"></label><small id="namehint">Leave empty and I'll suggest a short name.</small><label>What do you want to find out? You can leave this empty and let them propose topics.<textarea id="newask" rows="3"></textarea></label><div id="newbrief"></div><details class="more"><summary>What this PC has</summary><label>New studies and the scout get this text. Leave out names of private projects.<textarea id="pctext" rows="6"></textarea></label><div class="row"><button type="button" id="pcsave">Save</button><small id="pcsaved" role="status"></small></div></details><div class="row"><button class="main">Make this study</button><small>Nothing starts yet. You start its first round yourself.</small></div></form></div>
 <section id="since" class="card" hidden aria-label="Since you were last here"></section>
@@ -225,8 +225,13 @@ let back = null, panelBy = "";
 // by: the button that was pressed. What it opens stands right under it, and it stays under the pointer
 function openHere(t, by) {
   const y = by.getBoundingClientRect().top, page = document.documentElement; page.style.minHeight = ""; if (t) page.style.minHeight = window.scrollY + window.innerHeight + "px";
-  back = by; panelBy = t ? by.id : ""; tab = t; (by.id === "briefgo" && t ? $("answer") : $("sayopen")).before($("panel")); show(); $("panel").classList.toggle("top", by.id === "briefgo" && !!t);
-  window.scrollBy({top: by.getBoundingClientRect().top - y, behavior: "instant"}); by.focus({preventScroll: true});
+  back = by; panelBy = t ? by.id : ""; tab = t; (by.id === "briefgo" && t ? $("answer") : $("sayopen")).before($("panel")); const shown = show(); $("panel").classList.toggle("top", by.id === "briefgo" && !!t);
+  window.scrollBy({top: by.getBoundingClientRect().top - y, behavior: "instant"}); by.focus({preventScroll: true}); if (t) shown.then(() => { if (tab === t && panelBy === by.id) reveal(by); });
+}
+// If less than a third of the window shows what was opened, the page moves gently until it has the lower two thirds. The button stays in sight
+function reveal(by) {
+  const p = $("panel").getBoundingClientRect(), high = innerHeight; if (high - p.top >= Math.min(high / 3, p.height)) return;
+  const by1 = Math.min(p.top - high / 3, p.bottom + 16 - high, by.getBoundingClientRect().top - 10); if (by1 > 0) window.scrollBy({top: by1, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "instant" : "smooth"});
 }
 function openTab(t) { if (!t && panelBy) return openHere("", $(panelBy)); if (t) { back = document.activeElement; panelBy = ""; $("sayopen").before($("panel")); $("panel").classList.remove("top"); } tab = t; show(); if (t) { $("panel").scrollIntoView({block: "start"}); $("panel").focus({preventScroll: true}); } else if (back && back.isConnected) back.focus(); }
 $("panelshut").onclick = () => openTab(""); $("briefgo").onclick = () => openHere(tab === "Brief" && panelBy === "briefgo" ? "" : "Brief", $("briefgo")); $("detailsgo").onclick = () => { $("settings").open = false; openTab("Details"); }; $("allfinds").onclick = () => openTab("Map");
@@ -530,6 +535,8 @@ function summary(d) {
 // faults that the auditors left. The person decides which ones a round is spent on
 const picked = new Set(); let allKnown = false, everyKnown = false;
 const FAULT = {open: "", next: "Fix in the next round", left: "Left as it is", fixed: "Fixed"};
+// a fault without a plain sentence: the first sentence of it, without the places in the code
+const firstOf = t => { const s = t.split("\n\n")[0].replace(/^[\w/.]+\.\w+[\w:,\-–\s]*?\d\S*\s+(and\s+\S+\s+)?/, "").split(/(?<=[.!?])\s/)[0]; return s[0].toUpperCase() + (s.length > 180 ? s.slice(1, 178).trimEnd() + "…" : s.slice(1)); };
 function known(d) {
   const xs = (d.known || []).toSorted((a, b) => (b.state === "next") - (a.state === "next") || !!a.note - !!b.note || b.round - a.round), open = xs.filter(f => f.state === "open" || f.state === "next"), rest = xs.filter(f => f.state === "left" || f.state === "fixed"), tiny = (d.small || []).toSorted((a, b) => (b.state === "next") - (a.state === "next") || (a.state === "fixed") - (b.state === "fixed") || (a.state === "left") - (b.state === "left") || b.round - a.round), wished = tiny.filter(f => f.state === "next").length; $("known").hidden = !xs.length && !tiny.length;
   for (const i of [...picked]) if (![...open, ...tiny.filter(f => f.state === "open")].some(f => f.id === i)) picked.delete(i);
@@ -540,10 +547,10 @@ function known(d) {
   const all = el("div", null, "row"), some = el("span", "", "dim"), fix = el("button", "Fix the chosen ones in the next round"), leave = el("button", "Leave the chosen ones"); all.id = "knownall"; fix.onclick = () => send([...picked], "next"); leave.onclick = () => send([...picked], "left"); all.append(some, fix, leave);
   const count1 = () => { all.hidden = !picked.size; some.textContent = `${picked.size} chosen`; };
   const line = f => {
-    const says = el("div", null, "says", el("p", f.text || f.full.split("\n\n")[0])), more = el("details", null, "more"), who = f.by.map(b => NAMES[b] || b).join(" and "); more.dataset.of = f.id; more.open = was.has(f.id);
+    const says = el("div", null, "says", el("p", f.plain || f.text || firstOf(f.full))), more = el("details", null, "more"), who = f.by.map(b => NAMES[b] || b).join(" and "); more.dataset.of = f.id; more.open = was.has(f.id);
     says.append(...(FAULT[f.state] ? [el("span", f.state === "fixed" ? `Fixed in round ${f.fixed}` : FAULT[f.state], "pill " + (f.state === "fixed" ? "good" : "mid"))] : []), ...(f.aside && f.state !== "fixed" ? [el("small", `From round ${f.round}, which was set aside. ` + (f.note ? `Its work was ${f.note}, so this may not matter any more.` : "Nobody has checked if it still holds."))] : []));
-    more.append(el("summary", "Where, when it would matter, and who found it"), el("p", "Where: " + (f.place || "not given")), el("p", "When it would matter: " + (f.when || "The auditor did not say.")), el("p", `Found by ${who} in round ${f.round}.`), ...(f.text && f.full ? [el("p", "In the auditor's words: " + f.full)] : [])); says.append(more);
-    const tick = el("input"); tick.type = "checkbox"; tick.checked = picked.has(f.id); tick.dataset.fault = "t" + f.id; tick.setAttribute("aria-label", "Choose: " + (f.text || f.full).slice(0, 120)); tick.onchange = () => { tick.checked ? picked.add(f.id) : picked.delete(f.id); count1(); }; if (f.state !== "open") tick.style.visibility = "hidden";
+    more.append(el("summary", "Where, when it would matter, and who found it"), el("p", "Where: " + (f.place || "not given")), el("p", "When it would matter: " + (f.when || "The auditor did not say.")), el("p", `Found by ${who} in round ${f.round}.`), ...(f.full || f.plain && f.text ? [el("p", "In the auditor's words: " + (f.full || f.text))] : [])); says.append(more);
+    const tick = el("input"); tick.type = "checkbox"; tick.checked = picked.has(f.id); tick.dataset.fault = "t" + f.id; tick.setAttribute("aria-label", "Choose: " + (f.plain || f.text || f.full).slice(0, 120)); tick.onchange = () => { tick.checked ? picked.add(f.id) : picked.delete(f.id); count1(); }; if (f.state !== "open") tick.style.visibility = "hidden";
     return el("div", null, "fault", tick, says, el("div", null, "row", ...(f.state === "open" ? [go1("Fix it in the next round", [f.id], "next", "f"), go1("Leave it", [f.id], "left", "l")] : f.state === "fixed" ? [] : [go1("Undo", [f.id], "open", "u")])));
   };
   const old = el("button", `Show ${rest.length} that ${rest.length === 1 ? "is" : "are"} fixed or left`, "quiet"); old.onclick = () => { allKnown = true; show(); };
@@ -1025,7 +1032,7 @@ function hundred(v, fixed = -1) {
 async function choose() {
   const d = await api("/home"), known = d.studies.some(s => s.id === study); many = d.studies.length > 1;
   if (!known && study !== "all") { study = !many && d.studies.length ? d.studies[0].id : "all"; history.replaceState(null, "", "#" + study); }
-  house = study === "all"; document.body.classList.toggle("home", house); $("home").hidden = !house; if (house) return homeView(d); mine = d.studies.find(s => s.id === study) || {}; others(d);
+  house = study === "all"; document.body.classList.toggle("home", house); $("home").hidden = !house; if (house) { homeView(d); let part = ""; try { part = sessionStorage.getItem("go"); if (PARTS.includes(part)) sessionStorage.removeItem("go"); } catch {} if (PARTS.includes(part)) openPart(part, true, part === "new" ? "newname" : undefined); return; } mine = d.studies.find(s => s.id === study) || {}; others(d);
   let where = ""; try { where = sessionStorage.getItem("go"); sessionStorage.removeItem("go"); } catch {} if (where) goTo = where;
 }
 function others(d) { mine = d.studies.find(s => s.id === study) || mine; const n = d.studies.filter(s => s.id !== study && s.needs.length).length; put("all", "All studies" + (n ? ` (${n} more ${n > 1 ? "need" : "needs"} you)` : "")); }

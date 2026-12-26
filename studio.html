@@ -49,7 +49,7 @@ audio{max-width:100%}.tag{border-radius:99px;background:var(--soft);font-size:13
 #blank{min-height:180px;display:grid;place-content:center;background:#191c2d;color:#eef0fa;border-radius:12px;padding:18px;text-align:center}
 dialog{color:var(--ink);max-width:min(480px,94vw)}dialog::backdrop{background:#12142480}dialog form{display:grid;gap:15px}
 summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 0}
-#saved{font-size:13px;color:var(--dim)}#new{white-space:nowrap}#models{margin-top:7px}#footer{padding:7px 3px}
+#rings{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:14px;color:inherit;text-decoration:none}#rings span{display:flex;gap:6px;align-items:center}#rings svg{width:22px;height:22px;transform:rotate(-90deg);fill:none;stroke-width:4}#saved{font-size:13px;color:var(--dim)}#new{white-space:nowrap}#models{margin-top:7px}#footer{padding:7px 3px}
 @media(max-width:980px){main{grid-template-columns:198px minmax(0,1fr);gap:12px}.pair{grid-template-columns:1fr}.team label{flex:auto}.specs{grid-template-columns:1fr 1fr}.specs label:last-child{grid-column:1/-1}.tabs{gap:15px}}
 @media(max-width:720px){body{padding:12px}main{grid-template-columns:minmax(0,1fr)}aside{gap:8px}#films{display:flex;max-height:none;overflow-x:auto}#films button{min-width:145px;width:auto;max-width:190px;flex-shrink:0}#asidehint,.brand{display:none}.grid{grid-template-columns:1fr}.specs{grid-template-columns:1fr 1fr}.card{padding:14px}.tabs{gap:5px;justify-content:space-between}.tabs button{font-size:13px}.actions{gap:6px}header{margin-bottom:12px}.pane{gap:14px}.make{padding-top:0}#status{font-size:12px}.team label{width:100%}}
 </style></head>
@@ -57,7 +57,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <header>
 <svg class="brand" width="34" height="32" viewBox="0 0 34 32" aria-hidden="true"><circle cx="17" cy="11" r="9" fill="#f47230"/><circle cx="11" cy="21" r="9" fill="#00b894"/><circle cx="23" cy="21" r="9" fill="#257de0"/></svg>
 {{SWITCHER}}
-<span id="status" class="small">Your plans and this PC only</span><button id="new" class="primary">New film</button>
+<a id="rings" href="/" title="What you have left" hidden></a><span id="status" class="small">Your plans and this PC only</span><button id="new" class="primary">New film</button>
 </header>
 <div id="active" class="bar spread" hidden><div class="grow"><span id="activity" role="status"></span><progress id="howfar" max="1" hidden aria-label="How much of it is done"></progress></div><button class="stop" id="stop">Stop round</button></div>
 <div id="message" class="bar" role="status" hidden></div>
@@ -392,6 +392,7 @@ for(const [k,b] of [["picture","allPictures"],["sound","allSounds"]])$(b).onclic
   const makers=(state.makers||[]).filter(m=>m.makes===k);order(makers.find(m=>m.key===state.choices?.[k])||makers[0],missing(k),true).catch(fail);};
 $("shots").addEventListener("input",oldText);
 const many=(n,w)=>n+" "+w+(n===1?"":"s");
+const span=r=>{const [a,b]=r.map(s=>Math.max(1,Math.round(s/60)));return b>=90?(r[0]/3600).toFixed(1)+" to "+(r[1]/3600).toFixed(1)+" hours":a===b?"about "+(a===1?"a minute":a+" minutes"):a+" to "+b+" minutes";};
 const long=s=>s<90?"about a minute":"about "+(s<5400?Math.round(s/60)+" minutes":(s/3600).toFixed(1)+" hours");
 async function draftFilm(){
   if(busy||state.active)return;
@@ -404,9 +405,9 @@ async function draftFilm(){
     const n=++seen;$("yes").disabled=true;
     try{
       const [a,b]=await Promise.all([ask($("lang").value,true),ask($("lang").value,false)]);if(n!==seen)return;
-      $("movesTime").textContent=long(a.seconds)[0].toUpperCase()+long(a.seconds).slice(1);$("stillsTime").textContent=long(b.seconds)[0].toUpperCase()+long(b.seconds).slice(1);
+      $("movesTime").textContent=span(a.range)[0].toUpperCase()+span(a.range).slice(1);$("stillsTime").textContent=span(b.range)[0].toUpperCase()+span(b.range).slice(1);
       const d=$("moves").checked?a:b,words={picture:"picture",clip:"clip",voice:"voice",music:"piece of music"},list=Object.entries(words).filter(([k])=>d.make[k]).map(([k,w])=>k==="music"?"music":many(d.make[k],w));
-      $("reason").textContent=(list.length?"Your PC makes "+listed(list)+", then joins":"Everything is made already. Your PC joins")+" the film with subtitles. It takes "+long(d.seconds)+" and uses no plan. "+
+      $("reason").textContent=(list.length?"Your PC makes "+listed(list)+", then joins":"Everything is made already. Your PC joins")+" the film with subtitles. It takes "+span(d.range)+" and uses no plan. "+
         "Pictures, voices and sounds that fit their text are kept. Experiments go first, so the film may wait for them."+(d.missing.length?" Not found on this PC: "+listed(d.missing)+". The draft goes without them.":"");
       $("yes").disabled=false;
     }catch(e){if(n===seen)$("reason").textContent=e.message;}
@@ -708,7 +709,20 @@ $("mark").onclick=()=>{
 };
 addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue="";}});
 addEventListener("pagehide",()=>{player.pause();bed.pause();});
+// what is left of each plan, small. The first page has all of it
+async function rings(){
+  try{
+    const r=await fetch("/front",{headers:{"X-Trio-Key":KEY}});if(!r.ok)return;const d=await r.json(),NS="http://www.w3.org/2000/svg",round=2*Math.PI*9;
+    const all=d.left.map(x=>{
+      const row=x.rows.filter(y=>!y.name.includes("only")).sort((p,q)=>p.left-q.left)[0],s=make("span"),g=document.createElementNS(NS,"svg");g.setAttribute("viewBox","0 0 22 22");g.setAttribute("aria-hidden","true");
+      for(const [color,dash] of [["color-mix(in srgb,var(--dim) 25%,var(--card))",""],[{claude:"#f47230",gpt:"#00b894",gemini:"#257de0"}[x.ai],`${round*(row?row.left:0)/100} ${round}`]]){
+        const c=document.createElementNS(NS,"circle");for(const [k,v] of [["cx",11],["cy",11],["r",9],["stroke",color],["stroke-dasharray",dash]])if(v)c.setAttribute(k,v);g.append(c);}
+      s.append(g,x.name+" "+(row?row.left+"%":"not read"));return s;});
+    $("rings").replaceChildren(...all);$("rings").hidden=false;
+  }catch{}
+}
 async function start(){
+  rings();setInterval(()=>{if(!document.hidden)rings();},60000);
   const hash=location.hash.slice(1);
   await refresh();
   for(const [k,name] of Object.entries(names)){

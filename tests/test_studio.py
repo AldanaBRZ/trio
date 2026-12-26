@@ -19,6 +19,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import media
+import draft
+from makers import pc
 import studio
 import workspaces
 
@@ -183,16 +185,17 @@ class StudioTest(unittest.TestCase):
 
     def test_registered_pages(self):
         pages = workspaces.pages(ROOT)
-        self.assertIn("/", pages)
+        self.assertEqual(list(pages), ["/", "/studies", "/studio"])
         self.assertIn("/studio", pages)
         for url, page in pages.items():
             self.assertEqual(page.count('aria-current="page"'), 1)
             self.assertIn('href="' + url + '"', page)
-            self.assertIn("Trio Studio", page)
-            self.assertIn("Trio Research", page)
+            for name in ("Home", "Research", "Studio"):
+                self.assertIn(">" + name + "</a>", page)
             self.assertNotIn("{{SWITCHER}}", page)
             self.assertNotIn("{{LINKS}}", page)
-        self.assertIn('id="surekeep"', pages["/"])
+        self.assertIn('id="surekeep"', pages["/studies"])
+        self.assertIn('location.replace("/studies" + location.hash)', pages["/"])
         self.assertIn('id="included"', pages["/studio"])
 
 
@@ -742,6 +745,25 @@ note("closed " + script)
         run = self.s.do({"do": "draft", "id": self.film["id"], "version": 1, "lang": "en", "move": True} | more)["round"]
         return self.got(run)
 
+    def test_first_page_card_range_and_signs(self):
+        self.assertEqual((self.s.front()["says"], self.s.front()["film"]["pictures"], self.s.front()["latest"]), ("1 film", [], []))
+        self.tools()
+        self.story("One", "Two")
+        d = self.s.get({"id": self.film["id"], "draft": "1"})
+        self.assertEqual(d["range"], [round(d["seconds"] * 0.9), round(d["seconds"] * 1.4)])
+        self.draft()
+        card = self.s.front()
+        self.assertEqual(len(studio.read(self.s.root / "drafts.json")), 1)
+        self.assertEqual(self.s.films(), [])  # far too quick to be true, so the next estimate does not learn from it
+        self.assertEqual((card["film"]["shots"], len(card["film"]["pictures"]), card["bar"], card["says"]), (2, 2, None, "2 films"))
+        self.assertIn("The draft film is ready.", [x["text"] for x in card["latest"]])
+        self.assertIn("2 pictures made.", [x["text"] for x in card["latest"]])
+        self.assertTrue(all(x["ready"] for x in card["tools"] if x["name"] == "Kokoro"))
+        self.assertEqual(draft.between(100, [0.8, 1.2]), [76, 132])
+        self.assertEqual(pc.pictured("A bus stop in the rain."), "A bus stop in the rain. Without writing: all signs, screens and labels are blank.")
+        for asked in ('A sign that says "Late"', "The title on a card", "Un cartel escrito a mano"):
+            self.assertEqual(pc.pictured(asked), asked)
+
     def test_a_draft_film(self):
         self.tools()
         self.story("One", "Two")
@@ -754,7 +776,7 @@ note("closed " + script)
         # each tool opens once, and gets only a text and numbers
         self.assertEqual([c for c in calls if isinstance(c, str)], [f"{w} run_{t}" for t in ("comfyui", "chatterbox", "whisper", "acestep") for w in ("open", "closed")])
         jobs = [c for c in calls if isinstance(c, dict)]
-        self.assertEqual([j.get("text") for j in jobs], ["One", "Two", "One", "Two", "Hi there", "Hi there", None, None, "Piano"])
+        self.assertEqual([j.get("text") for j in jobs], [pc.pictured("One"), pc.pictured("Two")] * 2 + ["Hi there", "Hi there", None, None, "Piano"])
         self.assertTrue(all(isinstance(v, int) or k in ("text", "to", "from", "language") for j in jobs for k, v in j.items()))
         self.assertTrue(all(all(p[k] for k in ("picture", "clip", "voice")) for p in self.joined[0]))
         self.assertEqual(self.sent, [])  # no plan was used
@@ -765,7 +787,7 @@ note("closed " + script)
         f["cut"]["shots"][0]["shot"] = "New"
         self.s.do({"do": "save", "id": self.film["id"], "version": 1, "film": f})
         self.draft(version=2)
-        self.assertEqual([j["text"] for j in self.calls() if isinstance(j, dict)], ["New", "New"])
+        self.assertEqual([j["text"] for j in self.calls() if isinstance(j, dict)], [pc.pictured("New")] * 2)
         # a picture that ChatGPT made for the present text is newer, so it stays and is moved
         run = self.make("chatgpt-picture", version=2)
         self.got(run)

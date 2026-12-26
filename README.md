@@ -2,10 +2,11 @@
 
 One local app, two workspaces. **Trio Research** investigates questions and checks
 experiments. **Trio Studio** helps plan a film, compare alternative cuts and review
-local video and audio. The same Python server runs both. Switch at the top of the
+local video and audio. The same Python server runs both. Switch at the top of each
 page while work continues in the other workspace.
 
-Run `python3 trio.py ui` for the shared app. Research opens first. Existing study
+Run `python3 trio.py ui` for the shared app. **Home** opens first: what waits for you, one card for
+each workspace, what is left of each plan, what happened last and what this PC does. Existing study
 folders, links and commands still work. For a first look at Studio, select **Trio
 Studio → Try an example → Shot list**. This example needs no AI requests.
 
@@ -164,7 +165,8 @@ Register a trusted mode in `workspaces.MODES`, add its Python module to
 `workspaces.FILES` for reload detection and include `{{SWITCHER}}` in the
 page. Use the existing nonce and key placeholders. Each mode receives its own
 directory, the shared CLI runner, model choices, edit lock, turn and budget
-callbacks. Its service implements `get`, `do`, `busy` and `close`. Its endpoints
+callbacks. Its service implements `get`, `do`, `busy` and `close`, and `front`, which gives its
+card for the Home page in the same shape as the others (see `front.py`). Its endpoints
 are `/<key>` and `/api/<key>`. Keep user inputs out of paths and shell commands.
 
 ## Trio Research
@@ -192,7 +194,7 @@ Keep the terminal window open while they work: closing it stops them.
 
 ## Several studies
 
-The home page shows what happens now and what comes next, one "Needs you" list for all studies, how
+The page of all studies shows what happens now and what comes next, one "Needs you" list for all studies, how
 they should work, and a card for each study with a picture and one short question. With only one study,
 the page opens it directly.
 
@@ -212,7 +214,7 @@ stops other programs. An experiment's results go into its study before its next 
 - **Shares.** If you choose shares instead of equal turns, the study that is furthest below its share works next, counted by the time the AIs worked in the last seven days.
 - **While I'm away** starts rounds one after another until a time that you choose, also after each reset.
   You choose the studies, how far each AI may be used, and what happens when one gets that
-  low. They work in the way that you set on the home page. The main study gets the next round whenever it can use one. The others work when it waits for you,
+  low. They work in the way that you set on the page of all studies. The main study gets the next round whenever it can use one. The others work when it waits for you,
   or for an experiment that takes longer than a round. Your saved limits hold again afterwards. It says
   why each study waits, and ends with a report. It keeps the PC awake while it runs, never approves an
   experiment and never uses a free reset. A study that needs an experiment's result first stops there.
@@ -232,14 +234,14 @@ stops other programs. An experiment's results go into its study before its next 
   has the turn, this one waits in line.
 - **The brief** is shown as text, with an Edit button. Trio asks before a round starts with a brief that
   still has empty parts from the template.
-- **What is left** of each plan is on the home page, with the part that you keep.
+- **What is left** of each plan is on the Home page, with the part that you keep.
 - **A study's page** starts with the question and the answer so far. It says "We don't know yet" until a
   main experiment has run and a later round that passed its audit has drawn an answer from it. The code
   keeps to that, not the AIs. Below are at most three findings, each with its number and whether the
   other AIs checked it, and the stages up to an answer with what is still missing.
 - **Rounds** are one line each: what the round did and what became of its faults. "Fixed" stands there
   only when one more fix of that round passed. Open a line for the full account.
-- **Since you were last here** lists on the home page what ended while you were away for more than ten minutes.
+- **Since you were last here** lists on the page of all studies what ended while you were away for more than ten minutes.
 - **Who works** switches one AI on or off in all studies at once. Shares always add up to 100%.
 - **The end time** of a round is a range, worked out from the lengths of the same kind of step in all
   studies: of the same AI, or of any AI while there are few. A step past that range is "longer than usual".

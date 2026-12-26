@@ -16,6 +16,7 @@ from pathlib import Path
 me = {"claude": "claude", "codex": "gpt", "agy": "gemini"}[Path(sys.argv[0]).name]
 a, ctl = sys.argv, Path(os.environ["FAKE"])
 if (ctl / "nolimits").exists() and ("/usage" in a or "usage" in a or "app-server" in a): sys.exit(1)
+if a[1:3] == ["auth", "status"]: print(json.dumps({"planTier": "max_5x"})); sys.exit()
 if "/usage" in a: print(json.dumps({"result": "x\n\nCurrent session: 30% used · 90m of 5h · resets Jan 5, 4:20pm (America/New_York)\nCurrent week (all models): 40% used · resets Jan 8, 3pm (America/New_York)\nCurrent week (Fable): 75% used\n"})); sys.exit()
 if a[1:2] == ["usage"]: print(json.dumps({"buckets": [{"id": "3p-5h", "remaining_fraction": 1}, {"id": "gemini-weekly", "remaining_fraction": 0.75, "reset_time": "2027-01-15T12:00:00Z"}, {"id": "gemini-5h", "remaining_fraction": 0.5}]})); sys.exit()
 if a[1:2] == ["models"]: print("Fetching available models...\ngemini-4-neon-high\tNeon\ngemini-4-neon-xhigh\tNeon\ngemini-4-hydrogen-medium\tH\ngemini-4-hydrogen-low\tH\ngemini-pro-orchestrator\tO\nclaude-opus-5-5-low\tC"); sys.exit()
@@ -627,6 +628,34 @@ class Web(Base):
         (self.d / "results/r1-pilot/chart.json").write_text("{}"); self.assertIn("after the experiment had ended", look()["needs"][0]["text"]); c = research()["results"][0]; self.assertEqual((c["ok"], c["answer"], c["charts"]), (False, "", []))
         self.cli("off", "gpt"); self.cli("off", "claude"); self.assertTrue(any("two AIs must be on" in n["text"] for n in look()["needs"]))
 
+    def test_first_page_shows_every_mode_and_leads_to_the_place(self):
+        """One card for each mode in the same shape, what waits for the person, the plans, the graphics card and the settings."""
+        m, h, get = self.m, self.srv.house, lambda p: json.loads(self.req("GET", p)[1]); h.limits.refresh = lambda *a: None
+        h.limits.last = {a: {"at": 1.0, "rows": [{"name": "5-hour", "left": 80.0, "resets": 9e9}, {"name": "Week", "left": 40.4, "resets": None}, {"name": "Week, Fable", "left": 5.0, "resets": None}]} for a in ("claude", "gpt")}; h.limits.plans["gpt"] = "Pro"
+        code, page = self.req("GET", "/", key=None, cookie=self.cookie); self.assertEqual(code, 200); self.assertIn('id="modes"', page); self.assertIn('id="surekeep"', self.req("GET", "/studies", key=None, cookie=self.cookie)[1])
+        self.assertEqual(self.req("GET", "/front", key=None)[0], 403); d = get("/front"); i = h.listed()[0]["id"]
+        self.assertEqual([(c["key"], c["path"], c["says"]) for c in d["modes"]], [("research", "/studies", "1 study"), ("studio", "/studio", "No film yet")]); self.assertIn("Nothing is running", d["modes"][0]["idle"])
+        self.cli("run", "--rounds", "1"); d = get("/front"); x = d["needs"][0]
+        self.assertEqual((x["at"], x["go"], x["button"], x["path"], x["text"]), (i, "Experiments", "Read and decide", "/studies", "an experiment is ready and waits for your yes.")); self.assertIn("Round 1 passed", d["latest"][0]["text"])
+        by = {x["ai"]: x for x in d["left"]}; self.assertEqual([(r["name"], r["left"]) for r in by["gpt"]["rows"]], [("5 hours", 80), ("Week", 40)]); self.assertEqual((by["gpt"]["plan"], by["gemini"]["plan"], by["gemini"]["rows"]), ("Pro", "", []))
+        self.assertEqual(self.req("POST", "/do", {"do": "plan-name", "ai": "gemini", "name": " big_one "})[0], 200); self.assertEqual(self.req("POST", "/do", {"do": "plan-name", "ai": "gemini", "name": "x" * 31})[0], 400)
+        self.assertEqual({x["ai"]: x["plan"] for x in get("/front")["left"]}["gemini"], "Big one"); c = get("/front?settings=1"); self.assertEqual((c["gpt"]["asks"], c["gemini"]["asks"], list(c["claude"]["studies"])), (False, True, [i])); self.assertIn("easy_model", c["claude"]["studies"][i])
+        line = m.Line("card", "study"); self.assertTrue(line.take()); self.assertEqual(get("/front")["pc"]["who"], "study"); line.leave(); self.assertEqual(get("/front")["pc"]["who"], "")
+
+    def test_first_page_says_in_few_words_what_each_study_does(self):
+        f, s = self.m.front, lambda i, **k: {"id": i, "name": i.upper(), "color": 1, "story": None, "live": [], "working": False, "turn": False, "queued": False, "needs": [], "events": []} | k
+        t = lambda phase: {"who": "Claude", "phase": phase, "lead": "gpt", "part": "Round 4", "ends": {"about": 2000}}
+        look = {"work": {"main": "b", "how": "one", "on": True, "line": ["a", "c"], "kinds": {"c": ""}, "why": {"c": "It has its turn soon."}}, "studies": [
+            s("a", turn=True, working=True, story=t("fix")), s("b", working=True, live=[{"state": "running", "done": 40, "total": 256, "unit": "replies", "end": 900}]), s("c"), {"id": "d", "missing": True}]}
+        d = f.research(look, self.m.NAMES, now=1000); self.assertEqual([(r["name"], r["star"], r["now"], r["until"]) for r in d["rows"]], [("B", True, "Its experiment is running, 40 of 256 replies", None), ("A", False, "Round 4: GPT repairs the work", 2000)]); self.assertEqual(d["says"], "2 studies working")
+        look["studies"] = [s("c")]; self.assertEqual(f.research(look, self.m.NAMES)["idle"], "Nothing is running. Next is C. It has its turn soon."); look["work"]["on"] = False; self.assertIn("until you start", f.research(look, self.m.NAMES)["idle"]); self.assertEqual(f.plan_name("max_5x"), "Max 5x")
+
+    def test_a_blocking_auditors_plain_words_stand_first(self):
+        rec = lambda plain: [{"round": 1, "passed": False, "problems": [{"id": "P1", "by": "gpt", "text": "src/a.py:3 is wrong", "fixed": False}], "known": [{"id": "r1-K1", "text": "Odd globs", "place": "", "when": "", "by": "gpt", "fixed": False}],
+                              "audits": [{"gpt": {"verdict": "block", "blocking": ["src/a.py:3 is wrong"], "plain": plain}}]}]
+        a, b = self.m.known_faults(rec([{"text": "A sum is wrong."}]), {"known": {"r1-K1": {"text": "Rare names are missed."}}}, {}); self.assertEqual((a["plain"], a["full"], a["text"]), ("A sum is wrong.", "src/a.py:3 is wrong", "")); self.assertEqual((b["plain"], b["text"]), ("Rare names are missed.", "Odd globs"))
+        self.assertNotIn("plain", self.m.known_faults(rec([{"text": "One."}, {"text": "Two."}]), {}, {})[0])
+
     def test_new_version_loads_and_the_run_goes_on(self):
         for f in self.m.PARTS_OF_PAGE: (self.t / f).parent.mkdir(exist_ok=True); shutil.copy(HERE.parent / f, self.t / f)
         p = subprocess.Popen([sys.executable, "-u", self.t / "trio.py", "ui", self.d, "--no-open"], env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -642,7 +671,7 @@ class Web(Base):
         (self.t / "page.html").write_text((self.t / "page.html").read_text().replace("<title>Trio", "<title>Newer")); self.assertTrue(look()["update"])
         good = (self.t / "view.py").read_text(); (self.t / "view.py").write_text("oops("); self.assertEqual(self.req("POST", "/do", {"do": "load-new"})[0], 400); self.assertTrue(look()["busy"]); (self.t / "view.py").write_text(good)
         self.assertEqual(self.req("POST", "/do", {"do": "load-new"})[0], 200); time.sleep(0.6)
-        self.assertFalse(self.until(tries)["update"]); self.assertIn("<title>Newer", self.req("GET", "/", key=None, cookie=cookie)[1])
+        self.assertFalse(self.until(tries)["update"]); self.assertIn("<title>Newer", self.req("GET", "/studies", key=None, cookie=cookie)[1])
         self.assertTrue(look()["busy"]); self.assertTrue(alive(kid))
         for f in Path(f"/proc/{p.pid}").glob("[ce][mn][dv]*"): self.assertNotIn(self.key.encode(), f.read_bytes())
         p.send_signal(signal.SIGHUP); p.wait(40); self.until(lambda: not alive(kid))  # closing the window still stops them

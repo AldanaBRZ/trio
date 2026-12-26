@@ -29,6 +29,14 @@ def spoken(text, lang):
     return said.get(lang, "") if said else text.strip()
 
 
+WRITING = re.compile(r"""["“”«»„]|\b(text|words?|writing|written|lettering|letters|reads|says|saying|title|label(l?ed)?|caption|texto|palabras?|letras|escrit[oa]s?|dice|pone|título)\b""", re.I)
+
+
+def pictured(text):
+    """The models on this computer fill signs with letters that mean nothing. So signs stay empty, unless the shot asks for writing."""
+    return text if WRITING.search(text) else re.sub(r"[.,;:\s]*$", "", text) + ". Without writing: all signs, screens and labels are blank."
+
+
 def frames(seconds):
     """Wan makes 4n + 1 pictures, 24 for a second, and up to 5 seconds."""
     return 4 * round(min(max(seconds, 1), 5) * 6) + 1
@@ -36,12 +44,12 @@ def frames(seconds):
 
 def still(film, shot, seed):
     w, h = SIZE[film["format"]]
-    return {"text": shot["shot"], "width": w, "height": h, "seed": seed}
+    return {"text": pictured(shot["shot"]), "width": w, "height": h, "seed": seed}
 
 
 def clip(film, shot, seed):
     w, h = SMALL[film["format"]]
-    return {"text": shot["shot"], "width": w, "height": h, "frames": frames(shot["seconds"]), "seed": seed}
+    return {"text": pictured(shot["shot"]), "width": w, "height": h, "frames": frames(shot["seconds"]), "seed": seed}
 
 
 def maker(key, name, makes, comes_from, tool, data, kind, lang=""):

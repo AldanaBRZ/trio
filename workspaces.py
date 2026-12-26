@@ -13,14 +13,16 @@ class Workspace(NamedTuple):
 
     @property
     def path(self):
-        return "/" if self.key == "research" else "/" + self.key
+        return {"home": "/", "research": "/studies"}.get(self.key, "/" + self.key)
 
 
+# The first page shows a card for each of the others. A factory's app gives its own with front().
 MODES = (
-    Workspace("research", "Trio Research", "page.html"),
-    Workspace("studio", "Trio Studio", "studio.html", Studio),
+    Workspace("home", "Home", "home.html"),
+    Workspace("research", "Research", "page.html"),
+    Workspace("studio", "Studio", "studio.html", Studio),
 )
-FILES = ("trio.py", "view.py", "workspaces.py", "studio.py", "media.py", "draft.py", "switcher.html", "makers/__init__.py",
+FILES = ("trio.py", "view.py", "front.py", "workspaces.py", "studio.py", "media.py", "draft.py", "switcher.html", "makers/__init__.py",
          "makers/chatgpt_picture.py", "makers/chatgpt_sound.py", "makers/gemini_picture.py", "makers/pc.py", "pc/base.py",
          *(f"pc/run_{tool}.py" for tool in TOOLS),
          *(mode.filename for mode in MODES))

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Trio</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script nonce="{{NONCE}}">/^#[a-zA-Z0-9_-]+$/.test(location.hash) && location.replace("/studies" + location.hash);  // addresses from before there was a first page</script>
+<style nonce="{{NONCE}}">
+:root{color-scheme:light dark;--bg:#f1f3f9;--card:#fff;--ink:#1f2138;--dim:#5b5e78;--line:#e1e4ee;--soft:#f3f4fa;--claude:#f47230;--gpt:#00b894;--gemini:#257de0;--accent:#7a3b78;--fill:#7a3b78;--warn:#f8ebf7;--bad:#b3261e;--good:#17652b;--low:#8a5a00;--i0:#6a4ce2;--i1:#c23a77;--i2:#946300;--i3:#0f7c95;--i4:#5b7a10;--i5:#c4482f;--i6:#7a3b78}
+@media(prefers-color-scheme:dark){:root{--bg:#181b28;--card:#222636;--ink:#eceef8;--dim:#a9adc6;--line:#343a50;--soft:#2b3043;--claude:#e76624;--gpt:#00a888;--gemini:#338ced;--accent:#dba6d7;--fill:#8f4a8b;--warn:#3a2b41;--bad:#ff8a80;--good:#6cc784;--low:#e9bd4a;--i0:#9887ef;--i1:#e2719f;--i2:#d9a520;--i3:#4fbfd6;--i4:#a9c455;--i5:#ff9b8f;--i6:#dba6d7}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0 auto;max-width:1440px;padding:14px 20px 28px;color:var(--ink);background:var(--bg);font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+header,.row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}h1,h2,h3,p{margin:0;overflow-wrap:anywhere}h2{font-size:17px;letter-spacing:-.01em}h3{font-size:15px}
+button,a.b,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 13px}
+button,a.b{cursor:pointer;font-weight:550;text-decoration:none;white-space:nowrap}button:hover:enabled,a.b:hover{background:var(--soft);border-color:var(--dim)}button:disabled{opacity:.5;cursor:default}
+.main,a.b.main{background:var(--fill);border-color:var(--fill);color:#fff}.main:hover:enabled,a.b.main:hover{background:var(--fill);filter:brightness(1.12)}
+.go,a.b.go{border-color:var(--accent);color:var(--accent)}.stop{border-color:var(--bad);color:var(--bad)}.stop::before{content:"";display:inline-block;width:.6em;height:.6em;border-radius:2px;background:currentColor;margin-right:7px}
+button.quiet{background:none;border-color:transparent;padding:2px 7px;font-weight:500;color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}small,.dim{color:var(--dim)}small{font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 18px;min-width:0}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));gap:14px}.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+#needs{background:var(--warn);border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}.need{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:5px 0}.need+.need{border-top:1px solid var(--line)}
+.head{display:flex;gap:10px;align-items:center;margin-bottom:8px}.head>div{flex:1;min-width:0}.head small{display:block}.ico{width:36px;height:36px;border-radius:11px;padding:7px;background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.line{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:1px 9px;padding:6px 0;border-top:1px solid var(--line);color:inherit;text-decoration:none;align-items:baseline}a.line:hover b{text-decoration:underline}.line b{font-weight:600}.line small{white-space:nowrap;font-variant-numeric:tabular-nums}#set>.row{justify-content:space-between;margin-bottom:12px}#latest h2,#pc h2{margin-bottom:8px}#latest small{min-width:38px}#lefthead{margin-bottom:6px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--accent);align-self:center}.i0{background:var(--i0)}.i1{background:var(--i1)}.i2{background:var(--i2)}.i3{background:var(--i3)}.i4{background:var(--i4)}.i5{background:var(--i5)}.i6{background:var(--i6)}
+.line .now{grid-column:2/-1;color:var(--dim);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.film{display:flex;gap:12px;align-items:center;border-top:1px solid var(--line);padding-top:10px;min-height:74px}.film>div{flex:1;min-width:0}.film img{height:62px;width:auto;max-width:112px;border-radius:9px;object-fit:cover;background:var(--soft)}
+.bar{position:relative;display:block;height:8px;border-radius:99px;background:color-mix(in srgb,var(--dim) 20%,var(--card));overflow:hidden}.bar i{display:block;height:100%;border-radius:99px;background:var(--me,var(--accent));transition:width .6s}.bar u{position:absolute;top:0;bottom:0;width:2px;background:var(--ink)}
+.claude{--me:var(--claude)}.gpt{--me:var(--gpt)}.gemini{--me:var(--gemini)}.name{display:flex;align-items:center;gap:7px;margin-bottom:6px;min-height:33px}.name::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--me);align-self:center}.name>:last-child{margin-left:auto}.name label{display:flex;gap:5px;align-items:center;font-size:13px}.name input{width:66px;padding:3px 6px}
+.lim{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:0 10px;align-items:center;padding:3px 0;font-size:14px}.lim b{min-width:38px;text-align:right}.lim small{grid-column:2/-1}.lim.low b{color:var(--low)}
+.what{font-size:13px;color:var(--accent);font-weight:600;padding-top:3px}#latest .line{grid-template-columns:auto minmax(0,1fr)}#latest .line span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pc dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 14px;margin:0}#pc dt{color:var(--dim)}#pc dd{margin:0;overflow-wrap:anywhere}
+#alert{color:var(--bad)}dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px 24px;width:min(640px,94vw)}dialog::backdrop{background:#12142480}#set section{padding:12px 0;border-top:1px solid var(--line);display:grid;gap:8px}.pick{display:grid;grid-template-columns:78px minmax(0,1fr) auto;gap:8px;align-items:center}.pick select,.pick input{width:100%;min-width:0}ul{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 12px}.yes::before{content:"✓ ";color:var(--good);font-weight:700}.no::before{content:"– ";color:var(--low);font-weight:700}
+@media(max-width:820px){body{padding:12px}.three{grid-template-columns:minmax(0,1fr)}.need{grid-template-columns:minmax(0,1fr)}.need>*{justify-self:start}.head{flex-wrap:wrap}.head>div{min-width:150px}}
+</style></head><body>
+<header><svg width="34" height="32" viewBox="0 0 34 32" role="img" aria-label="Trio"><circle cx="17" cy="11" r="9" fill="var(--claude)"/><circle cx="11" cy="21" r="9" fill="var(--gpt)"/><circle cx="23" cy="21" r="9" fill="var(--gemini)"/></svg>{{SWITCHER}}<button id="away">While I'm away</button><button id="setopen">Settings</button></header>
+<div id="update" class="card row" hidden><span>A new version of Trio is installed. Loading it does not stop a running round.</span><button id="loadnew" class="main">Load it</button></div>
+<div id="alert" class="card" role="alert" hidden></div>
+<section id="needs" class="card" aria-label="Needs you" hidden></section>
+<main id="modes" class="two"></main>
+<section aria-labelledby="lefthead"><div class="row"><h2 id="lefthead">What you have left</h2><small id="read"></small></div><div id="left" class="three"></div></section>
+<div class="two"><section id="latest" class="card" aria-label="Latest"></section><section id="pc" class="card" aria-label="Your PC"></section></div>
+<p id="heard" role="status" class="dim" hidden></p>
+<dialog id="set" aria-labelledby="sethead"><div class="row"><h2 id="sethead">Settings</h2><button id="setshut">Close</button></div><div id="setbody"></div></dialog>
+<dialog id="sure" aria-labelledby="sureq"><form method="dialog"><h2 id="sureq"></h2><p id="suretext"></p><div class="row"><button value="" autofocus>Cancel</button><button id="sureyes" class="main" value="yes"></button></div></form></dialog>
+<script nonce="{{NONCE}}">
+(() => { "use strict";
+const KEY = "{{KEY}}", $ = id => document.getElementById(id), NAMES = {claude: "Claude", gpt: "GPT", gemini: "Gemini"};
+const el = (tag, text, cls, ...kids) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; e.append(...kids.filter(Boolean)); return e; };
+const svg = (tag, at) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in at) e.setAttribute(k, at[k]); return e; };
+const ICON = {research: "M9 3h6M10 3v6L5 19a1 1 0 0 0 1 2h12a1 1 0 0 0 1-2L14 9V3M8 15h8", studio: "M3 6h18v13H3zM3 10h18M7 6l2 4M12 6l2 4M17 6l2 4"};
+const same = {}, changed = (id, v) => { const s = JSON.stringify(v); if (same[id] === s) return false; same[id] = s; return true; };
+const day = t => new Date(t * 1000).toDateString(), clock = t => new Date(t * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
+const when = t => (day(t) === day(Date.now() / 1000) ? "" : new Date(t * 1000).toLocaleDateString("en-GB", Math.abs(t * 1000 - Date.now()) < 6 * 864e5 ? {weekday: "short"} : {day: "numeric", month: "short"}) + " ") + clock(t);
+const five = t => clock(Math.ceil(t / 300) * 300);  // an estimate, so no exact minute
+async function api(path, body) { const r = await fetch(path, {method: body ? "POST" : "GET", headers: {"X-Trio-Key": KEY}, body: body && JSON.stringify(body)}), d = await r.json(); if (!r.ok) throw Error(d.error); return d; }
+function problem(text) { $("alert").textContent = text; $("alert").hidden = !text; }
+async function act(path, body) { try { await api(path, body); problem(""); await look(); return true; } catch (e) { problem(e.message); return false; } }
+// a place in another mode: the address says which thing, "go" says which part of it opens
+function to(e, path, x) { e.href = path + (x.at ? "#" + x.at : ""); e.onclick = () => { try { sessionStorage.setItem("go", x.go || ""); } catch {} }; return e; }
+const link = (text, cls, path, x) => to(el("a", text, cls), path, x);
+function ask(title, text, yes) { $("sureq").textContent = title; $("suretext").textContent = text; $("sureyes").textContent = yes; const d = $("sure"); d.returnValue = ""; return new Promise(done => { d.onclose = () => done(d.returnValue === "yes"); d.showModal(); }); }
+
+let last = null, more = false, editing = "", pictures = {};
+// what has the focus keeps it when its card is drawn anew
+function draw(id, seen, make) { if (!changed(id, seen)) return; const box = $(id), at = box.contains(document.activeElement) && document.activeElement.dataset.k; box.replaceChildren(...make().filter(Boolean)); if (at) { const e = [...box.querySelectorAll("[data-k]")].find(x => x.dataset.k === at); if (e) e.focus({preventScroll: true}); } }
+const named = (e, k) => { e.dataset.k = k; return e; };
+function picture(film, id) {
+  const img = el("img"), k = film + "/" + id; img.alt = "";
+  if (!pictures[k]) pictures[k] = fetch(`/api/studio?id=${film}&media=${id}`, {headers: {"X-Trio-Key": KEY}}).then(r => r.ok ? r.blob() : Promise.reject()).then(b => URL.createObjectURL(b));
+  pictures[k].then(u => { img.src = u; }, () => { delete pictures[k]; img.remove(); }); return img;
+}
+function mode(c) {
+  const icon = svg("svg", {class: "ico", viewBox: "0 0 24 24", "aria-hidden": "true"}); icon.append(svg("path", {d: ICON[c.key] || "M4 4h16v16H4z"}));
+  const box = el("section", null, "card", el("div", null, "head", icon, el("div", null, "", el("h2", c.name), el("small", c.says)), named(link(c.new.text, "b go", c.path, c.new), c.key + "new"), named(link("Open", "b main", c.path, c), c.key + "open")));
+  box.setAttribute("aria-label", c.name);
+  for (const r of c.rows) { const dot = el("span", null, "dot i" + r.color); box.append(link(null, "line", c.path, r)); box.lastChild.append(dot, el("b", (r.star ? "★ " : "") + r.name), el("small", r.until ? "until about " + five(r.until) : ""), el("span", r.now, "now")); if (r.star) box.lastChild.title = "Your main study"; box.lastChild.dataset.k = r.at; }
+  const f = c.film; if (f) box.append(el("div", null, "film", ...f.pictures.map(p => picture(f.at, p)), el("div", null, "", el("b", f.name), el("br"), el("small", `${f.seconds} seconds` + (f.shots ? `, ${f.shots} shots` : "") + (c.bar ? "" : `. Last changed ${when(f.when)}`)))));
+  if (c.bar) { const b = c.bar, i = el("i"), stop = named(el("button", "Stop", "stop"), "stop"), says = el("p"); i.id = "filmbar"; says.id = "filmsays"; stop.onclick = async () => { if (await ask("Stop this?", "What is made already stays.", "Stop it")) act("/api/" + c.key, {do: "stop", id: b.at, round: b.round}); }; box.append(el("span", null, "bar", i), el("div", null, "row", says, stop)); }
+  if (c.idle) box.append(el("p", c.idle, "dim")); return box;
+}
+function progress(d) { const b = d.modes.map(c => c.bar).find(Boolean); if (!b || !$("filmbar")) return; $("filmbar").style.width = Math.round(100 * (b.done || 0)) + "%"; const t = (b.of ? `Step ${b.number} of ${b.of}: ${b.step[0].toLowerCase()}${b.step.slice(1)}.` : b.step + ".") + (b.end ? ` Ready at about ${five(b.end)}.` : ""); if ($("filmsays").textContent !== t) $("filmsays").textContent = t; }
+async function keep(a, v) { editing = ""; same.left = ""; await act("/do", {do: "plan", keep: {...Object.fromEntries(last.left.map(x => [x.ai, x.keep])), [a]: v}}); draw1(); }
+function plan(x) {
+  let mine; if (editing === x.ai) { const i = named(el("input"), "keep" + x.ai); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = x.keep; i.setAttribute("aria-label", `Keep for yourself, ${x.name}, percent`); let done = false; const save = () => { if (done) return; if (!i.checkValidity()) return i.reportValidity(); done = true; +i.value === x.keep ? (editing = "", same.left = "", draw1()) : keep(x.ai, +i.value); }; i.onblur = save; i.onkeydown = e => { if (e.key === "Enter") save(); if (e.key === "Escape") { done = true; editing = ""; same.left = ""; draw1(); } }; mine = el("label", null, "", "Keep", i, "%"); }
+  else { mine = named(el("button", `You keep ${x.keep}%`, "quiet"), "keep" + x.ai); mine.setAttribute("aria-label", `You keep ${x.keep}% of ${x.name}. Change it`); mine.onclick = () => { editing = x.ai; same.left = ""; draw1(); const i = $("left").querySelector("input"); i.focus(); i.select(); }; }
+  const rows = x.rows.map(r => { const i = el("i"), u = x.keep > 0 && !r.name.includes("only") && el("u"), bar = el("span", null, "bar", i, u), low = r.left < Math.max(20, x.keep); i.style.width = r.left + "%"; if (u) { u.style.left = `min(${x.keep}%, 100% - 2px)`; u.title = "What you keep"; } return el("div", null, "lim" + (low ? " low" : ""), el("span", r.name), bar, el("b", (low ? "Low: " : "") + r.left + "%"), el("small", !r.resets || r.resets < Date.now() / 1000 ? "" : typeof r.resets === "string" ? "Full again " + r.resets : `Full again ${day(r.resets) === day(Date.now() / 1000) ? "at " : ""}${when(r.resets)}`)); });
+  return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine), ...(rows.length ? rows : [el("p", x.reading ? "Reading what is left..." : "What is left: not reported", "dim")]), x.rounds !== null && el("p", x.rounds ? `Runs out first: enough for about ${x.rounds} more ${x.rounds === 1 ? "round" : "rounds"}` : "Runs out first: not enough for another round", "what"));
+}
+function draw1() {
+  const d = last, n = d.needs, shown = more ? n : n.slice(0, 3);
+  $("needs").hidden = !n.length; document.title = (n.length ? `(${n.length}) ` : "") + "Trio";
+  draw("needs", [n, more], () => [el("h2", "Needs you"), ...shown.map((x, k) => el("div", null, "need", el("span", null, "", el("small", x.mode + ": "), el("b", x.who), ", " + x.text), named(link(x.button, "b main", x.path, x), "need" + k))), n.length > 3 && (() => { const b = named(el("button", more ? "Show three" : `${n.length - 3} more`, "quiet"), "more"); b.onclick = () => { more = !more; draw1(); }; return b; })()]);
+  draw("modes", d.modes.map(c => ({...c, bar: c.bar && [c.bar.at, c.bar.round]})), () => d.modes.map(mode)); progress(d);
+  if (!(editing && $("left").contains(document.activeElement))) draw("left", [d.left.map(x => ({...x, read: 0})), editing], () => d.left.map(plan));
+  const read = d.left.map(x => x.read).filter(Boolean), m = read.length ? Math.floor((Date.now() / 1000 - Math.min(...read)) / 60) : null, t = m === null ? "" : m < 1 ? "read just now" : `read ${m} min ago`; if ($("read").textContent !== t) $("read").textContent = t;
+  draw("latest", [d.latest, day(Date.now() / 1000)], () => [el("h2", "Latest"), ...(d.latest.length ? d.latest.map((x, k) => { const a = named(link(null, "line", x.path, x), "new" + k); a.append(el("small", when(x.when)), el("span", null, "", el("b", x.who), "  " + x.text)); a.title = x.text; return a; }) : [el("p", "Nothing yet.", "dim")])]);
+  const p = d.pc, local = p.tools.filter(x => !x.plan), gone = local.filter(x => !x.ready), plans = p.tools.filter(x => x.plan).map(x => x.name);
+  draw("pc", [p, p.end && five(p.end)], () => { const dl = el("dl"), row = (a, b) => dl.append(el("dt", a), el("dd", b));
+    row("Graphics card", p.who ? `Used by ${p.who}` + (p.end ? `, until about ${five(p.end)}` : "") : p.other === null ? "Not found" : p.other > 5 ? `Used by another program (${Math.round(p.other)} GB)` : "Free"); if (p.waits.length) row("Waits for it", p.waits.join(", "));
+    if (local.length) row("Film tools", gone.length ? `${local.length - gone.length} ready. Missing: ${gone.map(x => x.name).join(", ")}` : `All ${local.length} ready`); if (plans.length) row("On your plans", plans.join(", ")); return [el("h2", "Your PC"), dl]; });
+  $("update").hidden = !d.update;
+}
+async function look() { last = await api("/front"); draw1(); }
+
+async function settings() {
+  const box = $("setbody"); box.replaceChildren(el("p", "Reading...", "dim")); if (!$("set").open) $("set").showModal(); let c; try { c = await api("/front?settings=1"); } catch (e) { box.replaceChildren(el("p", e.message)); return; }
+  const models = el("section", null, "", el("h3", "Models"), el("small", "For the main work, in all studies. Each study's own page also has the effort and the model for easy work."));
+  for (const a in NAMES) { const x = c[a], ids = Object.values(x.studies).map(s => s.model), one = new Set(ids).size === 1, s = el("select"); s.setAttribute("aria-label", "Model of " + NAMES[a]);
+    if (!one) s.append(new Option(ids.length ? "Not the same in all studies" : "No study yet", "")); for (const m of [...new Set([...(one ? ids : []), ...x.list.map(m => m.id)])]) s.append(new Option(m, m)); s.value = one ? ids[0] : ""; s.disabled = !x.list.length || !ids.length; const was = s.value;
+    s.onchange = async () => { const m = x.list.find(y => y.id === s.value), n = Object.keys(x.studies).length; if (!m || !await ask(`Use ${m.id} in all ${n} studies?`, "It begins with the next step. A step that runs now goes on as it is.", "Use it")) { s.value = was; return; }
+      try { for (const [id, y] of Object.entries(x.studies)) await api("/do", {study: id, do: "models", ai: a, ...y, model: m.id, effort: m.efforts.includes(y.effort) ? y.effort : m.efforts[m.efforts.length - 1]}); problem(""); } catch (e) { problem(e.message); } settings(); };
+    models.append(el("label", null, "pick", el("span", NAMES[a]), s)); }
+  const mine = el("section", null, "", el("h3", "What you keep for yourself"), el("small", "Below this, Trio asks you before it goes on."));
+  for (const x of last.left) { const i = el("input"), s = el("span", "%"); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = x.keep; i.onchange = async () => { if (!i.reportValidity()) return; await keep(x.ai, +i.value); s.textContent = "% ✓"; }; mine.append(el("label", null, "pick", el("span", x.name), i, s)); }
+  for (const a in NAMES) if (c[a].asks) { const i = el("input"), s = el("span"); i.maxLength = 30; i.value = last.left.find(x => x.ai === a).plan; i.placeholder = "for example Pro"; i.onchange = async () => { if (await act("/do", {do: "plan-name", ai: a, name: i.value})) s.textContent = "✓"; }; mine.append(el("small", `${NAMES[a]}'s tool does not say the name of your plan. You can write it here.`), el("label", null, "pick", el("span", NAMES[a]), i, s)); }
+  const tools = el("section", null, "", el("h3", "Connected"), el("ul", null, "", ...last.pc.tools.map(x => el("li", x.name + (x.plan ? ", on your plan" : x.ready ? ", on this PC" : ", not found"), x.ready ? "yes" : "no"))));
+  box.replaceChildren(models, mine, tools);
+}
+$("setopen").onclick = settings; $("setshut").onclick = () => $("set").close();
+$("away").onclick = () => { try { sessionStorage.setItem("go", "night"); } catch {} location.href = "/studies#all"; };
+$("loadnew").onclick = async () => { try { await api("/do", {do: "load-new"}); } catch (e) { return problem(e.message); } $("loadnew").disabled = true; for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 500)); try { if (i > 1 && (await fetch("/", {cache: "no-store"})).ok) return location.reload(); } catch {} } problem("The new version did not answer. Double-click Trio again."); };
+let lost = false; async function poll() { try { await look(); if (lost) { lost = false; problem(""); } } catch (e) { lost = true; problem("Trio does not answer. Is its window still open?"); } setTimeout(poll, document.hidden ? 15000 : 4000); }
+addEventListener("visibilitychange", () => { if (!document.hidden) look().catch(() => {}); }); poll();
+})();
+</script></body></html>
