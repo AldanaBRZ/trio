@@ -44,6 +44,16 @@ your wish, and "Leave it" takes it off their list of things to fix. A fault coun
 auditor has checked it. One that becomes realistic later stops the work then. The approval of an
 experiment names the known faults in its script.
 
+**Clean up this list** works through the list without a round. One AI sorts the faults and another checks
+that. What no longer matters is closed with a reason that can be checked, and you can open it again.
+What only you can decide is marked for you. The rest is repaired in batches, first what could change a
+conclusion, and an audit checks only these repairs. A repair that fails the check twice is taken back.
+It adds no features and leaves the question, the design and the files of a running or waiting experiment
+alone. If a repair changes how replies are counted, the saved replies are counted again beside the old
+count, and the page says whether a result changes. It ends when the list is empty, after three passes, or
+after a pass that closes less than it adds. It only takes a place that no round needs. You can also switch
+it on for the studies you choose under "While I'm away". The code is in `clean.py`.
+
 ## What you need
 
 - Linux, or Windows with WSL2. It was written and used on Ubuntu 24.04 under WSL2 only.
@@ -218,7 +228,8 @@ stops other programs. An experiment's results go into its study before its next 
   or for an experiment that takes longer than a round. Your saved limits hold again afterwards. It says
   why each study waits, and ends with a report. It keeps the PC awake while it runs, never approves an
   experiment and never uses a free reset. A study that needs an experiment's result first stops there.
-  If you allow it, two to four studies work at the same time while every AI has clearly enough left for all of them.
+  If you allow it, two to six studies work at the same time while every AI has clearly enough left for all of them.
+  More than four only work while the PC has 3 GB of memory free and no experiment uses the graphics card.
   If one has a little less, the study's card says so with the numbers and offers **Start it anyway**, as long
   as each AI has a whole round above what you keep for yourself. A round that you start yourself takes
   a free place by the same rule, and goes before the resting studies.

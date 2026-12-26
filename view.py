@@ -145,6 +145,9 @@ STEPS = (("propose", "Propose"), ("critique", "Criticise"), ("discuss", "Discuss
          ("work", "Work"), ("audit", "Audit"), ("fix", "Fix"), ("done", "Done"))
 
 
+CLEAN = (("sort", "Sort"), ("sortcheck", "Check"), ("repair", "Repair"), ("recheck", "Audit"), ("done", "Done"))
+
+
 class Story:
     """Follows the feed and keeps what is going on now."""
 
@@ -240,6 +243,13 @@ class Story:
             if not self.fix_of and m[1] != "accepted":
                 self.fixed.append(self.fixes)
             self.go("done", at)
+        elif m := re.match(r"clean-up: (\w+) leads the (.*)", text):
+            self.lead, self.title = m[1], m[2]
+        elif m := re.match(r"clean-up: (finished|cut off|nothing to do)", text):
+            self.outcome = "cleaned"
+            self.go("done", at)
+        elif m := re.match(r"clean-up: waiting\. (.*)", text):
+            self.waiting, self.odd = "waiting for a free place. " + m[1], True
         elif re.match(r"wrote .*PITCHES\.md", text):
             self.outcome = "pitched"
             self.go("done", at)
@@ -303,6 +313,8 @@ class Story:
         alone = self.experiment and (not busy or self.waiting)  # no round is going on beside it
         order = [k for k, _ in STEPS]
         shown = STEPS
+        if self.part.startswith("Clean-up"):
+            shown, order = CLEAN, [k for k, _ in CLEAN]
         if self.fix_of:  # the fix comes first here, and there is only one
             shown = [(k, dict(STEPS)[k]) for k in ("fix", "audit", "done")]
             order = [k for k, _ in shown]
@@ -415,6 +427,8 @@ class Story:
                         "An experiment waits for your approval." if jobs else
                         "Press \"Run 1 round\" when you want them to go on." if self.outcome == "passed"
                         else "You can choose how to go on.")
+            if self.outcome == "cleaned":
+                return "The clean-up of known faults has ended.", "What came of it is under \"Known faults\"."
             if self.outcome == "pitched":
                 return "The pitches are ready.", (
                     "Press \"Run 1 round\" to start on the question in the brief." if self.ready else
@@ -426,7 +440,7 @@ class Story:
             return "Nothing is running.", "Press \"Run 1 round\" to let them work on the question in the brief."
         if self.waiting.startswith("waiting for its turn"):
             return "This study waits for its turn.", self.waiting.split(". ", 1)[-1] + (
-                " now. One study works at a time, one round each.")
+                " now. It starts by itself when a place is free.")
         if self.waiting.startswith("waiting, because"):
             return "This study waits for you, or for a plan limit.", self.waiting[17:] + "."
         if m := re.match(r"round \d+: waiting for (\w+) until (.+?)\. ", self.waiting):
@@ -435,6 +449,10 @@ class Story:
         if self.waiting:
             return "They are waiting. " + self.waiting[0].upper() + self.waiting[1:] + ".", ""
         return {
+            "sort": (f"{lead} goes through the known faults and says which ones still matter.", "Then another AI checks that."),
+            "sortcheck": (f"{who} {'is' if len(working) < 2 else 'are'} checking which known faults still matter.", "Then the ones that do are repaired."),
+            "repair": (f"{lead} is repairing known faults.", "Then the others check only these repairs."),
+            "recheck": (f"{who} {'is' if len(working) == 1 else 'are'} checking the repairs of {lead}.", "What does not pass stays out of the study."),
             "propose": (f"{who} {'is' if len(working) == 1 else 'are'} working out, each alone, what to do."
                         if working else "Each AI works out alone what to do.",
                         "Then they criticise each other's ideas."),
@@ -508,7 +526,11 @@ class Story:
 
 # What each AI does in a step, and what it says once it is ready. In a discussion every AI is the author
 # of its own idea and a critic of the others.
-LINES = {"propose": ("working out an idea", "has handed in its idea"),
+LINES = {"sort": ("sorting the known faults", "has sorted the known faults"),
+         "sortcheck": ("checking how the faults were sorted", "has checked the sorting"),
+         "repair": ("repairing known faults", "has repaired them"),
+         "recheck": ("checking the repairs", "has checked the repairs"),
+         "propose": ("working out an idea", "has handed in its idea"),
          "critique": ("criticising the others' ideas", "has criticised the others' ideas"),
          "reply": ("answering the critics of its own idea", "has answered its critics"),
          "rescore": ("giving final scores to the others' ideas", "has given its final scores"),

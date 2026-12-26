@@ -24,6 +24,7 @@ import argparse, concurrent.futures as cf, contextlib, datetime as dt, difflib, 
 import http.server, json, math, os, re, secrets, shutil, signal, socket, subprocess, sys
 import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
+import clean
 import front
 import workspaces
 
@@ -686,7 +687,7 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
 # ---------------------------------------------------------------- who said what to whom
 
 # Which parts of each kind of message to show, and what to call them.
-PARTS = {
+PARTS = clean.PARTS | {
     "proposal": (("plain", "In plain words"), ("title", ""), ("plan", "Plan"), ("why", "Why"),
                  ("could_fail_because", "Could fail because"), ("routine", "Routine work"),
                  ("routine_why", "Because"), ("needs_human", "Asks you")),
@@ -947,13 +948,13 @@ def stuck_on(known):
     return [k for k in known or [] if k.get("real") and not k["fixed"]]
 
 
-def known_faults(records, hand, chosen):
+def known_faults(records, hand, chosen, cleaned={}):
     """Every fault that an audit left in a study, worked out from the saved rounds, oldest first. A fault
     is fixed only when a later audit said so. `aside`: its round was set aside, so it is about work
     that is not part of the study, and nobody has checked if it still holds. `hand` has plain sentences
     for older rounds, and which entries are the same fault. `chosen` is what the person wants."""
     part = lambda k: hand.get(k) if isinstance(hand.get(k), dict) else {}
-    out, root, gone, words, same = {}, {}, part("fixed"), part("known"), part("same")
+    out, root, gone, words, same = clean.begin(cleaned), {}, part("fixed"), part("known"), part("same")
     for r in records:
         n, last = r["round"], r["audits"][-1] if r["audits"] else {}
         root[n] = top = root.get(r.get("fix_of"), r.get("fix_of") or n)
@@ -998,9 +999,8 @@ def known_faults(records, hand, chosen):
             if not f["fixed"]:
                 out[to]["fixed"] = 0
     for f in out.values():
-        want = chosen.get(f["id"])
-        f["state"] = "fixed" if f["fixed"] else want if want in ("next", "left") else "open"
-    return list(out.values())
+        clean.mark(f, cleaned, chosen.get(f["id"]))
+    return sorted(out.values(), key=lambda f: f["round"])
 
 
 def small_remarks(records, hand, chosen):
@@ -1291,7 +1291,7 @@ class Line:
         return f.read_text() if locked(f) else ""
 
 
-LANES = ("turn", "side", "side3", "side4")  # as many studies as can work at the same time
+LANES = ("turn", "side", "side3", "side4", "side5", "side6")  # as many studies as can work at the same time
 
 
 def queue():
@@ -1434,7 +1434,7 @@ def took(ai, kind, used):
     of plan only the rounds since then count, as soon as there is one. One more fix of a round takes much less
     than a whole one, so it does not count, unless there is nothing else."""
     all_ = [x for x in used if ai in x.get(kind, {})]
-    rows = [(x["t"], x[kind][ai]) for x in [x for x in all_ if not x.get("fix")] or all_]
+    rows = [(x["t"], x[kind][ai]) for x in [x for x in all_ if not x.get("fix") and not x.get("clean")] or [x for x in all_ if not x.get("clean")]]
     new = [r for r in rows if r[0] > read_json(home() / "renewed.json", {}).get(ai, 0)]
     return sorted(v for _, v in (new or rows)[-5:])
 
@@ -1498,11 +1498,42 @@ def room(ais, running=1, main_next=False, what=""):
     """Why another study may not work beside those that are running now, or "". Every AI needs enough for
     all of them above what is kept, and half a round more. main_next: also for the next round of the study
     that goes first. A film plan counts as a round. What is not known counts as no."""
+    if why := crowded(running):
+        return why
     no = tight(ais, running + 1.5 + main_next)
     if not isinstance(no, dict):
         return no
-    all_ = {2: "Two", 3: "Three", 4: "Four"}.get(running + 1, "So many")
+    all_ = {2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six"}.get(running + 1, "So many")
     return f"{NAMES[no['ai']]} has {no['left']:.0f}% of its {no['row']} left. {what or all_ + ' studies at once need'} about {no['need']}%."
+
+
+CROWD, FREE = 4, 3  # up to so many studies need no look at this PC; more only with so many GB of memory free
+
+
+def free_memory(seen={"at": 0, "gb": None}):
+    """GB of memory that this PC has free: what Windows says, else Linux. None if it cannot be read."""
+    if time.time() > seen["at"] + 60:
+        seen.update(at=time.time(), gb=None)
+        with contextlib.suppress(OSError, ValueError, StopIteration, subprocess.SubprocessError):
+            if exe := shutil.which("powershell.exe"):  # Linux in Windows sees only its own part
+                out = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-Command", "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory"],
+                                     capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL).stdout
+                seen["gb"] = int(out) / 1e6
+            else:
+                seen["gb"] = int(next(x for x in Path("/proc/meminfo").read_text().splitlines() if x.startswith("MemAvailable")).split()[1]) / 1e6
+    return seen["gb"]
+
+
+def crowded(running):
+    """Why this PC should not take one more study, or "". Up to four it does not matter."""
+    if running < CROWD:
+        return ""
+    if who := Line.holder("card"):
+        return f"{who} uses the graphics card, and meanwhile at most {CROWD} studies work at once."
+    gb = free_memory()
+    if gb is None or gb < FREE:
+        return f"More than {CROWD} studies at once need {FREE} GB of free memory, and " + ("it could not be read." if gb is None else f"this PC has {gb:.1f}.")
+    return ""
 
 
 def tight(ais, times):
@@ -1880,9 +1911,19 @@ def windows(ask={"at": 0}):
     return ask["out"]
 
 
+class Me:
+    """This file, for clean.py: under whichever name it was loaded."""
+    def __getattr__(self, k):
+        return globals()[k]
+
+
+ME = Me()
+
+
 class Night:
     def __init__(self):
         self.kids, self.dry, self.told, self.at, self.lanes, self.kinds = {}, {}, None, 0, {}, {}
+        self.tidying, self.kept_out = set(), {}  # studies whose known faults are cleaned up now
 
     def note(self, **x):
         append(home() / "night-log.jsonl", {"t": time.time()} | x)
@@ -1927,6 +1968,14 @@ class Night:
                 continue
             del self.kids[path]
             s = Study(path)
+            if path in self.tidying:
+                self.tidying.discard(path)
+                run = (clean.read(s.meta)["runs"] or [None])[-1]
+                if run and run["passes"] and run["passes"][-1].get("end", 0) > had:
+                    self.note(path=path, name=s.name, clean=run["id"])
+                else:
+                    self.kept_out[path] = time.time() + 600  # it could not begin, so not at once again
+                continue
             done = s.state["round"] > had
             self.dry[path] = 0 if done else self.dry.get(path, 0) + (not s.stuck())
             rec = s.last_record() or {}
@@ -1942,6 +1991,29 @@ class Night:
         end = time.time() + 5
         while p.poll() is None and not s.busy() and time.time() < end:
             time.sleep(0.05)
+
+    def tidy(self, n, used):
+        """Clean up the known faults of one study, if the person chose that for the time away. Only called when no
+        round can use this place now. The study that had the fewest passes goes first."""
+        T, by = ME, []
+        for path in n.get("clean", []):
+            if path in self.kids or self.kept_out.get(path, 0) > time.time():
+                continue
+            with contextlib.suppress(SystemExit, OSError, ValueError):
+                s = Study(path)
+                run = clean.started(T, s, n["since"])
+                if not s.busy() and not run["why"] and not clean.why_not(T, s, run) and len(clean.able(T, s, len(used))) > 1 \
+                        and time.time() + lengths(s)[1] - lengths(s)[0] < n["until"]:
+                    by.append((len(run["passes"]), len(by), path))
+        if not by or studio_goes_first() or queue() or crowded(len(used)):
+            return False
+        path = min(by)[2]
+        with open(Path(path) / ".trio" / "run.log", "w") as log:
+            p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "clean", path, "--night", str(n["since"])],
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        self.kids[path], self.lanes[path] = (p, time.time()), next(x for x in LANES if x not in used)
+        self.tidying.add(path)
+        return True
 
     def pick(self, n, two=False):
         """The next study, and why each of the others gets no round now. two: it may work beside another one."""
@@ -1972,7 +2044,7 @@ class Night:
         if time.time() - q["t"] > 120 or path not in n["studies"] or path in self.kids or self.blocked(path, n["until"])[0]:
             return
         ais = [a for a in AIS if not Study(path).is_off(a)]
-        if len(used) < most and not studio_goes_first() and not tight(ais, 1):
+        if len(used) < most and not studio_goes_first() and not crowded(len(used)) and not tight(ais, 1):
             self.start(path, next(x for x in LANES if x not in used))
 
     def tell(self, why, offer=None):
@@ -2034,6 +2106,8 @@ class Night:
                             can = offer(first, ais, beside, waits) if no and not studio_goes_first() else None
                             if not no and not line:
                                 self.start(first, next(x for x in LANES if x not in used))
+                        else:
+                            self.tidy(n, used)
                     names = [x["name"] for x in studies() if x["path"] in self.kids] or sorted(at_work().values()) or ["Another study"]
                     text = f"{', '.join(names[:-1])}{' and ' if names[1:] else ''}{names[-1]} {'have' if names[1:] else 'has'} the turn." + (f" {no}" if no else "")
                     line = queue()
@@ -2043,9 +2117,11 @@ class Night:
                     if first:
                         self.start(first)
                         why.pop(first, None)
+                    elif away:
+                        self.tidy(n, used)
                     self.tell(why)
                     stops = {p: self.blocked(p, n["until"])[1] for p in n["studies"]} if not first else {}
-                    if away and stops and all(x == "time" for x in stops.values()):
+                    if away and not self.kids and stops and all(x == "time" for x in stops.values()):
                         self.end_night(guard)  # no new round fits before the end
                         away = guard = None
                     elif not away and (stops.get(work()["main"]) == "done" and work()["how"] == "one"
@@ -2174,7 +2250,7 @@ class Study:
         self.state = json.loads(self.state_file.read_text())
         self.inbox = self.meta / "messages.jsonl"
         self.part = f"Pitches, {now()}"  # the heading for what is said now
-        self.line, self.kids = None, []
+        self.line, self.kids, self.deaf = None, [], False  # deaf: a clean-up leaves your messages for the next round
         self.lane = "turn"  # others at the same time stand in the other lines
 
     @property
@@ -2230,7 +2306,7 @@ class Study:
         waits = w["how"] == "one" and str(self.dir) != w["main"] and read_json(home() / "night-now.json", {}).get("kinds", {}).get(w["main"]) != "done"
         f = home() / "anyway.json"
         said = (q := read_json(f, None)) and q["path"] == str(self.dir) and time.time() - q["t"] < 120
-        if not used or room(ais, len(used) + bool(Line.holder(STUDIO)), waits) and not (said and not tight(ais, 1)):
+        if not used or room(ais, len(used) + bool(Line.holder(STUDIO)), waits) and not (said and not crowded(len(used)) and not tight(ais, 1)):
             return False
         with starting():
             free = [x for x in LANES[1:] if x not in at_work()]
@@ -2423,7 +2499,7 @@ class Study:
     def call(self, ai, folder, task, need, rest=True, easy=False):
         inbox = self.messages()
         seen = len(inbox)
-        note = [m["text"] for m in inbox[self.state.get("read", 0):] if m["to"] in ("all", ai)]
+        note = [] if self.deaf else [m["text"] for m in inbox[self.state.get("read", 0):] if m["to"] in ("all", ai)]
         if note:
             task += "\n\nMessages from the person you work for:\n" + "\n".join(
                 f"- {m}" for m in note)
@@ -2432,7 +2508,7 @@ class Study:
             nonlocal seen
             if self.is_off(ai):
                 return "off", ""
-            if can_nudge:
+            if can_nudge and not self.deaf:
                 new, seen = self.messages()[seen:], len(self.messages())
                 text = "\n".join(m["text"] for m in new if m["to"] in ("all", ai))
                 if text:
@@ -2623,12 +2699,12 @@ class Study:
 
     def known(self):
         """The known faults of this study. Worked out anew only when a file has changed."""
-        files = sorted((self.meta / "rounds").glob("*.json")) + [self.meta / "told.json", self.meta / "faults.json"]
+        files = sorted((self.meta / "rounds").glob("*.json")) + [self.meta / x for x in ("told.json", "faults.json", "clean.json")]
         mark = [(str(f), f.stat().st_mtime_ns) for f in files if f.exists()]
         if mark != getattr(self, "known_mark", None):
-            hand, chosen = (x if isinstance(x, dict) else {} for x in (read_json(f, {}) for f in files[-2:]))
-            records = [r for f in files[:-2] if (r := read_json(f))]
-            self.known_list, self.small_list = known_faults(records, hand, chosen), small_remarks(records, hand, chosen)
+            hand, chosen = (x if isinstance(x, dict) else {} for x in (read_json(f, {}) for f in files[-3:-1]))
+            records = [r for f in files[:-3] if (r := read_json(f))]
+            self.known_list, self.small_list = known_faults(records, hand, chosen, clean.read(self.meta)), small_remarks(records, hand, chosen)
             self.known_mark = mark
         return self.known_list
 
@@ -2643,7 +2719,8 @@ class Study:
         if to not in ("next", "left", "open") or not isinstance(ids, list) or not ids or not all(
                 isinstance(i, str) and i in there and there[i]["state"] != "fixed" for i in ids):
             raise ValueError("That fault is not open any more.")
-        write_json(self.meta / "faults.json", read_json(self.meta / "faults.json", {}) | dict.fromkeys(ids, to))
+        closed = clean.read(self.meta)["gone"]  # opened again by the person, so a clean-up does not close it once more
+        write_json(self.meta / "faults.json", read_json(self.meta / "faults.json", {}) | {i: "back" if to == "open" and i in closed else to for i in ids})
 
     def known_now(self, besides=()):
         """The list at the start of a round, as the round keeps it, without the problems that it works on."""
@@ -2652,7 +2729,8 @@ class Study:
             "text": f["text"] or f["full"], "by": f["by"][0], "fixed": False, "real": False,
             **({"wish": True} if f["state"] == "next" else {}),
             **({"note": "from a round that was set aside, so check first if it still holds"} if f["aside"] else {}),
-            **({"left": "the person decided to leave it"} if f["state"] == "left" else {})}
+            **({"left": "the person decided to leave it"} if f["state"] == "left" else {}),
+            **({"left": "two AIs found that it no longer matters: " + f["gone"]["why"]} if f["state"] == "gone" else {})}
             for f in self.known() + [f for f in self.small() if f["state"] == "next"] if f["state"] != "fixed" and f["full"] not in besides]
 
     @staticmethod
@@ -3143,11 +3221,11 @@ class Study:
             o.update(summary=summary, at="audit", begun=False,
                      ref=self.capture(folder, f"round {n}: {best['proposal']['title']}"))
 
-    def note_drops(self, before, began=0, others=False):
+    def note_drops(self, before, began=0, others=False, clean=False):
         """How much of each limit this round took, with whatever the person used meanwhile. If other studies
         worked at the same time, its part goes by the time that each AI worked for it: an estimate."""
         mine, all_, end = {}, {}, time.time()
-        fix = {"fix": True} if (self.last_record() or {}).get("fix_of") else {}
+        fix = {"clean": True} if clean else {"fix": True} if (self.last_record() or {}).get("fix_of") else {}
         for x in usage():
             if began and ("path" in x or "studio" in x) and (s := min(x["t"], end) - max(x["t"] - x["s"], began)) > 0:
                 all_[x["ai"]] = all_.get(x["ai"], 0) + s
@@ -3814,10 +3892,10 @@ class Page:
 
     def mark(self, s):
         """Changes when the page has to read the rounds and results again."""
-        files = [s.dir / "CLAIMS.md", s.dir / "BRIEF.md", s.meta / "told.json", s.meta / "roles.json", s.meta / "faults.json", s.meta / "rounds"]
+        files = [s.dir / "CLAIMS.md", s.dir / "BRIEF.md", s.meta / "told.json", s.meta / "roles.json", s.meta / "faults.json", s.meta / "clean.json", s.meta / "rounds"]
         got = [f.stat().st_mtime_ns if f.exists() else 0 for f in [*files, *sorted((s.meta / "rounds").glob("*.json"))[-50:]]]
         jobs = [(j["id"], j["status"], s.declined(j["id"]), (s.job_now(j["id"]) or {}).get("status")) for j in s.state["jobs"]]
-        return hashlib.sha256(repr((got, jobs, sorted(k for k, _ in s.changed_results(self.digest)))).encode()).hexdigest()[:16]
+        return hashlib.sha256(repr((got, jobs, s.busy(), sorted(k for k, _ in s.changed_results(self.digest)))).encode()).hexdigest()[:16]
 
     def news(self, s, rounds, ended, busy):
         """What happened lately, for the list on the home page."""
@@ -3825,6 +3903,10 @@ class Page:
                for r in rounds[:10]]
         out += [{"at": x["at"], "text": "An experiment has ended. " + x["answer"] if x["ok"] else "An experiment failed. " + x["why"]}
                 for x in ended if x["at"]]
+        for r in clean.read(s.meta)["runs"][-3:]:
+            if r.get("ended") and any(p["fixed"] or p["gone"] for p in r["passes"]):
+                x = clean.report(r, s.known())
+                out.append({"at": r["ended"], "text": "Known faults cleaned up. " + (f"A result changes: {x['changes'][0]}" if x["changes"] else x["says"])})
         if not busy and (f := s.meta / "open.json").exists():
             out.append({"at": f.stat().st_mtime, "text": f"Round {s.state['round'] + 1} stopped in the middle. It goes on when you start the study."})
         return sorted(out, key=lambda x: -x["at"])[:10]
@@ -3887,7 +3969,8 @@ class Page:
                 "facts": r["facts"], "now": st["now"], "next": st["next"], "ends": st["ends"], "busy": busy,
                 "working": bool(busy and st["who"]) or any(i["status"] == "running" for i in runs),
                 "paused": s.paused() and not busy, "waits": bool(runs) or busy and st["now"].startswith("This study waits"),
-                "needs": self.needs(s, busy, on, asked, story), "live": self.live(s), "ended": ended}
+                "needs": self.needs(s, busy, on, asked, story), "live": self.live(s), "ended": ended,
+                "faults": {"n": len(clean.open_(s.known())), "no": clean.why_not(ME, s, digest=self.digest)}}
 
     def go_on(self, s, story, busy, on):
         """How to go on after the newest round, if that was set aside. None if it was not."""
@@ -4230,9 +4313,17 @@ class Page:
         no = [{"id": j["id"], "kind": kinds[j["id"]]["kind"], "reason": why, "undo": j["status"] == "waiting"} for j in reversed(s.state["jobs"])
               if (why := s.declined(j["id"])) is not None]
         return {"question": self.view.question((s.dir / "BRIEF.md").read_text()),
-                "declined": no, "running": [j["id"] for j in s.state["jobs"] if j["status"] == "waiting" and (
+                "cleaning": self.cleaning(s), "declined": no, "running": [j["id"] for j in s.state["jobs"] if j["status"] == "waiting" and (
                     i := s.job_now(j["id"])) and i["status"] in ("finished", "failed")],
                 "claims": found, "loose": loose, "results": results, "rounds": self.rounds(s), **{k: [f | {"place": f["place"] or fault_place(f["full"])} for f in xs] for k, xs in (("known", s.known()), ("small", s.small()))}}
+
+    def cleaning(self, s):
+        """What the button for the known faults needs: if it can be used now, what it may take, and what came of the last time."""
+        T, story, runs = ME, self.follow(s.meta / "feed.jsonl"), clean.read(s.meta)["runs"]
+        last = next((r for r in reversed(runs) if r.get("ended") or r["passes"]), None)
+        on = [a for a in AIS if not s.is_off(a)]
+        return {"on": s.busy() and story.part.startswith("Clean-up"), "busy": s.busy(), "no": clean.why_not(T, s, digest=self.digest),
+                "cost": clean.cost(T, s, story, s.known(), on), "last": clean.report(last, s.known()) if last else None}
 
     def start(self, s, *args):
         with self.guard:
@@ -4324,6 +4415,10 @@ class Page:
                 self.start(s, "run", "--rounds", "1")
         elif what == "decline":
             s.decline(str(q.get("id")), str(q.get("reason") or ""))
+        elif what == "clean":
+            if why := clean.why_not(ME, s, digest=self.digest):
+                raise ValueError(why)
+            self.start(s, "clean")
         elif what == "faults":
             s.want(q.get("ids"), q.get("to"))
         elif what == "undecline":
@@ -4414,17 +4509,19 @@ class Home:
 
     def this_card(self):
         """The graphics card: who has it, until when, and what waits for it."""
-        who, waits, ends = Line.holder("card"), [], []
+        who, waits, ends, far = Line.holder("card"), [], [], ""
         for x in self.listed():
             for f in (Path(x["path"]) / ".trio" / "jobs").glob("*.json"):
                 i = read_json(f, {}) or {}
                 if i.get("status") == "running" and x["name"] == who:
-                    ends.append((i.get("progress") or {}).get("end") or 0)
+                    p = i.get("progress") or {}
+                    ends.append(p.get("end") or p.get("told") or 0)
+                    far = f"{p['done']} of {p['total']} {p.get('unit') or ''}".strip() if p.get("total") else ""
                 elif i.get("status") == "waiting" and locked(Path(x["path"]) / ".trio" / "lock"):
                     waits.append(x["name"])
         if not who and time.time() - self.card_seen[0] > 20:
             self.card_seen = time.time(), card_now()
-        return {"who": who, "end": max(ends, default=0) or None, "waits": waits, "other": None if who else self.card_seen[1]}
+        return {"who": who, "far": far, "end": max(ends, default=0) or None, "waits": waits, "other": None if who else self.card_seen[1]}
 
     def choices(self):
         """For the settings on the first page: the models of each AI, and what each study has chosen."""
@@ -4446,7 +4543,13 @@ class Home:
         if not n or n.get("seen"):
             return out
         log = [x | {"id": ids.get(x.get("path"))} for x in night_log(n)]
-        return out | {"plan": n | {"studies": [ids[p] for p in n["studies"] if p in ids]},
+        tidied = {}
+        for p in n.get("clean", []):
+            with contextlib.suppress(SystemExit, OSError, ValueError):
+                s = Study(p)
+                runs = [r for r in clean.read(s.meta)["runs"] if r.get("night") == n["since"]]
+                tidied[ids.get(p, "")] = clean.report(runs[-1], s.known()) if runs else {"none": clean.why_not(ME, s) or "No place was free for it."}
+        return out | {"plan": n | {"studies": [ids[p] for p in n["studies"] if p in ids], "clean": [ids[p] for p in n.get("clean", []) if p in ids]}, "tidied": tidied,
                       "works": locked(home() / "night.lock"), "log": log,
                       "why": {ids[p]: w for p, w in now_.get("why", {}).items() if p in ids} if on else {}}
 
@@ -4474,7 +4577,8 @@ class Home:
             raise ValueError("Give a whole number from 0 to 100.")
         left = {a: [{k: r[k] for k in ("name", "left")} for r in rows] for a, rows in self.rows().items()}
         (home() / "night-now.json").unlink(missing_ok=True)
-        write_json(f, {"on": True, "since": time.time(), "until": end, "studies": chosen, "low": q["low"], "keep": {a: keep[a] for a in AIS}, "left": left})
+        tidy = [paths[i] for i in dict.fromkeys(q.get("clean") or []) if i in paths]
+        write_json(f, {"on": True, "since": time.time(), "until": end, "studies": chosen, "clean": tidy, "low": q["low"], "keep": {a: keep[a] for a in AIS}, "left": left})
         if not locked(home() / "night.lock"):
             self.begin_night()
 
@@ -5301,7 +5405,7 @@ def main():
     sub.add_parser("scout")
     sub.add_parser("shorten")
     sub.add_parser("night")
-    for c in ("name", "init", "pitch", "run", "jobs", "approve", "accept", "decline", "say", "status", "ui",
+    for c in ("name", "init", "pitch", "run", "clean", "jobs", "approve", "accept", "decline", "say", "status", "ui",
               "on", "off"):
         p = sub.add_parser(c)
         p.add_argument("dir", **({"nargs": "?"} if c == "ui" else {}))
@@ -5310,6 +5414,8 @@ def main():
         if c == "run":
             p.add_argument("--rounds", type=int)
             p.add_argument("--lane", choices=LANES, default="turn", help=argparse.SUPPRESS)  # beside other studies
+        if c == "clean":
+            p.add_argument("--night", type=float, default=0, help=argparse.SUPPRESS)
         if c in ("approve", "accept", "decline", "say"):
             p.add_argument("arg")
         if c == "decline":
@@ -5337,9 +5443,9 @@ def main():
             signal.signal(sig, signal.default_int_handler)
         return scout()
     s = Study(a.dir) if a.dir else None  # only the page works without one
-    if a.cmd in ("run", "accept", "pitch"):
+    if a.cmd in ("run", "accept", "pitch", "clean"):
         s.lock()
-    if a.cmd in ("run", "pitch", "approve", "ui"):
+    if a.cmd in ("run", "pitch", "clean", "approve", "ui"):
         for sig in (signal.SIGTERM, signal.SIGHUP):  # closing the terminal counts as Ctrl-C
             signal.signal(sig, signal.default_int_handler)
     if a.cmd == "say":
@@ -5415,6 +5521,8 @@ def main():
                     k.wait(30)
         for j in s.waiting():
             say(f"experiment {j['id']} waits for your approval")
+    elif a.cmd == "clean":
+        clean.go(ME, s, a.night)
     elif a.cmd == "accept":
         try:
             s.accept(int(a.arg) if a.arg.isdigit() else 0)

@@ -94,7 +94,7 @@ function draw1() {
   draw("latest", [d.latest, day(Date.now() / 1000)], () => [el("h2", "Latest"), ...(d.latest.length ? d.latest.map((x, k) => { const a = named(link(null, "line", x.path, x), "new" + k); a.append(el("small", when(x.when)), el("span", null, "", el("b", x.who), "  " + x.text)); a.title = x.text; return a; }) : [el("p", "Nothing yet.", "dim")])]);
   const p = d.pc, local = p.tools.filter(x => !x.plan), gone = local.filter(x => !x.ready), plans = p.tools.filter(x => x.plan).map(x => x.name);
   draw("pc", [p, p.end && five(p.end)], () => { const dl = el("dl"), row = (a, b) => dl.append(el("dt", a), el("dd", b));
-    row("Graphics card", p.who ? `Used by ${p.who}` + (p.end ? `, until about ${five(p.end)}` : "") : p.other === null ? "Not found" : p.other > 5 ? `Used by another program (${Math.round(p.other)} GB)` : "Free"); if (p.waits.length) row("Waits for it", p.waits.join(", "));
+    row("Graphics card", p.who ? (p.far ? `Test of ${p.who}: ${p.far}` : `Used by ${p.who}`) + (p.end ? `, until about ${five(p.end)}` : "") : p.other === null ? "Not found" : p.other > 5 ? `Used by another program (${Math.round(p.other)} GB)` : "Free"); if (p.waits.length) row("Waits for it", p.waits.join(", "));
     if (local.length) row("Film tools", gone.length ? `${local.length - gone.length} ready. Missing: ${gone.map(x => x.name).join(", ")}` : `All ${local.length} ready`); if (plans.length) row("On your plans", plans.join(", ")); return [el("h2", "Your PC"), dl]; });
   $("update").hidden = !d.update;
 }
