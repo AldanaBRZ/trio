@@ -225,7 +225,11 @@ End with only this JSON:
  "findings": [{"text": "one plain sentence of at most 20 words", "basis": "the number behind it, at
  most 14 words"}],
  "answer": "the answer to the question in BRIEF.md so far, at most 20 plain words, or empty",
- "missing": "what is still needed to finish the present stage of the study, at most 16 plain words"}
+ "missing": "what still has to happen to finish the present stage of the study, first things first, at
+ most 16 plain words. Leave out what the person has to decide",
+ "decide": ["one plain sentence of at most 30 words for each decision that only the person can take
+ and that is still open in the study: what the choice is, and what each side means"]}
+"decide" has at most three entries. A decision that the person has taken already is not open.
 "did", "findings", "answer" and "missing" are the top of the person's page. "findings" is for the
 whole study so far: at most three, the ones that matter most for the question, newest first, each
 backed by CLAIMS.md. "answer" stays empty until the main run has ended.
@@ -276,7 +280,7 @@ Where an auditor is wrong, leave the work and explain why, with evidence.
 End with only this JSON, with the other fields as before, for the work as it is now:
 {"summary": "...", "disagreements": "...", "open_problems": "...", "library": [],
  "experiments": [], "short": "...", "points": ["..."], "plain_summary": "...",
- "did": "...", "findings": [], "answer": "", "missing": "..."}"""
+ "did": "...", "findings": [], "answer": "", "missing": "...", "decide": []}"""
 
 NAME = """\
 Give this research question a short name for a list: a topic of 2 to 5 plain words in sentence
@@ -3400,6 +3404,8 @@ class Page:
         known = self.view.known(self.rounds(s), ended, read_json(s.meta / "told.json", {}))
         now = [x for x in ("the running experiment" if any(i["status"] == "running" for _, i in s.running()) else "",
                            "your decision about an experiment" if asked else "", known["missing"]) if x]
+        if known["decide"] and not now:  # nothing asks them yet, so "from you" must not stand first
+            now = ["the next round, which prepares it"]
         known["missing"] = "Missing: " + ", then ".join(x[0].lower() + x[1:].rstrip(".") for x in now) + "." if now else ""
         return {"question": self.view.question(brief), "stages": stages, "note": note, "known": known,
                 "plain": self.view.section(brief, "In plain words"),

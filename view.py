@@ -510,6 +510,7 @@ def told(did):
     did = did if isinstance(did, dict) else {}
     rows = did.get("findings") if isinstance(did.get("findings"), list) else []
     return {"did": few(did.get("did"), 20), "answer": few(did.get("answer"), 26), "missing": few(did.get("missing"), 20),
+            "decide": [t for x in did["decide"][:3] if (t := few(x, 36))] if isinstance(did.get("decide"), list) else None,
             "findings": [{"text": t, "basis": few(x.get("basis"), 24)} for x in rows[:3]
                          if isinstance(x, dict) and (t := few(x.get("text"), 26))]}
 
@@ -531,7 +532,9 @@ def known(rounds, mains, hand):
     upto = hand.get("upto") if isinstance(hand.get("upto"), int) else 0
     missing = next((r["missing"] for r in rounds[:1] if r["missing"]), "") or (
         told(hand)["missing"] if last and last["round"] <= upto else "")
-    return {"answer": answer, "why": why, "findings": rows[:3], "missing": missing, "word": few(hand.get("word"), 40)}
+    # what only the person can decide stays open until a later round says so
+    decide = next((r["decide"] for r in rounds if r.get("decide") is not None), told(hand)["decide"]) or []
+    return {"answer": answer, "why": why, "findings": rows[:3], "missing": missing, "decide": decide, "word": few(hand.get("word"), 40)}
 
 
 def weak(audits):
