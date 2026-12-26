@@ -63,7 +63,7 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center}header h1{margin-r
 progress{appearance:none;width:100%;height:7px;border:0;border-radius:9px;overflow:hidden;background:color-mix(in srgb,var(--dim) 20%,var(--card))}progress::-webkit-progress-bar{background:color-mix(in srgb,var(--dim) 20%,var(--card))}progress::-webkit-progress-value{background:var(--me,var(--accent));border-radius:9px}
 .limits{margin:0 12px;padding:10px 12px;background:var(--soft);border-radius:12px;font-size:13px;display:grid;gap:3px;align-content:start}.limits div{display:grid;grid-template-columns:5.8em minmax(30px,1fr) auto;gap:10px;align-items:center}.limits .free{grid-template-columns:5.8em 1fr;align-items:start}.limits .low b{color:var(--ink)}.limits .low progress::-webkit-progress-value{background:var(--warnline)}.limits a,.open a{color:inherit}.limits small{font-size:13px}
 .feed:empty{height:0;padding:0}.feed{overflow-y:auto;padding:14px 16px;max-height:270px;font-size:14px;scrollbar-width:thin;scrollbar-color:var(--line) transparent;mask-image:linear-gradient(transparent,#000 16px)}.feed>*{margin-bottom:8px}
-.feed details:not(.more)>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:18px 1fr auto;gap:9px}.feed summary::-webkit-details-marker{display:none}.feed summary:hover .lab{text-decoration:underline}
+.fw{position:relative}.newest{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);padding:4px 14px;font-size:13px;border-color:var(--accent);color:var(--accent);box-shadow:var(--lift)}.ai.on .feed>details:last-child>summary .lab::after,.ai.on .feed>p:last-child:not(.you)::after{content:"" / "in progress";display:inline-block;width:8px;height:8px;border-radius:50%;margin-left:8px;background:var(--me);animation:blink 1.6s infinite}.feed details:not(.more)>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:18px 1fr auto;gap:9px}.feed summary::-webkit-details-marker{display:none}.feed summary:hover .lab{text-decoration:underline}
 .ico{width:17px;height:17px;margin-top:3px;fill:none;stroke:var(--dim);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .feed .det{color:var(--dim)}time{color:var(--dim);font-size:13px;white-space:nowrap}
 pre{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.55 "Cascadia Code",Consolas,ui-monospace,monospace;background:var(--soft);border-radius:10px;padding:10px 12px;max-height:340px;overflow-y:auto}
@@ -112,7 +112,7 @@ button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration
 #project{border-left:1px solid var(--line);padding-left:30px}#project h3{margin-bottom:12px}#project #stages{font-size:15px;gap:9px;margin-bottom:12px}#project .work{color:var(--ink)}#facts{display:block}
 #exps{padding:18px 26px;border-radius:18px}#exps h2{font-size:20px;margin:4px 0}.exp+.exp{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}.exp .row{gap:8px 16px}#hero{border-radius:18px}
 #resting{display:flex;gap:12px 18px;align-items:center;padding:10px 22px}#faces{display:flex;gap:2px}#faces svg{width:62px;height:46px}#faces text{display:none}#restsay{color:var(--dim)}
-#cols.w1:has(.on){grid-template-columns:repeat(4,minmax(0,1fr))}#cols.w1 .on{grid-column:span 2;order:-1}#cols:not(.w0) .ai:not(.on)>:is(.feed,.ld){display:none}.ld{padding:0 16px 10px}.ld .limits{margin:6px 0 0}
+#cols.w1:has(.on){grid-template-columns:repeat(4,minmax(0,1fr))}#cols.w1 .on{grid-column:span 2;order:-1}#cols:not(.w0) .ai:not(.on)>:is(.fw,.ld){display:none}.ld{padding:0 16px 10px}.ld .limits{margin:6px 0 0}
 #rnds{padding:18px 26px;border-radius:18px;display:grid;gap:12px}#rnds>h2{font-size:18px}#rnds .try{border-top:1px solid var(--line);border-radius:0;padding:0;background:none;border-width:1px 0 0}#rnds .try>summary,#rnds .try.now{list-style:none;display:grid;grid-template-columns:20px 76px minmax(0,1fr) auto;gap:4px 12px;align-items:baseline;padding:11px 2px}#rnds .try>summary{cursor:pointer}#rnds .try>summary::-webkit-details-marker{display:none}#rnds .try>summary:hover .one{text-decoration:underline}#rnds .try i{font-style:normal;font-weight:700;color:var(--dim)}#rnds .try i.good{color:var(--good)}#rnds .try>summary::before{content:none}#rnds .try.now{margin:0}#rnds .try>summary{margin-left:0}#all{white-space:nowrap}#rnds .try .one{font-weight:400;color:var(--ink)}#rnds .try[open]>:not(summary){margin:0 0 12px 32px}#rnds .end{text-align:right}#rnds .end .pill{margin-right:8px}
 #tabs{gap:4px 20px;padding:0 8px}#tabs button{border:0;padding:4px 0;border-radius:4px;text-decoration:underline;font-size:14px}#tabs button[aria-expanded=true]{color:var(--ink);font-weight:600}#panel>.head2{display:flex;margin-bottom:14px}#panelhead{font-size:20px}
 #sayopen{position:fixed;right:22px;bottom:20px;z-index:7;border-radius:99px;padding:12px 20px;box-shadow:var(--lift)}#say{position:fixed!important;right:22px;bottom:20px!important;width:min(620px,calc(100vw - 28px))}body:not(.home){padding-bottom:84px}
@@ -208,9 +208,14 @@ function ask(title, lines, yes, keep = "Keep working") {
 async function act(body) { try { await api("/do", body); problem(""); await look(); return true; } catch (e) { problem(e.message); return false; } }
 
 for (const a in NAMES) {
-  const c = el("section", null, "card ai " + a), info = el("small"), pick = el("details", null, "more pick"), b = el("button"), doing = el("div", null, "doing"), l = el("div", null, "limits"), f = el("div", null, "feed");
-  c.setAttribute("aria-label", NAMES[a]); f.tabIndex = 0; f.setAttribute("role", "group"); f.setAttribute("aria-label", NAMES[a] + ", activity. The up and down arrow keys move between the lines."); f.onkeydown = lines; const ld = el("details", null, "more ld", el("summary", "What is left"), l); c.append(el("div", null, "head", badge(a), el("h2", NAMES[a]), info, b), doing, ld, f); $("models").append(pick); $("cols").append(c);
-  pick.append(el("summary"), el("div")); cols[a] = {c, pick, info, b, doing, l, ld, f, on: true, group: null}; b.onclick = async () => { const lost = cols[a].on && last && last.story.ais[a].loses; if (!lost || await ask(`Switch off ${NAMES[a]} now?`, [lost], "Switch off")) act({do: "switch", ai: a, on: !cols[a].on}); };
+  const c = el("section", null, "card ai " + a), info = el("small"), pick = el("details", null, "more pick"), b = el("button"), doing = el("div", null, "doing"), l = el("div", null, "limits"), f = el("div", null, "feed"), nw = el("button", "Newest", "newest"), fw = el("div", null, "fw", f, nw);
+  c.setAttribute("aria-label", NAMES[a]); f.tabIndex = 0; f.setAttribute("role", "group"); f.setAttribute("aria-label", NAMES[a] + ", activity. The up and down arrow keys move between the lines."); f.onkeydown = lines; const ld = el("details", null, "more ld", el("summary", "What is left"), l); c.append(el("div", null, "head", badge(a), el("h2", NAMES[a]), info, b), doing, ld, fw); $("models").append(pick); $("cols").append(c);
+  pick.append(el("summary"), el("div")); cols[a] = {c, pick, info, b, doing, l, ld, f, nw, on: true, group: null, follow: true, top: 0, high: 0}; const me = cols[a]; nw.hidden = true; nw.setAttribute("aria-label", "Newest activity of " + NAMES[a]);
+  // a box stays at its end, also after it was hidden. Only the person's own scrolling up, or a line that they open, stops that
+  nw.onclick = () => { me.follow = true; newest(me); f.focus({preventScroll: true}); }; new ResizeObserver(() => { if (f.clientHeight) newest(me); }).observe(f);
+  f.onscroll = () => { if (!f.clientHeight || f.clientHeight !== me.high) return; if (atEnd(f)) me.follow = true; else if (f.scrollTop < me.top - 1) me.follow = false; me.top = f.scrollTop; nw.hidden = me.follow; };
+  f.addEventListener("toggle", e => { if (e.target.open && f.clientHeight && !atEnd(f)) { me.follow = false; nw.hidden = false; } }, true);
+  b.onclick = async () => { const lost = cols[a].on && last && last.story.ais[a].loses; if (!lost || await ask(`Switch off ${NAMES[a]} now?`, [lost], "Switch off")) act({do: "switch", ai: a, on: !cols[a].on}); };
 }
 for (const t in TABS) { const b = el("button", TABS[t]); b.id = "tab-" + t; b.setAttribute("aria-controls", "panel"); b.onclick = () => openTab(tab === t ? "" : t); $("tabs").append(b); }
 
@@ -221,8 +226,10 @@ $("panelshut").onclick = () => openTab(""); $("briefgo").onclick = () => openTab
 function lines(e) { const xs = [...e.currentTarget.querySelectorAll("summary")], at = xs.indexOf(document.activeElement), to = move(e, xs, at < 0 && e.key === "ArrowUp" ? xs.length : at, "ArrowUp", "ArrowDown"); if (to) to.focus(); }
 
 // what each AI did, with repeats together
+const atEnd = f => f.scrollHeight - f.scrollTop - f.clientHeight < 12;
+function newest(c) { const f = c.f; f.scrollTop = c.follow ? f.scrollHeight : c.top; c.top = f.scrollTop; c.high = f.clientHeight; c.nw.hidden = c.follow; }
 function activity(c, at, x) {
-  const f = c.f, low = f.scrollHeight - f.scrollTop - f.clientHeight < 50;
+  const f = c.f;
   if (x.label) {
     let g = c.group;
     if (!g || g.label !== x.label) {
@@ -233,7 +240,7 @@ function activity(c, at, x) {
     const kept = g.d.querySelectorAll("pre"); if (kept.length >= 40) kept[0].remove(); g.d.append(el("pre", x.raw));
   } else { c.group = null; const p = long(x.say, 300); p.prepend(el("time", at + " ")); if (x.you) p.className = "you"; f.append(p); }
   for (const k of f.lastChild.querySelectorAll("summary")) k.tabIndex = -1; while (f.childElementCount > 200) f.firstChild.remove();
-  if (low) f.scrollTop = f.scrollHeight;
+  if (c.follow && f.clientHeight) newest(c);
 }
 function event(e) {
   for (const x of e.items) {
