@@ -1,5 +1,5 @@
 """Tests with stand-ins for claude, codex and agy. Run: python3 tests/test_trio.py"""
-import fcntl, http.client, importlib.util, json, os, re, shutil, signal, subprocess, sys, tempfile
+import ast, fcntl, http.client, importlib.util, json, os, re, shutil, signal, subprocess, sys, tempfile
 import threading, time, unittest
 from pathlib import Path
 
@@ -31,6 +31,7 @@ sid = a[a.index(flag) + 1] if flag in a else None
 with open(ctl / "calls", "a") as f: f.write(json.dumps({"ai": me, "resume": sid, "argv": a}) + "\n")
 if any(k.endswith("API_KEY") for k in os.environ): sys.exit("key leaked")
 import atexit; t0 = time.time(); atexit.register(lambda: open(ctl / "spans", "a").write(json.dumps([os.getcwd(), t0, time.time()]) + "\n"))
+if me == "gpt" and ('approval_policy="never"' not in a or a[a.index("--disable") + 1] != "apps" or "danger" in " ".join(a[:-1])): sys.exit("GPT could leave its folder")
 def out(d): print(json.dumps(d), flush=True)
 s = sid or me + "-1"
 if sid and (ctl / "noresume").exists(): print("no such session", file=sys.stderr); sys.exit(1)
@@ -195,6 +196,17 @@ class Loop(Base):
         out = trio.known_faults(recs, {"same": {"r1-P2": "r1-P1"}, "known": {"r1-P1": {"text": "It fails."}}, "fixed": {"7": 9, "1": "replaced"}}, {"r1-P1": "left"})
         self.assertEqual([(f["id"], f["state"], f["fixed"], f["aside"]) for f in out], [("r1-P1", "left", 0, True), ("r2-P1", "fixed", 3, True), ("r4-P1", "fixed", 6, False), ("r4-P3", "open", 0, False), ("r7-P1", "fixed", 9, True)])
         self.assertEqual((out[0]["text"], out[0]["full"], out[0]["note"]), ("It fails.", "a.py:3 fails\n\nsame as a", "replaced")); self.assertEqual(trio.fault_place(out[0]["full"]), "a.py:3")
+
+    def test_gpt_cannot_ask_to_leave_its_folder(self):
+        import trio
+        for planning in (True, False):
+            for session in (None, "s-1"):
+                c = trio.command("gpt", {"model": "m", "effort": "low"}, "last", "p", session, planning=planning)
+                self.assertEqual((c[c.index('approval_policy="never"') - 1], c[c.index("-s") + 1], c[c.index("--disable") + 1]), ("-c", "read-only" if planning else "workspace-write", "apps"))
+                self.assertFalse([x for x in c if x.startswith("--dangerously") or x == "--approve-for-me"])
+        starts = [n.args[0] for f in ("trio.py", "studio.py") for n in ast.walk(ast.parse((Path(SRC).parent / f).read_text())) if isinstance(n, ast.Call) and n.args and isinstance(n.args[0], ast.List)
+                  and n.args[0].elts and getattr(n.args[0].elts[0], "value", "") == "codex"]
+        self.assertEqual([x.elts[1].value for x in starts], ["app-server"])  # nothing else starts it
 
     def test_faults_small_remarks(self):
         import trio

@@ -437,6 +437,10 @@ def command(ai, cfg, last, prompt=ASK, session=None, *, planning=False):
         return cmd + (["--fallback-model", cfg["fallback"]] if cfg.get("fallback") and not planning else [])
     if ai == "gpt":
         return ["codex", "exec", "-m", m, "--effort", e, "-s", "read-only" if planning else "workspace-write",
+                # without the next line a command that the sandbox refused can be let out by an automatic
+                # review; and without the one after it, GPT could use the person's own mail and files
+                "-c", 'approval_policy="never"',
+                "--disable", "apps",
                 "-c", 'forced_login_method="chatgpt"', "-c", 'model_provider="openai"',
                 "--web-search", "disabled" if planning else "live", "--skip-git-repo-check", "--json",
                 "-o", str(last), *(["resume", session] if session else []), prompt]
