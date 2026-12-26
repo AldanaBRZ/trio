@@ -109,8 +109,9 @@ passes work between you. The folder you are in is your own copy of the study.
   Keep overturned claims, with that status. Report negative results as plainly.
 - If BRIEF.md has an "Order of work", stages.json says how far the whole study is. It is a
   list with one entry per step of that order: [{"step": 1, "name": "as in BRIEF.md",
-  "status": "not started" or "in progress" or "done", "evidence": "what shows it: a path or
-  a link"}]. "done" needs evidence that the step is really finished; a pilot or a main run
+  "plain": "the step in at most 6 everyday words, without technical terms", "status":
+  "not started" or "in progress" or "done", "evidence": "what shows it: a path or a link"}].
+  "done" needs evidence that the step is really finished; a pilot or a main run
   is done only with its files in results/. Set a step back if it was not finished after all.
 - _trio/library.json, if it is there, holds papers, tools, mistakes and findings from the
   person's other studies, with copies of the tools in _trio/library/. Look there before you
@@ -199,7 +200,8 @@ End with only this JSON:
 {"summary": "what you did and found", "disagreements": "...", "open_problems": "...",
  "library": [{"kind": "paper" or "tool", "title": "...", "note": "what it shows or does, and
  its limits, in 1 or 2 sentences", "source": "..."}],
- "experiments": [{"script": "jobs/NAME.sh", "what": "what it does, at most 25 words",
+ "experiments": [{"script": "jobs/NAME.sh", "role": "check" or "pilot" or "main", "step": the
+ number of the step in the brief's order of work that it belongs to, or null, "what": "what it does, at most 25 words",
  "why": "what we learn from it, at most 25 words", "time": "how long, at most 12 words",
  "uses": "graphics card, memory, programs, internet: at most 20 words",
  "touches": "every file or folder outside $TRIO_OUT that it may write, change or delete, and any
@@ -210,7 +212,9 @@ End with only this JSON:
  "plain_summary": "3 to 5 sentences for a reader outside the field: what you tried, what
  came out, what it means and what it does not. No jargon."}
 "experiments" has one entry for each script in jobs/ that you hand in, else it is empty. The
-person decides from it whether the script may run. A field that is too long is not shown.
+person decides from it whether the script may run. A field that is too long is not shown. "role":
+a check settles a question of the design or shows that something works, a pilot is a small trial
+of the study itself, and the main run is the one that answers the question.
 The person reads "short" and "points" first, so they must not claim more than the rest."""
 
 AUDIT = """\
@@ -2845,7 +2849,7 @@ class Page:
             ended = not fresh and any(e.get("who") == "trio" and re.match(
                 f"{a}: (done|stopped|unavailable)", e["text"]) for e in events)
             self.limits.refresh(a, 20 if ended else 300)
-        runs = s.running()
+        runs, roles = s.running(), self.roles(s)
         jobs, waiting = [], [(j, i) for j, i in runs] + [(j, None) for j in s.waiting()]
         said = {r["round"]: r for r in self.rounds(s)} if waiting else {}
         for j, i in waiting:
@@ -2856,7 +2860,7 @@ class Page:
                          "run": i and {"status": i["status"], "why": i["why"], "other": i.get("other"),
                                        "at": i["at"]}, "text": text,
                          "about": (words := re.sub(r"(?m)^#+ ?", "", about[1]).strip() if about else ""),
-                         "card": self.view.experiment(r and r["experiments"], j["script"], words),
+                         "card": self.view.experiment(r and r["experiments"], j["script"], words), "kind": roles[j["id"]]["kind"],
                          "hours": s.cfg["jobs"]["hours"],
                          "audits": r["audits"] if r else [],
                          "files": s.git("show", "--stat", "--format=", j["commit"])})
@@ -2917,9 +2921,12 @@ class Page:
         st = story.state(busy, on, {}, len(asked), s.cfg["loop"]["max_fixes"], ready, runs,
                          (s.meta / "open.json").exists(), s.paused(), s.option("discuss"))
         r = self.current(s, story, asked)
-        stage = next((x["name"] for x in r["stages"] if x["status"] == "in progress"), "")
+        stage = next((x["plain"] or x["name"] for x in r["stages"] if x["status"] == "in progress"), "")
+        tests = [f"{k}{': ' + x['kind'].lower() if x['kind'] else ''}, " + (
+            "running now" if x["state"] == "running" else "waits for you" if any(j["id"] == k for j in asked) else "approved, waiting")
+            for k, x in self.roles(s).items() if x["state"] in ("running", "waiting")]
         return {"id": about["id"], "name": s.name, "question": r["plain"] or r["question"], "stage": stage,
-                "done": sum(x["status"] == "done" for x in r["stages"]), "of": len(r["stages"]),
+                "done": sum(x["status"] == "done" for x in r["stages"]), "of": len(r["stages"]), "tests": tests,
                 "facts": r["facts"], "now": st["now"], "next": st["next"], "ends": st["ends"], "busy": busy,
                 "working": bool(busy and st["who"]) or any(i["status"] == "running" for i in runs),
                 "paused": s.paused() and not busy, "waits": bool(runs) or busy and st["now"].startswith("This study waits"),
@@ -2971,6 +2978,20 @@ class Page:
                 raise ValueError("That model or effort is not in the list for this plan.")
         s.choose(a, new)
 
+    def roles(self, s):
+        """What each experiment is for: what the AIs handed in with it, or what is written in
+        .trio/roles.json for one from an older version. And how far it is."""
+        said, hand, out = {r["round"]: r for r in self.rounds(s)}, read_json(s.meta / "roles.json", {}), {}
+        for j in s.state["jobs"]:
+            r, i = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None), s.job_now(j["id"])
+            x = self.view.role(self.view.entry(r and r["experiments"], j["script"]) | hand.get("jobs", {}).get(j["id"], {}))
+            state = ("done" if j["status"] == "finished" else "failed" if j["status"] == "failed" else
+                     "not run" if s.declined(j["id"]) is not None else
+                     {"finished": "done", "failed": "failed"}.get(i["status"], "running" if i["live"] and i["status"] == "running"
+                                                                 else "waiting") if i else "waiting")
+            out[j["id"]] = x | {"state": state, "kind": self.view.ROLES.get(x["role"], "")}
+        return out
+
     def current(self, s, story, asked):
         """The question, how far the study is, and what this round tries."""
         def text(name):
@@ -2980,6 +3001,10 @@ class Page:
         good = {f for j in jobs if j["status"] == "finished" for f in j.get("files", {})
                 if (j["id"], f) not in changed}
         stages, note = self.view.stages(brief, text("stages.json"), good)
+        roles, names = self.roles(s), read_json(s.meta / "roles.json", {}).get("stages", {})
+        for n, x in enumerate(stages, 1):
+            x["plain"] = x["plain"] or names.get(str(n), "")
+            x["work"] = self.view.of_step([r for r in roles.values() if r["step"] == n])
         ran = sum(j["status"] == "finished" for j in jobs)
         return {"question": self.view.question(brief), "stages": stages, "note": note,
                 "plain": self.view.section(brief, "In plain words"),
@@ -3064,7 +3089,7 @@ class Page:
         text = (s.dir / "CLAIMS.md").read_text() if (s.dir / "CLAIMS.md").exists() else ""
         found, loose = self.view.claims(text)
         changed = {job for job, _ in s.changed_results(self.digest)}
-        results = []
+        results, kinds = [], self.roles(s)
         for j in reversed([j for j in s.state["jobs"] if j["status"] in ("finished", "failed")]):
             out, charts, odd = s.dir / "results" / j["id"], [], 0
             if j["id"] not in changed:  # nothing is drawn from files that were touched
@@ -3090,9 +3115,9 @@ class Page:
             results.append({"id": j["id"], "status": j["status"], "ok": j["id"] not in changed,
                             "answer": answer, "told": told, "verdict": "" if answer else self.view.verdict(told),
                             "charts": charts, "odd": odd, "files": list(j.get("files", {})),
-                            "seconds": run.get("seconds"), "exit": run.get("exit"),
+                            "kind": kinds[j["id"]]["kind"], "seconds": run.get("seconds"), "exit": run.get("exit"),
                             "tail": tail if j["status"] == "failed" else ""})
-        no = [{"id": j["id"], "reason": why, "undo": j["status"] == "waiting"} for j in reversed(s.state["jobs"])
+        no = [{"id": j["id"], "kind": kinds[j["id"]]["kind"], "reason": why, "undo": j["status"] == "waiting"} for j in reversed(s.state["jobs"])
               if (why := s.declined(j["id"])) is not None]
         return {"question": self.view.question((s.dir / "BRIEF.md").read_text()),
                 "declined": no, "running": [j["id"] for j in s.state["jobs"] if j["status"] == "waiting" and (

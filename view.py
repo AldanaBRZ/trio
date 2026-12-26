@@ -502,11 +502,38 @@ def few(text, words):
     return text if len(text.split()) <= words and len(text) <= words * 10 else ""
 
 
+ROLES = {"check": "Check for the design", "pilot": "Pilot", "main": "Main run"}
+
+
+def entry(handed_in, script):
+    """What the AIs handed in with this script."""
+    return next((x for x in handed_in if isinstance(x, dict) and x.get("script") == script), {}
+                ) if isinstance(handed_in, list) else {}
+
+
+def role(said):
+    """What an experiment is for, and the step of the order of work that it belongs to."""
+    said = said if isinstance(said, dict) else {}
+    r, n = said.get("role"), said.get("step")
+    return {"role": r if isinstance(r, str) and r in ROLES else "",
+            "step": n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else None}
+
+
+def of_step(jobs):
+    """The experiments of one step in a line: "2 checks: 1 done, 1 running"."""
+    out = []
+    for r, one in (("check", "check"), ("pilot", "pilot"), ("main", "main run"), ("", "experiment")):
+        if mine := [j["state"] for j in jobs if j["role"] == r]:
+            count = [f"{mine.count(x)} {x}" for x in ("done", "running", "waiting", "failed", "not run") if x in mine]
+            out.append(f"{len(mine)} {one}{'s' if len(mine) > 1 else ''}: {', '.join(count)}" if len(mine) > 1
+                       else f"1 {one}: {mine[0]}")
+    return ". ".join(out)
+
+
 def experiment(handed_in, script, about):
     """What the person needs to decide on an experiment. Without the short fields it is the start
     of the script's own description, and nothing is made up for the rest."""
-    mine = next((x for x in handed_in if isinstance(x, dict) and x.get("script") == script), {}
-                ) if isinstance(handed_in, list) else {}
+    mine = entry(handed_in, script)
     out = {k: few(mine.get(k), n) for k, n in (("what", 35), ("why", 35), ("time", 18), ("uses", 30),
                                                 ("touches", 38), ("stop", 30))}
     said = mine.get("outcomes")
@@ -704,7 +731,7 @@ def stages(brief, recorded, good):
     `good` holds the result files that are still what an experiment wrote: a pilot or a main
     run counts as done only with those. Returns the steps and a note on where they come from."""
     steps = [x.strip(" .") for x in re.split(r"(?:^|\s)\d{1,2}[.)]\s+", section(brief, "Order of work"))[1:]]
-    out = [{"name": cut(x, 60), "status": "not started", "evidence": "", "doubt": ""} for x in steps]
+    out = [{"name": cut(x, 60), "plain": "", "status": "not started", "evidence": "", "doubt": ""} for x in steps]
     if not out:
         return [], ""
 
@@ -727,6 +754,7 @@ def stages(brief, recorded, good):
             continue
         x = out[n - 1]
         x["status"], x["evidence"] = e["status"], str(e.get("evidence") or "")
+        x["plain"] = few(e.get("plain"), 9)
         if x["status"] != "done":
             continue
         paths = [p.rstrip("./") for p in re.findall(r"results/[\w./-]+", x["evidence"])]

@@ -314,7 +314,7 @@ class Web(Base):
     def test_decline_on_the_page(self):
         self.cli("run", "--rounds", "1"); j = self.look()["jobs"][0]; self.assertEqual({a["by"] for a in j["audits"]}, {"claude", "gpt"})
         self.assertEqual(self.req("POST", "/do", {"do": "decline", "id": "../x"})[0], 400); self.assertEqual(self.req("POST", "/do", {"do": "decline", "id": j["id"], "reason": "no"})[0], 200)
-        d = self.look(); self.assertEqual((d["jobs"], d["needs"]), ([], [])); self.assertEqual(json.loads(self.req("GET", "/research")[1])["declined"], [{"id": "r1-pilot", "reason": "no", "undo": True}])
+        d = self.look(); self.assertEqual((d["jobs"], d["needs"]), ([], [])); self.assertEqual(json.loads(self.req("GET", "/research")[1])["declined"], [{"id": "r1-pilot", "kind": "", "reason": "no", "undo": True}])
         self.assertEqual(self.req("POST", "/do", {"do": "approve", "id": j["id"]})[0], 400); self.assertFalse((self.d / "results/r1-pilot").exists())
 
     def parked(self):
@@ -690,8 +690,15 @@ class Many(Web):
         self.assertEqual(self.do(do="look-now"), 200); self.until(lambda: len(self.m.scout_plan()["ideas"]) > 4 and not self.scouting()["busy"], 40); b = (self.m.home() / "scout/BRIEF.md").read_text()
         for n in "ABCD": self.assertIn("- Idea " + n.lower(), b)  # every idea stays a taken topic
 
+    def test_many_what_an_experiment_is_for(self):
+        (self.d / "BRIEF.md").write_text("## Question\nIs it so?\n\n## Order of work\n1. Settle the design. 2. A small harness, tested without the GPU.\n"); (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh", "role": "check", "step": 1, "what": "Counts."}]})); self.two_jobs()
+        look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); work = lambda: [x["work"] for x in look()["research"]["stages"]]; self.assertEqual((look()["jobs"][0]["kind"], work()), ("Check for the design", ["1 check: waiting", ""])); self.assertEqual(self.one("study")["tests"], ["r1-pilot: check for the design, waits for you"])
+        s = json.loads((self.d / ".trio/state.json").read_text()); s["jobs"].insert(0, {"id": "r0-old", "script": "jobs/old.sh", "commit": s["jobs"][0]["commit"], "status": "finished", "files": {}}); (self.d / ".trio/state.json").write_text(json.dumps(s)); self.assertEqual(work(), ["1 check: waiting", ""])
+        (self.d / ".trio/roles.json").write_text(json.dumps({"jobs": {"r0-old": {"role": "check", "step": 1}}, "stages": {"2": "Build the test setup"}})); self.assertEqual(work(), ["2 checks: 1 done, 1 waiting", ""]); self.assertEqual([x["plain"] for x in look()["research"]["stages"]], ["", "Build the test setup"])
+        self.assertEqual(json.loads(self.req("GET", "/research")[1])["results"][0]["kind"], "Check for the design"); (self.ctl / "slow").touch(); self.do(do="approve", id="r1-pilot"); self.until(lambda: work()[0] == "2 checks: 1 done, 1 running"); (self.ctl / "slow").unlink(); self.until(lambda: work()[0] == "2 checks: 2 done")
+
     def test_many_undo(self):
-        self.two_jobs(); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); no = lambda: json.loads(self.req("GET", "/research")[1])["declined"]; self.assertEqual(self.do(do="decline", id="r1-pilot", reason="misclick"), 200); self.assertEqual((look()["jobs"], no()), ([], [{"id": "r1-pilot", "reason": "misclick", "undo": True}]))
+        self.two_jobs(); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); no = lambda: json.loads(self.req("GET", "/research")[1])["declined"]; self.assertEqual(self.do(do="decline", id="r1-pilot", reason="misclick"), 200); self.assertEqual((look()["jobs"], no()), ([], [{"id": "r1-pilot", "kind": "", "reason": "misclick", "undo": True}]))
         self.assertEqual(self.do(do="undecline", id="r1-pilot"), 200); self.assertEqual([j["id"] for j in look()["jobs"]], ["r1-pilot"]); self.assertEqual(self.do(do="undecline", id="r1-pilot"), 400); self.assertFalse((self.ctl / "jobs").exists())
         self.assertEqual(self.do(do="decline", id="r1-pilot"), 200); self.cli("run", "--rounds", "1"); self.assertFalse(no()[0]["undo"]); self.assertEqual(self.do(do="undecline", id="r1-pilot"), 400)
         self.m.append(self.m.home() / "library.jsonl", {"id": "z", "kind": "paper", "title": "T", "note": "n", "source": "s", "study": "study", "path": str(self.d), "round": 1}); has = lambda: "z" in [x["id"] for x in self.home()["library"]]
@@ -890,6 +897,7 @@ class View(unittest.TestCase):
         e = [{"who": "trio", "t": 5, "text": "gpt: working with m"}, {"who": "gpt", "t": 1, "text": '> WebSearch {"query": "old"}'}, {"who": "gpt", "t": 6, "text": '> WebSearch {"query": "new"}\n> WebFetch {"url": "https://arxiv.org/abs/1"}'}]; g = view.searches(e, 4)["gpt"]; self.assertEqual((g["state"], g["searches"], g["pages"], g["last"], g["doing"]), ("working", 1, 1, 6, "Opened a paper: arxiv.org"))
 
     def test_story_experiment_in_short(self):
+        self.assertEqual([view.role(x) for x in ({"role": "main", "step": 5}, {"role": "boss", "step": True}, {"role": ["x"], "step": 0}, None)], [{"role": "main", "step": 5}] + [{"role": "", "step": None}] * 3); J = lambda r, s: {"role": r, "state": s}; self.assertEqual(view.of_step([J("check", "done"), J("check", "not run"), J("main", "running"), J("", "failed")]), "2 checks: 1 done, 1 not run. 1 main run: running. 1 experiment: failed"); self.assertEqual(view.of_step([]), "")
         e = view.experiment; card = {"script": "jobs/a.sh", "what": "Counts.", "why": "To know.", "time": "5 minutes", "uses": "The graphics card.", "touches": "Nothing else.", "stop": "It ends by itself.", "outcomes": ["If more, then yes.", "If fewer, then no."]}
         self.assertEqual(e([{"script": "jobs/b.sh", "what": "Other."}, 3, card], "jobs/a.sh", "x"), {k: v for k, v in card.items() if k != "script"} | {"full": True})
         d = e([card | {"touches": "w " * 60, "outcomes": ["If more, then yes.", "w " * 60]}], "jobs/a.sh", ""); self.assertEqual((d["touches"], d["outcomes"], d["full"]), ("", ["If more, then yes."], False))  # too long is not shown, and said
