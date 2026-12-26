@@ -9,13 +9,13 @@ import re
 import shutil
 import subprocess
 
-from makers import pc
+from makers import MAKERS, pc
 
 SIZE = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (960, 960)}
 FPS = 24
 # Seconds on one computer with a 24 GB card: to open a tool, and for one thing. Trio replaces them with its own times.
 TIMES = {"comfyui": 50, "chatterbox": 95, "kokoro": 60, "whisper": 15, "acestep": 165, "picture": 20, "clip": 30, "voice": 5,
-         "words": 2, "music": 15, "join": 3}
+         "words": 2, "music": 15, "join": 3, "blender": 3, "blender-picture": 40, "blender-clip": 12}
 
 
 def languages(film):
@@ -27,9 +27,10 @@ def languages(film):
 
 
 def latest(media, shot, makes, **like):
-    """The newest one that fits its text. One that the person put there by hand fits as it is."""
+    """The newest one that fits its text. One that the person put there by hand fits as it is,
+    and a clip that was drawn from a scene needs no picture."""
     return next((x for x in media if x["shot"] == shot and x["makes"] == makes and x["state"] == "done"
-                 and (x.get("hand") or all(x.get(k) == v for k, v in like.items()))), None)
+                 and (x.get("hand") or all(x.get(k) == v or k == "of" and x.get("scene") for k, v in like.items()))), None)
 
 
 def parts(film, media, lang, move):
@@ -69,7 +70,7 @@ def steps(film, media, lang, move):
 
 
 def tool(step):
-    return "whisper" if step[0] == "words" else next(m.TOOL for m in pc.MAKERS if m.KEY == step[2])
+    return "whisper" if step[0] == "words" else MAKERS[step[2]].TOOL
 
 
 def cost(kind, seconds, times):

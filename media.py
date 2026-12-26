@@ -7,8 +7,8 @@ import struct
 import subprocess
 import wave
 
-MOST = {"picture": 20_000_000, "sound": 40_000_000, "voice": 40_000_000, "music": 100_000_000, "clip": 200_000_000, "film": 1_000_000_000}
-TYPES = {"png": "image/png", "jpg": "image/jpeg", "wav": "audio/wav", "mp3": "audio/mpeg", "m4a": "audio/mp4", "mp4": "video/mp4"}
+MOST = {"scene": 300_000, "picture": 20_000_000, "sound": 40_000_000, "voice": 40_000_000, "music": 100_000_000, "clip": 200_000_000, "film": 1_000_000_000}
+TYPES = {"png": "image/png", "jpg": "image/jpeg", "wav": "audio/wav", "mp3": "audio/mpeg", "m4a": "audio/mp4", "mp4": "video/mp4", "json": "application/json"}
 LOUD, PEAK, LIFT = -20, -1.5, 35  # the loudness of every sound, its highest peak, and the most to add, in dB
 
 
@@ -54,7 +54,12 @@ def video(data):
     return {"kind": "mp4", "seconds": round(long, 2)}
 
 
-CHECK = {"picture": picture, "sound": sound, "voice": sound, "music": lambda data: sound(data, 300), "clip": video, "film": video}
+def scene(data):
+    """A scene that scenes.check() let through: only its description goes into the film's list."""
+    return {"kind": "json", "about": json.loads(data)["about"]}
+
+
+CHECK = {"scene": scene, "picture": picture, "sound": sound, "voice": sound, "music": lambda data: sound(data, 300), "clip": video, "film": video}
 
 
 def even(data, find=shutil.which, run=subprocess.run):

@@ -167,7 +167,16 @@ Install them yourself, each in a folder of its own with a `.venv`. Then say wher
 
 Joining also needs `ffmpeg`. Trio runs a fixed script from `pc/` for each program. An AI's text for a shot goes
 in as data, never as a command or a path. Programs are told to stay offline, are opened when they are needed
-and closed afterwards. They run as you, not in a sandbox, so use only versions that you trust.
+and closed afterwards. Except for Blender, they run as you and not in a sandbox, so use only versions that you trust.
+
+**Scenes for Blender.** With `"blender"` in that file, naming the folder of
+[Blender for Linux](https://www.blender.org/download/), each shot has "Make a Blender scene". One of the three AIs
+writes the scene as a program, which uses one request of its plan. You read what one will see, and the program if
+you like. Only when you press "Draw a picture" or "Draw a clip" does it run, and only in a sealed place (`bubblewrap`):
+no internet, no home folder, no Windows, none of your studies or other films, and one empty folder to write in. The
+graphics card can be used from there. Trio sets the size, the length (up to 10 seconds) and the quality, takes the one
+file that it asked for, and closes Blender. If the scene has a fault, you see what Blender said and can let the AI repair
+it, or write what should change. Blender on Windows is not used for this, because nothing would seal it.
 
 To add a maker, write one small file in `makers/` and name it in `makers/__init__.py`. That file says how.
 

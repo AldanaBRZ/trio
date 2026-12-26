@@ -36,7 +36,7 @@ fieldset{padding:0;border:0;min-width:0}legend{padding:0;margin-bottom:8px}
 .bar{margin:0 0 15px;padding:12px 16px;border:1px solid var(--line);background:var(--card);border-radius:12px}
 #message{font-size:14px;white-space:pre-line;overflow-wrap:anywhere}.error{color:var(--stop)}
 .nextstep,.panel{display:grid;gap:12px;border-radius:13px;background:var(--soft);padding:17px}.nextstep{background:var(--tint)}.nextstep strong{color:var(--accent)}
-.panel{overflow-wrap:anywhere;min-width:0}.panel p{white-space:pre-wrap}.panel button{justify-self:start}[data-busy]>.row{display:none}.handbox{margin-top:8px;border:1px solid var(--line);border-radius:12px;padding:12px}.handbox h4{margin:0;font-size:14px}.handbox video,.handbox img{max-width:min(320px,100%);max-height:240px;height:auto;border-radius:8px}a.go{display:inline-block;text-decoration:none;border-radius:10px;padding:8px 14px;background:var(--accent);color:var(--card);font-weight:600}.check{display:flex;gap:8px;align-items:center}.drop{outline:2px dashed var(--accent);outline-offset:4px}
+.panel{overflow-wrap:anywhere;min-width:0}.panel p{white-space:pre-wrap}.panel button{justify-self:start}[data-busy]>.row{display:none}.scenebox{margin-top:8px;border:1px solid var(--line);border-radius:12px;padding:12px}.scenebox p{margin:0}.scenebox pre{max-height:320px;overflow:auto;font-size:12px;white-space:pre;background:var(--card);padding:10px;border-radius:8px}.scenebox textarea{min-height:0;width:100%;margin:6px 0}.handbox{margin-top:8px;border:1px solid var(--line);border-radius:12px;padding:12px}.handbox h4{margin:0;font-size:14px}.handbox video,.handbox img{max-width:min(320px,100%);max-height:240px;height:auto;border-radius:8px}a.go{display:inline-block;text-decoration:none;border-radius:10px;padding:8px 14px;background:var(--accent);color:var(--card);font-weight:600}.check{display:flex;gap:8px;align-items:center}.drop{outline:2px dashed var(--accent);outline-offset:4px}
 .shot{border-top:1px solid var(--line);padding-top:17px}.shot input[type=number]{width:86px}.shot .row{gap:7px}
 video{max-width:100%;max-height:420px;border-radius:10px;background:#000}.make video{max-height:200px}.make:empty{display:none}.make{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-start}.make>div{min-width:0}.make>div:empty{display:none}#wish .check small{display:block}.shot textarea{field-sizing:content;min-height:66px}.shot .grid .wide{grid-column:1/-1}
 .make{font-size:14px;min-width:0;padding-top:27px}.make .row{gap:8px}.make select{width:auto;font-size:13px;padding:6px 9px}
@@ -268,7 +268,7 @@ function shotList(select=0){
       const label=make("label",name),field=make("textarea");field.value=shot[k];field.maxLength=4000;
       field.rows=2;field.oninput=()=>{shot[k]=field.value;modified();};
       label.append(field);grid.append(label);const place=make("div","","make");
-      for(const kind of k==="shot"?[...here,"hand"]:here){const d=make("div");d.id=kind+i;place.append(d);}grid.append(place);
+      for(const kind of k==="shot"?[...here,"scene","hand"]:here){const d=make("div");d.id=kind+i;place.append(d);}grid.append(place);
     }
     box.append(top,grid);$("shots").append(box);$("pick").append(new Option("",String(i)));
   });
@@ -314,15 +314,15 @@ const making=()=>{const m=state.active?.make;return m&&state.active.id===saved?.
 function drawMedia(){
   shots.forEach((shot,i)=>{for(const kind in kinds){
     const home=$(kind+i),more0=home.querySelector("details"),pick0=home.querySelector("select")?.value;
-    const row=make("div","","row"),makers=(state.makers||[]).filter(m=>m.makes===kind),list_=mine(shot,kind);
+    const row=make("div","","row"),makers=(state.makers||[]).filter(m=>m.makes===kind&&!m.of),list_=mine(shot,kind);
     if(!makers.length&&!list_.length){home.replaceChildren();continue;}
     const last=list_[0],best=list_.find(x=>x.state==="done"),menu=make("select");
     menu.setAttribute("aria-label","Who makes the "+kind+" for shot "+(i+1));
     menu.append(...makers.map(m=>new Option("with "+m.name,m.key)));
     menu.value=pick0||state.choices?.[kind]||makers[0]?.key;if(menu.selectedIndex<0)menu.selectedIndex=0;
     const go=button(best?"Make another":"Make "+kind,()=>order(makers.find(m=>m.key===menu.value),[i]).catch(fail),"mini next order");
-    go.setAttribute("aria-label",(best?"Make another ":"Make ")+kind+" for shot "+(i+1));go.disabled=busy||!!state.active||!makers.length;if(kind==="clip"&&!mine(shot,"picture").some(x=>x.state==="done")){if(!list_.length){home.replaceChildren();continue;}go.className="mini next";go.disabled=true;}
-    row.append(go,makers.length>1?menu:make("span","with "+(makers[0]?.name||"nobody yet"),"small"));
+    go.setAttribute("aria-label",(best?"Make another ":"Make ")+kind+" for shot "+(i+1));go.disabled=busy||!!state.active||!makers.length;if(kind==="clip"&&!mine(shot,"picture").some(x=>x.state==="done")){if(!list_.length){home.replaceChildren();continue;}home.dataset.no="1";}else delete home.dataset.no;
+    if(!home.dataset.no)row.append(go,makers.length>1?menu:make("span","with "+(makers[0]?.name||"nobody yet"),"small"));  // Wan moves a picture, so without one there is nothing to press
     const now=making().filter(x=>x.makes===kind),at=now.findIndex(x=>x.shot===shot.id);
     if(state.active?.draft&&state.active.id===saved?.id&&state.active.now?.shot===shot.id&&state.active.now.makes===kind&&!state.active.waiting)row.append(make("span","Working on it…","small"));
     if(at>=0)row.append(make("span",at||state.active.waiting?"Waits":"Working on it…","small"));
@@ -340,13 +340,13 @@ function drawMedia(){
     const v=$("voice"+i).parentElement;v.previousElementSibling.classList.toggle("wide",!v.textContent);
   });
   const tune=media.find(x=>x.makes==="music"),cut=media.find(x=>x.makes==="film");
-  $("tune").replaceChildren(...(tune?[facts(tune)]:[]));drawHand();$("film").hidden=!cut;$("film").replaceChildren(...(cut?[make("h3",cut.state==="done"?"Your draft film":"Your draft film is not ready"),facts(cut)]:[]));
-  const lost=media.filter(x=>x.state==="done"&&x.shot&&!shots.some(s=>s.id===x.shot)),box=$("lost");
+  $("tune").replaceChildren(...(tune?[facts(tune)]:[]));drawHand();shots.forEach(drawScene);$("film").hidden=!cut;$("film").replaceChildren(...(cut?[make("h3",cut.state==="done"?"Your draft film":"Your draft film is not ready"),facts(cut)]:[]));
+  const lost=media.filter(x=>x.state==="done"&&x.makes!=="scene"&&x.shot&&!shots.some(s=>s.id===x.shot)),box=$("lost");
   box.hidden=!lost.length;box.firstElementChild.textContent=lost.length+(lost.length===1?" file":" files")+" from shots that are not in the list now";
   box.lastElementChild.replaceChildren(...lost.map(x=>facts(x)));oldText();
 }
 function oldText(){
-  shots.forEach((s,i)=>{for(const k in kinds)$(k+i)?.querySelectorAll("[data-old]").forEach(x=>{x.hidden=x.dataset.old===s[x.dataset.from].trim();});});
+  shots.forEach((s,i)=>{for(const k of [...Object.keys(kinds),"scene"])$(k+i)?.querySelectorAll("[data-old]").forEach(x=>{x.hidden=x.dataset.old===s[x.dataset.from].trim();});});
   let any=false;
   for(const [k,b] of [["picture",$("allPictures")],["sound",$("allSounds")]]){
     const n=missing(k).length;b.hidden=!n;any||=!!n;b.textContent="Make the missing "+k+"s ("+n+")";b.className="next order";
@@ -356,6 +356,58 @@ function oldText(){
 async function loadMedia(){
   const p=saved;if(!p)return;
   const d=await request(null,{id:p.id});if(p.id===saved?.id){media=d.media;drawMedia();}
+}
+// A scene for Blender: an AI writes it, the person reads what it does, and Blender draws it in a sealed place.
+function drawScene(shot,i){
+  const home=$("scene"+i),makers=(state.makers||[]).filter(m=>m.makes==="scene"),draws=(state.makers||[]).filter(m=>m.of==="scene"),all=mine(shot,"scene");
+  if(!home||home.contains(document.activeElement)&&document.activeElement.tagName==="TEXTAREA")return;
+  if(!makers.length&&!all.length)return home.replaceChildren();
+  const best=all.find(x=>x.state==="done"),last=all[0],off=busy||!!state.active,row=make("div","","row"),menu=make("select"),open0=home.querySelector("details")?.open;
+  const b=(t,f,c)=>{const x=button(t,()=>f().catch(fail),c);x.disabled=off;return x;};
+  menu.append(...makers.map(m=>new Option("written by "+m.name,m.key)));menu.value=home.querySelector("select")?.value||state.choices?.scene||makers[0]?.key;if(menu.selectedIndex<0)menu.selectedIndex=0;
+  menu.setAttribute("aria-label","Who writes the scene for shot "+(i+1));
+  const who=()=>makers.find(m=>m.key===menu.value);
+  if(makers.length)row.append(b(best?"New Blender scene":"Make a Blender scene",()=>scene(who(),i),"mini"),menu);
+  if(making().some(x=>x.shot===shot.id&&(x.makes==="scene"||x.scene)))row.append(make("span",state.active.waiting?"Waits":"Working on it…","small"));
+  home.replaceChildren(row);
+  if(last&&last.state!=="done")home.append(make("p",last.why,"small"));
+  if(!best)return;
+  const box=make("div","","scenebox panel stack"),go=make("div","","row"),code=make("details","","small"),drawn=media.find(x=>x.scene===best.id);
+  box.append(make("strong","Scene by "+best.name),make("p",best.about));
+  const old=make("span","Written for an earlier text of this shot.","small");old.dataset.old=best.text;old.dataset.from="shot";box.append(old);
+  for(const m of draws)go.append(b("Draw a "+m.makes,()=>drawIt(m,best,i),m.makes==="picture"&&!drawn?.fault?"mini next":"mini"));
+  if(drawn?.fault){
+    box.append(make("p",drawn.why+" Blender said: “"+drawn.fault.error+"”","small"));
+    if(makers.length)go.append(b("Let "+who().name+" repair it",()=>scene(who(),i,best),"mini next"));
+  }else if(drawn&&drawn.state!=="done")box.append(make("p",drawn.why,"small"));
+  box.append(go);
+  if(makers.length){
+    const wish=make("textarea"),label=make("label","What should change?"),more=make("details","","small");wish.maxLength=1000;wish.rows=2;wish.placeholder="For example: warmer light, and the camera closer";label.append(wish);
+    more.append(make("summary","Change this scene"),label,b("Ask for this change",()=>{if(!wish.value.trim())return Promise.reject(Error("Write what should change."));const w=wish.value;wish.blur();return scene(who(),i,best,w);},"mini"));box.append(more);
+  }
+  code.className="small code";code.append(make("summary","Read the program"));
+  code.ontoggle=async()=>{if(!code.open||code.children.length>1)return;const pre=make("pre","Loading…");code.append(pre);try{const r=await fetch("/api/studio?"+new URLSearchParams({id:saved.id,media:best.id,original:1}),{headers:{"X-Trio-Key":KEY}});if(!r.ok)throw Error();pre.textContent=(await r.json()).code;}catch{pre.textContent="The program can’t be shown.";}};
+  if(open0&&home.dataset.code===best.id)code.open=true;home.dataset.code=best.id;
+  box.append(code);home.append(box);
+}
+async function scene(m,i,old=null,wish=""){
+  if(!m||busy||state.active)return;
+  if(!shots[i].shot.trim())return message("Write what shot "+(i+1)+" shows first.",true);
+  if(!saved||!saved.cut.shots.some(s=>s.id===shots[i].id))dirty=true;if(!await save())return;
+  const p=saved,ready=await request(null,{ready:m.ai});
+  if(!await confirmAction(old?(wish?"Change the scene of shot ":"Repair the scene of shot ")+(i+1)+" with "+m.name+"?":"Write a Blender scene for shot "+(i+1)+" with "+m.name+"?",
+    "This sends one request in your "+m.name+" plan, with "+(old?"the program and "+(wish?"what should change":"what Blender said"):"the film’s title, its brief and what the shot shows")+". Nothing runs yet: first you read what the scene does.",old?"Send it":"Write the scene",false,false,ready))return;
+  await sendOrder(p,{do:"make",shots:[shots[i].id],maker:m.key,when:$("when").hidden?"":$("beside").checked?"beside":"wait",...(old?{scene:old.id,wish}:{})});
+}
+async function drawIt(m,x,i){
+  if(busy||state.active)return;if(!await save())return;
+  const p=saved;
+  if(!await confirmAction("Draw this scene as a "+m.makes+" for shot "+(i+1)+"?",x.about+"\n\nBlender runs the program that "+x.name+" wrote, in a sealed place on your PC: without internet, and without your files. It uses no plan. "+(m.makes==="clip"?"A clip has 24 pictures a second and takes some minutes. ":"")+"An experiment that needs the graphics card goes first.","Draw it"))return;
+  await sendOrder(p,{do:"make",shots:[shots[i].id],maker:m.key,when:"",scene:x.id});
+}
+async function sendOrder(p,q){
+  if(p!==saved||dirty||busy)return;busy=true;controls();
+  try{await request({id:p.id,version:p.version,...q});message();await refresh();}finally{busy=false;controls();drawMedia();}
 }
 // What the person makes by hand on another website. Studio waits for the new file and asks before it takes it.
 let hand={sites:{},open:null,folder:"",usual:""},handShown="",handFile=new Map(),handTimer=0;

@@ -537,6 +537,58 @@ class Makers(unittest.TestCase):
         for bad in ({"name": "x.exe"}, {"name": "x"}, {"name": ""}, {"name": "x.mp4", "shot": ""}, {"name": "x.png", "shot": "b" * 16}, {"name": "x.png", "shot": None}, {"name": "x.png", "id": "../x"}, {"name": "x.png"}):
             with self.assertRaises(ValueError): s.put(q | bad, b"nothing")
 
+    BLENDER = """#!/usr/bin/python3
+import json, os, socket, struct, sys, time
+job = json.load(open("job.json")); code = open("scene.py").read(); seen = {}
+def no(name, f):
+    try: f(); seen[name] = "worked"
+    except Exception: seen[name] = "refused"
+no("write", lambda: open("/etc/x", "w")); no("own", lambda: open("/blender/x", "w")); no("beside", lambda: open("/film/../x", "w")); no("net", lambda: socket.create_connection(("1.1.1.1", 53), 2)); no("home", lambda: os.listdir("HOME")); no("films", lambda: os.listdir("FILMS"))
+seen["env"] = sorted(os.environ); json.dump(seen, open("/film/now.json", "w"))
+if "slow" in code: json.dump({"done": 1, "of": 48}, open("/film/now.json", "w")); time.sleep(30)
+if "wrong" in code: json.dump({"error": "KeyError: no such input", "at": ["line 2: wrong"]}, open("/film/wrong.json", "w")); sys.exit(7)
+if "link" in code: os.symlink("/etc/passwd", "/film/out.png"); sys.exit()
+if "nothing" in code: sys.exit()
+png = b"\\x89PNG\\r\\n\\x1a\\n\\0\\0\\0\\rIHDR" + struct.pack(">II", job["width"], job["height"]) + b"\\x08\\2\\0\\0\\0abcd" + json.dumps(seen).encode() + b"\\0\\0\\0\\0IEND\\xaeB`\\x82"
+mp4 = b"\\0\\0\\0\\x18ftypisom" + b"\\0" * 12 + b"mvhd" + struct.pack(">IIIII", 0, 0, 0, 24, job["frames"]) + b"\\0" * 90
+open("/film/out." + ("mp4" if job["clip"] else "png"), "wb").write(mp4 if job["clip"] else png)
+"""
+
+    def blender(self, code="import bpy\n# a red ball"):
+        place = self.tmp / "tool"; place.mkdir(exist_ok=True); (place / "blender").write_text(self.BLENDER.replace("HOME", str(Path.home())).replace("FILMS", str(self.tmp / "studio"))); (place / "blender").chmod(0o755)
+        self.asked = []; self.code = code
+        def ask(ai, cfg, folder, prompt, field, minutes, poll, rules): self.asked.append((ai, prompt, field, rules)); return {"about": "A red  ball rolls.", "code": self.code}
+        self.s.ask, self.s.places, self.s.card = ask, lambda: {"blender": str(place)}, lambda: type("Card", (), {"take": lambda s: None, "wanted": lambda s: False, "leave": lambda s: None, "fds": lambda s: ()})()
+
+    def order(self, maker, **q):
+        self.s.do({"do": "make", "id": self.film["id"], "version": self.film["version"], "shots": [self.shot], "maker": maker} | q); self.s.thread.join(25); self.assertIsNone(self.s.active)
+        return self.s.media(self.s.folder(self.film["id"]))[0]
+
+    def test_scene_for_blender(self):
+        keys = lambda: [m["key"] for m in self.s.get({})["makers"] if "scene" in (m["makes"], m["of"])]; self.assertEqual(keys(), [])
+        with self.assertRaises(ValueError): self.order("claude-scene")
+        self.blender(); self.assertEqual(keys(), ["claude-scene", "gpt-scene", "gemini-scene", "blender-picture", "blender-clip"]); self.assertFalse(self.s.get({})["drafts"])
+        for bad in ({}, {"scene": "b" * 16}, {"scene": 5}):
+            with self.assertRaises(ValueError): self.order("blender-picture", **bad)
+        x = self.order("claude-scene"); self.assertEqual((x["state"], x["makes"], x["about"], x["kind"], x["name"]), ("done", "scene", "A red ball rolls.", "json", "Claude")); self.assertNotIn("code", x)
+        (ai, prompt, field, rules), = self.asked; self.assertEqual((ai, field), ("claude", "code")); self.assertIn(self.film["cut"]["shots"][0]["shot"], prompt); self.assertIn("Do not run it", rules); self.assertEqual(json.loads(self.s.get({"id": self.film["id"], "media": x["id"]})[0])["code"], self.code)
+        p = self.order("blender-picture", scene=x["id"]); self.assertEqual(p["state"], "done", p); self.assertEqual((p["state"], p["width"], p["scene"], p["makes"]), ("done", 720, x["id"], "picture")); data = self.s.get({"id": self.film["id"], "media": p["id"], "original": "1"})[0]
+        seen = json.loads(data[data.index(b"{"):data.rindex(b"}") + 1]); self.assertEqual({k: v for k, v in seen.items() if k != "env"}, dict.fromkeys(("write", "own", "beside", "net", "home", "films"), "refused")); self.assertLessEqual(set(seen["env"]), {"HOME", "LANG", "PATH", "PWD", "LD_LIBRARY_PATH", "LC_CTYPE"})
+        c = self.order("blender-clip", scene=x["id"]); self.assertEqual((c["state"], c["seconds"]), ("done", float(min(self.film["cut"]["shots"][0]["seconds"], 10)))); self.assertEqual(set(self.s.times()), {"blender", "blender-picture", "blender-clip"}); self.assertNotIn("picture", self.s.choices())
+        part = draft.parts(self.film, self.s.media(self.s.folder(self.film["id"])), "en", True)[0]; self.assertEqual((part["clip"]["id"], part["picture"]["id"]), (c["id"], p["id"]))
+
+    def test_scene_with_a_fault(self):
+        self.blender("wrong = 1\nx = wrong + 1  # long enough"); x = self.order("gpt-scene"); p = self.order("blender-picture", scene=x["id"]); self.assertEqual((p["state"], p["fault"]), ("failed", {"error": "KeyError: no such input", "at": ["line 2: wrong"]})); self.assertIn("has a fault", p["why"])
+        self.code = "import bpy\n# a better ball"; y = self.order("gpt-scene", scene=x["id"]); self.assertEqual((y["state"], y["was"]), ("done", x["id"])); self.assertIn("KeyError: no such input", self.asked[-1][1]); self.assertIn("wrong + 1", self.asked[-1][1])
+        with self.assertRaisesRegex(ValueError, "what should change"): self.order("gpt-scene", scene=y["id"])
+        self.order("gemini-scene", scene=y["id"], wish="Warmer light"); self.assertIn("Warmer light", self.asked[-1][1]); self.assertNotIn("KeyError", self.asked[-1][1])
+        for code, why in (("import os\nos.listdir('/')  # no", "does not need \\(os\\)"), ("from subprocess import run\nrun('x')", "subprocess"), ("def x(:\n    pass  # broken text", "writing mistake"), ("short", "not a scene"), (5, "not a scene")):
+            self.code = code; z = self.order("claude-scene"); self.assertEqual(z["state"], "failed"); self.assertRegex(z["why"], why)
+        for code, why in (("# link to somewhere else", "could not be made"), ("# nothing comes out of it", "without a picture")):
+            self.code = code; z = self.order("claude-scene"); z = self.order("blender-picture", scene=z["id"]); self.assertEqual((z["state"], "fault" in z), ("failed", False), z); self.assertIn(why, z["why"])
+        self.code = "# slow, so that one can stop it"; z = self.order("claude-scene"); threading.Timer(1.5, lambda: self.s.do({"do": "stop", "id": self.film["id"], "round": self.s.active["round"]})).start(); began = time.time(); z = self.order("blender-clip", scene=z["id"]); self.assertEqual(z["state"], "stopped"); self.assertLess(time.time() - began, 10)
+        with patch.object(studio.scenes, "MEMORY", 1000): z = self.order("blender-clip", scene=z["scene"]); self.assertIn("too much memory", z["why"])
+
     def test_dropped_file_reaches_the_shot(self):
         with patch.dict(os.environ, TRIO_HOME=str(self.tmp / "home")):
             import trio, urllib.request, urllib.error
@@ -1024,7 +1076,8 @@ note("closed " + script)
         self.assertIn('approval_policy="never"', a)
         self.assertEqual([x for x in a if x.startswith("apps.")], ["apps._default.enabled=false", "apps.connector_x.enabled=true"])
         self.assertEqual(b[b.index("--disable") + 1], "apps")
-        for f in {*(ROOT / "makers").glob("*.py")} - {ROOT / "makers" / "pc.py"}:  # a maker starts nothing by itself; pc.py only the scripts in pc/
+        code = (ROOT / "makers/scenes.py").read_text(); self.assertEqual(re.findall(r"subprocess\.(?:Popen|run|call)\(.{52}", code), ['subprocess.Popen(["prlimit", "--fsize=1000000000", *sealed(self.place']); self.assertNotRegex(code, r"os\.system|popen|exec\(|eval\(|shell")
+        for f in {*(ROOT / "makers").glob("*.py")} - {ROOT / "makers" / "pc.py", ROOT / "makers" / "scenes.py"}:  # a maker starts nothing by itself; pc.py only the scripts in pc/, scenes.py only the sealed Blender
             self.assertNotRegex(f.read_text(), r"subprocess|os\.system|popen|exec\(|eval\(")
 
 
