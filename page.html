@@ -63,7 +63,7 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center}header h1{margin-r
 progress{appearance:none;width:100%;height:7px;border:0;border-radius:9px;overflow:hidden;background:color-mix(in srgb,var(--dim) 20%,var(--card))}progress::-webkit-progress-bar{background:color-mix(in srgb,var(--dim) 20%,var(--card))}progress::-webkit-progress-value{background:var(--me,var(--accent));border-radius:9px}
 .limits{margin:0 12px;padding:10px 12px;background:var(--soft);border-radius:12px;font-size:13px;display:grid;gap:3px;align-content:start}.limits div{display:grid;grid-template-columns:5.8em minmax(30px,1fr) auto;gap:10px;align-items:center}.limits .free{grid-template-columns:5.8em 1fr;align-items:start}.limits .low b{color:var(--ink)}.limits .low progress::-webkit-progress-value{background:var(--warnline)}.limits a,.open a{color:inherit}.limits small{font-size:13px}
 .feed:empty{height:0;padding:0}.feed{overflow-y:auto;padding:14px 16px;max-height:270px;font-size:14px;scrollbar-width:thin;scrollbar-color:var(--line) transparent;mask-image:linear-gradient(transparent,#000 16px)}.feed>*{margin-bottom:8px}
-.fw{position:relative}.newest{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);padding:4px 14px;font-size:13px;border-color:var(--accent);color:var(--accent);box-shadow:var(--lift)}.ai.on .feed>details:last-child>summary .lab::after,.ai.on .feed>p:last-child:not(.you)::after{content:"" / "in progress";display:inline-block;width:8px;height:8px;border-radius:50%;margin-left:8px;background:var(--me);animation:blink 1.6s infinite}.feed details:not(.more)>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:18px 1fr auto;gap:9px}.feed summary::-webkit-details-marker{display:none}.feed summary:hover .lab{text-decoration:underline}
+.fw{position:relative}.newest{position:absolute;z-index:1;right:18px;top:6px;padding:4px 14px;font-size:13px;border-color:var(--accent);color:var(--accent);box-shadow:var(--lift)}.ai.on .step.now>div>details:first-child>summary .lab::after,.ai.on .step.now>div>p:first-child:not(.you)::after{content:"" / "in progress";display:inline-block;width:8px;height:8px;border-radius:50%;margin-left:8px;background:var(--me);animation:blink 1.6s infinite}.feed{overflow-anchor:none}.step>div{display:grid;gap:8px;padding:8px 0 4px}.step>summary{cursor:pointer;font-weight:600;font-size:13px;color:var(--dim)}.step.now>summary{color:var(--ink)}.feed details:not(.more,.step)>summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:18px 1fr auto;gap:9px}.feed summary::-webkit-details-marker{display:none}.feed summary:hover .lab{text-decoration:underline}
 .ico{width:17px;height:17px;margin-top:3px;fill:none;stroke:var(--dim);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .feed .det{color:var(--dim)}time{color:var(--dim);font-size:13px;white-space:nowrap}
 pre{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.55 "Cascadia Code",Consolas,ui-monospace,monospace;background:var(--soft);border-radius:10px;padding:10px 12px;max-height:340px;overflow-y:auto}
@@ -211,10 +211,10 @@ for (const a in NAMES) {
   const c = el("section", null, "card ai " + a), info = el("small"), pick = el("details", null, "more pick"), b = el("button"), doing = el("div", null, "doing"), l = el("div", null, "limits"), f = el("div", null, "feed"), nw = el("button", "Newest", "newest"), fw = el("div", null, "fw", f, nw);
   c.setAttribute("aria-label", NAMES[a]); f.tabIndex = 0; f.setAttribute("role", "group"); f.setAttribute("aria-label", NAMES[a] + ", activity. The up and down arrow keys move between the lines."); f.onkeydown = lines; const ld = el("details", null, "more ld", el("summary", "What is left"), l); c.append(el("div", null, "head", badge(a), el("h2", NAMES[a]), info, b), doing, ld, fw); $("models").append(pick); $("cols").append(c);
   pick.append(el("summary"), el("div")); cols[a] = {c, pick, info, b, doing, l, ld, f, nw, on: true, group: null, follow: true, top: 0, high: 0}; const me = cols[a]; nw.hidden = true; nw.setAttribute("aria-label", "Newest activity of " + NAMES[a]);
-  // a box stays at its end, also after it was hidden. Only the person's own scrolling up, or a line that they open, stops that
+  // a box stays at its newest line, on top, also after it was hidden. Only the person's own scrolling down, or a line that they open, stops that
+  f.addEventListener("click", e => { const d = e.target.closest("summary") && e.target.closest("summary").parentElement; if (d && !d.open && d.className !== "step now") { me.follow = false; me.top = f.scrollTop; nw.hidden = false; } });
   nw.onclick = () => { me.follow = true; newest(me); f.focus({preventScroll: true}); }; new ResizeObserver(() => { if (f.clientHeight) newest(me); }).observe(f);
-  f.onscroll = () => { if (!f.clientHeight || f.clientHeight !== me.high) return; if (atEnd(f)) me.follow = true; else if (f.scrollTop < me.top - 1) me.follow = false; me.top = f.scrollTop; nw.hidden = me.follow; };
-  f.addEventListener("toggle", e => { if (e.target.open && f.clientHeight && !atEnd(f)) { me.follow = false; nw.hidden = false; } }, true);
+  f.onscroll = () => { if (!f.clientHeight || f.clientHeight !== me.high) return; if (f.scrollTop < me.top && f.scrollTop < 12) me.follow = true; else if (f.scrollTop > me.top + 1) me.follow = false; me.top = f.scrollTop; nw.hidden = me.follow; };
   b.onclick = async () => { const lost = cols[a].on && last && last.story.ais[a].loses; if (!lost || await ask(`Switch off ${NAMES[a]} now?`, [lost], "Switch off")) act({do: "switch", ai: a, on: !cols[a].on}); };
 }
 for (const t in TABS) { const b = el("button", TABS[t]); b.id = "tab-" + t; b.setAttribute("aria-controls", "panel"); b.onclick = () => openTab(tab === t ? "" : t); $("tabs").append(b); }
@@ -223,26 +223,39 @@ const move = (e, xs, now, back, on) => { const n = {[back]: now - 1, [on]: now +
 let back = null; function openTab(t) { if (t) back = document.activeElement; tab = t; show(); if (t) { $("panel").scrollIntoView({block: "start"}); $("panel").focus({preventScroll: true}); } else if (back && back.isConnected) back.focus(); }
 $("panelshut").onclick = () => openTab(""); $("briefgo").onclick = () => openTab("Brief"); $("detailsgo").onclick = () => { $("settings").open = false; openTab("Details"); }; $("allfinds").onclick = () => openTab("Map");
 // one Tab stop per list: inside it, the arrow keys move
-function lines(e) { const xs = [...e.currentTarget.querySelectorAll("summary")], at = xs.indexOf(document.activeElement), to = move(e, xs, at < 0 && e.key === "ArrowUp" ? xs.length : at, "ArrowUp", "ArrowDown"); if (to) to.focus(); }
+function lines(e) { const xs = [...e.currentTarget.querySelectorAll("summary")].filter(x => x.checkVisibility()), at = xs.indexOf(document.activeElement), to = move(e, xs, at < 0 && e.key === "ArrowUp" ? xs.length : at, "ArrowUp", "ArrowDown"); if (to) to.focus(); }
 
 // what each AI did, with repeats together
-const atEnd = f => f.scrollHeight - f.scrollTop - f.clientHeight < 12;
-function newest(c) { const f = c.f; f.scrollTop = c.follow ? f.scrollHeight : c.top; c.top = f.scrollTop; c.high = f.clientHeight; c.nw.hidden = c.follow; }
+function newest(c) { const f = c.f; f.scrollTop = c.follow ? 0 : c.top; c.top = f.scrollTop; c.high = f.clientHeight; c.nw.hidden = c.follow; }
+// each step of a round is a part of its own in the boxes: [while it runs, afterwards]
+const DOES = {propose: ["Proposing", "Proposed"], critique: ["Criticising", "Criticised"], reply: ["Answering", "Answered"], rescore: ["Giving final scores", "Gave final scores"], work: ["Working", "Worked"], audit: ["Auditing", "Audited"], fix: ["Fixing", "Fixed"]};
+let step = {id: 0, does: ["Working", "Worked"], round: "", at: "", on: false};
+function stepIs(text, at) {
+  const m = /^(round (\d+)): (proposing|passed|parked|blocked, \w+ is fixing|one more fix|\w+ leads "|goes on from the (\w+))|^(Round (\d+)): (\w+)$/i.exec(text); if (!m) return;
+  const k = m[7] || m[4] || (/leads/.test(m[3]) ? "work" : /fix/.test(m[3]) ? "fix" : m[3] === "proposing" ? "propose" : ""), round = m[2] || m[6]; if (k && !DOES[k] || k && step.on && step.k === k && step.round === round) return;
+  step = {id: step.id + 1, k, does: DOES[k] || step.does, round, at, on: !!k}; for (const a in cols) if (cols[a].step) headStep(cols[a]);
+}
+function headStep(c) { const s = c.step, now = step.on && s.of.id === step.id; s.d.classList.toggle("now", now); s.head.textContent = `${s.of.does[now ? 0 : 1]}, ${now ? "since " : ""}${s.of.at}` + (s.of.round ? ` · Round ${s.of.round}` : ""); }
 function activity(c, at, x) {
-  const f = c.f;
+  const box = c.f, high = box.scrollHeight;
+  if (!c.step || c.step.of.id !== step.id && step.on) {
+    if (c.step) c.step.d.open = false; const s = c.step = {of: {...step, at: step.at || at}, d: el("details", null, "step"), head: el("summary"), body: el("div")}; s.d.append(s.head, s.body); s.d.open = true; box.prepend(s.d); c.group = null; headStep(c); while (box.childElementCount > 14) box.lastChild.remove();
+  }
+  const f = c.step.body;
   if (x.label) {
     let g = c.group;
     if (!g || g.label !== x.label) {
       g = c.group = {label: x.label, n: 0, lab: el("span", null, "lab"), when: el("time"), d: el("details")};
-      g.d.append(el("summary", null, "", icon(x.icon), g.lab, g.when)); f.append(g.d);
+      g.d.append(el("summary", null, "", icon(x.icon), g.lab, g.when)); f.prepend(g.d);
     }
     g.n++; g.lab.replaceChildren(x.label + (g.n > 1 ? ` (${g.n} times)` : ""), el("span", x.detail ? (g.n > 1 ? ", last: " : ": ") + x.detail : "", "det")); g.when.textContent = at;
     const kept = g.d.querySelectorAll("pre"); if (kept.length >= 40) kept[0].remove(); g.d.append(el("pre", x.raw));
-  } else { c.group = null; const p = long(x.say, 300); p.prepend(el("time", at + " ")); if (x.you) p.className = "you"; f.append(p); }
-  for (const k of f.lastChild.querySelectorAll("summary")) k.tabIndex = -1; while (f.childElementCount > 200) f.firstChild.remove();
-  if (c.follow && f.clientHeight) newest(c);
+  } else { c.group = null; const p = long(x.say, 300); p.prepend(el("time", at + " ")); if (x.you) p.className = "you"; f.prepend(p); }
+  for (const k of box.querySelectorAll("summary")) k.tabIndex = -1; while (f.childElementCount > 200) f.lastChild.remove();
+  if (!box.clientHeight) return; if (!c.follow) c.top += box.scrollHeight - high; newest(c);  // what the person reads stays where it is
 }
 function event(e) {
+  if (!cols[e.who] && e.who !== "you") for (const x of e.items) if (x.say) stepIs(x.say, e.at);
   for (const x of e.items) {
     if (cols[e.who]) activity(cols[e.who], e.at, x);
     else if (e.who === "you") { for (const a in cols) if (e.to === "all" || e.to === a) activity(cols[a], e.at, {say: "You: " + x.say, you: true}); $("progress").append(`${e.at} you to ${e.to}: ${x.say}\n`); }
