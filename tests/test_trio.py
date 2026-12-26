@@ -706,7 +706,7 @@ class Many(Web):
         self.assertEqual((x["total"], x["unit"], x["failed"], x["part"], x["part_done"], x["of"], x["state"]), (20, "replies", 1, "3 passes", 5, 2, "running")); self.assertGreater(x["end"], time.time()); self.assertNotIn("SECRET", json.dumps([look()["live"], self.home()])); self.assertEqual(self.one("study")["live"][0]["done"], 5)
         (out / "progress.json").write_text("{half"); time.sleep(3); self.assertEqual(look()["live"][0]["done"], 5)  # a file that cannot be read changes nothing
         f = self.d / ".trio/jobs/r1-pilot.json"; info = json.loads(f.read_text()); info["progress"]["state"] = "stuck"; f.write_text(json.dumps(info)); self.assertIn("looks stuck", look()["needs"][0]["text"])
-        (self.ctl / "slow").unlink(); self.until(lambda: look()["ended"]); self.assertEqual((look()["ended"], look()["live"], look()["needs"]), ([{"id": "r1-pilot", "ok": True, "answer": "It was 42."}], [], []))
+        (self.ctl / "slow").unlink(); self.until(lambda: look()["ended"]); x = look(); self.assertLess(abs(x["ended"][0].pop("at") - time.time()), 60); self.assertEqual((x["ended"], x["live"], x["needs"]), ([{"id": "r1-pilot", "ok": True, "why": "", "answer": "It was 42."}], [], []))
 
     def test_many_work_who_is_next(self):
         m, (a, b, c) = self.m, map(str, self.ds); N = m.Night(); [(d / "BRIEF.md").write_text("a question") for d in self.ds]; ids = self.ids; self.assertEqual((m.work()["how"], m.work()["on"], m.in_force()), ("turns", False, None))
@@ -740,6 +740,15 @@ class Many(Web):
     def test_many_stop_all(self):
         self.fast(); (self.ctl / "slow-ai").touch(); a = self.go(self.d, "run", "--rounds", "3"); self.until(lambda: self.one("study")["turn"]); b = self.go(self.ds[1], "run", "--rounds", "2"); self.until(lambda: self.one("b")["queued"])
         self.assertEqual(self.do(do="stop-all"), 200); self.assertEqual((a.wait(60), b.wait(60)), (0, 0)); self.assertFalse(self.m.work()["on"]); self.assertFalse(any(x["busy"] for x in self.home()["studies"])); self.assertEqual(self.do(do="stop-all"), 200); self.assertFalse((self.ds[1] / ".trio/STOP").exists())
+
+    def test_many_switch_an_ai_everywhere(self):
+        on = lambda: [x["on"] for x in self.home()["studies"]]; self.do(do="switch", ai="gpt", on=False, study=self.one("b")["id"]); self.assertEqual(sum("gpt" in x for x in on()), len(on()) - 1)
+        self.assertEqual(self.do(do="switch-all", ai="gpt", on=True), 200); self.assertTrue(all("gpt" in x for x in on())); self.assertEqual(self.do(do="switch-all", ai="gpt", on=False), 200); self.assertFalse(any("gpt" in x for x in on())); self.assertEqual(self.do(do="switch-all", ai="x", on=True), 400)
+
+    def test_many_what_happened_and_what_is_known(self):
+        self.fast(); x = self.one("study"); self.assertEqual((x["events"], x["finding"]), ([], ""))
+        self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0); x = self.one("study"); self.assertTrue(x["events"][0]["text"].startswith("Round 1 passed.")); self.assertLess(abs(x["events"][0]["at"] - time.time()), 90)
+        rec = json.loads((self.d / ".trio/rounds/001.json").read_text()); self.assertLess(rec["began"], x["events"][0]["at"])
 
     def test_many_looks(self):
         m = self.m; p = str(self.d); one = lambda: next(x for x in m.studies() if x["path"] == p); m.set_look(p, "Is it so, or not?", "eye"); m.set_look(p, "Other question here?", "loop"); self.assertEqual((one()["ask"], one()["icon"]), ("Is it so, or not?", "eye"))  # an automatic one never replaces it
@@ -868,6 +877,12 @@ class Models(Base):
 
 
 class View(unittest.TestCase):
+    def test_story_question_of_an_experiment_and_a_finding_not_yet_checked(self):
+        e = lambda q: view.experiment([{"script": "jobs/a.sh", "asks": q}], "jobs/a.sh", "")["asks"]
+        self.assertEqual([e("Does it work?"), e("It works."), e("word " * 20 + "?"), e(None)], ["Does it work?", "", "", ""])
+        k = view.known([], [], {"findings": [{"text": "New.", "unchecked": True}, {"text": "Old."}]})
+        self.assertEqual([(x["text"], x["checked"]) for x in k["findings"]], [("New.", False), ("Old.", True)])
+
     def test_activity(self):
         for line, want in (
                 ('> WebFetch {"url": "https://arxiv.org/abs/1", "prompt": "x"}', ("Opened a paper", "arxiv.org")),
@@ -942,6 +957,16 @@ class View(unittest.TestCase):
         e = go(); self.assertEqual((e["step"], e["low"], e["top"], round((e["about"] - t) / 60), round((e["slow"] - t) / 60)), ("Fix", 5, 50, 50, 60))  # two of its own are too few, so of any AI
         s.pool[1]["fix", "gemini"].append(1800); e = go(12); self.assertEqual((e["low"], e["top"], round((e["about"] - t) / 60)), (10, 30, 30)); s.add({"who": "gemini", "t": t + 5, "text": "hello"}); e = go(31); self.assertEqual((e["over"], e["last"]), (True, t + 5))
 
+    def test_story_answer_only_after_a_main_run(self):
+        r = lambda n, ok, began=None, **k: {"round": n, "passed": ok, "began": began, "from": None, "fix_of": None, "cut": False, "left": [], "answer": "", "missing": "", "findings": []} | k; F = [{"text": "It changes.", "basis": "3 of 4"}]
+        rs = [r(3, True, 200, answer="Yes."), r(2, True, 50, answer="Too early.", findings=F), r(1, False)]
+        self.assertEqual(view.known(rs, [], {})["answer"], ""); self.assertIn("not run yet", view.known(rs, [], {})["why"]); self.assertEqual(view.known(rs, [100], {})["answer"], "Yes."); self.assertEqual(view.known(rs[1:], [100], {})["answer"], "")  # it began before the main run ended
+        self.assertEqual(view.known([r(3, False, 200, answer="Yes.")], [100], {})["answer"], ""); k = view.known([r(4, False, findings=[{"text": "New.", "basis": ""}])] + rs, [], {"findings": [{"text": "By hand."}]}); self.assertEqual([(x["text"], x["checked"]) for x in k["findings"]], [("It changes.", True), ("New.", False)])
+        hand = {"findings": [{"text": "By hand.", "basis": "1"}, 5], "upto": 1, "missing": "a decision"}; self.assertEqual((view.known(rs[2:], [], hand)["findings"][0]["text"], view.known(rs[2:], [], hand)["missing"], view.known(rs, [], hand)["missing"]), ("By hand.", "a decision", "")); self.assertEqual(view.known([], [], [])["findings"], [])
+        self.assertEqual(view.told({"did": "x " * 21, "findings": [{"text": "a " * 27}, {"text": "ok", "basis": 3}, "no"], "answer": ["x"]}), {"did": "", "answer": "", "missing": "", "findings": [{"text": "ok", "basis": ""}]})
+        two = {"left": ["a", "b"]}; rs = [r(6, False, **two), r(5, True, fix_of=4, **{"from": 4}), r(4, False, **two), r(3, True, **{"from": 2}), r(2, False, **two), r(1, False, **two)]
+        self.assertEqual(view.faults(rs, {"fixed": {"1": 3}}), {6: "2 faults left", 4: "2 faults, fixed in round 5", 2: "2 faults, taken up again in round 3", 1: "2 faults, fixed in round 3"})  # going on from a round is no proof of a fix
+
     def test_story_every_model_that_answered(self):
         import trio; got = {"session": None}; ev = lambda m, **k: trio.read_event("claude", {"type": "assistant", "message": {"model": m, "content": []}} | k, got)
         ev("m-1"); ev("m-1"); ev("helper", parent_tool_use_id="x"); ev("m-2"); self.assertEqual((got["models"], got["model"]), (["m-1", "m-2"], "m-2"))
@@ -963,7 +988,7 @@ class View(unittest.TestCase):
         self.assertEqual(t["moved"]["why"], "the part 'part 1' is slower than expected"); self.assertGreater(t["moved"]["to"] - t["moved"]["from"], 600); s = lambda more: view.track(t, P(100, 59, 0, cost=(1, 1, 3)), t["last"] + more, 1000)["state"]; self.assertEqual([s(5), s(200), s(301)], ["running", "slow", "stuck"])
         t = view.track(t, P(100, 100, 100), now, 1000); self.assertEqual((t["state"], t["end"]), ("finishing", None)); self.assertEqual(view.track(t, P(100, 100, 100), now + 1000, 1000)["state"], "stuck")
         e = view.experiment; card = {"script": "jobs/a.sh", "what": "Counts.", "why": "To know.", "time": "5 minutes", "uses": "The graphics card.", "touches": "Nothing else.", "stop": "It ends by itself.", "outcomes": ["If more, then yes.", "If fewer, then no."]}
-        self.assertEqual(e([{"script": "jobs/b.sh", "what": "Other."}, 3, card], "jobs/a.sh", "x"), {k: v for k, v in card.items() if k != "script"} | {"full": True, "outcomes": [{"text": x, "name": ""} for x in card["outcomes"]]})
+        self.assertEqual(e([{"script": "jobs/b.sh", "what": "Other."}, 3, card], "jobs/a.sh", "x"), {k: v for k, v in card.items() if k != "script"} | {"full": True, "asks": "", "outcomes": [{"text": x, "name": ""} for x in card["outcomes"]]})
         d = e([card | {"touches": "w " * 60, "outcomes": ["If more, then yes.", "w " * 60]}], "jobs/a.sh", ""); self.assertEqual((d["touches"], d["outcomes"], d["full"]), ("", [{"text": "If more, then yes.", "name": ""}], False)); self.assertEqual(e([card | {"outcomes": [{"plain": "If it breaks rules, then go on.", "name": "USABLE"}, {"plain": 5}, 7]}], "jobs/a.sh", "")["outcomes"], [{"text": "If it breaks rules, then go on.", "name": "USABLE"}])  # too long is not shown, and said
         about = "WHAT THIS DOES, IN PLAIN WORDS\nIt starts a server on 127.0.0.1 six times. It asks\nsix prompts. " + "It says more here and there. " * 9 + "\nHOW LONG: about 10 to 25 minutes. That is a guess.\n\nMORE\nx"
         for given in (None, "x", [card]): d = e(given, "jobs/other.sh", about); self.assertEqual((d["what"], d["time"], d["why"], d["touches"], d["outcomes"], d["full"]), ("It starts a server on 127.0.0.1 six times. It asks six prompts. It says more here and there.", "about 10 to 25 minutes.", "", "", [], False))

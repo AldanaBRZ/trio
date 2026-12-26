@@ -208,7 +208,8 @@ End with only this JSON:
  "library": [{"kind": "paper" or "tool", "title": "...", "note": "what it shows or does, and
  its limits, in 1 or 2 sentences", "source": "..."}],
  "experiments": [{"script": "jobs/NAME.sh", "role": "check" or "pilot" or "main", "step": the
- number of the step in the brief's order of work that it belongs to, or null, "what": "what it does, at most 25 words",
+ number of the step in the brief's order of work that it belongs to, or null, "asks": "the
+ one thing it finds out, as a question of at most 12 words", "what": "what it does, at most 25 words",
  "why": "what we learn from it, at most 25 words", "time": "how long, at most 12 words",
  "uses": "graphics card, memory, programs, internet: at most 20 words",
  "touches": "every file or folder outside $TRIO_OUT that it may write, change or delete, and any
@@ -219,7 +220,15 @@ End with only this JSON:
  "short": "one plain sentence of at most 25 words: what came out",
  "points": ["at most three short points, of at most 15 words each, that the person must know"],
  "plain_summary": "3 to 5 sentences for a reader outside the field: what you tried, what
- came out, what it means and what it does not. No jargon."}
+ came out, what it means and what it does not. No jargon.",
+ "did": "what this round did, in one plain sentence of at most 16 words, without names of files",
+ "findings": [{"text": "one plain sentence of at most 20 words", "basis": "the number behind it, at
+ most 14 words"}],
+ "answer": "the answer to the question in BRIEF.md so far, at most 20 plain words, or empty",
+ "missing": "what is still needed to finish the present stage of the study, at most 16 plain words"}
+"did", "findings", "answer" and "missing" are the top of the person's page. "findings" is for the
+whole study so far: at most three, the ones that matter most for the question, newest first, each
+backed by CLAIMS.md. "answer" stays empty until the main run has ended.
 "experiments" has one entry for each script in jobs/ that you hand in, else it is empty. The
 person decides from it whether the script may run. A field that is too long is not shown. "role":
 a check settles a question of the design or shows that something works, a pilot is a small trial
@@ -234,7 +243,7 @@ citations. Look for claims without evidence, bugs that would change a result, le
 cherry-picking, missing controls, and scripts in jobs/ that touch anything outside the study.
 Your copy is thrown away, so report problems and do not fix them.
 Block only on things that make the work wrong, unsafe or misleading. That includes a "short",
-"points" or plain_summary that claims more than was shown: the person reads those first. It also
+"points", "did", "findings", "answer" or plain_summary that claims more than was shown: the person reads those first. It also
 includes a step in stages.json marked "done" without evidence that holds, a finding from
 _trio/library.json that was used without a new check here, and an entry under "library" in the
 summary that says more than its source. Compare each entry under "experiments" with its script,
@@ -255,7 +264,8 @@ it is there, lists every problem so far and whether an auditor found it fixed. F
 Where an auditor is wrong, leave the work and explain why, with evidence.
 End with only this JSON, with the other fields as before, for the work as it is now:
 {"summary": "...", "disagreements": "...", "open_problems": "...", "library": [],
- "experiments": [], "short": "...", "points": ["..."], "plain_summary": "..."}"""
+ "experiments": [], "short": "...", "points": ["..."], "plain_summary": "...",
+ "did": "...", "findings": [], "answer": "", "missing": "..."}"""
 
 NAME = """\
 Give this research question a short name for a list: a topic of 2 to 5 plain words in sentence
@@ -2142,7 +2152,7 @@ class Study:
             f"\"{old['proposals'][0]['proposal']['title']}\"")
         best = {k: v for k, v in old["proposals"][0].items() if k in ("author", "id", "proposal", "score")}
         best |= {"reviews": [], "asked": []}
-        rec = {"round": n, "proposals": [best], "audits": [], "steps": self.steps, "fix_of": was,
+        rec = {"round": n, "began": time.time(), "proposals": [best], "audits": [], "steps": self.steps, "fix_of": was,
                "problems": old.get("problems") or problems_after([], old["audits"][-1]),
                "routine": {"cheaper": False, "why": "fixes always go to the main model"}}
         self.step("fix")
@@ -2305,7 +2315,7 @@ class Study:
         ranked = self.propose(PROPOSE + ("\nExperiments that wait for the person's approval, so without a result yet: "
                                          + ", ".join(names) if names else ""))
         best = ranked[0]
-        rec = {"round": n, "proposals": ranked, "audits": [], "steps": self.steps, "problems": []}
+        rec = {"round": n, "began": time.time(), "proposals": ranked, "audits": [], "steps": self.steps, "problems": []}
         if choice and choice["how"] == "smaller":
             rec["from"] = choice["after"]
         if q := best["proposal"].get("needs_human"):
@@ -3060,12 +3070,29 @@ class Page:
                 "turn": "" if busy else Line.holder("turn"), "receipt": story.receipt(inbox, busy, on),
                 "research": self.current(s, story, asked), "live": self.live(s), "ended": self.ended(s),
                 "needs": self.needs(s, busy, on, asked, story),
-                "update": version() != self.version, "next": start,
+                "update": version() != self.version, "next": start, "mark": self.mark(s),
                 "events": [{"at": e.get("at", ""), "who": e["who"], "to": e.get("to"),
                             "items": self.view.items(e)} for e in events if "text" in e],
                 "ais": [{"name": a, "on": a in on, "models": self.limits.models.get(a, []), **self.models(s, a),
                          "limits": self.limits.last.get(a), "rest": rest[a],
                          "reading": a in self.limits.going} for a in AIS]}
+
+    def mark(self, s):
+        """Changes when the page has to read the rounds and results again."""
+        files = [s.dir / "CLAIMS.md", s.dir / "BRIEF.md", s.meta / "told.json", s.meta / "roles.json", s.meta / "rounds"]
+        got = [f.stat().st_mtime_ns if f.exists() else 0 for f in [*files, *sorted((s.meta / "rounds").glob("*.json"))[-50:]]]
+        jobs = [(j["id"], j["status"], s.declined(j["id"]), (s.job_now(j["id"]) or {}).get("status")) for j in s.state["jobs"]]
+        return hashlib.sha256(repr((got, jobs, sorted(k for k, _ in s.changed_results(self.digest)))).encode()).hexdigest()[:16]
+
+    def news(self, s, rounds, ended, busy):
+        """What happened lately, for the list on the home page."""
+        out = [{"at": r["at"], "text": f"Round {r['round']} " + ("passed. " if r["passed"] else "was set aside. ") + (r["did"] or r["short"])}
+               for r in rounds[:10]]
+        out += [{"at": x["at"], "text": "An experiment has ended. " + x["answer"] if x["ok"] else "An experiment failed. " + x["why"]}
+                for x in ended if x["at"]]
+        if not busy and (f := s.meta / "open.json").exists():
+            out.append({"at": f.stat().st_mtime, "text": f"Round {s.state['round'] + 1} stopped in the middle. It goes on when you start the study."})
+        return sorted(out, key=lambda x: -x["at"])[:10]
 
     def reap(self, s):
         """What this page started and what has ended since."""
@@ -3103,16 +3130,18 @@ class Page:
             "running now" if x["state"] == "running" else "waits for you" if any(j["id"] == k for j in asked) else "approved, waiting")
             for k, x in self.roles(s).items() if x["state"] in ("running", "waiting")]
         turn = busy and s.name in (Line.holder("turn"), Line.holder("side"))
+        rounds, ended = self.rounds(s), self.ended(s)
         return {"id": about["id"], "name": s.name, "question": r["plain"] or r["question"], "stage": stage,
                 "ask": about.get("ask", ""), "icon": about.get("icon", ""), "color": about["color"], "turn": turn,
-                "queued": busy and not turn, "round": s.state["round"], "passed": [x["passed"] for x in reversed(self.rounds(s)[:30])],
+                "queued": busy and not turn, "round": s.state["round"], "passed": [x["passed"] for x in reversed(rounds)], "on": on,
+                "finding": next((x["text"] for x in r["known"]["findings"] if x["checked"]), ""), "events": self.news(s, rounds, ended, busy),
                 "stages": [{"name": x["plain"] or x["name"], "status": x["status"]} for x in r["stages"]],
                 "story": st | {"asleep": [a for a in AIS if a not in on]} if turn else None,
                 "done": sum(x["status"] == "done" for x in r["stages"]), "of": len(r["stages"]), "tests": tests,
                 "facts": r["facts"], "now": st["now"], "next": st["next"], "ends": st["ends"], "busy": busy,
                 "working": bool(busy and st["who"]) or any(i["status"] == "running" for i in runs),
                 "paused": s.paused() and not busy, "waits": bool(runs) or busy and st["now"].startswith("This study waits"),
-                "needs": self.needs(s, busy, on, asked, story), "live": self.live(s), "ended": self.ended(s)}
+                "needs": self.needs(s, busy, on, asked, story), "live": self.live(s), "ended": ended}
 
     def go_on(self, s, story, busy, on):
         """How to go on after the newest round, if that was set aside. None if it was not."""
@@ -3173,7 +3202,19 @@ class Page:
         """In one sentence, what an experiment is for. `said`: the records of the rounds."""
         r = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None)
         e = self.view.entry(r and r["experiments"], j["script"])
-        return self.view.sentence(self.view.few(e.get("why"), 35) or self.view.few(e.get("what"), 35))
+        return self.view.asks(e) or self.view.sentence(self.view.few(e.get("why"), 35) or self.view.few(e.get("what"), 35))
+
+    def ran(self, s, id):
+        """When an experiment ended, and in one sentence why it failed, if it did."""
+        f, j = s.dir / "results" / id / "run.json", next((j for j in s.state["jobs"] if j["id"] == id), {})
+        run = read_json(f, {})
+        out = {"at": f.stat().st_mtime if f.exists() else 0, "why": ""}
+        if j.get("status") == "failed":
+            long = (run.get("seconds") or 0) >= s.cfg["jobs"]["hours"] * 3600 - 60
+            out["why"] = ("It ran out of time." if long else "It stopped with an error" + (
+                f" (exit code {run['exit']})." if isinstance(run.get("exit"), int) else ".")) + (
+                " The next round gets its output and decides what to repair. Nothing runs again without your approval.")
+        return out
 
     def ended(self, s):
         """The experiments that have ended, each with its answer in one sentence."""
@@ -3181,7 +3222,7 @@ class Page:
         for j in s.state["jobs"]:
             if j["status"] in ("finished", "failed"):
                 f = f"results/{j['id']}/answer.json"
-                out.append({"id": j["id"], "ok": j["status"] == "finished", "answer": self.view.answer(read_json(s.dir / f, None))
+                out.append({"id": j["id"], "ok": j["status"] == "finished", **self.ran(s, j["id"]), "answer": self.view.answer(read_json(s.dir / f, None))
                             if j["id"] not in changed and f in j.get("files", {}) else ""})
         return out
 
@@ -3213,7 +3254,13 @@ class Page:
             x["plain"] = x["plain"] or names.get(str(n), "")
             x["work"] = self.view.of_step([r for r in roles.values() if r["step"] == n])
         ran = sum(j["status"] == "finished" for j in jobs)
-        return {"question": self.view.question(brief), "stages": stages, "note": note,
+        ended = [self.ran(s, j["id"]).get("at", 0) for j in jobs if j["status"] == "finished" and j["id"] not in {k for k, _ in changed}
+                 and roles[j["id"]]["role"] == "main"]
+        known = self.view.known(self.rounds(s), ended, read_json(s.meta / "told.json", {}))
+        now = [x for x in ("the running experiment" if any(i["status"] == "running" for _, i in s.running()) else "",
+                           "your decision about an experiment" if asked else "", known["missing"]) if x]
+        known["missing"] = "Missing: " + ", then ".join(x[0].lower() + x[1:].rstrip(".") for x in now) + "." if now else ""
+        return {"question": self.view.question(brief), "stages": stages, "note": note, "known": known,
                 "plain": self.view.section(brief, "In plain words"),
                 "facts": f"{s.state['round']} round{'' if s.state['round'] == 1 else 's'} and {ran} "
                          f"experiment{'' if ran == 1 else 's'} finished",
@@ -3278,6 +3325,7 @@ class Page:
                     "title": str(rec["proposals"][0]["proposal"]["title"]),
                     "plain": str(did.get("plain_summary") or ""), "from": rec.get("fix_of") or rec.get("from")
                     or (asked.get(rec["round"]) if "problems" not in rec else None),
+                    "at": mark / 1e9, "began": rec.get("began"), **self.view.told(did),
                     **self.view.short(did), "experiments": did.get("experiments"), "problems": rec.get("problems"), "cut": bool(rec.get("cut")),
                     "left": [self.view.sentence(t) for t in (
                         [p["text"] for p in rec["problems"] if not p["fixed"]] if "problems" in rec else
@@ -3294,7 +3342,10 @@ class Page:
                                 "minor": [str(x) for x in v.get("minor") or []]}
                                for a, v in last.items()]})
             out.append(self.records[p][1])
-        return out
+        hand = read_json(s.meta / "told.json", {})  # for rounds of an older version, written afterwards
+        said, went = hand.get("rounds") if isinstance(hand.get("rounds"), dict) else {}, self.view.faults(out, hand)
+        return [r | {"did": r["did"] or self.view.few(said.get(str(r["round"])), 20), "after": went.get(r["round"], ""),
+                     "by_hand": not r["did"] and str(r["round"]) in said} for r in out]
 
     def research(self):
         s = self.study()
@@ -3327,7 +3378,7 @@ class Page:
             results.append({"id": j["id"], "status": j["status"], "ok": j["id"] not in changed,
                             "answer": answer, "told": told, "verdict": "" if answer else self.view.verdict(told),
                             "charts": charts, "odd": odd, "files": list(j.get("files", {})),
-                            "kind": kinds[j["id"]]["kind"], "seconds": run.get("seconds"), "exit": run.get("exit"),
+                            "kind": kinds[j["id"]]["kind"], "failed": self.ran(s, j["id"])["why"], "seconds": run.get("seconds"), "exit": run.get("exit"),
                             "tail": tail if j["status"] == "failed" else ""})
         no = [{"id": j["id"], "kind": kinds[j["id"]]["kind"], "reason": why, "undo": j["status"] == "waiting"} for j in reversed(s.state["jobs"])
               if (why := s.declined(j["id"])) is not None]
@@ -3434,7 +3485,7 @@ class Page:
 
 OPEN = ("new", "kept")  # the scout's ideas that still wait for the person
 CLOSED = "closed. Unfinished steps start again next time"
-HOUSE = ("work", "work-pause", "stop-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
+HOUSE = ("work", "work-pause", "stop-all", "switch-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
          "scout", "drop-idea", "keep-idea", "undo-idea", "idea-study", "look-now", "scout-say",
          "scout-now", "scout-stop", "pc", "library-out", "library-in")
 
@@ -3751,6 +3802,14 @@ class Home:
             self.set_plan(q)
         elif q["do"] in ("work", "work-pause"):
             self.set_work(q)
+        elif q["do"] == "switch-all":
+            if q.get("ai") not in AIS:
+                raise ValueError("That AI is not known.")
+            for x in self.listed():
+                with contextlib.suppress(SystemExit, OSError, ValueError):
+                    s = Study(x["path"])
+                    if s.is_off(q["ai"]) == bool(q.get("on")):
+                        s.switch(q["ai"], bool(q.get("on")))
         elif q["do"] == "stop-all":  # not the experiments: they lose their work, so the person says that apart
             self.set_work({"do": "work-pause"})
             self.set_night({"do": "night-end"})

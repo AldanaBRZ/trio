@@ -4,7 +4,7 @@ Claude, GPT and Gemini research a question together, and check each other's work
 Python script passes the work around, using each company's own command-line tool and your own
 sign-in. A page on your computer shows what they are doing and lets you steer.
 
-![The Trio page during an audit. The study, the claims and the numbers in this picture are invented.](docs/screenshot.png)
+![A study's page during an audit. The study, the findings and the numbers in this picture are invented.](docs/screenshot.png)
 
 *The study, the plan limits and everything the AIs say in this picture are invented.*
 
@@ -59,16 +59,16 @@ plans offered in December 2026, so you may have to change them, there or under S
 
 ## The page
 
-- **The scene at the top** shows who works, who sleeps, who looks at whose work, and a raised
+- **The scene** shows who works, who sleeps, who looks at whose work, and a raised
   hand when something needs you.
 - **The columns** show what each AI does in plain words, the tightest limit of its plan if
   its tool reports that, and a switch. Two AIs must stay on.
 - **"Needs you"** comes to the top when an experiment, a question or a round that was set aside
   waits for you.
-- **The message box** is always in view and nudges one or all of them at any time. An AI in the
+- **Tell them something** opens the message box, which nudges one or all of them at any time. An AI in the
   middle of a step is stopped, reads your message and carries on. The page says who has read it.
-- **The tabs** hold a summary of each round, the conversation and scores, a map of the claims,
-  experiments and their charts, pitched topics, the brief, and the raw log.
+- **The links at the bottom** open the conversation and scores, a map of the claims, the experiments
+  and their charts, pitched topics, the brief, and the raw log.
 - **Settings** has the models, the discussion step, cheaper models for routine work, and
   notifications.
 
@@ -107,16 +107,23 @@ stops other programs. An experiment's results go into its study before its next 
   also pause it.
 - **Names.** Each study has a name of its own, apart from its folder. If you leave it empty, a cheaper
   model suggests a topic of two to five words from the question. Until then it is called "New study"
-  and the date. Rename and the choice of a picture are in the study. A name you typed is never replaced.
-- **Run rounds.** In one round they agree on one step, do it, and check it. "How many in a row" is the
+  and the date. Rename and the choice of a picture are in the study's Settings. A name you typed is never replaced.
+- **Run 1 round.** In one round they agree on one step, do it, and check it. "Rounds in a row" in Settings is the
   number of rounds before it stops by itself. Experiments still wait for your approval. If another study
   has the turn, this one waits in line.
 - **The brief** is shown as text, with an Edit button. Trio asks before a round starts with a brief that
   still has empty parts from the template.
 - **What is left** of each plan is on the home page, with the part that you keep.
-- **The Summary tab** starts with where the study stands. Then comes one line per round, with attempts
-  at the same step together. A problem gets a tick only when an auditor called it fixed.
-- **The end time** of a round is worked out from the lengths of earlier steps in the same study.
+- **A study's page** starts with the question and the answer so far. It says "We don't know yet" until a
+  main experiment has run and a later round that passed its audit has drawn an answer from it. The code
+  keeps to that, not the AIs. Below are at most three findings, each with its number and whether the
+  other AIs checked it, and the stages up to an answer with what is still missing.
+- **Rounds** are one line each: what the round did and what became of its faults. "Fixed" stands there
+  only when one more fix of that round passed. Open a line for the full account.
+- **Since you were last here** lists on the home page what ended while you were away for more than ten minutes.
+- **Who works** switches one AI on or off in all studies at once. Shares always add up to 100%.
+- **The end time** of a round is a range, worked out from the lengths of the same kind of step in all
+  studies: of the same AI, or of any AI while there are few. A step past that range is "longer than usual".
 - **Experiments** show what they do, why, how long they take, what they may touch and what each result
   would mean. The full description and the script are one click away. Long texts are folded everywhere.
 - **The library.** When a round ends, Trio passes on what other studies can use: papers, tools and a

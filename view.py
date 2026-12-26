@@ -505,6 +505,52 @@ def short(did):
             "way": sentence(did["open_problems"]) if isinstance(did.get("open_problems"), str) else ""}
 
 
+def told(did):
+    """The sentences for the top of the page. One that is too long is left out."""
+    did = did if isinstance(did, dict) else {}
+    rows = did.get("findings") if isinstance(did.get("findings"), list) else []
+    return {"did": few(did.get("did"), 20), "answer": few(did.get("answer"), 26), "missing": few(did.get("missing"), 20),
+            "findings": [{"text": t, "basis": few(x.get("basis"), 24)} for x in rows[:3]
+                         if isinstance(x, dict) and (t := few(x.get("text"), 26))]}
+
+
+def known(rounds, mains, hand):
+    """What the study can say so far. `rounds`: newest first. `mains`: when its main experiments ended.
+    `hand`: sentences written afterwards for rounds of an older version. The code decides whether
+    there is an answer: only a round that began after a main experiment and passed can give one."""
+    good, hand = [r for r in rounds if r["passed"]], hand if isinstance(hand, dict) else {}
+    answer = next((r["answer"] for r in good if r["answer"] and any(t < (r["began"] or 0) for t in mains)), "")
+    by = next((r for r in good if r["findings"]), None)
+    new = {str(x.get("text")) for x in hand.get("findings") or [] if isinstance(x, dict) and x.get("unchecked")}
+    rows = [f | {"checked": bool(by) or f["text"] not in new} for f in (by["findings"] if by else told(hand)["findings"])]
+    last = rounds[0] if rounds else None
+    if last and not last["passed"]:
+        rows += [f | {"checked": False} for f in last["findings"] if f["text"] not in {x["text"] for x in rows}]
+    why = "" if answer else "The main experiment has run, but no round that passed has drawn an answer from it yet." if mains \
+        else "The main experiment has not run yet."
+    upto = hand.get("upto") if isinstance(hand.get("upto"), int) else 0
+    missing = next((r["missing"] for r in rounds[:1] if r["missing"]), "") or (
+        told(hand)["missing"] if last and last["round"] <= upto else "")
+    return {"answer": answer, "why": why, "findings": rows[:3], "missing": missing, "word": few(hand.get("word"), 40)}
+
+
+def faults(rounds, hand):
+    """What became of the faults in each round that was set aside, by its number. "Fixed" only for one
+    more fix of that very round, or where `hand` says so. Going on from a round is not proof of a fix."""
+    fixed = hand.get("fixed") if isinstance(hand, dict) and isinstance(hand.get("fixed"), dict) else {}
+    out = {}
+    for r in (r for r in rounds if not r["passed"]):
+        n, said = len(r["left"]), fixed.get(str(r["round"]))
+        some = f"{n} fault{'' if n == 1 else 's'}" if n else ""
+        later = said if isinstance(said, int) else next((x["round"] for x in rounds if x["passed"] and x["fix_of"] == r["round"]), None)
+        on = min((x["round"] for x in rounds if x["from"] == r["round"]), default=None)
+        out[r["round"]] = ", ".join(x for x in (some or "Faults", f"fixed in round {later}") if x) if later else (
+            ", ".join(x for x in (some, few(said, 10)) if x) if isinstance(said, str) else
+            f"{some or 'Set aside'}, taken up again in round {on}" if on else
+            "Cut off before the last check" if r["cut"] else f"{some} left" if some else "")
+    return out
+
+
 def few(text, words):
     """A short field as the AIs handed it in, or "" if it is missing or longer than agreed."""
     text = " ".join(text.split()) if isinstance(text, str) else ""
@@ -611,6 +657,12 @@ def track(t, p, now, start):
     return t
 
 
+def asks(e):
+    """The question of an experiment, if the AIs gave a short one."""
+    q = few(e.get("asks"), 16)
+    return q if q.endswith("?") else ""
+
+
 def experiment(handed_in, script, about):
     """What the person needs to decide on an experiment. Without the short fields it is the start
     of the script's own description, and nothing is made up for the rest."""
@@ -625,6 +677,7 @@ def experiment(handed_in, script, about):
         if t := few(x.get("plain"), 30):
             out["outcomes"].append({"text": t, "name": few(x.get("name"), 6)})
     out["full"] = all(out.values()) and len(out["outcomes"]) == len(said)
+    out["asks"] = asks(mine)
     if not out["what"]:
         text, line = re.sub(r"\A[A-Z ,]{8,}:?\n|\*\*|`", "", about), ""
         text = " ".join(text.split("\n\n")[0].split())
