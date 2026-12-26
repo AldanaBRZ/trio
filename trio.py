@@ -994,10 +994,22 @@ def locked(f):
         return False
     with open(f, "a") as x:
         try:
-            fcntl.flock(x, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(x, fcntl.LOCK_SH | fcntl.LOCK_NB)  # shared, so two that look do not see each other
             return False
         except BlockingIOError:
             return True
+
+
+def hold(f):
+    """Take this open file, unless a program holds it. One that only looks is in the way for a moment."""
+    while True:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if locked(Path(f.name)):
+                return False
+            time.sleep(0.002)
 
 
 class Line:
@@ -1040,9 +1052,7 @@ class Line:
         if live[0] != self.ticket:
             return False
         f = open(self.dir / "lock", "a")
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+        if not hold(f):
             f.close()
             return False
         f.truncate(0)
@@ -4374,8 +4384,7 @@ def studio_turn(when, check):
     with open(home() / STUDIO / "next", "a") as mark:
         try:
             if when == "wait":
-                with contextlib.suppress(BlockingIOError):
-                    fcntl.flock(mark, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                hold(mark)
             while True:
                 check()
                 with starting():

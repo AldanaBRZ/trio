@@ -296,6 +296,37 @@ class Integration(unittest.TestCase):
         self.assertIn("closed while", third.get({"id": self.film["id"], "round": "a" * 16})["errors"][0])
         self.assertFalse(third.kept.exists())
 
+    def test_looking_at_the_lines_takes_nobodys_place(self):
+        """Who looks holds a lock for a moment. A plan that comes just then must still get its place."""
+        t, s, done = self.t, self.studio(), threading.Event()
+        def look():
+            while not done.is_set():
+                t.studio_goes_first()
+                t.Line.holder(t.STUDIO)
+        lookers = [threading.Thread(target=look, daemon=True) for _ in range(4)]
+        for x in lookers:
+            x.start()
+        self.addCleanup(done.set)
+        for _ in range(12):  # nothing else runs, so each plan has to start
+            run = self.plan(s)
+            s.thread.join(8)
+            self.assertEqual(s.get({"id": self.film["id"], "round": run})["errors"], [])
+        line = self.busy()
+        for _ in range(8):
+            run = self.plan(s, when="wait")
+            time.sleep(.65)
+            done.set()
+            for x in lookers:
+                x.join()
+            self.assertTrue(t.studio_goes_first())
+            done.clear()
+            lookers = [threading.Thread(target=look, daemon=True) for _ in range(4)]
+            for x in lookers:
+                x.start()
+            s.do({"do": "stop", "id": self.film["id"], "round": run})
+            s.thread.join(8)
+        line.leave()
+
     def test_stop_waiting(self):
         s, _ = self.studio(), self.busy()
         run = self.plan(s, when="wait")
