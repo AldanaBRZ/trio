@@ -1765,8 +1765,14 @@ class Study:
             if (self.meta / f"wake-{a}").exists():
                 (self.meta / f"wake-{a}").unlink()
                 self.state["rest"].pop(a, None)
-        return [a for a in AIS if not self.is_off(a)
+        return [a for a in AIS if not self.is_off(a) and a not in self.state.get("out", [])
                 and self.state["rest"].get(a, 0) <= time.time()]
+
+    def spare(self, ai):
+        """Whether a round can do without this AI: two others are there, and it does not lead half of one. Only reads."""
+        others = [a for a in AIS if a != ai and not self.is_off(a) and a not in self.state.get("out", [])
+                  and self.state["rest"].get(a, 0) <= time.time()]
+        return len(others) > 1 and (read_json(self.meta / "open.json", None) or {}).get("lead") != ai
 
     def hold(self, ready, why):
         """Wait until ready() gives something. Meanwhile another study can use the time."""
@@ -1821,11 +1827,18 @@ class Study:
 
     def budget(self):
         """Before a round: is enough left of every plan? If not, the person decides."""
-        low, f = [], self.meta / "waits.json"
+        low, f, once = [], self.meta / "waits.json", self.meta / "once.json"
+        if not (self.meta / "open.json").exists() and self.state.pop("out", None):
+            self.save()  # an AI was left out of the last round only
 
         def ready():
+            said = read_json(once, {})
+            if out := [a for a in self.awake() if said.get(a) == "leave"]:
+                self.state["out"] = self.state.get("out", []) + out
+                self.save()
+                say(f"{' and '.join(NAMES[a] for a in out)} is left out of this round")
             self.night_off(too_low(self.awake()))
-            low[:] = too_low(self.awake())
+            low[:] = [x for x in too_low(self.awake()) if said.get(f"{x['ai']} {x['row']}") != "use"]
             if low != read_json(f, []):
                 write_json(f, low)
             return not low
@@ -1833,6 +1846,7 @@ class Study:
             self.hold(ready, lambda: "waiting, because " + "; ".join(x["text"] for x in low))
         finally:
             f.unlink(missing_ok=True)
+            once.unlink(missing_ok=True)  # the answer was for one round
         if missing := set(ais := self.awake()) - set(readings(ais)):
             say(f"what is left of {' and '.join(NAMES[a] for a in sorted(missing))} could not be read, "
                 "so the part that you keep was not checked")
@@ -2961,8 +2975,10 @@ class Page:
             name, till = NAMES[x["ai"]], f" until {when(x['resets'])}" if x["resets"] else ""
             out.append({"text": x["text"] + ", so this study waits" + till + "."
                         + until(x | {"resets": None}, self.limits), "go": "", "ask": [
-                {"label": f"Use {name} anyway{till}", "do": "spend", "ai": x["ai"], "row": x["row"]},
-                {"label": f"Go on without {name}", "do": "switch", "ai": x["ai"], "on": False}]})
+                {"label": f"Use {name} for this round", "do": "once", "ai": x["ai"], "row": x["row"], "how": "use"}]
+                + [{"label": f"Leave {name} out of this round", "do": "once", "ai": x["ai"], "row": x["row"], "how": "leave"}
+                   ] * s.spare(x["ai"]) + [
+                {"label": f"Use {name} down to 1% until it resets", "do": "spend", "ai": x["ai"], "row": x["row"]}]})
         g = self.go_on(s, story, busy, on)
         if g and not busy and not g["began"] and not g["chosen"]:
             out.append({"text": f"Rounds {f[-2]} and {f[-1]} did not pass the audit, so this study has "
@@ -3082,6 +3098,13 @@ class Page:
             s.tell(text, to)
         elif what == "switch" and q.get("ai") in AIS:
             s.switch(q["ai"], bool(q.get("on")))
+        elif what == "once" and q.get("ai") in AIS and q.get("how") in ("use", "leave"):
+            if not any((x["ai"], x["row"]) == (q["ai"], q.get("row")) for x in read_json(s.meta / "waits.json", [])):
+                raise ValueError("The study does not wait for that any more.")
+            if q["how"] == "leave" and not s.spare(q["ai"]):
+                raise ValueError("This round cannot do without it.")
+            write_json(s.meta / "once.json", read_json(s.meta / "once.json", {})
+                       | {q["ai"] if q["how"] == "leave" else f"{q['ai']} {q['row']}": q["how"]})
         elif what == "spend" and q.get("ai") in AIS:
             allow(q["ai"], q.get("row"))
         elif what in ("discuss", "cheaper"):

@@ -86,8 +86,8 @@ If another program is using the card, the experiment waits and the page says so.
 stops other programs. An experiment's results go into its study before its next round.
 
 - **Your limits.** You keep a part of each plan for yourself, 20% unless you change it. When less
-  is left, no new round starts: "Needs you" asks whether to use that AI anyway, or go on without
-  it. A round also waits when a 5-hour limit has less left than a round usually takes.
+  is left, no new round starts: "Needs you" asks whether to use that AI for this round, leave it
+  out of this round, or use it down to 1% until it resets. A round also waits when a 5-hour limit has less left than a round usually takes.
 - **Shares.** Give each study a share, for example 60, 30 and 10. The study that is furthest below
   its share works next, counted by the time the AIs worked in the last seven days.
 - **While I'm away** starts rounds one after another until a time that you choose, also after each reset.

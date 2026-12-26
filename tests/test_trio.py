@@ -528,10 +528,13 @@ class Many(Web):
     def test_many_keep_some_for_yourself(self):
         self.fast(); self.plan({"claude": 20, "gpt": 40, "gemini": 20}); a = self.go(self.ds[0], "run", "--rounds", "1"); n = self.until(lambda: self.one("study")["needs"])
         self.assertEqual(len(n), 1); self.assertRegex(n[0]["text"], r"^GPT has \d\d% of its week left, and you keep 40% for yourself, so this study waits until \w+ \d\d:\d\d\.( You have a free reset that expires .*\.)?$"); self.assertFalse((self.ctl / "calls").exists())
-        self.assertEqual([x["do"] for x in n[0]["ask"]], ["spend", "switch"]); self.assertEqual(self.one("study")["now"], "This study waits for you, or for a plan limit.")
+        self.assertEqual([x["label"] for x in n[0]["ask"]], ["Use GPT for this round", "Leave GPT out of this round", "Use GPT down to 1% until it resets"]); self.assertEqual(self.one("study")["now"], "This study waits for you, or for a plan limit.")
         b = self.go(self.ds[1], "run", "--rounds", "1"); self.until(lambda: self.one("b")["needs"]); post = lambda name, x: self.assertEqual(self.req("POST", "/do", {"study": self.ids[name], **{k: v for k, v in x.items() if k != "label"}})[0], 200)
         post("b", n[0]["ask"][1]); self.assertEqual(b.wait(60), 0); self.assertNotIn("gpt", {c["ai"] for c in self.calls()}); self.assertIsNone(a.poll())
-        post("study", n[0]["ask"][0]); self.assertEqual(a.wait(60), 0); self.assertIn("gpt", {c["ai"] for c in self.calls()}); self.assertFalse((self.ds[0] / ".trio/waits.json").exists()); self.at(self.ds[2], "run", "--rounds", "1")  # it holds for all, until the reset
+        s = self.m.Study(self.ds[1]); self.assertFalse(s.is_off("gpt")); self.assertEqual(s.state["out"], ["gpt"]); b = self.go(self.ds[1], "run", "--rounds", "1"); self.until(lambda: any("ask" in x for x in self.one("b")["needs"])); self.assertNotIn("out", self.m.Study(self.ds[1]).state)  # it asks again
+        post("b", n[0]["ask"][0]); self.assertEqual(b.wait(60), 0); self.assertIn("gpt", {c["ai"] for c in self.calls()}); self.assertFalse((self.ds[1] / ".trio/once.json").exists()); self.assertIsNone(a.poll())
+        self.assertEqual(self.req("POST", "/do", {"study": self.ids["b"], "do": "once", "ai": "gpt", "row": "Week", "how": "use"})[0], 400); self.m.write_json(self.ds[0] / ".trio/open.json", {"lead": "gpt"}); self.assertFalse(self.m.Study(self.ds[0]).spare("gpt")); (self.ds[0] / ".trio/open.json").unlink()
+        post("study", n[0]["ask"][2]); self.assertEqual(a.wait(60), 0); self.assertIn("gpt", {c["ai"] for c in self.calls()}); self.assertFalse((self.ds[0] / ".trio/waits.json").exists()); self.at(self.ds[2], "run", "--rounds", "1")  # it holds for all, until the reset
 
     def test_many_limit_in_the_middle(self):
         self.fast(); (self.ctl / "limit-work").touch(); a = self.go(self.ds[0], "run", "--rounds", "1"); self.until(lambda: "goes on from this step" in self.feed(self.ds[0]) if (self.ds[0] / ".trio/feed.jsonl").exists() else None)
@@ -650,7 +653,7 @@ class Many(Web):
         m = self.m; self.fast(); self.plan({"claude": 20, "gpt": 20, "gemini": 20}); all_ = ["claude", "gpt", "gemini"]; use = lambda **x: (m.home() / "usage.jsonl").write_text(json.dumps({"t": 1} | {k: dict.fromkeys(all_, v) for k, v in x.items()}) + "\n")
         self.week(); self.assertIn("not known yet how much of Claude's 5-hour", m.room(all_)); use(drops=20); self.assertIn("Claude's week", m.room(all_)); use(drops=20, week=4); self.assertEqual(m.room(all_), ""); self.week(gemini=69); self.assertIn("Gemini has 69% of its 5-hour limit left. Two studies at once need about 70%", m.room(all_)); self.week(week=29); self.assertIn("29% of its week", m.room(all_))
         self.addCleanup(self.end); self.week(); self.ctl.joinpath("slow-ai").touch(); self.assertEqual(self.night(main="study", two=True, on=["study", "b", "c"]), 200)
-        both = lambda: {m.Line.holder("turn"), m.Line.holder("side")}; self.until(lambda: both() == {"study", "b"}, 30); self.assertIn("Two studies", m.beside(["claude"])); w = self.until(lambda: self.home()["night"]["why"].get(self.ids["c"])); self.assertEqual(w, "study and b have the turn.")
+        both = lambda: {m.Line.holder("turn"), m.Line.holder("side")}; self.until(lambda: both() == {"study", "b"}, 30); self.assertIn("Two studies", m.beside(["claude"])); self.until(lambda: self.home()["night"]["why"].get(self.ids["c"]) == "study and b have the turn.")
         self.week(gpt=30); log = self.until(lambda: len(x := [y["name"] for y in self.nlog() if y["round"]]) > 3 and x, 80); self.assertIn("study", log[2:])
 
     def scouting(self): return self.home()["scout"]
