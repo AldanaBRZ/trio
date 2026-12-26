@@ -20,7 +20,7 @@ Check saved logins and disable paid overages. Python 3.11+, standard library onl
   trio.py scout                    look for new topics now, with the cheaper models
 To stop cleanly after the current step, create a file called STOP in DIR/.trio.
 """
-import argparse, concurrent.futures as cf, contextlib, datetime as dt, fcntl, hashlib, hmac
+import argparse, concurrent.futures as cf, contextlib, datetime as dt, difflib, fcntl, hashlib, hmac
 import http.server, json, math, os, re, secrets, shutil, signal, socket, subprocess, sys
 import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
@@ -260,6 +260,14 @@ _trio/library.json that was used without a new check here, and an entry under "l
 summary that says more than its source. Compare each entry under "experiments" with its script,
 line by line: block if it is missing, wrong, or leaves out a risk, for the person approves from it.
 Block as well if a script's progress.json holds or hints at results.
+If all that you block on is wording, the author may correct just those sentences in this round. It is
+wording only if one sentence in the summary or in a .md document says more than was shown, or
+something else, while the work, its numbers, its data and its plan are right as they are. Give each
+such problem in "blocking" as always, and in the same order in "wording" too: "file" is "summary" or
+the path, "sentence" is that one sentence exactly as it stands there, and "true" is what would be true
+instead. A sentence that hides a real fault is not wording. Leave "wording" empty if the code, the
+data, a number, the scoring or the plan should change, if a result only holds when the sentence is
+true, if it is in BRIEF.md, DESIGN.md or "experiments", or if you are in doubt.
 If _trio/problems.json is there, it lists what auditors blocked on earlier, each with an id.
 Check each one yourself in this work, and give it in "earlier" as fixed or not. If one is not
 fixed and still blocks by the rule above, the verdict is "block". Do not
@@ -271,6 +279,7 @@ End with only this JSON:
 {"verdict": "pass" or "block", "checked": ["what you actually ran or opened"],
  "earlier": [{"id": "P1", "fixed": true or false, "why": "..."}],
  "blocking": ["..."], "minor": ["..."],
+ "wording": [{"file": "...", "sentence": "...", "true": "..."}],
  "known": [{"text": "the fault in one plain sentence of at most 30 everyday words", "place": "file and
  lines", "when": "when it would matter, at most 25 words"}],
  "known_now": [{"id": "...", "fixed": true or false, "realistic": true or false, "why": "..."}],
@@ -303,6 +312,26 @@ End with only this JSON, with the other fields as before, for the work as it is 
 {"summary": "...", "disagreements": "...", "open_problems": "...", "library": [],
  "experiments": [], "short": "...", "points": ["..."], "plain_summary": "...",
  "did": "...", "findings": [], "answer": "", "missing": "...", "decide": []}"""
+
+REWORD = """\
+The auditors found nothing wrong but the wording of the sentences in _trio/wording.json. For each
+one, write a sentence that says what is true and no more. Trio puts your sentences in the place of the
+old ones itself and throws away everything else you change in this folder. Use no number that is not
+in the old sentence. If a sentence hides a real fault, or if code, data, a number or the plan would
+have to change, leave "new" empty: the work then gets a normal fix.
+End with only this JSON:
+{"changes": [{"id": "W1", "new": "..."}]}"""
+
+RECHECK = """\
+You blocked this work only for the wording of the sentences in _trio/wording.json, which gives each
+one as it was and as it is now. _trio/changes.diff is all that has changed since. _trio/report.json
+is your report. Check only these sentences and that diff, and open what you need to judge them. Pass
+if each new sentence is true, says no more than was shown and hides no fault. Block if one does not, if
+anything else has changed, or if you see a real fault behind it.
+End with only this JSON, where "plain" is what is still wrong or uncertain in the work now, in the
+form of your report:
+{"verdict": "pass" or "block", "sentences": [{"id": "W1", "ok": true or false, "why": "..."}],
+ "plain": [{"text": "...", "weight": "..."}]}"""
 
 NAME = """\
 Give this research question a short name for a list: a topic of 2 to 5 plain words in sentence
@@ -648,6 +677,7 @@ PARTS = {
              ("open_problems", "Still open")),
     "audit": (("verdict", "Verdict"), ("earlier", "Earlier problems"), ("blocking", "Must be fixed"), ("minor", "Smaller points"),
               ("checked", "Checked")),
+    "wording": (("changes", "Corrected"), ("verdict", "Verdict"), ("checked", "Checked")),
     "fix": (("short", "In one line"), ("points", "To know"), ("plain_summary", "In plain words"), ("summary", "Changed"), ("disagreements", "Disagrees with the auditors"),
             ("open_problems", "Still open")),
 }
@@ -771,6 +801,48 @@ def problems_after(old, audits):
         out += [{"id": f"P{len(out) + i + 1}", "by": by, "text": str(b), "fixed": False}
                 for i, b in enumerate(a.get("blocking") or [])]
     return out
+
+
+def sentences(n):
+    return "One sentence was" if n == 1 else f"{n} sentences were"
+
+
+def only_wording(audits, rec):
+    """The sentences to correct, if auditors blocked on nothing but wording. Else an empty list."""
+    out, no = [], [(a, v) for a, v in audits.items() if v["verdict"] != "pass" or v.get("blocking")]
+    for a, v in no:
+        found, said = v.get("blocking") or [], v.get("wording")
+        if not found or not isinstance(said, list) or len(said) != len(found):
+            return []
+        for b, x in zip(found, said):
+            if not isinstance(x, dict) or not all(isinstance(x.get(k), str) and x[k].strip() for k in ("file", "sentence", "true")):
+                return []
+            file, was = x["file"].strip(), " ".join(x["sentence"].split())
+            id = next((w["id"] for w in out if (w["file"], w["was"]) == (file, was)), f"W{len({w['id'] for w in out}) + 1}")  # two may mean the same one
+            out.append({"id": id, "by": a, "problem": str(b), "file": file, "was": was, "true": x["true"].strip()})
+    open_ = [p for p in rec.get("problems") or [] if not p["fixed"]]
+    return out if "problems" in rec and len(open_) == len(out) <= 5 and not stuck_on(rec.get("known")) else []
+
+
+def may_reword(file):
+    """Whether a sentence in this file may be corrected after the audit. The question, the plan, the
+    log, results and everything that a program reads may not."""
+    p = Path(file)
+    return file == "summary" or p.suffix == ".md" and not p.is_absolute() and ".." not in p.parts and p.name not in (
+        "BRIEF.md", "DESIGN.md") and p.parts[0] not in (*PROTECTED, "_trio", ".trio", "jobs")
+
+
+def swap(data, was, now, skip=("experiments",)):
+    """Puts one sentence in the place of another, in a text or in all texts of a summary. Says how often."""
+    if isinstance(data, str):
+        return re.subn(r"\s+".join(map(re.escape, was.split())), lambda _: now, data)
+    if isinstance(data, dict):
+        got = {k: (v, 0) if k in skip else swap(v, was, now) for k, v in data.items()}
+        return {k: v for k, (v, _) in got.items()}, sum(n for _, n in got.values())
+    if isinstance(data, list):
+        got = [swap(v, was, now) for v in data]
+        return [v for v, _ in got], sum(n for _, n in got)
+    return data, 0
 
 
 def known_after(old, audits, n):
@@ -1139,6 +1211,16 @@ class Line:
 LANES = ("turn", "side", "side3", "side4")  # as many studies as can work at the same time
 
 
+def queue():
+    """The studies whose round the person started, and that wait for their turn. The next one first."""
+    out = []
+    for t in sorted((home() / "turn").glob("*.wait")):
+        with contextlib.suppress(OSError):
+            if locked(t) and (path := t.read_text()):
+                out.append(path)
+    return sorted(out, key=turn_rank)
+
+
 def at_work():
     """The studies that work now, each with the line that it holds."""
     return {x: who for x in LANES if (who := Line.holder(x))}
@@ -1331,7 +1413,16 @@ def room(ais, running=1, main_next=False, what=""):
     """Why another study may not work beside those that are running now, or "". Every AI needs enough for
     all of them above what is kept, and half a round more. main_next: also for the next round of the study
     that goes first. A film plan counts as a round. What is not known counts as no."""
-    times, all_ = running + 1.5 + main_next, {2: "Two", 3: "Three", 4: "Four"}.get(running + 1, "So many")
+    no = tight(ais, running + 1.5 + main_next)
+    if not isinstance(no, dict):
+        return no
+    all_ = {2: "Two", 3: "Three", 4: "Four"}.get(running + 1, "So many")
+    return f"{NAMES[no['ai']]} has {no['left']:.0f}% of its {no['row']} left. {what or all_ + ' studies at once need'} about {no['need']}%."
+
+
+def tight(ais, times):
+    """The first AI that has less left than this many rounds take above what is kept, with the numbers.
+    Else a text if that is not known, or "" if all have enough."""
     keep, rows, used = plan()["keep"], readings(ais), usage()
     for a in ais:
         found = {r["name"]: r["left"] for r in rows.get(a, []) if r["left"] is not None}
@@ -1345,9 +1436,16 @@ def room(ais, running=1, main_next=False, what=""):
                 return f"It is not known yet how much of {NAMES[a]}'s {'week' if kind == 'week' else '5-hour limit'} a round takes."
             need = keep[a] + times * last[len(last) // 2]
             if found[row] < need:
-                return (f"{NAMES[a]} has {found[row]:.0f}% of its {'week' if kind == 'week' else '5-hour limit'} left. "
-                        f"{what or all_ + ' studies at once need'} about {min(100, math.ceil(need))}%.")
+                return {"ai": a, "row": "week" if kind == "week" else "5-hour limit", "left": found[row], "need": min(100, math.ceil(need)), "keep": keep[a],
+                        "full": next((r["resets"] for r in rows[a] if r["name"] == row), None)}
     return ""
+
+
+def offer(path, ais, running, main_next=False):
+    """A study that waits only because an AI has a little less left than several rounds usually need.
+    The person may start it anyway, if each AI still has one whole round above what they keep."""
+    no = tight(ais, running + 1.5 + main_next)
+    return {"path": path, "studies": running + 1} | no if isinstance(no, dict) and not tight(ais, 1) else None
 
 
 def readings(ais, age=300):
@@ -1775,8 +1873,25 @@ class Night:
                 say_[p] = f"{name} goes first." if first or main else "It is next."
         return first, say_
 
-    def tell(self, why):
-        now_ = {"why": why, "work": list(self.kids), "kinds": self.kinds}
+    def anyway(self, n, used, most):
+        """The study that the person starts although an AI has a little less left than usual. Asked for once,
+        for one round, and only while there is a place for it and nothing else is in its way."""
+        f = home() / "anyway.json"
+        q = read_json(f, None)
+        if not q:
+            return
+        path = q["path"]
+        if path in queue() and time.time() - q["t"] < 120:
+            return  # it waits already, and takes its place itself
+        f.unlink(missing_ok=True)
+        if time.time() - q["t"] > 120 or path not in n["studies"] or path in self.kids or self.blocked(path, n["until"])[0]:
+            return
+        ais = [a for a in AIS if not Study(path).is_off(a)]
+        if len(used) < most and not studio_goes_first() and not tight(ais, 1):
+            self.start(path, next(x for x in LANES if x not in used))
+
+    def tell(self, why, offer=None):
+        now_ = {"why": why, "work": list(self.kids), "kinds": self.kinds, "offer": offer}
         if now_ != self.told or time.time() > self.at + 30:
             self.at = time.time()
             write_json(home() / "night-now.json", now_ | {"at": self.at, "boot": boot()})
@@ -1819,20 +1934,25 @@ class Night:
                     self.tell({})
                     time.sleep(1)
                     continue
-                w, no = work(), ""
+                w, no, can = work(), "", None
+                used = set(at_work()) | {self.lanes[p] for p in self.kids}
+                self.anyway(n, used, w["many"])
                 used = set(at_work()) | {self.lanes[p] for p in self.kids}
                 if self.kids or used and w["many"] > 1:
                     if len(used) < w["many"]:
-                        first, _ = self.pick(n, True)
+                        line = [p for p in queue() if p not in self.kids]  # what the person started goes before the resting ones
+                        first = line[0] if line else self.pick(n, True)[0]
                         if first:  # the study that goes first keeps enough for its next round
                             waits = w["how"] == "one" and first != w["main"] and self.kinds.get(w["main"]) != "done"
-                            no = "A film plan in Trio Studio goes first." if studio_goes_first() else room(
-                                [a for a in AIS if not Study(first).is_off(a)], len(used) + bool(Line.holder(STUDIO)), waits)
-                            if not no:
+                            ais, beside = [a for a in AIS if not Study(first).is_off(a)], len(used) + bool(Line.holder(STUDIO))
+                            no = "A film plan in Trio Studio goes first." if studio_goes_first() else room(ais, beside, waits)
+                            can = offer(first, ais, beside, waits) if no and not studio_goes_first() else None
+                            if not no and not line:
                                 self.start(first, next(x for x in LANES if x not in used))
                     names = [x["name"] for x in studies() if x["path"] in self.kids] or sorted(at_work().values()) or ["Another study"]
                     text = f"{', '.join(names[:-1])}{' and ' if names[1:] else ''}{names[-1]} {'have' if names[1:] else 'has'} the turn." + (f" {no}" if no else "")
-                    self.tell({p: self.blocked(p, n["until"])[0] or text for p in n["studies"] if p not in self.kids})
+                    line = queue()
+                    self.tell({p: text if p in line else self.blocked(p, n["until"])[0] or text for p in n["studies"] if p not in self.kids}, can)
                 else:
                     first, why = self.pick(n, w["many"] > 1 and not room(list(AIS)))
                     if first:
@@ -2007,6 +2127,31 @@ class Study:
         finally:
             self.line.leave()
 
+    def beside_others(self, ais):
+        """A round that the person started need not wait for the others to end: it takes a free lane under the
+        same rules as the plan. That is while the plan is on, and never more studies than they chose."""
+        n, w, used = in_force(), work(), at_work()
+        if not n or self.lane != "turn" or not self.line.ticket or len(used) >= w["many"] or studio_goes_first() or (queue() or [""])[0] != str(self.dir):
+            return False
+        waits = w["how"] == "one" and str(self.dir) != w["main"] and read_json(home() / "night-now.json", {}).get("kinds", {}).get(w["main"]) != "done"
+        f = home() / "anyway.json"
+        said = (q := read_json(f, None)) and q["path"] == str(self.dir) and time.time() - q["t"] < 120
+        if not used or room(ais, len(used) + bool(Line.holder(STUDIO)), waits) and not (said and not tight(ais, 1)):
+            return False
+        with starting():
+            free = [x for x in LANES[1:] if x not in at_work()]
+            if len(at_work()) >= w["many"] or not free:
+                return False
+            line = Line(free[0], self.name, str(self.dir), turn_rank)
+            if not line.take():
+                line.leave()
+                return False
+            self.line.leave()
+            self.line, self.lane = line, free[0]
+        if said:
+            f.unlink(missing_ok=True)
+        return True
+
     def wait_turn(self):
         told, ais = None, self.awake()
         while True:
@@ -2017,6 +2162,8 @@ class Study:
                 with starting():
                     if not studio_goes_first() and Line.holder(STUDIO) == film and self.line.take():
                         return
+                if self.beside_others(ais):
+                    return
             self.check_stop()
             msg = f"waiting for its turn. {why or (Line.holder(self.lane) or 'Another study') + ' is working'}"
             if msg != told:
@@ -2710,7 +2857,7 @@ class Study:
         o.update(ref=self.refit(o["ref"]), begun=False, head=self.head())
         return o["ref"]
 
-    def ask_lead(self, o, folder, task, easy=False):
+    def ask_lead(self, o, folder, task, easy=False, need="summary"):
         """The lead's own step. At a plan limit the round waits here. None: it cannot go on."""
         lead, tries = o["lead"], 0
         while not self.is_off(lead) and tries < 6:
@@ -2720,12 +2867,71 @@ class Study:
                     "The round goes on from this step"))
                 continue
             try:
-                return self.call(lead, folder, task + (CUT_OFF if o.get("begun") else ""), "summary", easy=easy)
+                return self.call(lead, folder, task + (CUT_OFF if o.get("begun") else ""), need, easy=easy)
             except Unavailable as e:
                 if isinstance(e, SwitchedOff) or not is_limit(str(e)):
                     return None
                 o["begun"], tries = True, tries + 1
         return None
+
+    def reword(self, o, words):
+        """The lead gives new sentences, Trio puts them in, and who objected checks only them. None if it
+        goes the normal way: then everything is as it was."""
+        n, best, lead, numbers = o["n"], o["best"], o["lead"], lambda t: set(re.findall(r"\d+(?:[.,]\d+)*", t))
+        no = lambda why: say(f"round {n}: not only wording after all, so it goes the normal way. {why}")
+        if bad := next((w["file"] for w in words if not may_reword(w["file"])), None):
+            return no(f"{bad[:80]} may not be changed like this")
+        many = len({w["id"] for w in words})
+        say(f"round {n}: only wording is left, {lead} corrects {many} sentence{'s' if many > 1 else ''}")
+        got = self.ask_lead({**o, "begun": False}, self.copy(f"{lead}-words", o["ref"], chosen__json=best["proposal"], summary__json=o["summary"], wording__json=[
+            {k: w[k] for k in ("id", "file", "was", "problem", "true")} for w in words]), REWORD, need="changes")
+        said = {x["id"]: x["new"] for x in got["changes"] if isinstance(x, dict) and isinstance(x.get("id"), str) and isinstance(
+            x.get("new"), str)} if got and isinstance(got["changes"], list) else {}
+        folder, summary = self.copy(f"{lead}-words", o["ref"]), o["summary"]  # a clean copy: nothing that the lead changed there counts
+        for i, w in enumerate(words):
+            if same := next((x for x in words[:i] if x["id"] == w["id"]), None):
+                w["now"] = same["now"]
+                continue
+            w["now"] = new = " ".join(said.get(w["id"], "").split())
+            if not new or len(new) > 2 * len(w["was"]) + 200 or numbers(new) - numbers(w["was"]):
+                return no(f"{lead} gave no sentence that could simply take the place of the old one")
+            if w["file"] == "summary":
+                summary, times = swap(summary, w["was"], new)
+            else:
+                f = folder / w["file"]
+                if not f.is_file() or f.is_symlink() or not f.resolve().is_relative_to(folder.resolve()):
+                    return no(f"{w['file'][:80]} is not there")
+                text, times = swap(f.read_text(), w["was"], new)
+                f.write_text(text if times == 1 else f.read_text())
+            if not times or w["file"] != "summary" and times > 1:
+                return no("A sentence was not found word for word")
+        ref = self.capture(folder, f"round {n}: {best['proposal']['title']}")
+        names = self.git("diff", "--name-only", o["ref"], ref).splitlines()
+        if not set(names) <= {w["file"] for w in words}:
+            return no("Something else would have changed")
+        text = lambda s: json.dumps(s, indent=1, ensure_ascii=False).splitlines()
+        diff = self.git("diff", o["ref"], ref) + "\n".join(difflib.unified_diff(text(o["summary"]), text(summary), "summary", "summary", lineterm="", n=1))
+        who = list(dict.fromkeys(w["by"] for w in words))
+        self.talk("wording", lead, who, {"changes": list(dict.fromkeys(f"Before: {w['was']} Now: {w['now']}" for w in words))})
+        back = self.each(who, lambda a: self.call(a, self.copy(f"{a}-audit", ref, chosen__json=best["proposal"], summary__json=summary, changes__diff=diff,
+                                                               report__json=o["audits"][a], wording__json=[{k: w[k] for k in ("id", "file", "was", "now", "true")}
+                                                                                                           for w in words if w["by"] == a]), RECHECK, "verdict"))
+        ok = {}
+        for a, v in back.items():
+            seen = {x["id"]: x for x in v.get("sentences") or [] if isinstance(x, dict) and isinstance(x.get("id"), str)} if isinstance(v.get("sentences"), list) else {}
+            self.talk("wording", a, [lead], {"verdict": v["verdict"], "checked": [str(x.get("why") or "") for x in seen.values()]})
+            ok[a] = v["verdict"] == "pass" and all(seen.get(w["id"], {}).get("ok") is True for w in words if w["by"] == a)
+            o["audits"][a]["wording_check"] = list(seen.values())
+        o["rec"]["wording"] = {"ok": len(ok) == len(who) and all(ok.values()), "changes": [{k: w[k] for k in ("by", "file", "problem", "was", "now")} for w in words]}
+        if not o["rec"]["wording"]["ok"]:
+            return no("The new wording was not accepted")
+        done = {(p["by"], p["text"]): p["id"] for p in o["rec"]["problems"] if not p["fixed"]}
+        say(f"round {n}: {many} sentence{'s' if many > 1 else ''} corrected after the audit")
+        o.update(ref=ref, summary=summary)
+        return {a: v if a not in who else v | {
+            "verdict": "pass", "blocking": [], "way": "", "way_why": "", "plain": back[a]["plain"] if isinstance(back[a].get("plain"), list) else [],
+            "earlier": [{"id": done[a, w["problem"]], "fixed": True, "why": "The sentence was corrected."} for w in words if w["by"] == a and (a, w["problem"]) in done]}
+            for a, v in o["audits"].items()}
 
     def carry(self, o):
         """Work, audit and fixes of one round. The audit in here is the only way into the study."""
@@ -2772,6 +2978,11 @@ class Study:
                     rec["problems"] = problems_after(rec["problems"], audits)
                     rec["known"] = known_after(rec.get("known") or [], audits, n)
                 o["audits"] = audits
+                if not o.get("worded") and (words := only_wording(audits, rec)):
+                    o["worded"] = True  # once in a round
+                    if better := self.reword(o, words):
+                        o["audits"] = rec["audits"][-1] = audits = better
+                        rec["problems"] = problems_after(rec["problems"], audits)
                 passed = all(a["verdict"] == "pass" and not a.get("blocking") for a in audits.values()
                              ) and not stuck_on(rec.get("known"))
                 if passed or not o["tries"]:
@@ -2847,6 +3058,9 @@ class Study:
                      "**Passed.**" if rec["passed"] else
                      f"**Parked, not merged.** The work is on branch `round-{n}`."),
                  "", str(rec["summary"]["summary"])]
+        if (w := rec.get("wording")) and w["ok"]:
+            lines += ["", f"{sentences(len({x['was'] for x in w['changes']}))} corrected after the audit:"] + [
+                f"- {x['by']} objected: {x['problem']}\n  - Before ({x['file']}): {x['was']}\n  - Now: {x['now']}" for x in w["changes"]]
         for a, r in last.items():
             lines += [f"- {a} objects: {b}" for b in r.get("blocking") or []]
             lines += [f"- {a} notes: {b}" for b in r.get("minor") or []]
@@ -3793,6 +4007,7 @@ class Page:
                     "summary": str(did.get("summary") or ""),
                     "next": did.get("open_problems") if isinstance(did.get("open_problems"), str)
                     else json.dumps(did.get("open_problems") or ""),
+                    "worded": w["changes"] if (w := rec.get("wording") or {}).get("ok") else [],
                     "fixes": len(rec["audits"]) - 1, "routine": rec.get("routine"),
                     "steps": rec.get("steps", []),
                     "blocked": any(v.get("verdict") != "pass" or v.get("blocking")
@@ -3952,7 +4167,7 @@ class Page:
 
 OPEN = ("new", "kept")  # the scout's ideas that still wait for the person
 CLOSED = "closed. Unfinished steps start again next time"
-HOUSE = ("work", "work-pause", "stop-all", "switch-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
+HOUSE = ("work", "work-pause", "anyway", "stop-all", "switch-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
          "scout", "drop-idea", "keep-idea", "undo-idea", "idea-study", "look-now", "scout-say",
          "scout-now", "scout-stop", "pc", "library-out", "library-in")
 
@@ -4238,6 +4453,7 @@ class Home:
             "main": ids.get(w["main"]), "order": [ids[p] for p in w["order"] if p in ids], "line": [ids[p] for p in line],
             "chosen": {ids[p]: how for p in ids if (how := chosen(p))}, "ended": bool(w.get("ended")), "works": locked(home() / "night.lock"), "cost": round_cost(self.limits.last),
             "why": {ids[p]: t for p, t in now_.get("why", {}).items() if p in ids},
+            "offer": {k: v for k, v in o.items() if k != "path"} | {"id": ids[o["path"]]} if (o := now_.get("offer")) and o["path"] in ids else None,
             "kinds": {ids[p]: t for p, t in now_.get("kinds", {}).items() if p in ids}}
 
     def set_work(self, q):
@@ -4283,6 +4499,12 @@ class Home:
                     s = Study(x["path"])
                     if s.is_off(q["ai"]) == bool(q.get("on")):
                         s.switch(q["ai"], bool(q.get("on")))
+        elif q["do"] == "anyway":
+            o = read_json(home() / "night-now.json", {}).get("offer")
+            path = next((x["path"] for x in self.listed() if x["id"] == q.get("id")), None)
+            if not o or o["path"] != path or not locked(home() / "night.lock"):
+                raise ValueError("This study does not wait for that any more.")
+            write_json(home() / "anyway.json", {"path": path, "t": time.time()})
         elif q["do"] == "stop-all":  # not the experiments: they lose their work, so the person says that apart
             self.set_work({"do": "work-pause"})
             self.set_night({"do": "night-end"})

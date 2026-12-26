@@ -72,6 +72,12 @@ elif "Try to break it" in task and (ctl / "audit.json").exists():
     r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []} | json.loads((ctl / "audit.json").read_text()).get(me, {})
     k = Path("_trio/known.json"); (ctl / f"seen-{me}.json").write_text(k.read_text() if k.exists() else "[]")
 elif "Try to break it" in task and (ctl / "block").exists() and ((ctl / "always").exists() or me == "gemini" and not (ctl / "blocked").exists()): (ctl / "blocked").touch(); r = {"verdict": "block", "checked": ["ran it"], "blocking": ["seed is wrong"], "minor": []}
+elif "found nothing wrong but the wording" in task:
+    Path("a.py").write_text("print(2)  # sneaked in\n"); Path("CLAIMS.md").write_text("all new")  # must not count
+    new = json.loads((ctl / "reword").read_text()); r = {"changes": [{"id": x["id"], "new": new["new"]} for x in json.load(open("_trio/wording.json"))]}
+elif "only for the wording of the sentences" in task:
+    ok = json.loads((ctl / "reword").read_text()).get("ok", True); (ctl / "recheck.json").write_text(json.dumps([Path("_trio/changes.diff").read_text(), json.load(open("_trio/wording.json"))]))
+    r = {"verdict": "pass" if ok else "block", "sentences": [{"id": x["id"], "ok": ok, "why": "read it"} for x in json.load(open("_trio/wording.json"))], "plain": []}
 elif "Try to break it" in task: r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []}
 else:
     Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho in $(date +%s%N) $TRIO_OUT >> $FAKE/jobs; while [ -e $FAKE/slow ]; do sleep .1; done; echo out $(date +%s%N) $TRIO_OUT >> $FAKE/jobs\necho 42 > $TRIO_OUT/n\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\necho '{\"answer\": \"It was 42.\"}' > $TRIO_OUT/answer.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
@@ -187,6 +193,47 @@ class Loop(Base):
         self.audits(**dict.fromkeys(trio.AIS, {"verdict": "block", "blocking": ["The number is wrong."]}))
         self.cli("run", "--rounds", "1"); s = trio.Study(self.d); self.assertFalse(s.last_record()["passed"])
         f = s.known(); self.assertTrue(f and all(x["aside"] and x["state"] == "open" and x["id"].startswith("r1-P") for x in f))
+
+    def worded(self, new, file="summary", sentence="It catches every leak.", again=None, **more):
+        """One round in which every auditor blocks on this sentence only."""
+        import trio
+        (self.d / "CLAIMS.md").write_text("# Claims\n\nIt catches\nevery leak. Another claim with 5 cases.\n"); (self.d / "a.py").write_text("print(1)\n")
+        (self.ctl / "short").write_text(json.dumps({"short": "Done. It catches every leak.", "experiments": [{"what": "It catches every leak."}]})); (self.ctl / "reword").write_text(json.dumps({"new": new} | more))
+        self.audits(**dict.fromkeys(trio.AIS, {"verdict": "block", "blocking": ["It promises too much."], "way": "fix", "wording": [{"file": file, "sentence": sentence, "true": "It catches the names it knows."}]}))
+        for f in ("recheck.json",): (self.ctl / f).unlink(missing_ok=True)
+        c = self.d / ".trio/config.toml"; c.write_text(re.sub(r"max_fixes = \d", "max_fixes = 1", c.read_text())); self.cli("run", "--rounds", "1")
+        s = trio.Study(self.d); rec = s.last_record(); show = lambda f: subprocess.run(["git", "show", f"{rec['commit']}:{f}"], cwd=self.d, text=True, capture_output=True).stdout
+        return rec, show, (self.d / ".trio/feed.jsonl").read_text(), json.loads((self.ctl / "recheck.json").read_text()) if (self.ctl / "recheck.json").exists() else None
+
+    def test_wording_is_corrected_in_the_same_round(self):
+        rec, show, feed, seen = self.worded("It catches the names it knows.")
+        self.assertTrue(rec["passed"]); self.assertEqual((len(rec["audits"]), rec["wording"]["ok"], rec["summary"]["short"]), (1, True, "Done. It catches the names it knows."))  # no fix was used up
+        self.assertEqual(rec["summary"]["experiments"], [{"what": "It catches every leak."}]); self.assertTrue(all(p["fixed"] for p in rec["problems"])); self.assertNotIn("is fixing", feed)
+        self.assertEqual(show("a.py"), "print(1)\n"); self.assertIn("every leak", show("CLAIMS.md")); self.assertNotIn("sneaked", seen[0])  # what the lead did in its folder does not count
+        self.assertIn("corrects 1 sentence", feed)  # two auditors meant the same one
+        self.assertEqual((seen[1][0]["was"], seen[1][0]["now"]), ("It catches every leak.", "It catches the names it knows.")); log = (self.d / "LOG.md").read_text()
+        for t in ("corrected after the audit", "Before (summary): It catches every leak.", "Now: It catches the names it knows."): self.assertIn(t, log)
+
+    def test_wording_in_a_document(self):
+        rec, show, _, seen = self.worded("It catches the names it knows.", "CLAIMS.md"); self.assertTrue(rec["passed"])
+        self.assertEqual(show("CLAIMS.md"), "# Claims\n\nIt catches the names it knows. Another claim with 5 cases.\n"); self.assertEqual(rec["summary"]["short"], "Done. It catches every leak."); self.assertEqual(seen[0].count("diff --git"), 1)
+
+    def test_wording_that_is_more_goes_the_normal_way(self):
+        for new, kw in (("It catches 9 of 10 leaks.", {}), ("", {}), ("Short.", {"file": "a.py", "sentence": "print(1)"}), ("Short.", {"file": "DESIGN.md"}), ("Short.", {"file": "../CLAIMS.md"}),
+                        ("Short.", {"sentence": "It is not there."}), ("It catches some.", {"ok": False})):
+            with self.subTest(new=new, **kw):
+                rec, show, feed, seen = self.worded(new, **kw); self.assertFalse(rec["passed"]); self.assertEqual(len(rec["audits"]), 2)  # its one normal fix, and once is enough
+                self.assertIn("goes the normal way", feed); self.assertEqual(show("a.py"), "print(1)\n"); self.assertEqual(rec["summary"]["short"], "Done. It catches every leak."); self.assertEqual(seen is None, "ok" not in kw)
+                self.assertEqual(rec.get("wording", {}).get("ok", False), False); self.setUp()
+
+    def test_wording_only_if_nothing_else_blocks(self):
+        import trio
+        b = {"verdict": "block", "blocking": ["x"], "wording": [{"file": "summary", "sentence": "s", "true": "t"}]}; rec = lambda *more: {"problems": [{"id": "P1", "text": "x", "fixed": False}, *more], "known": []}
+        self.assertEqual([w["id"] for w in trio.only_wording({"gpt": b, "gemini": {"verdict": "pass"}}, rec())], ["W1"])
+        old = {"id": "P0", "text": "y", "fixed": False}; real = rec() | {"known": [{"id": "K", "real": True, "fixed": False}]}
+        for audits, r in (({"gpt": b}, rec(old)), ({"gpt": b}, real), ({"gpt": b | {"blocking": ["x", "z"]}}, rec(old)), ({"gpt": b | {"wording": "s"}}, rec()), ({"gpt": b, "gemini": {"verdict": "block", "blocking": ["real"]}}, rec(old)), ({"gpt": {"verdict": "block"}}, rec())):
+            self.assertEqual(trio.only_wording(audits, r), [])
+        self.assertEqual([trio.may_reword(f) for f in ("summary", "CLAIMS.md", "docs/a.md", "BRIEF.md", "docs/DESIGN.md", "LOG.md", "/etc/x.md", "../x.md", "a.py", "stages.json", "results/x.md", "")], [True] * 3 + [False] * 9)
 
     def test_faults_of_older_rounds(self):
         import trio
@@ -869,6 +916,26 @@ class Many(Web):
         for x in ({"sent": True}, {"after": 3}, {"how": "pause"}): choose(c, **x); self.assertEqual((pick(True), self.home()["work"]["chosen"]), (b, {}))
         choose(c, "smaller"); m.change_plan(work=m.work() | {"how": "turns"}); self.assertEqual(pick(True), c); N.blocked = real
 
+    def test_many_start_it_anyway(self):
+        m, all_ = self.m, ["claude", "gpt", "gemini"]; self.fast(); self.plan({"claude": 20, "gpt": 20, "gemini": 20}); self.used(drops=10, week=2); self.week(claude=42); b = str(self.ds[1])
+        self.assertEqual({k: v for k, v in m.offer(b, all_, 2).items() if k != "full"}, {"path": b, "studies": 3, "ai": "claude", "row": "5-hour limit", "left": 42, "need": 55, "keep": 20})
+        self.week(claude=46); self.assertIsNone(m.offer(b, all_, 1)); self.week(claude=29); self.assertIsNone(m.offer(b, all_, 2))  # less than one round above what the person keeps
+        self.week(claude=42, gpt=25); self.assertIsNone(m.offer(b, all_, 2)); self.week(claude=42); (m.home() / "usage.jsonl").write_text(""); self.assertIsNone(m.offer(b, all_, 2))  # not known
+        self.addCleanup(self.end); self.used(drops=10, week=2); self.week(claude=42); self.ctl.joinpath("slow-ai").write_text("9"); self.assertEqual(self.night(main="study", many=2, on=["study", "b", "c"], keep=dict.fromkeys(all_, 20)), 200)
+        w = self.until(lambda: self.now() == ["study"] and (x := self.home()["work"])["offer"] and x, 30); who = w["offer"]["id"]; other = next(i for n, i in self.ids.items() if n != "study" and i != who); self.assertEqual((w["offer"]["left"], w["offer"]["need"], w["offer"]["studies"]), (42, 55, 2))
+        self.assertEqual([self.do(do="anyway", id=x) for x in (other, "nobody", None)], [400] * 3); time.sleep(3); self.assertLess(len(self.now()), 2)  # nothing starts by itself
+        self.until(lambda: self.now() == ["study"] and (x := self.home()["work"]["offer"]) and self.do(do="anyway", id=x["id"]) == 200, 30); self.until(lambda: len(self.now()) == 2, 20); self.assertFalse((m.home() / "anyway.json").exists())
+        self.assertIsNone(self.until(lambda: "offer" in (x := self.home()["work"]) and not x["offer"] and [x], 10)[0]["offer"]); self.assertEqual([self.do(do="anyway", id=x) for x in self.ids.values()], [400] * 3)  # never more than the person chose
+        m.write_json(m.home() / "anyway.json", {"path": str(self.ds[2]), "t": time.time()}); self.until(lambda: not (m.home() / "anyway.json").exists(), 10); self.assertLessEqual(len(self.now()), 2); self.ctl.joinpath("slow-ai").unlink()
+
+    def test_many_a_round_that_the_person_starts_works_beside(self):
+        m = self.m; self.fast(); self.used(drops=10, week=2); self.week(claude=42); self.addCleanup(self.end); self.ctl.joinpath("slow-ai").write_text("9"); keep = dict.fromkeys(("claude", "gpt", "gemini"), 20); self.plan(keep)
+        self.assertEqual(self.night(main="study", many=2, on=["study", "b", "c"], keep=keep), 200); self.until(lambda: self.now() == ["study"], 30)
+        c = self.go(self.ds[2], "run", "--rounds", "1"); w = self.until(lambda: m.queue() == [str(self.ds[2])] and (o := self.home()["work"])["offer"] and o["offer"]["id"] == self.ids["c"] and o, 20); self.assertIn("Claude has 42%", w["why"][self.ids["c"]]); time.sleep(3); self.assertEqual(self.now(), ["study"])
+        self.assertEqual(self.do(do="anyway", id=self.ids["c"]), 200); self.until(lambda: self.now() == ["c", "study"], 15); self.assertFalse((m.home() / "anyway.json").exists()); self.assertEqual(m.queue(), [])
+        b = self.go(self.ds[1], "run", "--rounds", "1"); self.week(); self.until(lambda: m.queue(), 15); time.sleep(3); self.assertEqual(self.now(), ["c", "study"]); self.assertIsNone(c.poll())  # two is what the person chose
+        self.assertEqual(self.do(do="work", many=3), 200); self.until(lambda: len(self.now()) == 3, 15); self.assertIsNone(b.poll()); self.ctl.joinpath("slow-ai").unlink()  # enough is left, so nobody has to say it
+
     def test_many_work_who_is_next(self):
         m, (a, b, c) = self.m, map(str, self.ds); N = m.Night(); [(d / "BRIEF.md").write_text("a question") for d in self.ds]; ids = self.ids; self.assertEqual((m.work()["how"], m.work()["on"], m.in_force()), ("turns", False, None))
         def seq(k, **x):
@@ -1163,6 +1230,12 @@ class View(unittest.TestCase):
         for k, name in (("scout", "Scout"), ("library", "Library")):  # the tile holds its own panel, so its name and its button are there once
             tile = page[page.index(f'<div id="t{k}">'):]; tile = tile[:tile.index("</section>")]; self.assertGreater(page.index(f'<div id="t{k}">'), tiles)
             self.assertIn(f'<section id="{k}" hidden', tile); self.assertIn(f'id="t{k}open" class="go" data-part="{k}" aria-controls="{k}"', tile); self.assertEqual(tile.count(f">{name}</h"), 1); self.assertEqual(page.count(f'id="{k}"'), 1)
+
+    def test_story_no_button_hides_a_function(self):
+        page = (Path(SRC).parent / "page.html").read_text(); known = set(re.findall(r"^(?:async )?function (\w+)", page, re.M)) | set(re.findall(r"^(?:const|let) (\w+) = (?:async )?(?:\w+|\([^()]*\)) =>", page, re.M)) | {
+            x for line in re.findall(r"^const .*", page, re.M) for x in re.findall(r", (\w+) = \w+ => ", line)}
+        self.assertIn("later", known); blocks = re.split(r"\n(?=(?:async )?function |const |let |\$\()", page); used = {(b[:40], n) for b in blocks for n in re.findall(r"\b(\w+) = el\(", b) if n in known and re.search(rf"(?<![.\w]){n}\(", b)}
+        self.assertEqual(used, set())  # an open idea could not be drawn
 
     def test_story_page_has_no_function_twice(self):
         names = re.findall(r"^(?:async )?function (\w+)", (Path(SRC).parent / "page.html").read_text(), re.M); self.assertGreater(len(names), 30); self.assertEqual(sorted(names), sorted(set(names)))  # the second one would silently win

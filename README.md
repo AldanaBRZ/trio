@@ -25,6 +25,9 @@ Anthropic, OpenAI or Google.
 4. **Work.** The lead does it in its own copy of the study, with the objections in hand.
 5. **Audit.** The other two try to break it. A fault stops the work if, in normal use, it could change
    a result, mislead you, lose data or touch safety. An unlikely one goes on the list of known faults.
+   If the only fault is a sentence that says more than was shown, the author writes just that sentence again
+   and Trio puts it in, without any other change. Who objected checks it. The summary of the round shows
+   the old and the new sentence. Code, data, numbers and the plan never change this way.
 6. **Fix.** Blocked work goes back to the lead, twice at most.
 7. **Done.** Work that passes is merged. Work that does not is set aside on its own branch, and
    the page asks how to go on: try again smaller, one more fix of the same work, or something
@@ -214,6 +217,9 @@ stops other programs. An experiment's results go into its study before its next 
   why each study waits, and ends with a report. It keeps the PC awake while it runs, never approves an
   experiment and never uses a free reset. A study that needs an experiment's result first stops there.
   If you allow it, two to four studies work at the same time while every AI has clearly enough left for all of them.
+  If one has a little less, the study's card says so with the numbers and offers **Start it anyway**, as long
+  as each AI has a whole round above what you keep for yourself. A round that you start yourself takes
+  a free place by the same rule, and goes before the resting studies.
 - **A limit in the middle of a round.** When the lead runs out, the round waits for the reset and
   goes on from the same step, also after a restart. Such a round is not a failed one.
 - **The stop rule.** After two failed audits in a row, a study stops and asks how to go on. You can

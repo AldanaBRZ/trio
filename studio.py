@@ -249,7 +249,7 @@ class Studio:
                 except (KeyError, OSError, TypeError, ValueError):
                     broken += 1
             return {"films": sorted(items, key=lambda x: x["updated"], reverse=True),
-                    "active": self.active | {"for": self.seen[1].get("working", []) if self.active["waiting"] else []} if self.active else None, "unreadable": broken,
+                    "active": self.active | self.bar() | {"for": self.seen[1].get("working", []) if self.active["waiting"] else []} if self.active else None, "unreadable": broken,
                     "problem": self.problem,
                     "models": {a: m["model"] for a, m in self.models().items()},
                     "makers": [{"key": m.KEY, "name": m.NAME, "makes": m.MAKES, "from": m.FROM, "runs": m.RUNS, "ai": m.AI}
@@ -424,6 +424,33 @@ class Studio:
                 raise InterruptedError()
             self.active["step"] = name
 
+    def steps(self, film, now, todo, opened=""):
+        """Which step of how many this is, and what the measured times say about the rest. now: the piece
+        that is being made, or None for the joining. opened: the tool that is open already."""
+        job, times = self.active.get("draft"), draft.TIMES | self.times()
+        long = {s.get("id"): s["seconds"] for s in film["cut"]["shots"]} | {"": sum(s["seconds"] for s in film["cut"]["shots"])}
+        piece = lambda x: draft.cost(x[0], long.get(x[1], 0), times)
+        join = times["join"] * len(film["cut"]["shots"]) if job else 0
+        rest = [x for x in todo if x != now]
+        need = piece(now) if now else join
+        after = sum(map(piece, rest)) + sum(times[t] for t in {draft.tool(x) for x in rest} - {opened, now and draft.tool(now)}) + (join if now else 0)
+        if now and draft.tool(now) != opened:
+            need, after = times[draft.tool(now)], after + piece(now)
+        with self.guard:
+            old = self.active.get("bar") or {"of": len(todo) + bool(job), "spent": 0}
+            self.active["bar"] = {"of": old["of"], "step": min(old["of"], max(1, old["of"] - len(todo) - bool(job) + (1 if now else bool(job)))),
+                                  "spent": old["spent"] + (time.time() - old["at"] if old.get("at") else 0), "at": time.time(), "need": need, "after": after}
+            write(self.kept, self.active)
+
+    def bar(self):
+        """How far it is now, and when it is ready. One that takes longer than it used to moves the end."""
+        b = self.active.get("bar")
+        if not b or not b["at"]:
+            return {}
+        gone = time.time() - b["at"]
+        left = max(b["need"] - gone, b["need"] * 0.1) + b["after"]
+        return {"bar": {"step": b["step"], "of": b["of"], "done": round((b["spent"] + gone) / (b["spent"] + gone + left), 3), "end": round(time.time() + left)}}
+
     def generate(self, ai, prompt, field):
         if self.cancel.is_set():
             raise InterruptedError()
@@ -473,7 +500,8 @@ class Studio:
                 finally:
                     self.line.leave()
             if job:
-                self.stage("Joining the draft")
+                self.stage("Joining everything into one film")
+                self.steps(film, None, [])
                 self.finish(film, run, job, failed)
         except Closing:
             if job:  # it goes on after the restart
@@ -509,6 +537,8 @@ class Studio:
         while no := self.line.take():
             with self.guard:
                 self.active |= {"waiting": True, "why": no}
+                if (b := self.active.get("bar")) and b["at"]:  # time in the line is not work
+                    self.active["bar"] = b | {"spent": b["spent"] + time.time() - b["at"], "at": 0}
             for _ in range(10):
                 self.check()
                 time.sleep(0.2)
@@ -520,7 +550,8 @@ class Studio:
         mine = lambda: [x for x in left() if draft.tool(x) == tool]
         name, program = pc.TOOLS[tool], None
         try:
-            self.stage(f"Opening {name}")
+            self.stage(self.says(film, mine()[0], True))
+            self.steps(film, mine()[0], left())
             began = time.time()
             try:
                 program = pc.Program(tool, self.places().get(tool, ""), folder, self.root.with_name("studio-cache") / tool, self.line.fds())
@@ -531,7 +562,9 @@ class Studio:
                 return
             self.took(tool, time.time() - began)
             while todo := mine():
-                self.piece(film, todo[0], len(todo), program, folder, failed, orders)
+                self.stage(self.says(film, todo[0]))
+                self.steps(film, todo[0], left(), tool)
+                self.piece(film, todo[0], program, folder, failed, orders)
                 if self.line.wanted() or program.p.poll() is not None:  # one that closed by itself is opened again
                     return
         finally:
@@ -552,14 +585,20 @@ class Studio:
     def source(self, film, shot, m):
         return film["cut"]["music"] if m.MAKES == "music" else next(s for s in film["cut"]["shots"] if s.get("id") == shot)[m.FROM]
 
-    def piece(self, film, step, count, program, folder, failed, orders):
+    def says(self, film, step, opens=False):
+        """What the person reads about one step: the thing, and who makes it, by the name that the page uses."""
+        kind, id, maker = step
+        by = re.split(r",| on this PC", MAKERS[maker].NAME)[0] + " on this PC" if maker else "Whisper on this PC"
+        if opens:
+            return f"Opening {by} for the {'subtitles' if kind == 'words' else kind if kind == 'music' else kind + 's'}"
+        number = next((n + 1 for n, s in enumerate(film["cut"]["shots"]) if s.get("id") == id), 0)
+        return {"words": "Subtitles", "music": "Music"}.get(kind, kind.capitalize()) + (f" for shot {number}" if number else "") + f", with {by}"
+
+    def piece(self, film, step, program, folder, failed, orders):
         """One picture, clip, voice or piece of music, or the times of the words in one voice."""
         kind, id, maker = step
         shots, ident = film["cut"]["shots"], film["id"]
-        number = next((n + 1 for n, s in enumerate(shots) if s.get("id") == id), 0)
         with self.guard:
-            self.stage((f"Finding the words of shot {number}" if kind == "words" else f"Making the {kind}" + (f" for shot {number}" if number else ""))
-                       + (f", {count} to go with {program.name}" if count > 1 else ""))
             self.active["now"] = {"shot": id, "makes": kind}
             write(self.kept, self.active)
         began, have = time.time(), self.media(self.folder(ident))

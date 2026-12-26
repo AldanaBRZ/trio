@@ -773,6 +773,38 @@ note("closed " + script)
         self.assertEqual([j.get("frames") for j in self.calls() if isinstance(j, dict)], [49])
         self.assertEqual(self.joined[-1][0]["picture"], run)
 
+    def test_a_draft_says_how_far_it_is(self):
+        self.tools()
+        self.story("One", "Two")
+        self.want = [False, True]  # it lets an experiment in between
+        said, steps = [], self.s.steps
+        def told(*a):
+            steps(*a)
+            said.append((self.s.active["step"], self.s.get({})["active"]["bar"]))
+        with patch.object(self.s, "steps", told):
+            began = time.time()
+            self.draft(move=False)
+        text, bars = [t for t, _ in said if not t.startswith("Opening")], [b for _, b in said]
+        at = [b["step"] for t, b in said if not t.startswith("Opening")]
+        self.assertEqual({b["of"] for b in bars}, {8})  # two pictures, two voices, two subtitles, music and the joining
+        self.assertEqual((sorted(set(at)), at, bars[-1]["step"]), (list(range(1, 9)), sorted(at), 8))
+        self.assertIn("Opening Z-Image on this PC for the pictures", [t for t, _ in said])
+        self.assertTrue(all(0 <= b["done"] < 1 and began < b["end"] < began + 900 for b in bars))
+        film_, film_["cut"]["shots"][0]["id"] = self.s.get({"id": self.film["id"]})["film"], "a" * 16
+        self.assertEqual([self.s.says(film_, x) for x in (("picture", "b" * 16, "zimage-picture"), ("voice", "a" * 16, "chatterbox-voice"), ("words", "a" * 16, ""), ("music", "", "acestep-music"))],
+                         ["Picture for shot 2, with Z-Image on this PC", "Voice for shot 1, with Chatterbox on this PC", "Subtitles for shot 1, with Whisper on this PC", "Music, with ACE-Step on this PC"])
+        self.assertFalse([t for t in text if "ComfyUI" in t])
+
+    def test_a_late_step_moves_the_end(self):
+        now = time.time()
+        self.s.active = {"bar": {"of": 4, "step": 2, "spent": 30, "at": now - 100, "need": 20, "after": 50}}
+        b = self.s.bar()["bar"]
+        self.assertAlmostEqual(b["end"], now + 52, delta=2)
+        self.assertAlmostEqual(b["done"], 130 / 182, delta=0.01)
+        self.s.active["bar"]["at"] = 0  # it waits for an experiment
+        self.assertEqual(self.s.bar(), {})
+        self.s.active = None
+
     def test_a_draft_goes_on(self):
         self.tools()
         self.story("One", "BAD", "Three")

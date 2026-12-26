@@ -32,6 +32,7 @@ input[type=checkbox],input[type=radio]{width:17px;flex:none;height:17px;margin:0
 fieldset{padding:0;border:0;min-width:0}legend{padding:0;margin-bottom:8px}
 .team label{background:var(--soft);border:1px solid var(--line);padding:10px 13px;border-radius:12px;flex:1;min-width:min(165px,100%);overflow-wrap:anywhere}
 .team label:has(input:checked){border-color:var(--accent)}.team small{display:block;font-size:12px}
+.grow{flex:1;min-width:0;display:grid;gap:8px}progress{appearance:none;width:100%;height:7px;border:0;border-radius:9px;overflow:hidden;background:color-mix(in srgb,var(--dim) 20%,var(--card))}progress::-webkit-progress-bar{background:color-mix(in srgb,var(--dim) 20%,var(--card))}progress::-webkit-progress-value{background:var(--accent);border-radius:9px;transition:width .6s}progress::-moz-progress-bar{background:var(--accent);border-radius:9px}
 .bar{margin:0 0 15px;padding:12px 16px;border:1px solid var(--line);background:var(--card);border-radius:12px}
 #message{font-size:14px;white-space:pre-line;overflow-wrap:anywhere}.error{color:var(--stop)}
 .nextstep,.panel{display:grid;gap:12px;border-radius:13px;background:var(--soft);padding:17px}.nextstep{background:var(--tint)}.nextstep strong{color:var(--accent)}
@@ -56,9 +57,9 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <header>
 <svg class="brand" width="34" height="32" viewBox="0 0 34 32" aria-hidden="true"><circle cx="17" cy="11" r="9" fill="#f47230"/><circle cx="11" cy="21" r="9" fill="#00b894"/><circle cx="23" cy="21" r="9" fill="#257de0"/></svg>
 {{SWITCHER}}
-<span id="status" class="small">Subscriptions only</span><button id="new" class="primary">New film</button>
+<span id="status" class="small">Your plans and this PC only</span><button id="new" class="primary">New film</button>
 </header>
-<div id="active" class="bar spread" hidden><span id="activity" role="status"></span><button class="stop" id="stop">Stop round</button></div>
+<div id="active" class="bar spread" hidden><div class="grow"><span id="activity" role="status"></span><progress id="howfar" max="1" hidden aria-label="How much of it is done"></progress></div><button class="stop" id="stop">Stop round</button></div>
 <div id="message" class="bar" role="status" hidden></div>
 <main><aside>
 <div class="spread"><h2>Films</h2><button class="mini" id="import">Import project</button><input id="projectFile" type="file" accept=".json,application/json" hidden></div>
@@ -449,10 +450,11 @@ async function refresh(){
   const n=++requestNo,d=await request();if(n!==requestNo)return;
   state=d;list();controls();
   $("active").hidden=!d.active;
-  $("status").textContent=d.problem||(d.unreadable?d.unreadable+" unavailable project(s) · Check local files":"Subscriptions only");
+  $("status").textContent=d.problem||(d.unreadable?d.unreadable+" unavailable project(s) · Check local files":"Your plans and this PC only");
   if(d.active){const w=d.active.why?null:d.active.waiting&&d.active.step!=="Stopping";
     if(d.active.why&&d.active.step!=="Stopping"){$("activity").textContent=d.active.title+" · Waits. "+d.active.why.why+(d.active.why.end?", until about "+clock(d.active.why.end):"")+".";$("stop").textContent="Stop waiting";}
-    else $("activity").textContent=d.active.title+" · "+(w?"Waiting for "+(rounds(d.active.for)||"the research round to end"):d.active.step);if(!d.active.why)$("stop").textContent=w?"Stop waiting":d.active.make||d.active.draft?"Stop":"Stop round";}
+    else {const b=d.active.step==="Stopping"?null:d.active.bar;$("activity").textContent=d.active.title+" · "+(w?"Waiting for "+(rounds(d.active.for)||"the research round to end"):b?"Step "+b.step+" of "+b.of+": "+d.active.step[0].toLowerCase()+d.active.step.slice(1)+". Ready at about "+clock(b.end)+".":d.active.step);}
+    $("howfar").hidden=!d.active.bar;if(d.active.bar)$("howfar").value=d.active.bar.done;if(!d.active.why)$("stop").textContent=w?"Stop waiting":d.active.make||d.active.draft?"Stop":"Stop round";}
   for(const k in names){const m=$("model-"+k);if(m)m.textContent=d.models[k];}
   const doing=JSON.stringify([d.active?.round,d.active?.now,d.active?.waiting]);
   if(d.active?.draft&&saved?.id===d.active.id&&doing!==lastDoing)await loadMedia();

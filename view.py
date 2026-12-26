@@ -163,6 +163,7 @@ class Story:
     def begin(self, part, at):
         self.part, self.at, self.lead, self.title, self.outcome = part, at, None, "", ""
         self.phase, self.seen, self.told, self.waiting = "", {}, False, ""
+        self.words = 0  # sentences that are being corrected after the audit
         self.fixes, self.fix_of = 0, ""  # fix_of: the round whose work gets one more fix
         self.proposals = {}  # what each AI handed in as its idea for this round
         self.waves = set()
@@ -230,6 +231,10 @@ class Story:
         elif re.match(r"round \d+: blocked, \w+ is fixing", text):
             self.fixes += 1
             self.go("fix", at)
+        elif m := re.match(r"round \d+: only wording is left, \w+ corrects (\w+)", text):
+            self.words = int(m[1])
+        elif re.match(r"round \d+: (not only wording|\d+ sentences? corrected)", text):
+            self.words = 0
         elif m := re.match(r"round \d+: (passed|parked)", text):
             self.outcome = m[1]
             if not self.fix_of:
@@ -439,13 +444,15 @@ class Story:
                       if self.fixes < self.max_fixes and not self.fix_of else
                       "This is the last check. If they find a serious one, the work is set aside. "
                       "If not, it is kept."),
+            "words": (f"Only the wording is left. {lead} corrects {'one sentence' if self.words == 1 else f'{self.words} sentences'}, and who objected checks "
+                      f"{'it' if self.words == 1 else 'them'}.", "If it is right now, the work is kept. If not, it goes the normal way."),
             "fix": (f"{lead} is giving its work from round {self.fix_of} one more fix.",
                     f"Then {others} will check it one last time.") if self.fix_of else
                    (f"{lead} is fixing what the auditors found, fix {self.fixes} of {self.max_fixes}.",
                     f"Then {others} will check it " + ("again." if self.fixes < self.max_fixes
                                                        else "one last time.")),
             "done": (f"{self.part} is finished.", "The next step is starting."),
-        }.get(self.phase, ("They are starting.", ""))
+        }.get("words" if self.phase == "audit" and self.words else self.phase, ("They are starting.", ""))
 
     def line(self, a, busy, on, rest, working):
         """What one AI is doing, in a few words."""
@@ -458,7 +465,7 @@ class Story:
             text = {"propose": "Working out an idea", "critique": "Criticising the others' ideas",
                     "reply": "Answering its critics", "rescore": "Giving final scores",
                     "work": "Leading: doing the work", "fix": "Leading: fixing its work",
-                    "audit": f"Checking {NAMES.get(self.lead, 'the lead')}'s work"}.get(self.phase, "Working")
+                    "audit": "Correcting a sentence" if a == self.lead else f"Checking {NAMES.get(self.lead, 'the lead')}'s work"}.get(self.phase, "Working")
             out |= {"text": text, "since": me["since"], "doing": me["doing"] or "", "loses": {
                 "work": "It is doing the work of this round. That work is lost, and the round starts again.",
                 "fix": "It is fixing its work. The fix is lost, and " + (
