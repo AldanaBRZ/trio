@@ -157,6 +157,7 @@ class Story:
         self.step = ""
         self.sent, self.read = 0, {}  # messages from the person, and how many each AI was given
         self.took, self.fixed, self.odd = {}, [], False  # lengths of earlier steps, and fixes per round
+        self.by, self.pool, self.last = {}, None, None  # the same by (step, AI) for work and fixes; those of all studies; the last action
         self.begin("", None)
 
     def begin(self, part, at):
@@ -174,6 +175,8 @@ class Story:
         if at and self.phase and self.phase != "done" and self.since and not self.odd:
             if at > self.since:  # only steps that went through in one go say how long one takes
                 self.took.setdefault(self.phase, []).append(at - self.since)
+                if self.phase in ("work", "fix"):
+                    self.by.setdefault((self.phase, self.lead), []).append(at - self.since)
         self.odd = False
         step = "discuss" if phase in ("reply", "rescore") else phase
         self.phase, self.step, self.since = phase, step, at
@@ -193,7 +196,7 @@ class Story:
     def add(self, ev):
         who, text, at = ev["who"], ev["text"], self.when(ev)
         if who in AIS:
-            a = self.ai[who]
+            a, self.last = self.ai[who], at or self.last
             if self.step == "propose" and (idea := proposal(ev["text"])):
                 self.proposals[who] = idea
             todo, whole = todo_list(ev)
@@ -340,10 +343,12 @@ class Story:
                     alone and self.experiment["status"] == "running"), "ais": {a: self.line(a, busy, on, rest, working) for a in AIS}}
 
     def ends(self, working, max_fixes, discuss, now=None):
-        """When this round ends, from the lengths of earlier steps in this study: as usual, and if
-        every step is as slow as the slowest so far and all fixes are needed. Else why not."""
+        """When this round ends, from the lengths of earlier steps in all studies: of the same AI if it
+        has done that kind of step three times, else of any. `about`: as usual, `slow`: if the steps
+        are slow and all fixes are needed. Past the usual time it says so instead."""
         if not working or not self.part.startswith("Round") or self.phase in ("", "done"):
             return None
+        took, by = self.pool or (self.took, self.by)
         first = ["propose", "critique"] + (["reply", "rescore"] if discuss else []) + ["work", "audit"]
         if self.fix_of:
             first = ["fix", "audit"]
@@ -354,19 +359,23 @@ class Story:
             rest = ["audit"] if self.phase == "fix" else []
         usual = sorted(self.fixed)[len(self.fixed) // 2] if self.fixed else 0
         more = min(left, max(0, usual - self.fixes))
+
+        def times(k):
+            mine = by.get((k, self.lead), [])
+            return sorted(mine if len(mine) >= 3 else took.get(k, []))
         need = {self.phase, *rest} | ({"fix", "audit"} if left else set())
-        if any(len(self.took.get(k, [])) < 2 for k in need):
-            return {"none": "No estimate yet."}
+        if any(len(times(k)) < 2 for k in need):
+            return {"none": "First round on this PC, so no end time yet."}
         now = now or time.time()
-        gone, mine = now - self.since, sorted(self.took[self.phase])
-        longer = [t for t in mine if t > gone]
-        if not longer:
-            return {"none": "No estimate: this step already takes longer than any before."}
-        mid = lambda k: sorted(self.took[k])[len(self.took[k]) // 2]
-        top = lambda k: max(self.took[k])
-        about = max(mid(self.phase), longer[0]) - gone + sum(map(mid, rest)) + more * (mid("fix") + mid("audit") if left else 0)
+        gone, mine = now - self.since, times(self.phase)
+        low, top = (lambda k: times(k)[int(len(times(k)) * .15)]), (lambda k: times(k)[-1 - int(len(times(k)) * .15)])
+        out = {"step": dict(STEPS)[self.step], "low": round(low(self.phase) / 60), "top": round(top(self.phase) / 60)}
+        if gone > top(self.phase):
+            return out | {"over": True, "last": self.last}
+        mid = lambda k: times(k)[len(times(k)) // 2]
+        about = max(mid(self.phase), next(t for t in mine if t >= gone)) - gone + sum(map(mid, rest)) + more * (mid("fix") + mid("audit") if left else 0)
         slow = top(self.phase) - gone + sum(map(top, rest)) + left * (top("fix") + top("audit") if left else 0)
-        return {"about": round(now + about), "slow": round(now + max(about, slow))}
+        return out | {"about": round(now + min(about, slow)), "slow": round(now + max(about, slow))}
 
     def sentences(self, busy, on, working, jobs):
         lead = NAMES.get(self.lead, "The lead")
@@ -384,8 +393,8 @@ class Story:
                 return "This study is paused.", "Nothing starts until you choose how to go on, in the Summary tab."
             if self.question:
                 return "They stopped because they have a question for you.", (
-                    "Your answer is saved. Press Run rounds to go on." if self.answered else
-                    "Answer it in the message box, then press Run rounds.")
+                    "Your answer is saved. Press \"Run 1 round\" to go on." if self.answered else
+                    "Answer it in the message box, then press \"Run 1 round\".")
             if not self.ready and self.outcome != "pitched":
                 return ("This study has no question yet.", "Press Pitch topics and they will suggest "
                         "some, or write your own in the Brief tab.")
@@ -394,17 +403,17 @@ class Story:
                         if self.outcome == "passed" else
                         "The work did not pass the audit, so it was set aside."),
                         "An experiment waits for your approval." if jobs else
-                        "Press Run rounds when you want them to go on." if self.outcome == "passed"
+                        "Press \"Run 1 round\" when you want them to go on." if self.outcome == "passed"
                         else "You can choose how to go on.")
             if self.outcome == "pitched":
                 return "The pitches are ready.", (
-                    "Press Run rounds to start on the question in the brief." if self.ready else
+                    "Press \"Run 1 round\" to start on the question in the brief." if self.ready else
                     "Read them in the Pitches tab, then write the question in the Brief tab.")
             if self.part:
                 return (f"Nothing is running. {self.part} stopped before it was finished.",
                         ("It goes on from the same step" if self.opened else "It starts again from the beginning")
-                        + " when you press Run rounds.")
-            return "Nothing is running.", "Press Run rounds to let them work on the question in the brief."
+                        + " when you press \"Run 1 round\".")
+            return "Nothing is running.", "Press \"Run 1 round\" to let them work on the question in the brief."
         if self.waiting.startswith("waiting for its turn"):
             return "This study waits for its turn.", self.waiting.split(". ", 1)[-1] + (
                 " now. One study works at a time, one round each.")

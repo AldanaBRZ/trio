@@ -2970,6 +2970,7 @@ class Page:
         self.guard = threading.Lock()
         self.version = version()
         self.story, self.told = view.Story(), 0  # how much of the feed the story has read
+        self.pool = None  # gives the lengths of the steps in all studies
         self.hashes, self.records = {}, {}
 
     def study(self):
@@ -3042,6 +3043,7 @@ class Page:
         rest = {a: max(0, round((s.state["rest"].get(a, 0) - time.time()) / 60))
                 if not (s.meta / f"wake-{a}").exists() else 0 for a in AIS}
         story = self.follow(feed_file)
+        story.pool = self.pool and busy and self.pool()
         asked = [j for j in jobs if not j["run"]]
         ready = self.view.ready((s.dir / "BRIEF.md").read_text())
         inbox = s.messages()
@@ -3088,6 +3090,7 @@ class Page:
             return {"id": about["id"], "name": about["name"], "path": about["path"], "missing": True,
                     "needs": []}
         busy, story = s.busy(), self.follow(s.meta / "feed.jsonl")
+        story.pool = self.pool and busy and self.pool()
         self.reap(s)
         on = [a for a in AIS if not s.is_off(a)]
         asked, runs = s.waiting(), [i | {"id": j["id"]} for j, i in s.running()]
@@ -3163,11 +3166,14 @@ class Page:
         for j, i in s.running():
             if i["status"] == "running":
                 said = said if said is not None else {r["round"]: r for r in self.rounds(s)}
-                r = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None)
-                e = self.view.entry(r and r["experiments"], j["script"])
-                about = self.view.sentence(self.view.few(e.get("why"), 35) or self.view.few(e.get("what"), 35))
-                out.append((i.get("progress") or {}) | {"id": j["id"], "at": i["at"], "about": about})
+                out.append((i.get("progress") or {}) | {"id": j["id"], "at": i["at"], "about": self.about(said, j)})
         return out
+
+    def about(self, said, j):
+        """In one sentence, what an experiment is for. `said`: the records of the rounds."""
+        r = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None)
+        e = self.view.entry(r and r["experiments"], j["script"])
+        return self.view.sentence(self.view.few(e.get("why"), 35) or self.view.few(e.get("what"), 35))
 
     def ended(self, s):
         """The experiments that have ended, each with its answer in one sentence."""
@@ -3216,16 +3222,17 @@ class Page:
 
     def needs(self, s, busy, on, asked, story):
         """What waits for the person. `go` is the tab that has it."""
-        out = [{"text": f"The experiment {j['id']} waits for your approval.", "go": "Experiments"}
-               for j in asked]
+        said = {r["round"]: r for r in self.rounds(s)} if asked else {}
+        out = [{"text": "An experiment waits for your approval. " + (self.about(said, j) or f"Its name is {j['id']}."),
+                "go": "Experiments"} for j in asked]
         for x in self.live(s):
             if x.get("state") == "stuck":
                 out.append({"text": f"The experiment {x['id']} looks stuck: nothing new since {dt.datetime.fromtimestamp(x['last']):%H:%M}. "
                                     "You can wait, or stop it. Stopping loses what it has computed so far.", "go": "Experiments"})
         if story.question and not busy:
             out.append({"text": "They ask: " + story.question + (
-                "\nYour answer is saved. Press Run rounds to go on." if story.answered else
-                "\nAnswer in the message box, then press Run rounds."), "go": "say"})
+                "\nYour answer is saved. Press \"Run 1 round\" to go on." if story.answered else
+                "\nAnswer in the message box, then press \"Run 1 round\"."), "go": "say"})
         for x in (read_json(s.meta / "waits.json", []) if busy else []):
             name, till = NAMES[x["ai"]], f" until {when(x['resets'])}" if x["resets"] else ""
             out.append({"text": x["text"] + ", so this study waits" + till + "."
@@ -3427,7 +3434,7 @@ class Page:
 
 OPEN = ("new", "kept")  # the scout's ideas that still wait for the person
 CLOSED = "closed. Unfinished steps start again next time"
-HOUSE = ("work", "work-pause", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
+HOUSE = ("work", "work-pause", "stop-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
          "scout", "drop-idea", "keep-idea", "undo-idea", "idea-study", "look-now", "scout-say",
          "scout-now", "scout-stop", "pc", "library-out", "library-in")
 
@@ -3450,6 +3457,24 @@ class Home:
 
     def page(self, id=None):
         """The page of one study, by its id. Without one: the study it was opened for."""
+        p = self.find_page(id)
+        p.pool = self.times
+        return p
+
+    def times(self):
+        """How long each kind of step took, in all studies."""
+        took, by = {}, {}
+        for x in self.listed():
+            with contextlib.suppress(Exception):  # a folder that is not there says nothing
+                with self.guard:
+                    p = self.pages.setdefault(x["path"], Page(x["path"], self.limits))
+                story = p.follow(Path(x["path"]) / ".trio" / "feed.jsonl")
+                for old, new in ((story.took, took), (story.by, by)):
+                    for k, v in old.items():
+                        new.setdefault(k, []).extend(v)
+        return took, by
+
+    def find_page(self, id=None):
         here = str(Path(self.path).expanduser().resolve()) if self.path else None
         for x in self.listed():
             if x["id"] == id if id else x["path"] == here:
@@ -3726,6 +3751,14 @@ class Home:
             self.set_plan(q)
         elif q["do"] in ("work", "work-pause"):
             self.set_work(q)
+        elif q["do"] == "stop-all":  # not the experiments: they lose their work, so the person says that apart
+            self.set_work({"do": "work-pause"})
+            self.set_night({"do": "night-end"})
+            for x in self.listed():
+                with contextlib.suppress(SystemExit, OSError, ValueError):
+                    s = Study(x["path"])
+                    if s.busy():
+                        (s.meta / "STOP").touch()
         elif q["do"] == "icon":
             x = next((x for x in self.listed() if x["id"] == q.get("id")), None)
             if not x or q.get("icon") not in ICONS:

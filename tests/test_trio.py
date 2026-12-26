@@ -544,7 +544,7 @@ class Many(Web):
 
     def test_many_limit_then_restart(self):
         self.fast(); (self.ctl / "block").touch(); (self.ctl / "limit-fix").touch(); d = self.ds[0]; a = self.go(d, "run", "--rounds", "1"); self.until(lambda: "goes on from this step" in self.feed(d) if (d / ".trio/feed.jsonl").exists() else None); a.kill(); a.wait()
-        self.assertEqual(json.loads(self.req("GET", "/look?from=-1")[1])["story"]["next"], "It goes on from the same step when you press Run rounds.")
+        self.assertEqual(json.loads(self.req("GET", "/look?from=-1")[1])["story"]["next"], "It goes on from the same step when you press \"Run 1 round\".")
         (d / "BRIEF.md").write_text("a question, edited meanwhile"); self.at(d, "say", "HURRY"); n = len(self.calls()); self.at(d, "on", "claude"); self.at(d, "run", "--rounds", "1")
         self.assertEqual(len(self.calls()) - n, 3); r = json.loads((d / ".trio/rounds/001.json").read_text()); self.assertEqual((r["passed"], len(r["audits"]), r["lead"]), (True, 2, "claude")); self.assertEqual((d / "BRIEF.md").read_text(), "a question, edited meanwhile"); self.assertIn("jobs/pilot.sh", self.main_jobs())
         self.assertIn("HURRY", (self.ctl / "task-claude").read_text()); log = subprocess.run(["git", "-C", d, "status", "--porcelain"], text=True, capture_output=True).stdout; self.assertEqual(log, "")
@@ -737,6 +737,10 @@ class Many(Web):
         left = old(1, now + 9000)[0]; self.assertTrue(old(left - 10, now + 9000)[1]); self.assertFalse(old(left - 3, now + 9000)[1]); self.assertFalse(old(left - 10, now - 5)[1])  # it only started its new week
         old(left - 10, now + 9000); self.assertEqual(m.usual_drop("gemini"), 24); add(time.time() + 1, 2); self.assertEqual((m.took("gemini", "week", m.usage()), m.usual_drop("gemini")), ([2], 6))
 
+    def test_many_stop_all(self):
+        self.fast(); (self.ctl / "slow-ai").touch(); a = self.go(self.d, "run", "--rounds", "3"); self.until(lambda: self.one("study")["turn"]); b = self.go(self.ds[1], "run", "--rounds", "2"); self.until(lambda: self.one("b")["queued"])
+        self.assertEqual(self.do(do="stop-all"), 200); self.assertEqual((a.wait(60), b.wait(60)), (0, 0)); self.assertFalse(self.m.work()["on"]); self.assertFalse(any(x["busy"] for x in self.home()["studies"])); self.assertEqual(self.do(do="stop-all"), 200); self.assertFalse((self.ds[1] / ".trio/STOP").exists())
+
     def test_many_looks(self):
         m = self.m; p = str(self.d); one = lambda: next(x for x in m.studies() if x["path"] == p); m.set_look(p, "Is it so, or not?", "eye"); m.set_look(p, "Other question here?", "loop"); self.assertEqual((one()["ask"], one()["icon"]), ("Is it so, or not?", "eye"))  # an automatic one never replaces it
         self.assertEqual([m.good_ask(x) for x in ("Does it work at all?", "No question", "a " * 20 + "?", None)], ["Does it work at all?", "", "", ""]); self.assertEqual(self.do(do="icon", id=self.ids["study"], icon="wall"), 200); self.assertEqual(self.do(do="icon", id=self.ids["study"], icon="x"), 400); c = self.one("study"); self.assertEqual((c["icon"], c["ask"], c["passed"], c["turn"], c["queued"], c["story"]), ("wall", "Is it so, or not?", [], False, False, None))
@@ -927,10 +931,16 @@ class View(unittest.TestCase):
         def round_(n, *steps, fixes=0):
             for w, m in steps: st(f"Round {n}", w, 0); feed("claude: working with m"); feed("claude: done with m", m)
         A = [("propose", 6), ("critique", 5), ("work", 20), ("audit", 8)]; round_(1, *A); feed("round 1: blocked, claude is fixing"); round_(1, ("fix", 30), ("audit", 6)); feed("round 1: parked")
-        st("Round 2", "propose", 0); feed("claude: working with m"); self.assertEqual(s.ends(["claude"], 1, False, T[0]), {"none": "No estimate yet."}); feed("claude: done with m", 8); round_(2, *A[1:]); feed("round 2: blocked, claude is fixing"); round_(2, ("fix", 40), ("audit", 6)); feed("round 2: passed")
-        st("Round 3", "propose", 0); feed("claude: working with m"); self.assertEqual(mins(s.ends(["claude"], 1, False, T[0])), (8 + 5 + 20 + 8 + 40 + 8, 8 + 5 + 20 + 8 + 40 + 8)); self.assertEqual(mins(s.ends(["claude"], 0, False, T[0])), (41, 41)); self.assertEqual(s.ends(["claude"], 1, True, T[0]), {"none": "No estimate yet."}); self.assertIsNone(s.ends([], 1, False))
-        self.assertIn("longer than any", s.ends(["claude"], 1, False, T[0] + 9 * 60)["none"]); n = len(s.took["propose"]); feed("claude: unavailable, resting it. x", 50); round_(3, *A[1:2]); self.assertEqual(len(s.took["propose"]), n)  # a step that was cut off says nothing
+        st("Round 2", "propose", 0); feed("claude: working with m"); self.assertEqual(s.ends(["claude"], 1, False, T[0]), {"none": "First round on this PC, so no end time yet."}); feed("claude: done with m", 8); round_(2, *A[1:]); feed("round 2: blocked, claude is fixing"); round_(2, ("fix", 40), ("audit", 6)); feed("round 2: passed")
+        st("Round 3", "propose", 0); feed("claude: working with m"); self.assertEqual(mins(s.ends(["claude"], 1, False, T[0])), (8 + 5 + 20 + 8 + 40 + 8, 8 + 5 + 20 + 8 + 40 + 8)); self.assertEqual(mins(s.ends(["claude"], 0, False, T[0])), (41, 41)); self.assertEqual(s.ends(["claude"], 1, True, T[0]), {"none": "First round on this PC, so no end time yet."}); self.assertIsNone(s.ends([], 1, False))
+        e = s.ends(["claude"], 1, False, T[0] + 9 * 60); self.assertEqual((e["over"], e["step"], e["low"], e["top"], "about" in e), (True, "Propose", 6, 8, False)); n = len(s.took["propose"]); feed("claude: unavailable, resting it. x", 50); round_(3, *A[1:2]); self.assertEqual(len(s.took["propose"]), n)  # a step that was cut off says nothing
         feed('round 4: one more fix of round 3, claude leads "x"'); st("Round 4", "fix", 0); feed("claude: working with m"); self.assertEqual(mins(s.ends(["claude"], 2, True, T[0] + 60)), (48, 48))
+
+    def test_story_end_time_from_other_studies(self):
+        s = view.Story(); t = time.time(); s.add({"who": "trio", "t": t, "text": "Round 1", "step": "fix", "part": "Round 1"}); s.lead, s.fixes = "gemini", 2; go = lambda after=0: s.ends(["gemini"], 2, True, t + after * 60)
+        self.assertEqual(go(), {"none": "First round on this PC, so no end time yet."}); s.pool = {"fix": [m * 60 for m in (5, 40, 50)], "audit": [300, 600]}, {("fix", "gemini"): [600, 1200]}
+        e = go(); self.assertEqual((e["step"], e["low"], e["top"], round((e["about"] - t) / 60), round((e["slow"] - t) / 60)), ("Fix", 5, 50, 50, 60))  # two of its own are too few, so of any AI
+        s.pool[1]["fix", "gemini"].append(1800); e = go(12); self.assertEqual((e["low"], e["top"], round((e["about"] - t) / 60)), (10, 30, 30)); s.add({"who": "gemini", "t": t + 5, "text": "hello"}); e = go(31); self.assertEqual((e["over"], e["last"]), (True, t + 5))
 
     def test_story_every_model_that_answered(self):
         import trio; got = {"session": None}; ev = lambda m, **k: trio.read_event("claude", {"type": "assistant", "message": {"model": m, "content": []}} | k, got)
