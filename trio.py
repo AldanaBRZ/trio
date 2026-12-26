@@ -1221,6 +1221,17 @@ def work():
         "order": order + [p for p in here if p not in order]}
 
 
+def chosen(path):
+    """How the person wants this study to go on, if its next round has not begun yet: "fix", "smaller" … or "".
+    Such a study goes ahead of the resting ones, else the click seems to do nothing."""
+    meta = Path(path) / ".trio"
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        c = read_json(meta / "next.json", None)
+        if c and not c["sent"] and c["how"] != "pause" and c["after"] == (read_json(meta / "state.json", {}) or {}).get("round"):
+            return c["how"]
+    return ""
+
+
 def note_turn(path, began=None):
     """A study has done a round. Whose turn is next goes by this. With several at the same time the one
     that began last counts, so that a long round does not send the line back to the start."""
@@ -1757,7 +1768,7 @@ class Night:
         main, say_ = w["main"] if w["how"] == "one" else None, {p: t for p, (t, _) in why.items()}
         first, stops = main if main in free else None, ("busy", "short", "done")
         if not first and free and (not main or main not in why or w["others"] and why[main][1] != "done" and (two or why[main][1] not in stops)):
-            first = min(free, key=lambda p: (turn_rank(p), n["studies"].index(p)))
+            first = min(free, key=lambda p: (not chosen(p), turn_rank(p), n["studies"].index(p)))
         name = next((x["name"] for x in studies() if x["path"] == (first or main)), "Another study")
         for p in free:
             if p != first:
@@ -2914,7 +2925,9 @@ class Study:
                     return
                 other = ""
                 if not line.take():
-                    why = f"an experiment of {Line.holder('card') or 'another study'} comes first"
+                    who = Line.holder("card") or "another study"
+                    why = ("Trio Studio is finishing one thing for a film on the graphics card" if who == StudioCard.NAME
+                           else f"an experiment of {who} comes first")
                 else:
                     why = other = "" if (d / f"{id}.go").exists() else card_in_use(
                         self.cfg["jobs"].get("card_mb", 5000))
@@ -4219,10 +4232,11 @@ class Home:
         """The way of working for the home page, with who comes next and why the others wait."""
         w, now_ = work(), read_json(home() / "night-now.json", {})
         ids = {x["path"]: x["id"] for x in self.listed()}
-        line = sorted(ids, key=lambda p: (turn_rank(p), w["order"].index(p)))
+        first = lambda p: w["how"] == "one" and p == w["main"]
+        line = sorted(ids, key=lambda p: (not first(p), not chosen(p), turn_rank(p), w["order"].index(p)))
         return {k: w[k] for k in ("on", "how", "others", "size", "many", "shares")} | {
             "main": ids.get(w["main"]), "order": [ids[p] for p in w["order"] if p in ids], "line": [ids[p] for p in line],
-            "ended": bool(w.get("ended")), "works": locked(home() / "night.lock"), "cost": round_cost(self.limits.last),
+            "chosen": {ids[p]: how for p in ids if (how := chosen(p))}, "ended": bool(w.get("ended")), "works": locked(home() / "night.lock"), "cost": round_cost(self.limits.last),
             "why": {ids[p]: t for p, t in now_.get("why", {}).items() if p in ids},
             "kinds": {ids[p]: t for p, t in now_.get("kinds", {}).items() if p in ids}}
 
@@ -4480,6 +4494,38 @@ def studio_turn(when, check):
             line.leave()
 
 
+class StudioCard:
+    """The graphics card for a film. Experiments use the same line and always come first: a film never
+    stands in it, and lets one that waits in between two things that it makes."""
+    NAME = "Trio Studio"
+
+    def __init__(self):
+        self.line = Line("card", self.NAME)
+
+    def wanted(self):
+        return any(locked(t) for t in (home() / "card").glob("*.wait"))
+
+    def take(self):
+        """None once the card is this film's. Else why not yet, and when that may end."""
+        if self.wanted() or not self.line.take():
+            self.line.leave()
+            who = Line.holder("card")
+            ends = [e for x in studies() for f in (Path(x["path"]) / ".trio" / "jobs").glob("*.json")
+                    if (i := read_json(f, {}) or {}).get("status") == "running" and (e := (i.get("progress") or {}).get("end"))]
+            return {"why": f"An experiment of {who} is on the graphics card" if who and who != self.NAME else "An experiment comes first",
+                    "end": max(ends, default=None)}
+        if why := card_in_use(tomllib.loads(CONFIG)["jobs"].get("card_mb", 5000)):
+            self.line.leave()
+            return {"why": why[0].upper() + why[1:], "end": None}
+        return None
+
+    def fds(self):  # so the card stays taken for as long as the tool is open
+        return (self.line.held.fileno(),)
+
+    def leave(self):
+        self.line.leave()
+
+
 def studio_beside(team):
     """Why a film plan may not work beside the research rounds that run now, or ""."""
     return room(team, max(1, len(at_work())), what="A film plan beside the research needs")
@@ -4543,7 +4589,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
         return {"working": [{"name": x["name"], "part": x["story"]["part"], "end": (x["story"]["ends"] or {}).get("about")}
                             for x in busy], "beside": studio_beside(team) if at_work() and team else ""}
     apps = {"/api/" + m.key: m.factory(home() / m.key, studio_ask, studio_models, workspace_lock, studio_turn,
-                                       studio_budget, traffic, studio_call) for m in workspaces.MODES if m.factory}
+                                       studio_budget, traffic, studio_call, StudioCard,
+                                       lambda: read_json(home() / "local.json", {}) or {}) for m in workspaces.MODES if m.factory}
 
     def same(a, b):
         return hmac.compare_digest((a or "").encode(), b.encode())

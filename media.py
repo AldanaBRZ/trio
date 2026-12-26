@@ -7,8 +7,8 @@ import struct
 import subprocess
 import wave
 
-MOST = {"picture": 20_000_000, "sound": 40_000_000}
-TYPES = {"png": "image/png", "jpg": "image/jpeg", "wav": "audio/wav", "mp3": "audio/mpeg"}
+MOST = {"picture": 20_000_000, "sound": 40_000_000, "voice": 40_000_000, "music": 100_000_000, "clip": 200_000_000, "film": 1_000_000_000}
+TYPES = {"png": "image/png", "jpg": "image/jpeg", "wav": "audio/wav", "mp3": "audio/mpeg", "mp4": "video/mp4"}
 LOUD, PEAK, LIFT = -20, -1.5, 35  # the loudness of every sound, its highest peak, and the most to add, in dB
 
 
@@ -29,18 +29,32 @@ def picture(data):
     return {"kind": kind, "width": w, "height": h}
 
 
-def sound(data):
+def sound(data, most=185):
     try:
         with wave.open(io.BytesIO(data)) as f:
             long = f.getnframes() / f.getframerate()
     except (wave.Error, EOFError, ZeroDivisionError, struct.error):
         long = 0
-    if not 0.2 <= long <= 185:
+    if not 0.2 <= long <= most:
         raise ValueError("What came back is not a sound that Trio can play.")
     return {"kind": "wav", "seconds": round(long, 1)}
 
 
-CHECK = {"picture": picture, "sound": sound}
+def video(data):
+    """The length of an MP4 file, from its own header."""
+    i, long = data.find(b"mvhd"), 0
+    if data[4:8] == b"ftyp" and i > 0 and len(data) > i + 32:
+        try:
+            each, all_ = struct.unpack(">IQ", data[i + 24:i + 36]) if data[i + 4] else struct.unpack(">II", data[i + 16:i + 24])
+            long = all_ / each
+        except (struct.error, ZeroDivisionError):
+            pass
+    if not 0.2 <= long <= 3700:
+        raise ValueError("What came back is not a video that Trio can play.")
+    return {"kind": "mp4", "seconds": round(long, 2)}
+
+
+CHECK = {"picture": picture, "sound": sound, "voice": sound, "music": lambda data: sound(data, 300), "clip": video, "film": video}
 
 
 def even(data, find=shutil.which, run=subprocess.run):

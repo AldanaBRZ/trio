@@ -857,6 +857,18 @@ class Many(Web):
         f = self.d / ".trio/jobs/r1-pilot.json"; info = json.loads(f.read_text()); info["progress"]["state"] = "stuck"; f.write_text(json.dumps(info)); self.assertIn("looks stuck", look()["needs"][0]["text"])
         (self.ctl / "slow").unlink(); self.until(lambda: look()["ended"]); x = look(); self.assertLess(abs(x["ended"][0].pop("at") - time.time()), 60); self.assertEqual((x["ended"], x["live"], x["needs"]), ([{"id": "r1-pilot", "ok": True, "why": "", "answer": "It was 42."}], [], []))
 
+    def test_many_a_chosen_fix_goes_first(self):
+        m, (a, b, c) = self.m, map(str, self.ds); N = m.Night(); [(d / "BRIEF.md").write_text("a question") for d in self.ds]
+        real, busy = N.blocked, []; N.blocked = lambda p, u: ("It works already.", "busy") if p in busy else ("", "")
+        pick = lambda two=False: N.pick(m.in_force(), two)[0]
+        def choose(path, how="fix", sent=False, after=0): (Path(path) / ".trio/next.json").write_text(json.dumps({"after": after, "how": how, "sent": sent, "text": ""}))
+        m.change_plan(work=m.work() | {"on": True, "how": "one", "main": a, "order": [a, b, c]}); m.note_turn(c)
+        self.assertEqual(pick(), a); busy.append(a); self.assertEqual(pick(True), b)  # c had the last turn
+        choose(c); self.assertEqual(pick(True), c); w = self.home()["work"]; self.assertEqual((w["chosen"], w["line"][:2]), ({self.ids["c"]: "fix"}, [self.ids["study"], self.ids["c"]]))
+        busy.clear(); self.assertEqual(pick(), a); busy.append(a)  # the main study still comes first
+        for x in ({"sent": True}, {"after": 3}, {"how": "pause"}): choose(c, **x); self.assertEqual((pick(True), self.home()["work"]["chosen"]), (b, {}))
+        choose(c, "smaller"); m.change_plan(work=m.work() | {"how": "turns"}); self.assertEqual(pick(True), c); N.blocked = real
+
     def test_many_work_who_is_next(self):
         m, (a, b, c) = self.m, map(str, self.ds); N = m.Night(); [(d / "BRIEF.md").write_text("a question") for d in self.ds]; ids = self.ids; self.assertEqual((m.work()["how"], m.work()["on"], m.in_force()), ("turns", False, None))
         def seq(k, **x):
@@ -1144,6 +1156,13 @@ class View(unittest.TestCase):
         about = "WHAT THIS DOES, IN PLAIN WORDS\nIt starts a server on 127.0.0.1 six times. It asks\nsix prompts. " + "It says more here and there. " * 9 + "\nHOW LONG: about 10 to 25 minutes. That is a guess.\n\nMORE\nx"
         for given in (None, "x", [card]): d = e(given, "jobs/other.sh", about); self.assertEqual((d["what"], d["time"], d["why"], d["touches"], d["outcomes"], d["full"]), ("It starts a server on 127.0.0.1 six times. It asks six prompts. It says more here and there.", "about 10 to 25 minutes.", "", "", [], False))
         self.assertEqual((e(None, "x", "")["what"], view.answer({"answer": " It  works. "}), view.answer({"answer": "w " * 60}), view.answer([1]), view.answer(None)), ("", "It works.", "", "", ""))
+
+    def test_story_scout_and_library_open_in_place(self):
+        page = (Path(SRC).parent / "page.html").read_text(); parts, tiles = page.index('<div id="parts">'), page.index('<div id="tiles">'); home = page.index('<div id="studies">')
+        self.assertTrue(parts < home < tiles)
+        for k, name in (("scout", "Scout"), ("library", "Library")):  # the tile holds its own panel, so its name and its button are there once
+            tile = page[page.index(f'<div id="t{k}">'):]; tile = tile[:tile.index("</section>")]; self.assertGreater(page.index(f'<div id="t{k}">'), tiles)
+            self.assertIn(f'<section id="{k}" hidden', tile); self.assertIn(f'id="t{k}open" class="go" data-part="{k}" aria-controls="{k}"', tile); self.assertEqual(tile.count(f">{name}</h"), 1); self.assertEqual(page.count(f'id="{k}"'), 1)
 
     def test_story_page_has_no_function_twice(self):
         names = re.findall(r"^(?:async )?function (\w+)", (Path(SRC).parent / "page.html").read_text(), re.M); self.assertGreater(len(names), 30); self.assertEqual(sorted(names), sorted(set(names)))  # the second one would silently win

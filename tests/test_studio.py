@@ -677,6 +677,196 @@ class Makers(unittest.TestCase):
             self.assertFalse(self.s.kept.exists())
         self.assertIn("9%", self.s.get({"id": self.film["id"]})["media"][0]["why"])
 
+    # The programs on this computer, with a stand-in for each tool
+
+    FAKE = """#!/usr/bin/env python3
+import json, os, sys, time, wave
+from pathlib import Path
+script, out, place = Path(sys.argv[3]).stem, Path(sys.argv[4]), Path(sys.argv[5])
+note = lambda x: open(place / "calls.txt", "a").write(x + chr(10))
+note("open " + script)
+if (place / "broken").exists(): sys.exit(1)
+(out / "ready.json").write_text("{}")
+n = 1
+while (out / "alive").exists():
+    f = out / f"job-{n}.json"
+    if not f.exists(): time.sleep(.02); continue
+    j = json.loads(f.read_text()); note(json.dumps(j)); ok, more = True, {}
+    if (place / "slow").exists():
+        while (out / "alive").exists(): time.sleep(.02)
+        break
+    if "language" in j: more = {"words": [["Hi", 0.1, 0.4], ["there", 0.4, 0.9]]}
+    elif "BAD" in j["text"]: ok = False
+    else: (out / j["to"]).write_bytes((place / ("x." + j["to"].split(".")[1])).read_bytes())
+    (out / "t").write_text(json.dumps({"ok": ok} | more)); (out / "t").replace(out / f"done-{n}.json"); n += 1
+note("closed " + script)
+"""
+
+    def tools(self, *names):
+        self.place = self.tmp / "tool"
+        exe = self.place / ".venv/bin/python"
+        exe.parent.mkdir(parents=True)
+        exe.write_text(self.FAKE)
+        exe.chmod(0o755)
+        mp4 = b"\0\0\0\x18ftypisom" + bytes(12) + b"\0\0\0\x6cmvhd" + bytes(12) + struct.pack(">II", 1000, 2500) + bytes(80)
+        for kind, data in (("png", self.png), ("wav", self.wav), ("mp4", mp4)):
+            (self.place / ("x." + kind)).write_bytes(data)
+        self.where, self.why, self.want = {n: str(self.place) for n in names or studio.pc.TOOLS}, [], []
+        test = self
+
+        class Card:
+            def take(self): return test.why[0] if test.why else None
+            def wanted(self): return bool(test.want and test.want.pop(0))
+            def fds(self): return ()
+            def leave(self): test.left = True
+        self.s.card, self.s.places = Card, lambda: self.where
+        p = patch("draft.join", self.join); p.start(); self.addCleanup(p.stop)
+        self.joined = []
+
+    def join(self, film, media, lang, move, folder, load, check):
+        self.joined.append([{k: v and v["id"] for k, v in p.items() if k != "shot"} for p in studio.draft.parts(film, media, lang, move)])
+        (folder / "film.mp4").write_bytes((self.place / "x.mp4").read_bytes())
+        return "film.mp4", ["A note."]
+
+    def calls(self):
+        out = [x if x[0] != "{" else json.loads(x) for x in (self.place / "calls.txt").read_text().splitlines()]
+        (self.place / "calls.txt").write_text("")
+        return out
+
+    def story(self, *texts, music="Piano", languages="English"):
+        f = film() | {"languages": languages}
+        f["cut"] |= {"music": music, "shots": [dict(seconds=2, shot=t, voice="EN — Hi there\nES — Hola", fx="", id=c * 16) for t, c in zip(texts, "abcdef")]}
+        self.film = self.s.do({"do": "create", "film": f})["film"]
+
+    def draft(self, **more):
+        run = self.s.do({"do": "draft", "id": self.film["id"], "version": 1, "lang": "en", "move": True} | more)["round"]
+        return self.got(run)
+
+    def test_a_draft_film(self):
+        self.tools()
+        self.story("One", "Two")
+        d = self.s.get({"id": self.film["id"], "draft": "1", "move": "1"})
+        self.assertEqual((d["make"], d["langs"], d["missing"]), ({"picture": 2, "clip": 2, "voice": 2, "words": 2, "music": 1}, ["en"], []))
+        self.assertGreater(d["seconds"], self.s.get({"id": self.film["id"], "draft": "1"})["seconds"])
+        x = self.draft()
+        self.assertEqual((x["state"], x["makes"], x["seconds"], x["why"]), ("done", "film", 2.5, "A note."))
+        calls = self.calls()
+        # each tool opens once, and gets only a text and numbers
+        self.assertEqual([c for c in calls if isinstance(c, str)], [f"{w} run_{t}" for t in ("comfyui", "chatterbox", "whisper", "acestep") for w in ("open", "closed")])
+        jobs = [c for c in calls if isinstance(c, dict)]
+        self.assertEqual([j.get("text") for j in jobs], ["One", "Two", "One", "Two", "Hi there", "Hi there", None, None, "Piano"])
+        self.assertTrue(all(isinstance(v, int) or k in ("text", "to", "from", "language") for j in jobs for k, v in j.items()))
+        self.assertTrue(all(all(p[k] for k in ("picture", "clip", "voice")) for p in self.joined[0]))
+        self.assertEqual(self.sent, [])  # no plan was used
+        # again: all is there. With another text only what belongs to it is made
+        self.draft()
+        self.assertEqual(self.calls(), [])
+        f = self.s.get({"id": self.film["id"]})["film"]
+        f["cut"]["shots"][0]["shot"] = "New"
+        self.s.do({"do": "save", "id": self.film["id"], "version": 1, "film": f})
+        self.draft(version=2)
+        self.assertEqual([j["text"] for j in self.calls() if isinstance(j, dict)], ["New", "New"])
+        # a picture that ChatGPT made for the present text is newer, so it stays and is moved
+        run = self.make("chatgpt-picture", version=2)
+        self.got(run)
+        self.draft(version=2)
+        self.assertEqual([j.get("frames") for j in self.calls() if isinstance(j, dict)], [49])
+        self.assertEqual(self.joined[-1][0]["picture"], run)
+
+    def test_a_draft_goes_on(self):
+        self.tools()
+        self.story("One", "BAD", "Three")
+        x = self.draft(move=False)
+        got = {(m["shot"][:1], m["makes"]): m for m in self.s.get({"id": self.film["id"]})["media"]}
+        self.assertEqual((x["state"], got["b", "picture"]["state"], got["c", "picture"]["state"]), ("done", "failed", "done"))
+        self.assertIn("could not make this one", x["why"])
+        self.calls()
+        # an experiment waits: the tool closes after the present thing, and opens again later
+        self.story("One", "Two", music="")
+        self.want = [False, True]
+        self.draft(move=False)
+        self.assertEqual([c for c in self.calls() if isinstance(c, str)][:4], ["open run_comfyui", "closed run_comfyui", "open run_chatterbox", "closed run_chatterbox"])
+        self.want = [True]
+        self.story("One", "Two", music="")
+        self.draft(move=False)
+        self.assertEqual([c for c in self.calls() if isinstance(c, str)][:4], ["open run_comfyui", "closed run_comfyui"] * 2)
+        # one tool does not open, the others go on
+        self.where = {k: v for k, v in self.where.items() if k != "chatterbox"}
+        self.story("One", music="No music")
+        x = self.draft(move=False)
+        self.assertEqual((x["state"], x["why"][:7]), ("done", "A note."))
+        self.assertIsNone(self.joined[-1][0]["voice"])
+        self.assertIn("Chatterbox was not found", x["why"])
+
+    def test_a_draft_waits_stops_and_survives(self):
+        self.tools()
+        self.story("One", music="")
+        self.why = [{"why": "An experiment comes first", "end": 5}]
+        start = lambda: self.s.do({"do": "draft", "id": self.film["id"], "version": 1, "lang": "en", "move": False})["round"]
+        run = start()
+        self.until(lambda: self.s.active.get("why"))
+        self.assertEqual(self.s.get({})["active"]["why"]["end"], 5)
+        self.assertFalse(self.s.busy())
+        self.s.close()  # Trio loads a new version: the draft goes on afterwards
+        self.assertTrue(self.s.kept.is_file())
+        old, self.s = self.s, self.new()
+        self.s.card, self.s.places, self.why = old.card, old.places, []
+        self.s.resume()
+        run = self.s.active["round"]
+        self.assertEqual(self.got(run)["state"], "done")
+        self.assertFalse(self.s.kept.exists())
+        # the person stops it in the middle of something: the tool ends
+        self.calls()
+        self.story("One", music="")
+        (self.place / "slow").touch()
+        run = start()
+        self.until(lambda: "text" in (self.place / "calls.txt").read_text())
+        self.s.do({"do": "stop", "id": self.film["id"], "round": run})
+        self.assertEqual(self.got(run)["state"], "stopped")
+        self.until(lambda: "closed" in (self.place / "calls.txt").read_text())
+        self.assertTrue(self.left)
+
+    def until(self, fn):
+        end = time.time() + 5
+        while not fn():
+            self.assertLess(time.time(), end)
+            time.sleep(0.02)
+
+    def test_one_thing_on_this_computer(self):
+        self.tools("comfyui", "kokoro")
+        self.story("One")
+        names = {m["key"] for m in self.s.get({})["makers"]}
+        self.assertTrue({"wan-clip", "kokoro-voice", "chatgpt-picture"} <= names and "chatterbox-voice" not in names)
+        for maker, why in (("wan-clip", "picture first"), ("chatterbox-voice", "can't be started")):
+            with self.assertRaisesRegex(ValueError, why):
+                self.make(maker)
+        x = self.got(self.make("kokoro-voice"))
+        self.assertEqual((x["state"], x["lang"], self.calls()[1]["text"]), ("done", "es", "Hola"))
+        self.got(self.make("zimage-picture"))
+        x = self.got(self.make("wan-clip"))
+        self.assertEqual((x["state"], x["kind"], x["seconds"]), ("done", "mp4", 2.5))
+        self.assertEqual(self.s.get({"id": self.film["id"], "media": x["id"]})[1], "video/mp4")
+        # what comes back is checked, not trusted
+        (self.place / "x.png").write_bytes(b"no picture")
+        x = self.got(self.make("zimage-picture"))
+        self.assertEqual((x["state"], x["why"]), ("failed", "What came back is not a picture that Trio can show."))
+
+    def test_texts_for_a_draft(self):
+        import draft
+        self.assertEqual([studio.pc.spoken("EN — Hi: you\nES — Hola\nmás", x) for x in ("en", "es")], ["Hi: you", "Hola\nmás"])
+        self.assertEqual(studio.pc.spoken("En casa. Es tarde", "es"), "En casa. Es tarde")
+        self.assertEqual([studio.pc.frames(s) for s in (1, 2, 5, 40)], [25, 49, 121, 121])
+        for said, want in (("Spanish (Latin America)", ["es"]), ("English and Spanish", ["en", "es"]), ("", ["en"])):
+            self.assertEqual(draft.languages({"languages": said}), want)
+        self.assertEqual([draft.quiet(x) for x in ("", "Silence.", "No music", "Silence before the reveal, then piano")], [True, True, True, False])
+        rows = draft.lines("A small paper boat drifts across the quiet lake, carrying its own light.", [], 0, 4)
+        self.assertEqual(" ".join(t for _, _, t in rows), "A small paper boat drifts across the quiet lake, carrying its own light.")
+        self.assertEqual([t for _, _, t in rows], ["A small paper boat drifts across the", "quiet lake, carrying its own light."])
+        self.assertEqual([t for _, _, t in draft.lines("A small boat finds its way across the lake. Then it stops.", [], 0, 4)],
+                         ["A small boat finds its", "way across the lake.", "Then it stops."])  # no word on its own
+        self.assertEqual("".join(t for _, _, t in draft.lines("x" * 90, [], 0, 4)), "x" * 90)
+        self.assertTrue(all(a < b and len(t) < 45 for a, b, t in rows) and all(x[1] <= y[0] for x, y in zip(rows, rows[1:])))
+
     def test_shot_identifiers(self):
         shots = [dict(seconds=1, shot="x", voice="", fx="", id="a" * 16)] * 2
         with self.assertRaises(ValueError):
@@ -722,7 +912,7 @@ class Makers(unittest.TestCase):
         self.assertIn('approval_policy="never"', a)
         self.assertEqual([x for x in a if x.startswith("apps.")], ["apps._default.enabled=false", "apps.connector_x.enabled=true"])
         self.assertEqual(b[b.index("--disable") + 1], "apps")
-        for f in (ROOT / "makers").glob("*.py"):  # a maker starts nothing by itself
+        for f in {*(ROOT / "makers").glob("*.py")} - {ROOT / "makers" / "pc.py"}:  # a maker starts nothing by itself; pc.py only the scripts in pc/
             self.assertNotRegex(f.read_text(), r"subprocess|os\.system|popen|exec\(|eval\(")
 
 

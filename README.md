@@ -120,6 +120,32 @@ keeps it in the film's folder. A sound's original is kept too; if `ffmpeg` is fo
 as loud as the others. For sounds, only the Sound app of your ChatGPT is on. All other GPT steps in Trio run
 without any connected app.
 
+**A draft film on your own computer.** If you have the programs below, "Make a draft film" makes a rough
+version of the whole film without using a plan: a picture for each shot, a moving clip of it (or a slow zoom),
+the voices, subtitles and quiet music, joined into one video. It asks once and says about how long it takes.
+Pictures and sounds that fit their text are kept, also those from ChatGPT or Gemini. You see each step, can
+stop it, and after a restart it goes on where it was. An experiment of a study always goes first on the
+graphics card: a film waits, and gives way between two steps.
+
+| Name in the file | Program | What it makes | It looks for |
+|---|---|---|---|
+| `comfyui` | [ComfyUI](https://github.com/comfyanonymous/ComfyUI) | pictures, clips | the models Z-Image Turbo and Wan 2.2 5B, in its `models` folder |
+| `chatterbox` | [Chatterbox](https://github.com/resemble-ai/chatterbox) | English voice | its model, already downloaded |
+| `kokoro` | [Kokoro](https://github.com/hexgrad/kokoro) | Spanish voice | its model, already downloaded |
+| `whisper` | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) | times for the subtitles | `large-v3` in its `models` folder |
+| `acestep` | [ACE-Step](https://github.com/ace-step/ACE-Step) | music | its model, already downloaded |
+
+Install them yourself, each in a folder of its own with a `.venv`. Then say where they are in
+`.home/local.json`. Trio never searches your disk, and offers only what it finds there:
+
+```json
+{"comfyui": "/mnt/c/tools/ComfyUI", "kokoro": "/mnt/c/tools/kokoro"}
+```
+
+Joining also needs `ffmpeg`. Trio runs a fixed script from `pc/` for each program. An AI's text for a shot goes
+in as data, never as a command or a path. Programs are told to stay offline, are opened when they are needed
+and closed afterwards. They run as you, not in a sandbox, so use only versions that you trust.
+
 To add a maker, write one small file in `makers/` and name it in `makers/__init__.py`. That file says how.
 
 "Delete film" moves its files to `studio-trash/` beside `studio/`. Nothing is erased.

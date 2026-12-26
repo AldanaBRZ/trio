@@ -10,6 +10,11 @@ studies/
 **/studio/.edit
 **/studio/plan.json
 **/studio-trash/
+**/studio/*/media*
+**/studio/times.json
+**/studio/choices.json
+**/studio-cache/
+local.json
 results/
 reference/
 *.log

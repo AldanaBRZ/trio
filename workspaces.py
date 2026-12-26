@@ -1,7 +1,7 @@
 """Pages behind the same local Trio login. Only code in this registry can add a mode."""
 from html import escape
 from typing import NamedTuple
-from makers import MAKERS
+from makers.pc import TOOLS
 from studio import Studio
 
 
@@ -20,8 +20,9 @@ MODES = (
     Workspace("research", "Trio Research", "page.html"),
     Workspace("studio", "Trio Studio", "studio.html", Studio),
 )
-FILES = ("trio.py", "view.py", "workspaces.py", "studio.py", "media.py", "switcher.html", "makers/__init__.py",
-         *(f"makers/{m.__name__.split('.')[-1]}.py" for m in MAKERS.values()),
+FILES = ("trio.py", "view.py", "workspaces.py", "studio.py", "media.py", "draft.py", "switcher.html", "makers/__init__.py",
+         "makers/chatgpt_picture.py", "makers/chatgpt_sound.py", "makers/gemini_picture.py", "makers/pc.py", "pc/base.py",
+         *(f"pc/run_{tool}.py" for tool in TOOLS),
          *(mode.filename for mode in MODES))
 
 
