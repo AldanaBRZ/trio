@@ -29,6 +29,12 @@ Anthropic, OpenAI or Google.
    If the only fault is a sentence that says more than was shown, the author writes just that sentence again
    and Trio puts it in, without any other change. Who objected checks it. The summary of the round shows
    the old and the new sentence. Code, data, numbers and the plan never change this way.
+   **Small first checks** get a gentler rule. Such a check only shows if something works or can be read. It
+   is blocked only for harm, for a wrong description of what you approve, or for a likely fault that gives a wrong
+   go-ahead nobody would notice. Everything else goes on the list of known faults, and has to be
+   answered as soon as a pilot or a main run is handed in. A round is a small check only if you chose "Try again,
+   smaller" and it hands in nothing but checks. If an auditor doubts it, the full rule holds. The
+   page says which rule was used, and the numbers of such a check never count as a result.
 6. **Fix.** Blocked work goes back to the lead, twice at most.
 7. **Done.** Work that passes is merged. Work that does not is set aside on its own branch, and
    the page asks how to go on: try again smaller, one more fix of the same work, or something

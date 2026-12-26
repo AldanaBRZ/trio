@@ -1260,6 +1260,51 @@ class Many(Web):
         self.at(self.d, "run", "--rounds", "1"); self.assertEqual(self.choose("fix")[0], 200); self.record(2); r = look(); self.assertEqual((r[1]["from"], r[2]["from"], len(r[1]["left"]), len(r[2]["left"])), (None, 1, 2, 4))  # nobody called them fixed
         (self.ctl / "always").unlink(); self.assertEqual(self.choose("smaller")[0], 200); self.record(3); r = look(); self.assertEqual((r[3]["from"], r[3]["passed"], r[3]["problems"]), (2, True, [])); self.at(self.d, "run", "--rounds", "1"); self.assertEqual(look()[4]["from"], None)
 
+    def say_audit(self, by): (self.ctl / "audit.json").write_text(json.dumps(by))
+
+    def small_round(self, role="check", audit=None, choice="smaller"):
+        """A round that was set aside, the person's choice, and the next round with an experiment of this role."""
+        self.fast(); f = self.d / ".trio/config.toml"; f.write_text(re.sub(r"max_fixes = \d", "max_fixes = 0", f.read_text())); (self.ctl / "block").touch(); (self.ctl / "always").touch(); self.at(self.d, "run", "--rounds", "1")
+        [(self.ctl / x).unlink() for x in ("block", "always")]; (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh"} | ({"role": role} if role else {})]}))
+        self.say_audit(audit or dict.fromkeys(trio.AIS, {"small": True})); self.assertEqual(self.choose(choice)[0], 200); self.record(2)
+        return json.loads((self.d / ".trio/rounds/002.json").read_text())
+
+    def test_small_text_and_kind(self):
+        a, b = trio.audit_task(False), trio.audit_task(True); self.assertIs(a, trio.AUDIT); self.assertIn(trio.FULL_RULE, a); self.assertNotIn("gentler", a); self.assertNotIn(trio.FULL_RULE, b)
+        for x in ("Always block on harm outside", "line by line: block if it is missing", "Block if a script needs more", "In doubt if a fault needs interference, block"): self.assertIn(x, a); self.assertIn(x, b)
+        e = lambda *r: {"experiments": [{"script": f"jobs/{i}.sh", "role": x} for i, x in enumerate(r)]}; f = trio.only_checks; self.assertTrue(f(e("check"), ["jobs/0.sh"])); self.assertTrue(f(e("check", "check"), ["jobs/0.sh"]))
+        for s, x in ((e("check", "pilot"), ["jobs/0.sh"]), (e("main"), ["jobs/0.sh"]), (e("Check"), ["jobs/0.sh"]), (e(None), ["jobs/0.sh"]), (e("check"), ["jobs/0.sh", "jobs/other.sh"]), (e("check"), []), ({}, ["jobs/0.sh"]), ({"experiments": "check"}, ["jobs/0.sh"]), (None, [])): self.assertFalse(f(s, x), (s, x))
+
+    def test_small_check_leaves_faults_open(self):
+        r = self.small_round(audit=dict.fromkeys(trio.AIS, {"small": True, "known": [{"text": "A rare one", "place": "a.py:1", "when": "in a pilot"}]})); self.assertEqual((r["passed"], r["small"], r["rule"], len(r["audits"])), (True, True, "small", 1))
+        s = trio.Study(self.d); self.assertTrue([k for k in s.known_now() if k["text"] == "A rare one" and k["from_check"]]); self.assertIn("never count as a result", (self.d / "LOG.md").read_text())
+        d = json.loads(self.req("GET", "/research")[1]); self.assertEqual([x["rule"] for x in d["rounds"]], ["small", "full"]); j, = self.look()["jobs"]; self.assertEqual((j["kind"], j["small"]), ("Small first check", True))
+        seen = [json.loads(p.read_text())["files"]["TASK.md"] for p in self.ctl.glob("seen-*-*")]; self.assertTrue(any(trio.SMALL_RULE in x for x in seen)); self.assertTrue(any(trio.SMALL_WORK in x and "is the step to carry out" in x for x in seen))
+        self.at(self.d, "approve", "r2-pilot"); (self.ctl / "short").unlink(); self.at(self.d, "run", "--rounds", "1"); r = json.loads((self.d / ".trio/rounds/003.json").read_text()); self.assertEqual(r["rule"], "full")  # the next round is an ordinary one
+        t = (self.ctl / "task-gpt").read_text() + (self.ctl / "task-claude").read_text() + (self.ctl / "task-gemini").read_text(); self.assertIn("results/r2-pilot", t); self.assertIn("never a result of the study", t); self.assertIn("so its numbers are not a result", (self.d / "LOG.md").read_text())
+
+    def test_small_pilot_main_and_unnamed_stay_strict(self):
+        r = self.small_round("pilot"); self.assertEqual((r["rule"], len(r["audits"])), ("full", 1)); seen = [json.loads(p.read_text())["files"]["TASK.md"] for p in self.ctl.glob("seen-*-*")]; self.assertFalse(any(trio.SMALL_RULE in x for x in seen))
+        self.assertTrue(any(x.count(trio.AUDIT) == 1 for x in seen)); self.assertEqual(self.look()["jobs"][0]["kind"], "Pilot")
+
+    def test_small_without_the_choice_stays_strict(self):
+        r = self.small_round("check", choice="else"); self.assertEqual((r["rule"], r.get("small")), ("full", None)); self.assertFalse(any(trio.SMALL_RULE in p.read_text() for p in self.ctl.glob("task-*")))
+
+    def test_small_doubt_brings_the_full_rule(self):
+        r = self.small_round(audit=dict.fromkeys(trio.AIS, {})); self.assertEqual((r["rule"], r["small"], len(r["audits"]), r["passed"]), ("full", False, 1, True))
+        seen = [json.loads(p.read_text())["files"]["TASK.md"] for p in self.ctl.glob("seen-*-*")]; self.assertEqual(sum(trio.SMALL_RULE in x for x in seen), 2)
+
+    def test_small_fault_blocks_a_pilot(self):
+        K, f = {"id": "r2-K1", "text": "a", "by": "gpt", "fixed": False, "real": False, "round": 2, "from_check": True}, trio.known_after; say = lambda **k: {"gpt": {"known_now": [{"id": "r2-K1"} | k]}}
+        stuck = lambda a, **k: len(trio.stuck_on(f([K], a, 3, **k))); self.assertEqual(stuck({"gpt": {}}, bigger=True), 1); self.assertEqual(stuck({"gpt": {}}), 0); self.assertEqual(stuck(say(realistic=False), bigger=True), 0); self.assertEqual(stuck(say(realistic=True), bigger=True), 1); self.assertEqual(stuck(say(fixed=True), bigger=True), 0)
+        one = f([K], {"gpt": {}}, 3, bigger=True); self.assertEqual(len(trio.stuck_on(f(one, say(realistic=False), 3, bigger=True))), 0); plain = {k: v for k, v in K.items() if k != "from_check"}; self.assertEqual(f([plain], {"gpt": {}}, 3, bigger=True), [plain])  # an ordinary known fault is as before
+        old = f([plain | {"id": "r1-P2"}], {}, 3, small=True); self.assertTrue(old[0]["from_check"])
+
+    def test_small_known_fault_through_a_pilot_round(self):
+        self.small_round(audit=dict.fromkeys(trio.AIS, {"small": True, "known": [{"text": "A rare one", "place": "a.py:1", "when": "in a pilot"}]})); (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh", "role": "pilot"}]}))
+        self.say_audit(dict.fromkeys(trio.AIS, {})); self.at(self.d, "run", "--rounds", "1"); r = json.loads((self.d / ".trio/rounds/003.json").read_text()); self.assertEqual((r["rule"], r["passed"]), ("full", False)); self.assertTrue(any(k.get("unanswered") for k in r["known"]))
+        self.assertIn(trio.FROM_CHECK.strip()[:60], "".join(p.read_text().replace("\\n", "\n").replace('\\"', '"') for p in self.ctl.glob("seen-*-*")))
+
     def test_many_old_rounds_in_the_summary(self):
         self.fast(); f = self.d / ".trio/config.toml"; f.write_text(re.sub(r"max_fixes = \d", "max_fixes = 0", f.read_text())); (self.ctl / "block").touch(); (self.ctl / "always").touch(); self.at(self.d, "run", "--rounds", "2"); g = [self.d / f".trio/rounds/{n:03}.json" for n in (1, 2)]
         for p in g: r = json.loads(p.read_text()); [r.pop(k, None) for k in ("problems", "from", "cut")]; r["summary"] = {"summary": "s", "plain_summary": "Nothing was measured yet. The check waits.", "open_problems": ["odd"]}; p.write_text(json.dumps(r))
