@@ -810,7 +810,7 @@ def known_faults(records, hand, chosen):
             if x["id"] in out:
                 if x["fixed"] and (r["passed"] or out[x["id"]]["aside"] and out[x["id"]]["root"] == top):
                     out[x["id"]]["fixed"] = n
-            elif not x["fixed"]:
+            elif not x["fixed"] and ("-S" not in x["id"] or x.get("real")):  # a small remark is not a fault
                 out[x["id"]] = {k: x[k] for k in ("id", "text", "place", "when")} | {
                     "full": "", "by": [x["by"]], "round": n, "root": top, "aside": not r["passed"], "fixed": 0}
     for f in out.values():
@@ -829,6 +829,45 @@ def known_faults(records, hand, chosen):
     for f in out.values():
         want = chosen.get(f["id"])
         f["state"] = "fixed" if f["fixed"] else want if want in ("next", "left") else "open"
+    return list(out.values())
+
+
+def small_remarks(records, hand, chosen):
+    """What the auditors called minor, from the rounds that are part of the study, and from the newest one.
+    A round that goes on with an earlier one has been read again, so its remarks replace those."""
+    part = lambda k: hand.get(k) if isinstance(hand.get(k), dict) else {}
+    out, root, words, same = {}, {}, part("small"), part("same")
+    for r in records:
+        n = r["round"]
+        root[n] = top = root.get(r.get("fix_of"), r.get("fix_of") or n)
+        for x in r.get("known") or []:
+            if x["id"] in out and x.get("real"):
+                del out[x["id"]]  # it turned out to be a fault, and is on that list
+            elif x["id"] in out and x["fixed"] and r["passed"]:
+                out[x["id"]]["fixed"] = n
+        if not r["audits"] or not r["passed"] and r is not records[-1]:
+            continue
+        out = {k: f for k, f in out.items() if f["root"] != top or f["fixed"] or chosen.get(k) == "next"}
+        count = 0
+        for by, a in r["audits"][-1].items():
+            for text in a.get("minor") if isinstance(a.get("minor"), list) else []:
+                count += 1
+                if old := next((f for f in out.values() if f["full"] == str(text)), None):
+                    old["by"] += [by] * (by not in old["by"])
+                else:
+                    out[f"r{n}-S{count}"] = {"id": f"r{n}-S{count}", "text": "", "place": "", "when": "", "full": str(text), "by": [by],
+                                             "round": n, "root": top, "aside": not r["passed"], "fixed": 0, "note": "", "small": True}
+    for k, to in same.items():
+        if k in out and to in out and k != to:
+            f = out.pop(k)
+            out[to]["full"] += "\n\n" + f["full"]
+            out[to]["by"] += [b for b in f["by"] if b not in out[to]["by"]]
+    for k, f in list(out.items()):
+        if words.get(k) is False:  # it is about work that is not there any more
+            del out[k]
+            continue
+        f |= {x: str(v) for x, v in (words.get(k) if isinstance(words.get(k), dict) else {}).items() if x in ("text", "place", "when")}
+        f["state"] = "fixed" if f["fixed"] else w if (w := chosen.get(k)) in ("next", "left") else "open"
     return list(out.values())
 
 
@@ -2320,13 +2359,19 @@ class Study:
         mark = [(str(f), f.stat().st_mtime_ns) for f in files if f.exists()]
         if mark != getattr(self, "known_mark", None):
             hand, chosen = (x if isinstance(x, dict) else {} for x in (read_json(f, {}) for f in files[-2:]))
-            self.known_list = known_faults([r for f in files[:-2] if (r := read_json(f))], hand, chosen)
+            records = [r for f in files[:-2] if (r := read_json(f))]
+            self.known_list, self.small_list = known_faults(records, hand, chosen), small_remarks(records, hand, chosen)
             self.known_mark = mark
         return self.known_list
 
+    def small(self):
+        """The small remarks of the auditors. The AIs see only those that the person wants fixed."""
+        self.known()
+        return self.small_list
+
     def want(self, ids, to):
         """What the person wants done about these known faults: "next", "left", or "open" again."""
-        there = {f["id"]: f for f in self.known()}
+        there = {f["id"]: f for f in self.known() + self.small()}
         if to not in ("next", "left", "open") or not isinstance(ids, list) or not ids or not all(
                 isinstance(i, str) and i in there and there[i]["state"] != "fixed" for i in ids):
             raise ValueError("That fault is not open any more.")
@@ -2340,7 +2385,7 @@ class Study:
             **({"wish": True} if f["state"] == "next" else {}),
             **({"note": "from a round that was set aside, so check first if it still holds"} if f["aside"] else {}),
             **({"left": "the person decided to leave it"} if f["state"] == "left" else {})}
-            for f in self.known() if f["state"] != "fixed" and f["full"] not in besides]
+            for f in self.known() + [f for f in self.small() if f["state"] == "next"] if f["state"] != "fixed" and f["full"] not in besides]
 
     @staticmethod
     def shown(known):
@@ -3776,7 +3821,7 @@ class Page:
         return {"question": self.view.question((s.dir / "BRIEF.md").read_text()),
                 "declined": no, "running": [j["id"] for j in s.state["jobs"] if j["status"] == "waiting" and (
                     i := s.job_now(j["id"])) and i["status"] in ("finished", "failed")],
-                "claims": found, "loose": loose, "results": results, "rounds": self.rounds(s), "known": [f | {"place": f["place"] or fault_place(f["full"])} for f in s.known()]}
+                "claims": found, "loose": loose, "results": results, "rounds": self.rounds(s), **{k: [f | {"place": f["place"] or fault_place(f["full"])} for f in xs] for k, xs in (("known", s.known()), ("small", s.small()))}}
 
     def start(self, s, *args):
         with self.guard:

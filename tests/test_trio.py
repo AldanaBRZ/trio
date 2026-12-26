@@ -196,6 +196,26 @@ class Loop(Base):
         self.assertEqual([(f["id"], f["state"], f["fixed"], f["aside"]) for f in out], [("r1-P1", "left", 0, True), ("r2-P1", "fixed", 3, True), ("r4-P1", "fixed", 6, False), ("r4-P3", "open", 0, False), ("r7-P1", "fixed", 9, True)])
         self.assertEqual((out[0]["text"], out[0]["full"], out[0]["note"]), ("It fails.", "a.py:3 fails\n\nsame as a", "replaced")); self.assertEqual(trio.fault_place(out[0]["full"]), "a.py:3")
 
+    def test_faults_small_remarks(self):
+        import trio
+        R = lambda n, ok, minor, **m: {"round": n, "passed": ok, "audits": [{by: {"blocking": [], "minor": x} for by, x in minor.items()}], **m}
+        recs = [R(1, False, {"gpt": ["gone with its round"]}), R(2, True, {"gpt": ["a", "b"], "gemini": ["a", "c"]}), R(3, True, {"gpt": ["d"]}, known=[{"id": "r2-S2", "fixed": True, "text": "b", "place": "", "when": "", "by": "gpt"}]),
+                R(4, True, {"gpt": ["e"]}, fix_of=3), R(5, False, {"gpt": ["f"]})]
+        ids = lambda xs: [(f["id"], f["full"], f["by"], f["state"], f["aside"]) for f in xs]
+        self.assertEqual(ids(trio.small_remarks(recs, {}, {"r2-S1": "left"})), [("r2-S1", "a", ["gpt", "gemini"], "left", False), ("r2-S2", "b", ["gpt"], "fixed", False), ("r2-S4", "c", ["gemini"], "open", False), ("r4-S1", "e", ["gpt"], "open", False), ("r5-S1", "f", ["gpt"], "open", True)])
+        out = trio.small_remarks(recs, {"small": {"r2-S1": {"text": "Plain."}, "r5-S1": False}, "same": {"r2-S4": "r2-S1"}}, {})
+        self.assertEqual([(f["id"], f["text"], f["full"]) for f in out], [("r2-S1", "Plain.", "a\n\nc"), ("r2-S2", "", "b"), ("r4-S1", "", "e")])
+        bad = recs + [R(6, True, {}, known=[{"id": "r4-S1", "fixed": False, "real": True, "text": "e", "place": "", "when": "", "by": "gpt"}])]  # an auditor calls it realistic after all
+        self.assertNotIn("r4-S1", [f["id"] for f in trio.small_remarks(bad, {}, {})]); self.assertEqual([f["id"] for f in trio.known_faults(bad, {}, {})], ["r4-S1"]); self.assertEqual(trio.known_faults(recs, {}, {}), [])
+
+    def test_faults_small_remark_reaches_the_round_only_when_chosen(self):
+        import trio
+        self.audits(**dict.fromkeys(trio.AIS, {"minor": ["A word is misspelt."]})); self.cli("run", "--rounds", "1"); s = trio.Study(self.d)
+        f, = s.small(); self.assertEqual((f["id"], f["state"], s.known(), s.known_now()), ("r1-S1", "open", [], []))
+        s.want(["r1-S1"], "next"); self.assertEqual([(x["id"], x["wish"]) for x in s.known_now()], [("r1-S1", True)])
+        self.audits(**dict.fromkeys(trio.AIS, {"known_now": [{"id": "r1-S1", "fixed": True, "realistic": False, "why": "checked"}]})); self.cli("run", "--rounds", "1")
+        self.assertEqual(([(x["id"], x["state"], x["fixed"]) for x in s.small()], s.known(), s.known_now()), ([("r1-S1", "fixed", 2)], [], []))
+
     def test_round_job_and_protected_files(self):
         self.cli("run", "--rounds", "1")
         s = self.state(); self.assertEqual((s["round"], s["jobs"][0]["status"]), (1, "waiting"))
