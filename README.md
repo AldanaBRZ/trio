@@ -23,7 +23,8 @@ Anthropic, OpenAI or Google.
 3. **Discuss** (optional). Authors answer their critics, who may then change their scores. The
    best-scored proposal goes ahead, led by its author.
 4. **Work.** The lead does it in its own copy of the study, with the objections in hand.
-5. **Audit.** The other two try to break it.
+5. **Audit.** The other two try to break it. A fault stops the work if, in normal use, it could change
+   a result, mislead you, lose data or touch safety. An unlikely one goes on the list of known faults.
 6. **Fix.** Blocked work goes back to the lead, twice at most.
 7. **Done.** Work that passes is merged. Work that does not is set aside on its own branch, and
    the page asks how to go on: try again smaller, one more fix of the same work, or something
@@ -32,6 +33,12 @@ Anthropic, OpenAI or Google.
 If a step needs an experiment, the AIs write a script for it. You read it and approve
 or decline it. Trio runs only the version that passed the audit, and keeps its log. If you decline,
 the AIs read your reason in the next round.
+
+**Known faults** on a study's page lists what is not fixed: unlikely faults that did not stop the work,
+and faults that were left when a round was set aside. "Fix it in the next round" hands one to the AIs as
+your wish, and "Leave it" takes it off their list of things to fix. A fault counts as fixed only when an
+auditor has checked it. One that becomes realistic later stops the work then. The approval of an
+experiment names the known faults in its script.
 
 ## What you need
 
@@ -82,22 +89,29 @@ plans offered in December 2026, so you may have to change them, there or under S
    a portable JSON copy of the brief, team, current cut and notes. Import creates
    a separate project. Keep the actual media and past rounds separately.
 
-Studio uses the CLI models in `CONFIG` in `trio.py`. Claude planning needs Claude
-Code 2.1.248 or later for restricted mode. The available model names depend on
-your subscriptions. Changes in a research study's settings remain local to that
-study. The two workspaces share a login, the normal round queue and plan reserves.
-Studio never starts an overnight plan, experiment, paid media API call or purchase.
-If another round has the turn, try again after it finishes.
+Studio uses the models that you last chose under Settings, or those in `CONFIG` in `trio.py`.
+Claude planning needs Claude Code 2.1.248 or later for restricted mode. The two workspaces share a
+login and your saved reserves, and otherwise stay apart: a film is not a study, and "Stop all" in
+Research does not stop it. Studio never starts an overnight plan, experiment, paid media API call or
+purchase.
+
+If a research round works when you press "Plan with Trio", you choose: work beside it now, if every AI
+has enough left for both, or wait until the round ends. A plan that waits goes before the next research
+round, also after a restart, and you can stop the waiting. If Trio is closed while a plan works, the
+plan is shown as stopped.
 
 **Keep spending off.** Use personal subscription sign-ins. Turn off usage credits
 in Claude, automatic reload in ChatGPT and AI credit overages in Antigravity.
-Studio requires confirmation before each round. It checks both the five-hour and
-weekly allowances before planning and review. A failed reading, a nonzero or
-unknown Codex credit balance or a remaining allowance at or below the larger of 20% and your
-saved reserve blocks the step. Drafts that have already returned remain available.
+Studio requires confirmation before each round. Before planning and again before review, each AI
+needs more than 20% of every limit that its plan reports, or more than your saved reserve if that is
+higher. A limit that a plan does not have is left out, but at least one must have been read. So a plan
+stops before it could use paid credits, also if you have some. An AI that has less, or whose reading
+failed, is left out and named, if two others can work. Drafts that have already returned remain available.
 Trio cannot verify every provider-side setting or predict how much one request
 will consume. Use the manual editor if your sign-in or billing is uncertain.
 The Research scheduler retains its own existing limit decisions.
+
+"Delete film" moves its files to `studio-trash/` beside `studio/`. Nothing is erased.
 
 Films and saved rounds live under `studio/` inside `TRIO_HOME` (by default
 `.home/studio/`). They stay out of Research's study list, library and scout.
@@ -162,7 +176,7 @@ stops other programs. An experiment's results go into its study before its next 
   or for an experiment that takes longer than a round. Your saved limits hold again afterwards. It says
   why each study waits, and ends with a report. It keeps the PC awake while it runs, never approves an
   experiment and never uses a free reset. A study that needs an experiment's result first stops there.
-  If you allow it, two studies work at the same time while every AI has clearly enough left for both.
+  If you allow it, two to four studies work at the same time while every AI has clearly enough left for all of them.
 - **A limit in the middle of a round.** When the lead runs out, the round waits for the reset and
   goes on from the same step, also after a restart. Such a round is not a failed one.
 - **The stop rule.** After two failed audits in a row, a study stops and asks how to go on. You can

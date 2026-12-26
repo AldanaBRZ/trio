@@ -8,6 +8,8 @@ studies/
 **/studio/*/film.json
 **/studio/*/round-*.json
 **/studio/.edit
+**/studio/plan.json
+**/studio-trash/
 results/
 reference/
 *.log

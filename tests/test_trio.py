@@ -67,6 +67,9 @@ elif "single most valuable" in task or "research question in AI" in task: r = {"
 elif phase == "reply": r = {"replies": [{"review": "R1", "answer": "conceded"}, "odd"], "plan": "better plan" if me == "gemini" else None}
 elif phase == "rescore": r = {"scores": [{"id": p["id"], "score": 9 if p["proposal"]["title"] == "Gamma" else 5, "why": "good evidence"} for p in json.load(open("_trio/discussion.json"))] + [{"id": "P9", "score": 10}, 7, {"id": "P1", "score": 99}]}
 elif "Score 0-10" in task: r = {"reviews": [{"id": p["id"], "score": 5, "strongest_objection": "o"} for p in json.load(open("_trio/proposals.json"))]}
+elif "Try to break it" in task and (ctl / "audit.json").exists():
+    r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []} | json.loads((ctl / "audit.json").read_text()).get(me, {})
+    k = Path("_trio/known.json"); (ctl / f"seen-{me}.json").write_text(k.read_text() if k.exists() else "[]")
 elif "Try to break it" in task and (ctl / "block").exists() and ((ctl / "always").exists() or me == "gemini" and not (ctl / "blocked").exists()): (ctl / "blocked").touch(); r = {"verdict": "block", "checked": ["ran it"], "blocking": ["seed is wrong"], "minor": []}
 elif "Try to break it" in task: r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []}
 else:
@@ -137,6 +140,62 @@ class Base(unittest.TestCase):
 
 
 class Loop(Base):
+    def audits(self, **by):
+        import trio
+        (self.ctl / "audit.json").write_text(json.dumps(by))
+
+    def faults(self):
+        import trio
+        return {f["id"]: f for f in trio.Study(self.d).known()}
+
+    def test_faults_unlikely_passes_and_is_listed(self):
+        import trio
+        self.audits(**dict.fromkeys(trio.AIS, {"known": [{"text": "Another program could change the file.", "place": "jobs/pilot.sh:3", "when": "Only if two programs write at once."}]}))
+        self.cli("run", "--rounds", "1"); s = trio.Study(self.d)
+        self.assertTrue(s.last_record()["passed"]); f, = s.known()
+        self.assertEqual((f["id"], f["state"], f["aside"], f["place"], f["by"]), ("r1-K1", "open", False, "jobs/pilot.sh:3", f["by"]))
+        self.assertEqual([x["text"] for x in trio.in_script(s.known(), "jobs/pilot.sh", "echo")], [f["text"]])  # for the approval card
+        self.assertEqual(trio.in_script(s.known(), "jobs/other.sh", "echo"), [])
+
+    def test_faults_wish_reaches_the_round_and_only_an_audit_fixes_it(self):
+        import trio
+        one = {"known": [{"text": "A rare fault.", "place": "a.py:1", "when": "rarely"}]}
+        self.audits(**dict.fromkeys(trio.AIS, one)); self.cli("run", "--rounds", "1")
+        s = trio.Study(self.d); s.want(["r1-K1"], "left"); self.assertEqual(self.faults()["r1-K1"]["state"], "left")
+        s.want(["r1-K1"], "open"); s.want(["r1-K1"], "next")
+        for bad in ([], ["r9-K1"], "r1-K1"): self.assertRaises(ValueError, s.want, bad, "next")
+        self.assertIn("The person wants", s.about_known(s.known_now())); self.assertTrue(s.known_now()[0]["wish"])
+        self.audits(); self.cli("run", "--rounds", "1")  # no auditor says that it is fixed
+        self.assertEqual(self.faults()["r1-K1"]["state"], "next")
+        seen = [json.loads(f.read_text()) for f in self.ctl.glob("seen-*.json")]
+        self.assertTrue(any(x and x[0]["id"] == "r1-K1" and x[0]["wish"] and "by" not in x[0] for x in seen))
+        yes = {"known_now": [{"id": "r1-K1", "fixed": True, "realistic": False, "why": "checked"}]}
+        self.audits(**dict.fromkeys(trio.AIS, yes)); self.cli("run", "--rounds", "1")
+        f = self.faults()["r1-K1"]; self.assertEqual((f["state"], f["fixed"], len(self.faults())), ("fixed", 3, 1))
+        self.assertRaises(ValueError, s.want, ["r1-K1"], "next")
+
+    def test_faults_one_that_became_realistic_blocks(self):
+        import trio
+        self.audits(**dict.fromkeys(trio.AIS, {"known": [{"text": "A rare fault.", "place": "a.py:1", "when": "rarely"}]})); self.cli("run", "--rounds", "1")
+        self.audits(**dict.fromkeys(trio.AIS, {"known_now": [{"id": "r1-K1", "fixed": False, "realistic": True, "why": "now it can happen"}]}))
+        self.cli("run", "--rounds", "1"); s = trio.Study(self.d); rec = s.last_record()
+        self.assertFalse(rec["passed"]); self.assertGreater(len(rec["audits"]), 1); self.assertEqual(self.faults()["r1-K1"]["state"], "open")
+
+    def test_faults_realistic_one_blocks_and_stays_on_the_list(self):
+        import trio
+        self.audits(**dict.fromkeys(trio.AIS, {"verdict": "block", "blocking": ["The number is wrong."]}))
+        self.cli("run", "--rounds", "1"); s = trio.Study(self.d); self.assertFalse(s.last_record()["passed"])
+        f = s.known(); self.assertTrue(f and all(x["aside"] and x["state"] == "open" and x["id"].startswith("r1-P") for x in f))
+
+    def test_faults_of_older_rounds(self):
+        import trio
+        P = lambda i, t, fixed: {"id": f"P{i}", "by": "gpt", "text": t, "fixed": fixed}; R = lambda n, ok, **m: {"round": n, "passed": ok, "audits": [{"gpt": {"blocking": m.pop("b", [])}}], **m}
+        recs = [R(1, False, b=["a.py:3 fails", "same as a"]), R(2, False, b=["c"]), R(3, True, fix_of=2), R(4, False, problems=[P(1, "d", False), P(2, "e", True)]),
+                R(5, False, fix_of=4, problems=[P(1, "d", False), P(2, "e", True), P(3, "g", False)]), R(6, True, fix_of=5, problems=[P(1, "d", True), P(2, "e", True), P(3, "g", False)]), R(7, False, b=["h"])]
+        out = trio.known_faults(recs, {"same": {"r1-P2": "r1-P1"}, "known": {"r1-P1": {"text": "It fails."}}, "fixed": {"7": 9, "1": "replaced"}}, {"r1-P1": "left"})
+        self.assertEqual([(f["id"], f["state"], f["fixed"], f["aside"]) for f in out], [("r1-P1", "left", 0, True), ("r2-P1", "fixed", 3, True), ("r4-P1", "fixed", 6, False), ("r4-P3", "open", 0, False), ("r7-P1", "fixed", 9, True)])
+        self.assertEqual((out[0]["text"], out[0]["full"], out[0]["note"]), ("It fails.", "a.py:3 fails\n\nsame as a", "replaced")); self.assertEqual(trio.fault_place(out[0]["full"]), "a.py:3")
+
     def test_round_job_and_protected_files(self):
         self.cli("run", "--rounds", "1")
         s = self.state(); self.assertEqual((s["round"], s["jobs"][0]["status"]), (1, "waiting"))

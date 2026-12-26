@@ -247,7 +247,13 @@ trust the account: open the files, run the code, re-derive the numbers, open the
 citations. Look for claims without evidence, bugs that would change a result, leakage,
 cherry-picking, missing controls, and scripts in jobs/ that touch anything outside the study.
 Your copy is thrown away, so report problems and do not fix them.
-Block only on things that make the work wrong, unsafe or misleading. That includes a "short",
+Block on a fault if, in normal use of this study on this computer, it could change a result,
+mislead the reader, lose data or touch safety. A fault that needs an unlikely condition, such as
+another program changing the files during the run or somebody tampering with them on purpose, does
+not block: report it in "known". However unlikely, always block on harm outside the study's folder
+or to other people's data, and on an experiment that does something that matters and that its
+description for approval leaves out. In doubt between the two, block and say why.
+Misleading includes a "short",
 "points", "did", "findings", "answer" or plain_summary that claims more than was shown: the person reads those first. It also
 includes a step in stages.json marked "done" without evidence that holds, a finding from
 _trio/library.json that was used without a new check here, and an entry under "library" in the
@@ -256,12 +262,18 @@ line by line: block if it is missing, wrong, or leaves out a risk, for the perso
 Block as well if a script's progress.json holds or hints at results.
 If _trio/problems.json is there, it lists what auditors blocked on earlier, each with an id.
 Check each one yourself in this work, and give it in "earlier" as fixed or not. If one is not
-fixed and still makes the work wrong, unsafe or misleading, the verdict is "block". Do not
+fixed and still blocks by the rule above, the verdict is "block". Do not
 repeat it in "blocking", which is for new problems only.
+If _trio/known.json is there, it lists known faults that did not block so far. Do not report one of
+them again. In "known_now", give each one that this work fixed, checked by you, and each one that has
+become realistic, for example because a bigger experiment now depends on it: that one blocks now.
 End with only this JSON:
 {"verdict": "pass" or "block", "checked": ["what you actually ran or opened"],
  "earlier": [{"id": "P1", "fixed": true or false, "why": "..."}],
  "blocking": ["..."], "minor": ["..."],
+ "known": [{"text": "the fault in one plain sentence of at most 30 everyday words", "place": "file and
+ lines", "when": "when it would matter, at most 25 words"}],
+ "known_now": [{"id": "...", "fixed": true or false, "realistic": true or false, "why": "..."}],
  "plain": [{"text": "one sentence of at most 25 everyday words", "weight":
  "could change the conclusion" or "detail"}],
  "way": "fix" or "smaller" or "else" or "run" or "skip" or "", "way_why": "at most 30 everyday words"}
@@ -274,9 +286,18 @@ round takes only the smallest useful part) or "else" (a new round tries somethin
 pass work with an experiment: "run" or "skip". "way_why" names the reason in this case, not a
 general one. If the facts do not favour one way, leave "way" empty and say why in "way_why"."""
 
+KNOWN = """
+_trio/known.json lists known faults of this study that did not stop its work. Fix one if you work on
+that place anyway, and do not spend a step on them alone."""
+
+WISHED = """
+The person wants the faults with "wish": true in _trio/known.json fixed in this round. That is worth
+the step, or a part of it. Only an auditor can call them fixed."""
+
 FIX = """\
 The auditors blocked your work. Their reports are in _trio/audits.json. _trio/problems.json, if
-it is there, lists every problem so far and whether an auditor found it fixed. Fix what is right.
+it is there, lists every problem so far and whether an auditor found it fixed. In _trio/known.json,
+the faults with "blocks_now": true must be fixed too. Fix what is right.
 Where an auditor is wrong, leave the work and explain why, with evidence.
 End with only this JSON, with the other fields as before, for the work as it is now:
 {"summary": "...", "disagreements": "...", "open_problems": "...", "library": [],
@@ -734,6 +755,94 @@ def problems_after(old, audits):
         out += [{"id": f"P{len(out) + i + 1}", "by": by, "text": str(b), "fixed": False}
                 for i, b in enumerate(a.get("blocking") or [])]
     return out
+
+
+def known_after(old, audits, n):
+    """The known faults of a study in round n, after one more audit. New ones are added to them."""
+    out = [dict(k) for k in old]
+    for k in out:
+        said = [x for a in audits.values() for x in (a.get("known_now") if isinstance(a.get("known_now"), list) else [])
+                if isinstance(x, dict) and x.get("id") == k["id"]]
+        if done := [x["fixed"] for x in said if isinstance(x.get("fixed"), bool)]:
+            k["fixed"] = all(done)
+        if any(x.get("realistic") is True for x in said):
+            k["real"] = True
+    new = [(by, x) for by, a in audits.items() for x in (a.get("known") if isinstance(a.get("known"), list) else [])]
+    count = sum(k["id"].startswith(f"r{n}-K") for k in out)
+    for by, x in new:
+        x = x if isinstance(x, dict) else {"text": x}
+        if (text := str(x.get("text") or "").strip()) and not any(k["text"] == text[:1500] and not k["fixed"] for k in out):
+            count += 1
+            out.append({"id": f"r{n}-K{count}", "round": n, "by": by, "fixed": False, "real": False,
+                        **{f: str(x.get(f) or "").strip()[:1500] for f in ("text", "place", "when")}})
+    return out
+
+
+def stuck_on(known):
+    """Known faults that have become realistic and are not fixed. They block."""
+    return [k for k in known or [] if k.get("real") and not k["fixed"]]
+
+
+def known_faults(records, hand, chosen):
+    """Every fault that an audit left in a study, worked out from the saved rounds, oldest first. A fault
+    is fixed only when a later audit said so. `aside`: its round was set aside, so it is about work
+    that is not part of the study, and nobody has checked if it still holds. `hand` has plain sentences
+    for older rounds, and which entries are the same fault. `chosen` is what the person wants."""
+    part = lambda k: hand.get(k) if isinstance(hand.get(k), dict) else {}
+    out, root, gone, words, same = {}, {}, part("fixed"), part("known"), part("same")
+    for r in records:
+        n, last = r["round"], r["audits"][-1] if r["audits"] else {}
+        root[n] = top = root.get(r.get("fix_of"), r.get("fix_of") or n)
+        if r["passed"] and "fix_of" in r and "problems" not in r:  # an older version kept no list
+            for f in out.values():
+                if f["root"] == top:
+                    f["fixed"] = n
+        for p in r["problems"] if "problems" in r else problems_after([], last):
+            k = f"r{top}-{p['id']}"
+            if k in out:
+                out[k]["fixed"] = n if p["fixed"] else 0
+                if r["passed"]:
+                    out[k]["aside"] = False
+            elif not p["fixed"]:
+                out[k] = {"id": k, "text": "", "place": "", "when": "", "full": p["text"], "by": [p["by"]], "round": n,
+                          "root": top, "aside": not r["passed"], "fixed": 0}
+        for x in r.get("known") or []:
+            if x["id"] in out:
+                if x["fixed"] and (r["passed"] or out[x["id"]]["aside"] and out[x["id"]]["root"] == top):
+                    out[x["id"]]["fixed"] = n
+            elif not x["fixed"]:
+                out[x["id"]] = {k: x[k] for k in ("id", "text", "place", "when")} | {
+                    "full": "", "by": [x["by"]], "round": n, "root": top, "aside": not r["passed"], "fixed": 0}
+    for f in out.values():
+        if not f["fixed"] and isinstance(m := gone.get(str(f["round"])), int):
+            f["fixed"] = m
+        w = words.get(f["id"]) if isinstance(words.get(f["id"]), dict) else {}
+        f |= {k: str(w[k]) for k in ("text", "place", "when") if w.get(k)}
+        f["note"] = m if isinstance(m := gone.get(str(f["round"])), str) else ""
+    for k, to in same.items():
+        if k in out and to in out and k != to:
+            f = out.pop(k)
+            out[to]["full"] += "\n\n" + f["full"]
+            out[to]["by"] += [b for b in f["by"] if b not in out[to]["by"]]
+            if not f["fixed"]:
+                out[to]["fixed"] = 0
+    for f in out.values():
+        want = chosen.get(f["id"])
+        f["state"] = "fixed" if f["fixed"] else want if want in ("next", "left") else "open"
+    return list(out.values())
+
+
+def fault_place(text):
+    """The files that an auditor's sentence names, for a fault without a place of its own."""
+    return ", ".join(dict.fromkeys(re.findall(r"\b(?:_trio/)?[\w/.-]+\.(?:py|sh|md|json)\b(?::[\d\u2013,:-]*\d)?", text)[:3]))
+
+
+def in_script(known, script, text):
+    """The known faults in an experiment's script and in the study's files that it uses."""
+    files = {script, *re.findall(r"\b[\w/.-]+\.(?:py|sh)\b", text)}
+    names = {f for f in files if f == script or "/" in f and not f.startswith("/")}
+    return [{"text": f["text"] or f["full"], "when": f["when"], "aside": f["aside"], "state": f["state"]} for f in known
+            if f["state"] != "fixed" and any(re.search(rf"(?<![\w/-]){re.escape(x)}\b", f["place"] + " " + f["full"]) for x in names)]
 
 
 def go_on_text(how, n, words="", old=None):
@@ -2195,6 +2304,44 @@ class Study:
         f = self.meta / "rounds" / f"{self.state['round']:03}.json"
         return json.loads(f.read_text()) if f.exists() else None
 
+    def known(self):
+        """The known faults of this study. Worked out anew only when a file has changed."""
+        files = sorted((self.meta / "rounds").glob("*.json")) + [self.meta / "told.json", self.meta / "faults.json"]
+        mark = [(str(f), f.stat().st_mtime_ns) for f in files if f.exists()]
+        if mark != getattr(self, "known_mark", None):
+            hand, chosen = (x if isinstance(x, dict) else {} for x in (read_json(f, {}) for f in files[-2:]))
+            self.known_list = known_faults([r for f in files[:-2] if (r := read_json(f))], hand, chosen)
+            self.known_mark = mark
+        return self.known_list
+
+    def want(self, ids, to):
+        """What the person wants done about these known faults: "next", "left", or "open" again."""
+        there = {f["id"]: f for f in self.known()}
+        if to not in ("next", "left", "open") or not isinstance(ids, list) or not ids or not all(
+                isinstance(i, str) and i in there and there[i]["state"] != "fixed" for i in ids):
+            raise ValueError("That fault is not open any more.")
+        write_json(self.meta / "faults.json", read_json(self.meta / "faults.json", {}) | dict.fromkeys(ids, to))
+
+    def known_now(self, besides=()):
+        """The list at the start of a round, as the round keeps it, without the problems that it works on."""
+        besides = {p["text"] for p in besides}
+        return [{k: f[k] for k in ("id", "place", "when", "round")} | {
+            "text": f["text"] or f["full"], "by": f["by"][0], "fixed": False, "real": False,
+            **({"wish": True} if f["state"] == "next" else {}),
+            **({"note": "from a round that was set aside, so check first if it still holds"} if f["aside"] else {}),
+            **({"left": "the person decided to leave it"} if f["state"] == "left" else {})}
+            for f in self.known() if f["state"] != "fixed" and f["full"] not in besides]
+
+    @staticmethod
+    def shown(known):
+        """That list for an AI's folder, without who found what."""
+        return {"known__json": [{k: v for k, v in x.items() if k not in ("by", "real")} | (
+            {"blocks_now": True} if stuck_on([x]) else {}) for x in known]} if known else {}
+
+    @staticmethod
+    def about_known(known):
+        return (KNOWN if known else "") + (WISHED if any(k.get("wish") for k in known or []) else "")
+
     def choice_made(self):
         """What the person chose for the newest round, if it was set aside."""
         f = self.meta / "next.json"
@@ -2274,7 +2421,7 @@ class Study:
             f"\"{old['proposals'][0]['proposal']['title']}\"")
         best = {k: v for k, v in old["proposals"][0].items() if k in ("author", "id", "proposal", "score")}
         best |= {"reviews": [], "asked": []}
-        rec = {"round": n, "began": time.time(), "proposals": [best], "audits": [], "steps": self.steps, "fix_of": was,
+        rec = {"round": n, "began": time.time(), "proposals": [best], "audits": [], "steps": self.steps, "fix_of": was, "known": self.known_now(old.get("problems") or problems_after([], old["audits"][-1])),
                "problems": old.get("problems") or problems_after([], old["audits"][-1]),
                "routine": {"cheaper": False, "why": "fixes always go to the main model"}}
         self.step("fix")
@@ -2285,8 +2432,10 @@ class Study:
 
     def propose(self, task):
         """Everyone proposes alone, attacks the others' proposals, and then discusses."""
+        known = self.known_now()
+
         def one(a):
-            out = self.call(a, self.copy(f"{a}-propose"), task, "title")
+            out = self.call(a, self.copy(f"{a}-propose", **self.shown(known)), task + self.about_known(known), "title")
             self.talk("proposal", a, ["everyone"], out)
             return out
         self.step("propose")
@@ -2437,7 +2586,7 @@ class Study:
         ranked = self.propose(PROPOSE + ("\nExperiments that wait for the person's approval, so without a result yet: "
                                          + ", ".join(names) if names else ""))
         best = ranked[0]
-        rec = {"round": n, "began": time.time(), "proposals": ranked, "audits": [], "steps": self.steps, "problems": []}
+        rec = {"round": n, "began": time.time(), "proposals": ranked, "audits": [], "steps": self.steps, "problems": [], "known": self.known_now()}
         if choice and choice["how"] == "smaller":
             rec["from"] = choice["after"]
         if q := best["proposal"].get("needs_human"):
@@ -2523,7 +2672,7 @@ class Study:
                 diff, audits = self.git("diff", "HEAD", o["ref"]), {}
                 shown = [{"id": p["id"], "problem": p["text"], "called_fixed": p["fixed"]}
                          for p in rec.get("problems") or []]
-                more = {"problems__json": shown} if shown else {}
+                more = ({"problems__json": shown} if shown else {}) | self.shown(rec.get("known"))
 
                 def audit(a):
                     out = self.call(a, self.copy(f"{a}-audit", o["ref"], chosen__json=best["proposal"],
@@ -2539,8 +2688,10 @@ class Study:
                 rec["audits"].append(audits)
                 if "problems" in rec:  # not in a round that an older version began
                     rec["problems"] = problems_after(rec["problems"], audits)
+                    rec["known"] = known_after(rec.get("known") or [], audits, n)
                 o["audits"] = audits
-                passed = all(a["verdict"] == "pass" and not a.get("blocking") for a in audits.values())
+                passed = all(a["verdict"] == "pass" and not a.get("blocking") for a in audits.values()
+                             ) and not stuck_on(rec.get("known"))
                 if passed or not o["tries"]:
                     return close(passed)
                 o.update(at="fix", begun=False, tries=o["tries"] - 1)
@@ -2549,7 +2700,7 @@ class Study:
             fix, folder = o["at"] == "fix", self.meta / "copies" / f"{lead}-work"
             if not (o.get("begun") and folder.exists()):
                 folder = self.copy(f"{lead}-work", o.get("ref") or "HEAD", chosen__json=best["proposal"],
-                                   critiques__json=[unnamed(v) for v in best["reviews"]], **extra)
+                                   critiques__json=[unnamed(v) for v in best["reviews"]], **extra, **self.shown(rec.get("known")))
                 if fix:
                     for name, data in (("summary", o["summary"]), ("audits", {
                             f"auditor {i + 1}": v for i, v in enumerate(o["audits"].values())}),
@@ -2560,7 +2711,7 @@ class Study:
             # Written down only after the first try, so that a clean start gets no such note.
             write_json(self.meta / "open.json", o | {"begun": True})
             self.phase, easy = o["at"], not fix and o["easy"]  # a fix is always for the main model
-            summary = self.ask_lead(o, folder, FIX if fix else WORK + (ROUTINE if easy else ""), easy)
+            summary = self.ask_lead(o, folder, (FIX if fix else WORK + (ROUTINE if easy else "")) + self.about_known(rec.get("known")), easy)
             if not summary:
                 if rec["audits"]:
                     return close(False, cut=True)
@@ -2617,6 +2768,7 @@ class Study:
         for a, r in last.items():
             lines += [f"- {a} objects: {b}" for b in r.get("blocking") or []]
             lines += [f"- {a} notes: {b}" for b in r.get("minor") or []]
+        lines += [f"- Known fault, not fixed: {k['text']}" for k in rec.get("known") or [] if k["round"] == n and not k["fixed"]]
         blocked = sum(any(a["verdict"] != "pass" or a.get("blocking") for a in x.values())
                       for x in rec["audits"])
         lines.append(f"- Done with the {'cheaper' if rec['routine']['cheaper'] else 'main'} model, "
@@ -3175,7 +3327,7 @@ class Page:
             r = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None)
             text = s.git("show", f"{j['commit']}:{j['script']}")
             about = re.match(r"(?:#!.*\n)?\s*((?:#.*\n?)+)", text)
-            jobs.append({"id": j["id"], "script": j["script"],
+            jobs.append({"id": j["id"], "script": j["script"], "known": in_script(s.known(), j["script"], text),
                          "run": i and {"status": i["status"], "why": i["why"], "other": i.get("other"),
                                        "at": i["at"]}, "text": text,
                          "about": (words := re.sub(r"(?m)^#+ ?", "", about[1]).strip() if about else ""),
@@ -3213,7 +3365,7 @@ class Page:
 
     def mark(self, s):
         """Changes when the page has to read the rounds and results again."""
-        files = [s.dir / "CLAIMS.md", s.dir / "BRIEF.md", s.meta / "told.json", s.meta / "roles.json", s.meta / "rounds"]
+        files = [s.dir / "CLAIMS.md", s.dir / "BRIEF.md", s.meta / "told.json", s.meta / "roles.json", s.meta / "faults.json", s.meta / "rounds"]
         got = [f.stat().st_mtime_ns if f.exists() else 0 for f in [*files, *sorted((s.meta / "rounds").glob("*.json"))[-50:]]]
         jobs = [(j["id"], j["status"], s.declined(j["id"]), (s.job_now(j["id"]) or {}).get("status")) for j in s.state["jobs"]]
         return hashlib.sha256(repr((got, jobs, sorted(k for k, _ in s.changed_results(self.digest)))).encode()).hexdigest()[:16]
@@ -3552,7 +3704,7 @@ class Page:
                     "at": mark / 1e9, "began": rec.get("began"), **self.view.told(did),
                     **self.view.short(did), "experiments": did.get("experiments"), "problems": rec.get("problems"), "cut": bool(rec.get("cut")),
                     "left": [self.view.sentence(t) for t in (
-                        [p["text"] for p in rec["problems"] if not p["fixed"]] if "problems" in rec else
+                        [p["text"] for p in rec["problems"] if not p["fixed"]] + [k["text"] for k in stuck_on(rec.get("known"))] if "problems" in rec else
                         [str(b) for v in last.values() for b in v.get("blocking") or []])],
                     "summary": str(did.get("summary") or ""),
                     "next": did.get("open_problems") if isinstance(did.get("open_problems"), str)
@@ -3614,7 +3766,7 @@ class Page:
         return {"question": self.view.question((s.dir / "BRIEF.md").read_text()),
                 "declined": no, "running": [j["id"] for j in s.state["jobs"] if j["status"] == "waiting" and (
                     i := s.job_now(j["id"])) and i["status"] in ("finished", "failed")],
-                "claims": found, "loose": loose, "results": results, "rounds": self.rounds(s)}
+                "claims": found, "loose": loose, "results": results, "rounds": self.rounds(s), "known": [f | {"place": f["place"] or fault_place(f["full"])} for f in s.known()]}
 
     def start(self, s, *args):
         with self.guard:
@@ -3702,6 +3854,8 @@ class Page:
                 self.start(s, "run", "--rounds", "1")
         elif what == "decline":
             s.decline(str(q.get("id")), str(q.get("reason") or ""))
+        elif what == "faults":
+            s.want(q.get("ids"), q.get("to"))
         elif what == "undecline":
             s.undecline(str(q.get("id")))
         elif what == "brief":
