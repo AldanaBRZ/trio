@@ -3197,6 +3197,7 @@ class Page:
                           "what": "This study stays as it is."}]}
         return {"id": about["id"], "close": close, "name": s.name, "question": r["plain"] or r["question"], "stage": stage,
                 "ask": about.get("ask", ""), "icon": about.get("icon", ""), "color": about["color"], "turn": turn,
+                "fable": any("fable" in self.models(s, "claude")[k] for k in ("using", "using_easy")),
                 "queued": busy and not turn, "round": s.state["round"], "passed": [x["passed"] for x in reversed(rounds)], "on": on,
                 "finding": next((x["text"] for x in r["known"]["findings"] if x["checked"]), ""), "events": self.news(s, rounds, ended, busy),
                 "stages": [{"name": x["plain"] or x["name"], "status": x["status"]} for x in r["stages"]],
@@ -3899,11 +3900,13 @@ class Home:
             if isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 100:
                 raise ValueError("Give a whole number from 0 to 100.")
             return x
-        keep, shares = q.get("keep") or {}, q.get("shares") or {}
-        new = {"keep": {a: number(keep.get(a)) for a in AIS},
-               "shares": {x["path"]: number(shares[x["id"]]) for x in self.listed() if x["id"] in shares}}
-        if shares and not sum(new["shares"].values()):
-            raise ValueError("At least one study needs a share.")
+        new, shares = {}, q.get("shares") or {}  # what is not named stays as it is
+        if "keep" in q or "shares" not in q:
+            new["keep"] = {a: number((q.get("keep") or {}).get(a)) for a in AIS}
+        if "shares" in q:
+            new["shares"] = {x["path"]: number(shares[x["id"]]) for x in self.listed() if x["id"] in shares}
+            if shares and not sum(new["shares"].values()):
+                raise ValueError("At least one study needs a share.")
         change_plan(**new)
 
     def work(self):
