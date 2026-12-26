@@ -1,5 +1,5 @@
 """Tests with stand-ins for claude, codex and agy. Run: python3 tests/test_trio.py"""
-import http.client, importlib.util, json, os, re, shutil, signal, subprocess, sys, tempfile
+import fcntl, http.client, importlib.util, json, os, re, shutil, signal, subprocess, sys, tempfile
 import threading, time, unittest
 from pathlib import Path
 
@@ -622,6 +622,16 @@ class Many(Web):
         for w in ("claude", "gpt", "gemini"): self.assertNotIn(w, (t / "library.json").read_text().lower())
         f = next(x["file"] for x in got if x["kind"] == "tool"); self.assertEqual((t / "library" / f).read_text(), "print(1)\n"); self.assertEqual(subprocess.run(["git", "-C", b, "ls-files", "_trio"], text=True, capture_output=True).stdout, "")
         self.assertEqual(self.req("POST", "/do", {"do": "library-out", "id": m["id"]})[0], 200); self.assertEqual(self.req("POST", "/do", {"do": "library-out", "id": m["id"]})[0], 400); self.assertNotIn(m["id"], [x["id"] for x in self.home()["library"]])
+
+    def test_many_library_two_rounds_end_together(self):
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import trio; print('ready', flush=True); trio.add_to_library(sys.argv[2], sys.argv[2], {'round': 1, 'passed': False, 'summary': {}, 'audits': [{'gpt': {'blocking': [f'{k} ' + 'x' * 500 for k in range(40)]}}]}, None)"
+        f = self.t / "home/library.jsonl"; f.parent.mkdir(exist_ok=True)
+        with open(self.t / "home/library.lock", "a") as lock:  # as if another round were writing just now
+            fcntl.flock(lock, fcntl.LOCK_EX); ps = [subprocess.Popen([sys.executable, "-c", code, str(Path(SRC).parent), name], env=self.env, stdout=subprocess.PIPE, text=True) for name in ("one", "two", "three")]
+            for p in ps: self.assertEqual(p.stdout.readline(), "ready\n")
+            time.sleep(1); self.assertEqual([p.poll() for p in ps], [None] * 3); self.assertFalse(f.exists())
+        for p in ps: p.communicate(timeout=30); self.assertEqual(p.returncode, 0)
+        lines = [json.loads(x) for x in f.read_text().splitlines()]; self.assertEqual(len({x["id"] for x in lines}), 120); self.assertEqual(len(lines), 120)
 
     def test_many_library_from_failed_rounds(self):
         self.fast(); (self.ctl / "shelf").touch(); (self.ctl / "block").touch(); (self.ctl / "always").touch(); self.at(self.d, "run", "--rounds", "1"); lib = self.home()["library"]

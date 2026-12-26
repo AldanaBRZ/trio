@@ -1199,11 +1199,20 @@ def too_low(ais, rows=None):
 # The library is for all studies. Only this script adds to it, after a round has ended. The AIs
 # get a copy of what the other studies added.
 
+@contextlib.contextmanager
+def shelf(change=False):
+    """Hold the library file: several studies can end a round at the same moment."""
+    home().mkdir(parents=True, exist_ok=True)
+    with open(home() / "library.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX if change else fcntl.LOCK_SH)
+        yield home() / "library.jsonl"
+
+
 def library():
-    f = home() / "library.jsonl"
     out = {}
-    for x in f.read_text().splitlines() if f.exists() else []:
-        x = json.loads(x)
+    with shelf() as f:
+        lines = f.read_text().splitlines() if f.exists() else []
+    for x in map(json.loads, lines):
         out[x["id"]] = out.get(x["id"], {}) | x  # a later line can only take an entry out
     names = {x["path"]: x["name"] for x in studies()}  # a study can have a new name by now
     return [x | {"study": names.get(x["path"], x["study"])} for x in out.values() if not x.get("out")]
@@ -1245,7 +1254,7 @@ def add_to_library(path, study, rec, show):
             for v in audits.values():
                 for b in v.get("blocking") or []:
                     add("mistake", "", b, f"audit in round {n}", fixed=rec["passed"])
-    with open(home() / "library.jsonl", "a") as f:
+    with shelf(True) as at, open(at, "a") as f:
         f.writelines(json.dumps(x) + "\n" for x in new)
 
 
@@ -3981,13 +3990,15 @@ class Home:
         elif q["do"] == "library-out":
             if not any(x["id"] == q.get("id") for x in library()):
                 raise ValueError("That entry is not in the library.")
-            append(home() / "library.jsonl", {"id": q["id"], "out": True})
+            with shelf(True) as f:
+                append(f, {"id": q["id"], "out": True})
         elif q["do"] == "library-in":
             f = home() / "library.jsonl"
             if not f.exists() or not any(x.get("id") == q.get("id") and x.get("title") is not None
                                          for x in map(json.loads, f.read_text().splitlines())):
                 raise ValueError("That entry is not known.")
-            append(f, {"id": q["id"], "out": False})
+            with shelf(True) as f:
+                append(f, {"id": q["id"], "out": False})
         elif q["do"] == "forget":
             gone = {x["path"]: x["id"] for x in self.listed() if x["id"] == q.get("study")}
             with study_list() as known:
