@@ -142,6 +142,11 @@ class Job:
         return data
 
 
+class NoLine:
+    """For a tool that needs no graphics card."""
+    leave = wanted = lambda self: False
+
+
 class Closing(Exception):
     """Trio closes or loads a new version. A plan that waits goes on afterwards."""
 
@@ -278,9 +283,9 @@ class Studio:
                     "problem": self.problem,
                     "models": {a: m["model"] for a, m in self.models().items()},
                     "google": self.google.state(),
-                    "makers": [{"key": m.KEY, "name": m.NAME, "makes": m.MAKES, "from": m.FROM, "runs": m.RUNS, "ai": m.AI, "of": getattr(m, "OF", "")}
+                    "makers": [{"key": m.KEY, "name": m.NAME, "makes": m.MAKES, "from": m.FROM, "runs": m.RUNS, "ai": m.AI, "of": getattr(m, "OF", ""), "tool": getattr(m, "NEEDS", "") or getattr(m, "TOOL", "")}
                                for m in MAKERS.values() if self.offers(m)],
-                    "drafts": any(self.has(t) for t in pc.TOOLS if t != "blender"), "choices": self.choices()}
+                    "drafts": any(self.has(t) for t in pc.TOOLS if t not in scenes.TOOLS), "choices": self.choices()}
 
     def front(self):
         """Studio's card on Trio's first page: the newest film, what is made now, and what happened last."""
@@ -528,10 +533,10 @@ class Studio:
         return self.start(film, q.get("when", ""), orders[0]["id"], {"makes": m.MAKES, "name": m.NAME, "orders": orders, "at": 0})
 
     def scene(self, film, q, m, shots):
-        """An AI writes a scene for Blender or changes it, or Blender draws one that the person has read about."""
+        """An AI writes a scene for Blender or Remotion or changes it, or that tool draws one that the person has read about."""
         shot, media_, folder = shots[0], self.media(self.folder(film["id"])), self.folder(film["id"])
         old = next((x for x in media_ if x["id"] == q.get("scene") and x["makes"] == "scene" and x["shot"] == shot["id"] and x["state"] == "done"), None)
-        if len(shots) > 1 or not self.offers(m) or q.get("scene") and not old:
+        if len(shots) > 1 or not self.offers(m) or q.get("scene") and (not old or old.get("tool", "blender") != (m.TOOL if m.RUNS == "pc" else m.NEEDS)):
             raise ValueError("This scene is not there any more. Open the film again.")
         order = {"id": secrets.token_hex(8), "shot": shot["id"], "maker": m.KEY, "name": m.NAME, "makes": m.MAKES, "text": shot["shot"], "time": time.time()}
         if m.RUNS == "pc":
@@ -585,8 +590,8 @@ class Studio:
 
     def has(self, tool):
         place = self.places().get(tool)
-        if tool == "blender":
-            return scenes.found(place)
+        if tool in scenes.TOOLS:
+            return scenes.found(place, tool)
         return isinstance(place, str) and pc.python(place) is not None
 
     def wish(self, film, q):
@@ -707,7 +712,10 @@ class Studio:
         try:
             while todo := left():
                 tool = draft.tool(todo[0])
-                self.queue()
+                if tool in scenes.TOOLS and tool not in scenes.CARD:
+                    self.line = NoLine()
+                else:
+                    self.queue()
                 try:
                     with tempfile.TemporaryDirectory(prefix="trio-pc-", ignore_cleanup_errors=True) as tmp:
                         self.open(film, tool, Path(tmp), left, failed, orders)
@@ -771,7 +779,7 @@ class Studio:
             self.steps(film, mine()[0], left())
             began = time.time()
             try:
-                program = scenes.Program(self.places().get(tool), folder, lambda *now: self.drawn(self.says(film, mine()[0]), *now)) if tool == "blender" else \
+                program = scenes.Program(tool, self.places().get(tool), folder, lambda *now: self.drawn(self.says(film, mine()[0]), *now)) if tool in scenes.TOOLS else \
                     pc.Program(tool, self.places().get(tool, ""), folder, self.root.with_name("studio-cache") / tool, self.line.fds())
                 program.wait("ready.json", self.check, 600)
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
@@ -790,7 +798,7 @@ class Studio:
                 program.close()
 
     def drawn(self, says, done, of, each):
-        """Blender told how far a clip is. From its own pace one knows the end better than from earlier scenes."""
+        """The tool told how far a clip is. From its own pace one knows the end better than from earlier scenes."""
         self.stage(f"{says}: picture {min(done + 1, of)} of {of}")
         with self.guard:
             if done > 2 and (b := self.active.get("bar")) and b["at"]:
@@ -842,7 +850,7 @@ class Studio:
                 entry = next((o for o in orders if o["shot"] == id), None) or {
                     "id": new, "shot": id, "maker": maker, "name": m.NAME, "makes": kind, "text": self.source(film, id, m)}
                 data = m.data(film, shot, secrets.randbelow(2**31)) | {"to": f"made.{m.KIND}"}
-                if m.TOOL == "blender":
+                if m.TOOL in scenes.TOOLS:
                     data["code"] = read(self.folder(ident) / "media" / f"{key(entry['scene'])}.json")["code"]
                 elif kind == "clip":
                     pic = draft.latest(have, id, "picture", text=shot["shot"])
@@ -953,7 +961,7 @@ class Studio:
                     nonlocal sent
                     if sent:
                         raise RuntimeError("a maker asked twice")
-                    self.stage(f"{m.NAME} writes the scene for Blender")
+                    self.stage(f"{m.NAME} writes the scene for {scenes.TOOLS[m.NEEDS]}")
                     with self.guard:
                         self.active["sent"], sent = entry["id"], True
                         write(self.kept, self.active)
@@ -995,7 +1003,7 @@ class Studio:
                     back = {"picture": (kind, data)}
                 if "was" in order:
                     back = {"repair": {"program": read(self.folder(film["id"]) / "media" / f"{key(order['was'])}.json")["code"]}
-                            | ({"what the person wants changed": order["wish"]} if order["wish"] else {"what Blender said": order["wrong"]})}
+                            | ({"what the person wants changed": order["wish"]} if order["wish"] else {f"what {scenes.TOOLS[m.NEEDS]} said": order["wrong"]})}
                 data = m.make(Job(film, shot, Path(tmp), media.MOST[m.MAKES], call, ask, back, pay, self.google, self.check))
                 entry |= media.CHECK[m.MAKES](data)
                 copy, said = media.even(data) if m.MAKES == "sound" else (None, "")

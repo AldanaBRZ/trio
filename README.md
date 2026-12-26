@@ -167,16 +167,27 @@ Install them yourself, each in a folder of its own with a `.venv`. Then say wher
 
 Joining also needs `ffmpeg`. Trio runs a fixed script from `pc/` for each program. An AI's text for a shot goes
 in as data, never as a command or a path. Programs are told to stay offline, are opened when they are needed
-and closed afterwards. Except for Blender, they run as you and not in a sandbox, so use only versions that you trust.
+and closed afterwards. Except for Blender and Remotion, they run as you and not in a sandbox, so use only versions that you trust.
 
 **Scenes for Blender.** With `"blender"` in that file, naming the folder of
-[Blender for Linux](https://www.blender.org/download/), each shot has "Make a Blender scene". One of the three AIs
+[Blender for Linux](https://www.blender.org/download/), each shot has "3D scene with Blender". One of the three AIs
 writes the scene as a program, which uses one request of its plan. You read what one will see, and the program if
 you like. Only when you press "Draw a picture" or "Draw a clip" does it run, and only in a sealed place (`bubblewrap`):
 no internet, no home folder, no Windows, none of your studies or other films, and one empty folder to write in. The
 graphics card can be used from there. Trio sets the size, the length (up to 10 seconds) and the quality, takes the one
 file that it asked for, and closes Blender. If the scene has a fault, you see what Blender said and can let the AI repair
 it, or write what should change. Blender on Windows is not used for this, because nothing would seal it.
+
+**Moving text with Remotion.** For titles, words that move and diagrams, each shot can have "Moving text with Remotion".
+It works like a Blender scene: an AI writes it, you read what one will see, and it is drawn in the same kind of sealed
+place. It needs no graphics card, so it does not wait for an experiment. `"remotion"` in `.home/local.json` names a
+folder with three things in it (links are fine): `node`, which is [Node.js](https://nodejs.org/) for Linux; `remotion`,
+a folder where you installed `remotion`, `@remotion/bundler`, `@remotion/renderer`, `@remotion/paths`,
+`@remotion/shapes`, `@remotion/transitions`, `@remotion/noise`, `@remotion/layout-utils`, `react` and `react-dom` with
+npm; and `chrome`, which is
+[Chrome Headless Shell](https://googlechromelabs.github.io/chrome-for-testing/) for Linux.
+[Remotion's licence](https://www.remotion.dev/docs/license) is its own: free for one person and for small companies, paid
+for larger ones. Read it before you use it.
 
 **Google, paid for each use.** With your own key from [Google AI Studio](https://aistudio.google.com/), Gemini Omni
 makes clips with sound and Lyria makes music. Open "Google, paid for each use" at the side of Studio, paste the key and

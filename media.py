@@ -55,8 +55,9 @@ def video(data):
 
 
 def scene(data):
-    """A scene that scenes.check() let through: only its description goes into the film's list."""
-    return {"kind": "json", "about": json.loads(data)["about"]}
+    """A scene that scenes.check() let through: only its description and its tool go into the film's list."""
+    s = json.loads(data)
+    return {"kind": "json", "about": s["about"], "tool": s["tool"]}
 
 
 CHECK = {"scene": scene, "picture": picture, "sound": sound, "voice": sound, "music": lambda data: sound(data, 300), "clip": video, "film": video}

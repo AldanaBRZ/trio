@@ -22,9 +22,9 @@ MODES = (
     Workspace("research", "Research", "page.html"),
     Workspace("studio", "Studio", "studio.html", Studio),
 )
-FILES = ("trio.py", "view.py", "front.py", "clean.py", "workspaces.py", "studio.py", "media.py", "draft.py", "hand.py", "switcher.html", "makers/__init__.py", "makers/google.py", "makers/scenes.py", "pc/run_blender.py",
+FILES = ("trio.py", "view.py", "front.py", "clean.py", "workspaces.py", "studio.py", "media.py", "draft.py", "hand.py", "switcher.html", "makers/__init__.py", "makers/google.py", "makers/scenes.py", "pc/run_remotion.mjs",
          "makers/chatgpt_picture.py", "makers/chatgpt_sound.py", "makers/gemini_picture.py", "makers/pc.py", "pc/base.py",
-         *(f"pc/run_{tool}.py" for tool in TOOLS),
+         *(f"pc/run_{tool}.py" for tool in TOOLS if tool != "remotion"),
          *(mode.filename for mode in MODES))
 
 

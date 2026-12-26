@@ -34,7 +34,7 @@ fieldset{padding:0;border:0;min-width:0}legend{padding:0;margin-bottom:8px}
 .team label:has(input:checked){border-color:var(--accent)}.team small{display:block;font-size:12px}
 .grow{flex:1;min-width:0;display:grid;gap:8px}progress{appearance:none;width:100%;height:7px;border:0;border-radius:9px;overflow:hidden;background:color-mix(in srgb,var(--dim) 20%,var(--card))}progress::-webkit-progress-bar{background:color-mix(in srgb,var(--dim) 20%,var(--card))}progress::-webkit-progress-value{background:var(--accent);border-radius:9px;transition:width .6s}progress::-moz-progress-bar{background:var(--accent);border-radius:9px}
 .bar{margin:0 0 15px;padding:12px 16px;border:1px solid var(--line);background:var(--card);border-radius:12px}
-#message{font-size:14px;white-space:pre-line;overflow-wrap:anywhere}.error{color:var(--stop)}
+#message{font-size:14px;white-space:pre-line;overflow-wrap:anywhere}.error{color:var(--stop)}.near{flex-basis:100%;margin:6px 0 0}
 .nextstep,.panel{display:grid;gap:12px;border-radius:13px;background:var(--soft);padding:17px}.nextstep{background:var(--tint)}.nextstep strong{color:var(--accent)}
 .panel{overflow-wrap:anywhere;min-width:0}.panel p{white-space:pre-wrap}.panel button{justify-self:start}[data-busy]>.row{display:none}.scenebox{margin-top:8px;border:1px solid var(--line);border-radius:12px;padding:12px}.scenebox p{margin:0}.scenebox pre{max-height:320px;overflow:auto;font-size:12px;white-space:pre;background:var(--card);padding:10px;border-radius:8px}.scenebox textarea{min-height:0;width:100%;margin:6px 0}.handbox{margin-top:8px;border:1px solid var(--line);border-radius:12px;padding:12px}.handbox h4{margin:0;font-size:14px}.handbox video,.handbox img{max-width:min(320px,100%);max-height:240px;height:auto;border-radius:8px}a.go{display:inline-block;text-decoration:none;border-radius:10px;padding:8px 14px;background:var(--accent);color:var(--card);font-weight:600}.check{display:flex;gap:8px;align-items:center}.drop{outline:2px dashed var(--accent);outline-offset:4px}
 .shot{border-top:1px solid var(--line);padding-top:17px}.shot input[type=number]{width:86px}.shot .row{gap:7px}
@@ -160,9 +160,17 @@ const make = (tag, value="", cls="") => {
 function button(label, fn, cls="mini") {
   const b = make("button", label, cls); b.type = "button"; b.onclick = fn; return b;
 }
-function message(text="", error=false) {
+// A refusal also stands beside the button that was clicked, because the top of the page can be out of sight.
+let spot="";
+const near=make("p","","small error near");near.setAttribute("aria-hidden","true");  // read aloud once, at the top
+document.addEventListener("click",e=>{
+  const b=e.target.closest?.("button");if(!b||b.closest("dialog"))return;near.remove();
+  spot="";for(let x=b;x;x=x.parentElement)if(/^((picture|clip|scene|voice|sound|hand)\d+|paidmusic|handfilm|tune|bulk|google)$/.test(x.id)){spot=x.id;break;}
+},true);
+function message(text="", error=false, far=false) {
   $("message").textContent = text; $("message").hidden = !text;
   $("message").classList.toggle("error",error);
+  near.remove();near.textContent=text;if(text&&error&&!far&&spot)$(spot)?.after(near);
 }
 async function request(data=null, query={}) {
   const r = await fetch("/api/studio?" + new URLSearchParams(query), {
@@ -318,16 +326,15 @@ const making=()=>{const m=state.active?.make;return m&&state.active.id===saved?.
 function drawMedia(){
   shots.forEach((shot,i)=>{for(const kind in kinds){
     const home=$(kind+i),more0=home.querySelector("details"),pick0=home.querySelector("select")?.value;
-    const row=make("div","","row"),makers=(state.makers||[]).filter(m=>m.makes===kind&&!m.of),list_=mine(shot,kind);
+    const row=make("div","","row"),list_=mine(shot,kind),still=kind!=="clip"||mine(shot,"picture").some(x=>x.state==="done"),makers=(state.makers||[]).filter(m=>m.makes===kind&&!m.of&&(still||m.runs!=="pc"));  // Wan moves a picture, so without one it is not offered
     if(!makers.length&&!list_.length){home.replaceChildren();continue;}
     const last=list_[0],best=list_.find(x=>x.state==="done"),menu=make("select");
     menu.setAttribute("aria-label","Who makes the "+kind+" for shot "+(i+1));
     menu.append(...makers.map(m=>new Option("with "+m.name,m.key)));
     menu.value=pick0||state.choices?.[kind]||makers[0]?.key;if(menu.selectedIndex<0)menu.selectedIndex=0;
     const go=button(best?"Make another":"Make "+kind,()=>order(makers.find(m=>m.key===menu.value),[i]).catch(fail),"mini next order");
-    go.setAttribute("aria-label",(best?"Make another ":"Make ")+kind+" for shot "+(i+1));go.disabled=busy||!!state.active||!makers.length;if(kind==="clip"&&!makers.some(m=>m.runs==="money")&&!mine(shot,"picture").some(x=>x.state==="done")){if(!list_.length){home.replaceChildren();continue;}home.dataset.no="1";}else delete home.dataset.no;
-    const needs=()=>{if(kind==="clip"&&makers.find(m=>m.key===menu.value)?.runs==="pc"&&!mine(shot,"picture").some(x=>x.state==="done"))go.disabled=true;else go.disabled=busy||!!state.active||!makers.length;};menu.onchange=needs;needs();
-    if(!home.dataset.no)row.append(go,makers.length>1?menu:make("span","with "+(makers[0]?.name||"nobody yet"),"small"));  // Wan moves a picture, so without one there is nothing to press
+    go.setAttribute("aria-label",(best?"Make another ":"Make ")+kind+" for shot "+(i+1));go.disabled=busy||!!state.active||!makers.length;
+    if(still||makers.length)row.append(go,makers.length>1?menu:make("span","with "+(makers[0]?.name||"nobody yet"),"small"));
     const now=making().filter(x=>x.makes===kind),at=now.findIndex(x=>x.shot===shot.id);
     if(state.active?.draft&&state.active.id===saved?.id&&state.active.now?.shot===shot.id&&state.active.now.makes===kind&&!state.active.waiting)row.append(make("span","Working on it…","small"));
     if(at>=0)row.append(make("span",at||state.active.waiting?"Waits":"Working on it…","small"));
@@ -362,33 +369,35 @@ async function loadMedia(){
   const p=saved;if(!p)return;
   const d=await request(null,{id:p.id});if(p.id===saved?.id){media=d.media;drawMedia();}
 }
-// A scene for Blender: an AI writes it, the person reads what it does, and Blender draws it in a sealed place.
+// A scene for Blender or Remotion: an AI writes it, the person reads what it does, and the tool draws it in a sealed place.
+const drawsWith={blender:"Blender",remotion:"Remotion"};
 function drawScene(shot,i){
-  const home=$("scene"+i),makers=(state.makers||[]).filter(m=>m.makes==="scene"),draws=(state.makers||[]).filter(m=>m.of==="scene"),all=mine(shot,"scene");
+  const home=$("scene"+i),makers=(state.makers||[]).filter(m=>m.makes==="scene"),all=mine(shot,"scene");
   if(!home||home.contains(document.activeElement)&&document.activeElement.tagName==="TEXTAREA")return;
   if(!makers.length&&!all.length)return home.replaceChildren();
   const best=all.find(x=>x.state==="done"),last=all[0],off=busy||!!state.active,row=make("div","","row"),menu=make("select"),open0=home.querySelector("details")?.open;
   const b=(t,f,c)=>{const x=button(t,()=>f().catch(fail),c);x.disabled=off;return x;};
-  menu.append(...makers.map(m=>new Option("written by "+m.name,m.key)));menu.value=home.querySelector("select")?.value||state.choices?.scene||makers[0]?.key;if(menu.selectedIndex<0)menu.selectedIndex=0;
+  for(const m of makers)if(![...menu.options].some(o=>o.value===m.ai))menu.append(new Option("written by "+m.name,m.ai));menu.value=home.querySelector("select")?.value||(state.choices?.scene||"").split("-")[0]||makers[0]?.ai;if(menu.selectedIndex<0)menu.selectedIndex=0;
   menu.setAttribute("aria-label","Who writes the scene for shot "+(i+1));
-  const who=()=>makers.find(m=>m.key===menu.value);
-  if(makers.length)row.append(b(best?"New Blender scene":"Make a Blender scene",()=>scene(who(),i),"mini"),menu);
+  const who=t=>makers.find(m=>m.ai===menu.value&&m.tool===t);
+  for(const t in drawsWith)if(makers.some(m=>m.tool===t))row.append(b(t==="blender"?"3D scene with Blender":"Moving text with Remotion",()=>scene(who(t),i),"mini"));if(makers.length)row.append(menu);
   if(making().some(x=>x.shot===shot.id&&(x.makes==="scene"||x.scene)))row.append(make("span",state.active.waiting?"Waits":"Working on it…","small"));
   home.replaceChildren(row);
   if(last&&last.state!=="done")home.append(make("p",last.why,"small"));
   if(!best)return;
   const box=make("div","","scenebox panel stack"),go=make("div","","row"),code=make("details","","small"),drawn=media.find(x=>x.scene===best.id);
-  box.append(make("strong","Scene by "+best.name),make("p",best.about));
+  const tool=best.tool||"blender",draws=(state.makers||[]).filter(m=>m.of==="scene"&&m.tool===tool);
+  box.append(make("strong",(tool==="blender"?"3D scene":"Moving text")+" by "+best.name),make("p",best.about));
   const old=make("span","Written for an earlier text of this shot.","small");old.dataset.old=best.text;old.dataset.from="shot";box.append(old);
   for(const m of draws)go.append(b("Draw a "+m.makes,()=>drawIt(m,best,i),m.makes==="picture"&&!drawn?.fault?"mini next":"mini"));
   if(drawn?.fault){
-    box.append(make("p",drawn.why+" Blender said: “"+drawn.fault.error+"”","small"));
-    if(makers.length)go.append(b("Let "+who().name+" repair it",()=>scene(who(),i,best),"mini next"));
+    box.append(make("p",drawn.why+" "+drawsWith[tool]+" said: “"+drawn.fault.error+"”","small"));
+    if(who(tool))go.append(b("Let "+who(tool).name+" repair it",()=>scene(who(tool),i,best),"mini next"));
   }else if(drawn&&drawn.state!=="done")box.append(make("p",drawn.why,"small"));
   box.append(go);
   if(makers.length){
     const wish=make("textarea"),label=make("label","What should change?"),more=make("details","","small");wish.maxLength=1000;wish.rows=2;wish.placeholder="For example: warmer light, and the camera closer";label.append(wish);
-    more.append(make("summary","Change this scene"),label,b("Ask for this change",()=>{if(!wish.value.trim())return Promise.reject(Error("Write what should change."));const w=wish.value;wish.blur();return scene(who(),i,best,w);},"mini"));box.append(more);
+    more.append(make("summary","Change this scene"),label,b("Ask for this change",()=>{if(!wish.value.trim())return Promise.reject(Error("Write what should change."));const w=wish.value;wish.blur();return scene(who(tool),i,best,w);},"mini"));box.append(more);
   }
   code.className="small code";code.append(make("summary","Read the program"));
   code.ontoggle=async()=>{if(!code.open||code.children.length>1)return;const pre=make("pre","Loading…");code.append(pre);try{const r=await fetch("/api/studio?"+new URLSearchParams({id:saved.id,media:best.id,original:1}),{headers:{"X-Trio-Key":KEY}});if(!r.ok)throw Error();pre.textContent=(await r.json()).code;}catch{pre.textContent="The program can’t be shown.";}};
@@ -400,8 +409,8 @@ async function scene(m,i,old=null,wish=""){
   if(!shots[i].shot.trim())return message("Write what shot "+(i+1)+" shows first.",true);
   if(!saved||!saved.cut.shots.some(s=>s.id===shots[i].id))dirty=true;if(!await save())return;
   const p=saved,ready=await request(null,{ready:m.ai});
-  if(!await confirmAction(old?(wish?"Change the scene of shot ":"Repair the scene of shot ")+(i+1)+" with "+m.name+"?":"Write a Blender scene for shot "+(i+1)+" with "+m.name+"?",
-    "This sends one request in your "+m.name+" plan, with "+(old?"the program and "+(wish?"what should change":"what Blender said"):"the film’s title, its brief and what the shot shows")+". Nothing runs yet: first you read what the scene does.",old?"Send it":"Write the scene",false,false,ready))return;
+  if(!await confirmAction(old?(wish?"Change the scene of shot ":"Repair the scene of shot ")+(i+1)+" with "+m.name+"?":(m.tool==="blender"?"Write a 3D scene for shot ":"Write moving text for shot ")+(i+1)+" with "+m.name+"?",
+    "This sends one request in your "+m.name+" plan, with "+(old?"the program and "+(wish?"what should change":"what "+drawsWith[m.tool]+" said"):"the film’s title, its brief and what the shot shows")+". Nothing runs yet: first you read what the scene does.",old?"Send it":"Write the scene",false,false,ready))return;
   await sendOrder(p,{do:"make",shots:[shots[i].id],maker:m.key,when:$("when").hidden?"":$("beside").checked?"beside":"wait",...(old?{scene:old.id,wish}:{})});
 }
 const usd=x=>"$"+x.toFixed(2);
@@ -441,7 +450,7 @@ async function pay(m,i){
 // An order can be over before the page asks again. Then its outcome is told here.
 async function ended(){
   if(state.active)return drawMedia();
-  await loadMedia();const x=[...media].sort((a,b)=>b.time-a.time)[0];if(x&&x.state!=="done"&&x.why)message(x.why,true);
+  await loadMedia();const x=[...media].sort((a,b)=>b.time-a.time)[0];if(x&&x.state!=="done"&&x.why)message(x.why,true,!!x.shot);  // a shot says it in its own row
 }
 function drawPaidMusic(){
   const m=(state.makers||[]).find(x=>x.key==="google-music"),home=$("paidmusic");if(!m)return home.replaceChildren();
@@ -451,7 +460,7 @@ function drawPaidMusic(){
 async function drawIt(m,x,i){
   if(busy||state.active)return;if(!await save())return;
   const p=saved;
-  if(!await confirmAction("Draw this scene as a "+m.makes+" for shot "+(i+1)+"?",x.about+"\n\nBlender runs the program that "+x.name+" wrote, in a sealed place on your PC: without internet, and without your files. It uses no plan. "+(m.makes==="clip"?"A clip has 24 pictures a second and takes some minutes. ":"")+"An experiment that needs the graphics card goes first.","Draw it"))return;
+  if(!await confirmAction("Draw this scene as a "+m.makes+" for shot "+(i+1)+"?",x.about+"\n\n"+drawsWith[m.tool]+" runs the program that "+x.name+" wrote, in a sealed place on your PC: without internet, and without your files. It uses no plan. "+(m.makes==="clip"?"A clip has 24 pictures a second and takes some minutes. ":"")+(m.tool==="blender"?"An experiment that needs the graphics card goes first.":""),"Draw it"))return;
   await sendOrder(p,{do:"make",shots:[shots[i].id],maker:m.key,when:"",scene:x.id});
 }
 async function sendOrder(p,q){
@@ -647,11 +656,11 @@ async function refresh(){
   const doing=JSON.stringify([d.active?.round,d.active?.now,d.active?.waiting]);
   if(d.active?.draft&&saved?.id===d.active.id&&doing!==lastDoing)await loadMedia();
   if(lastDraft&&d.active?.round!==lastDraft&&saved?.id===lastActive){
-    await loadMedia();const f=media.find(x=>x.makes==="film");message(f?.state==="done"?"Your draft film is ready at the top of the shot list.":f?.why||"The draft was not finished.",f?.state==="failed");
+    await loadMedia();const f=media.find(x=>x.makes==="film");message(f?.state==="done"?"Your draft film is ready at the top of the shot list.":f?.why||"The draft was not finished.",f?.state==="failed",true);
   }else if(lastMake && d.active?.round!==lastMake.orders[0].id && saved?.id===lastActive){
     const x=lastMake;await loadMedia();const ys=x.orders.map(o=>media.find(z=>z.id===o.id)).filter(Boolean),ok=ys.filter(y=>y.state==="done").length;
-    if(ys.length===1)message(ok?"The "+x.makes+" is ready in the shot list.":ys[0].why,!ok&&ys[0].state!=="stopped");
-    else if(ys.length)message(ok+" of "+ys.length+" "+x.makes+"s are ready in the shot list."+(ok<ys.length?" The shots say what happened to the others.":""),ok<ys.length&&!ys.some(y=>y.state==="stopped"));
+    if(ys.length===1)message(ok?"The "+x.makes+" is ready in the shot list.":ys[0].why,!ok&&ys[0].state!=="stopped",true);
+    else if(ys.length)message(ok+" of "+ys.length+" "+x.makes+"s are ready in the shot list."+(ok<ys.length?" The shots say what happened to the others.":""),ok<ys.length&&!ys.some(y=>y.state==="stopped"),true);
   }else if(lastActive && !d.active && saved?.id===lastActive){
     if(current==="pitches")await showRounds();
     else if(!d.problem)message("The round has finished. Open Pitches for the result.");

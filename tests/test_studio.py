@@ -580,6 +580,21 @@ open("/film/out." + ("mp4" if job["clip"] else "png"), "wb").write(mp4 if job["c
         c = self.order("blender-clip", scene=x["id"]); self.assertEqual((c["state"], c["seconds"]), ("done", float(min(self.film["cut"]["shots"][0]["seconds"], 10)))); self.assertEqual(set(self.s.times()), {"blender", "blender-picture", "blender-clip"}); self.assertNotIn("picture", self.s.choices())
         part = draft.parts(self.film, self.s.media(self.s.folder(self.film["id"])), "en", True)[0]; self.assertEqual((part["clip"]["id"], part["picture"]["id"]), (c["id"], p["id"]))
 
+    def test_scene_for_remotion(self):
+        self.blender(); kit = self.tmp / "kit"; code = 'import {AbsoluteFill} from "remotion";\nexport default function Scene() { return <AbsoluteFill/>; }'
+        for f in ("node/bin/node", "remotion/node_modules/remotion/package.json", "chrome/chrome-headless-shell"): (kit / f).parent.mkdir(parents=True); (kit / f).write_text("{}")
+        (kit / "node/bin/node").write_text((self.tmp / "tool/blender").read_text().replace("scene.py", "scene.jsx").replace("/blender/x", "/remotion/x")); (kit / "node/bin/node").chmod(0o755); places = self.s.places(); self.s.places = lambda: places | {"remotion": str(kit)}
+        line = []; self.s.card = lambda: line.append(1) or type("Card", (), {"take": lambda s: None, "wanted": lambda s: False, "leave": lambda s: None, "fds": lambda s: ()})()
+        self.assertEqual({m["tool"] for m in self.s.get({})["makers"] if m["makes"] == "scene"}, {"blender", "remotion"}); self.code = code; x = self.order("gpt-remotion"); self.assertEqual((x["state"], x["tool"]), ("done", "remotion")); self.assertIn("Remotion 4", self.asked[-1][1]); self.assertEqual(self.s.choices()["scene"], "gpt-remotion")
+        for wrong in ("blender-clip", "claude-scene"):
+            with self.assertRaises(ValueError): self.order(wrong, scene=x["id"], wish="x")
+        p = self.order("remotion-picture", scene=x["id"]); self.assertEqual((p["state"], p["width"], p["height"]), ("done", 720, 1280)); data = self.s.get({"id": self.film["id"], "media": p["id"], "original": "1"})[0]
+        seen = json.loads(data[data.index(b"{"):data.rindex(b"}") + 1]); self.assertEqual({k: v for k, v in seen.items() if k != "env"}, dict.fromkeys(("write", "own", "beside", "net", "home", "films"), "refused")); self.assertNotIn("LD_LIBRARY_PATH", seen["env"])
+        c = self.order("remotion-clip", scene=x["id"]); self.assertEqual((c["state"], line), ("done", [])); self.assertIn("remotion-clip", self.s.times())  # it needs no graphics card, so it waits for none
+        self.code = code + "\n// wrong"; y = self.order("gpt-remotion"); p = self.order("remotion-picture", scene=y["id"]); self.assertIn("Remotion could not draw", p["why"]); self.code = code; self.order("gpt-remotion", scene=y["id"]); self.assertIn("what Remotion said", self.asked[-1][1])
+        for bad, why in (('import fs from "node:fs";\n' + code, "node:fs"), (code + '\nconst x = require("fs");', "loading"), (code + '\nimport("https://x.example/a.js");', "loading"), ('import "./other.css";\n' + code, "other.css"), ('export {x} from "child_process";\n' + code, "child_process"), ("const Scene = () => null; // nothing", "no scene in it")):
+            self.code = bad; z = self.order("claude-remotion"); self.assertEqual(z["state"], "failed", bad); self.assertIn(why, z["why"])
+
     def test_scene_with_a_fault(self):
         self.blender("wrong = 1\nx = wrong + 1  # long enough"); x = self.order("gpt-scene"); p = self.order("blender-picture", scene=x["id"]); self.assertEqual((p["state"], p["fault"]), ("failed", {"error": "KeyError: no such input", "at": ["line 2: wrong"]})); self.assertIn("has a fault", p["why"])
         self.code = "import bpy\n# a better ball"; y = self.order("gpt-scene", scene=x["id"]); self.assertEqual((y["state"], y["was"]), ("done", x["id"])); self.assertIn("KeyError: no such input", self.asked[-1][1]); self.assertIn("wrong + 1", self.asked[-1][1])
@@ -1160,7 +1175,7 @@ note("closed " + script)
         self.assertIn('approval_policy="never"', a)
         self.assertEqual([x for x in a if x.startswith("apps.")], ["apps._default.enabled=false", "apps.connector_x.enabled=true"])
         self.assertEqual(b[b.index("--disable") + 1], "apps")
-        code = (ROOT / "makers/scenes.py").read_text(); self.assertEqual(re.findall(r"subprocess\.(?:Popen|run|call)\(.{52}", code), ['subprocess.Popen(["prlimit", "--fsize=1000000000", *sealed(self.place']); self.assertNotRegex(code, r"os\.system|popen|exec\(|eval\(|shell")
+        code = (ROOT / "makers/scenes.py").read_text(); self.assertEqual(re.findall(r"subprocess\.(?:Popen|run|call)\(.{52}", code), ['subprocess.Popen(["prlimit", "--fsize=1000000000", *sealed(self.place']); self.assertNotRegex(code, r"os\.system|popen|exec\(|eval\(|shell=")
         for f in {*(ROOT / "makers").glob("*.py")} - {ROOT / "makers" / "pc.py", ROOT / "makers" / "scenes.py"}:  # a maker starts nothing by itself; pc.py only the scripts in pc/, scenes.py only the sealed Blender
             self.assertNotRegex(f.read_text(), r"subprocess|os\.system|popen|exec\(|eval\(")
 

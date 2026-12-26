@@ -15,7 +15,7 @@ SIZE = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (960, 960)}
 FPS = 24
 # Seconds on one computer with a 24 GB card: to open a tool, and for one thing. Trio replaces them with its own times.
 TIMES = {"comfyui": 50, "chatterbox": 95, "kokoro": 60, "whisper": 15, "acestep": 165, "picture": 20, "clip": 30, "voice": 5,
-         "words": 2, "music": 15, "join": 3, "blender": 3, "blender-picture": 40, "blender-clip": 12}
+         "words": 2, "music": 15, "join": 3, "blender": 3, "blender-picture": 40, "blender-clip": 12, "remotion": 1, "remotion-picture": 20, "remotion-clip": 6}
 
 
 def languages(film):
