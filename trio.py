@@ -29,6 +29,7 @@ import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
 import clean
 import front
+import readers
 import workspaces
 
 CONFIG = """\
@@ -111,6 +112,13 @@ passes work between you. The folder you are in is your own copy of the study.
      lands in an empty place that is gone after the run, and elsewhere writing fails.
   4. Without "internet" the script has a network of its own: no port is taken by a program outside, and no
      program outside can reach a server that it starts.
+- If replies have to be judged by reading them, the script does not do it, and neither does one of you: ask for it
+  in "reading" of its entry under "experiments". After the run Trio sends the same replies to two AIs, each on its
+  own. Neither sees the study, your ids or the other's answers. Trio keeps the key, writes both readings and their
+  agreement to results/NAME-read-by-ais/reading.json, and calls a reply on which they differ "unclear". The script
+  writes the replies to a .jsonl file in $TRIO_OUT, one {"id": "...", "text": "..."} in each line. "text" holds all
+  that the question needs, at most 20,000 characters, and nothing that gives away the condition, such as the depth.
+  A longer one is not sent and stays unclear. The question cannot be changed once the person has approved.
 - The script also writes $TRIO_OUT/answer.json, from its own output: {"answer": "what came out, in
   one plain sentence of at most 30 words"}. The person reads it first, so it must also be right
   when the result is unclear or a part failed.
@@ -234,7 +242,9 @@ End with only this JSON:
  "why": "what we learn from it, at most 25 words", "time": "how long, at most 12 words",
  "uses": "graphics card, memory, programs: at most 20 words", "internet": "what it needs the internet
  for and which sites: at most 20 words, or empty if it needs none", "reads": ["full path of each other
- file or folder that it has to read outside the study, mostly none"],
+ file or folder that it has to read outside the study, mostly none"], "reading": null, or, if two AIs have to
+ judge replies afterwards, {"file": "NAME.jsonl", "question": "what they judge about each text, complete and exact,
+ at most 1500 characters", "answers": ["2 to 5 short answers, without unclear"], "most": the number of replies, at most 200},
  "touches": "every file or folder outside $TRIO_OUT that it may write, change or delete, and any
  other risk: at most 25 words", "stop": "what ends it, and what it leaves running: at most 20
  words", "outcomes": [{"plain": "If ..., then ...: one plain sentence for each possible result, at most 20
@@ -257,7 +267,7 @@ End with only this JSON:
 whole study so far: at most three, the ones that matter most for the question, newest first, each
 backed by CLAIMS.md. "answer" stays empty until the main run has ended.
 "experiments" has one entry for each script in jobs/ that you hand in, else it is empty. The
-person decides from it whether the script may run. A field that is too long is not shown. "role":
+person decides from it whether the script may run. A script without an entry is never shown to them and cannot run; a later round can hand it in. A field that is too long is not shown. "role":
 a check settles a question of the design or shows that something works, a pilot is a small trial
 of the study itself, and the main run is the one that answers the question.
 The person reads "short" and "points" first, so they must not claim more than the rest."""
@@ -283,6 +293,9 @@ ask for it, or if the entry asks for more than the script needs.
 What Trio itself makes sure of in every run, the four things in the list above, cannot go wrong in a real run. So
 a fault that one of them rules out does not block, also if its result would be harm and you can bring it about in
 a test of your own: leave it out. Block as before if the entry promises more than those four and the script do.
+If an entry has a "reading", block if its question or answers could give a wrong result, if a text could give away the
+condition that it comes from, or if the script does not write the file as described or chooses the replies unfairly.
+Block as well on a claim that rests on a reading by AIs and does not say so.
 Misleading includes a "short",
 "points", "did", "findings", "answer" or plain_summary that claims more than was shown: the person reads those first. It also
 includes a step in stages.json marked "done" without evidence that holds, a finding from
@@ -361,9 +374,17 @@ the pilot or the main run depends on it, or if you are in doubt. One without an 
 CHECKS = """
 These results come from small first checks: {}. They show only if something worked or could be read. Their
 numbers are never a result of the study. They are no evidence for an answer, a finding or a claim about its question."""
+BY_AIS = "-read-by-ais"
+READ = """
+Two AIs read replies of experiments: {}. No person has checked that. Say "read by AIs" wherever you use these
+numbers. Replies that are unclear there stay unclear: do not settle them yourself."""
 SMALL_WORK = """
 This round is a small first check, as the person chose. Hand in only experiments with the role "check", which show
-if something works or can be read. Their numbers will never count as a result, so do not promise one. With a
+if something works or can be read. Use neutral material that is not the study's own: other questions, texts or
+conversations of the same form and length. Do not run any comparison that the study is about, not even with one or two
+examples. You may load every setting that the study needs, but ask the same neutral questions at each. Write what the
+neutral material cannot show into the plan, as a point that the pilot has to check. Hand in one script, and leave
+scripts for later steps out of this round. Their numbers will never count as a result, so do not promise one. With a
 pilot, a main run or a script that has no entry under "experiments", the round is audited by the full rule."""
 
 
@@ -714,7 +735,7 @@ def refused(error):
         r"(unknown|invalid|unsupported|unrecogni[sz]ed) (\w+ )?model", e) and not re.search(r"limit|quota|capacity|overloaded|busy|tempor", e))
 
 
-def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, used=None, *, rules=None):
+def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, used=None, *, rules=None, take=None):
     """Give one AI a task in its folder. Returns its closing JSON, which has key `need`.
     `used` is a dict that gets the name of the model that answered, if the tool tells.
     poll() may return ("off", "") to stop it, or ("nudge", text) to tell it something."""
@@ -728,7 +749,7 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
             last.unlink(missing_ok=True)
             try:
                 got, cut = run_cli(ai, command(ai, cfg, last, prompt, session, planning=rules is not None), folder, env,
-                                   minutes, last, poll)
+                                   minutes, last, poll, *([take] if take else []))
             except FileNotFoundError as e:
                 raise Unavailable(f"{e.filename} is not installed")
             if used is not None and got.get("model"):
@@ -2899,7 +2920,9 @@ class Study:
     def about_checks(self, small=False):
         """What the AIs are told about small first checks: the results of earlier ones, and if this round is one."""
         ids = [j["id"] for j in self.state["jobs"] if j["status"] in ("finished", "failed") and self.is_small(j)]
-        return (CHECKS.format(", ".join(f"results/{i}" for i in ids)) if ids else "") + (SMALL_WORK if small else "")
+        read = [j["id"] for j in self.state["jobs"] if j.get("reading")]
+        return ((CHECKS.format(", ".join(f"results/{i}" for i in ids)) if ids else "") + (SMALL_WORK if small else "")
+                + (READ.format(", ".join(f"results/{i}{BY_AIS}" for i in read)) if read else ""))
 
     def choice_made(self):
         """What the person chose for the newest round, if it was set aside."""
@@ -3172,6 +3195,7 @@ class Study:
                 return self.carry(o)
             say(f"round {n}: its work no longer fits the study, so it starts again")
             (self.meta / "open.json").unlink()
+        self.read_replies()
         choice = self.take_choice()
         if choice and choice["how"] == "fix":
             return self.one_more_fix(n)
@@ -3348,6 +3372,9 @@ class Study:
                     rec["small"] = False
                     say(f"round {n}: an auditor doubts that this is only a small first check, so it is audited again by the full rule")
                     continue
+                if bad := readers.wrong(o["summary"]):  # Trio can tell this by itself, so it does not wait for an auditor to see it
+                    first = next(iter(audits.values()))
+                    first.update(verdict="block", blocking=[*(first.get("blocking") or []), *bad])
                 rec["audits"].append(audits)
                 if "problems" in rec:  # not in a round that an older version began
                     rec["problems"] = problems_after(rec["problems"], audits)
@@ -3416,6 +3443,19 @@ class Study:
         if took := {k: v for k, v in took.items() if v}:
             note_use(**took, **fix, **({"about": True} if about else {}))
 
+    def handing_in(self, rec, new):
+        """The scripts that wait for approval after this round: those that the AIs described, also one that an earlier
+        round brought along without a description. `new` are the scripts that this round wrote or changed."""
+        said = rec["summary"].get("experiments")
+        if not isinstance(said, list):
+            return new  # an account without that part, as in an older version: the page shows the script's own description
+        there = self.git("ls-tree", "-r", "--name-only", rec["commit"], "--", "jobs").splitlines()
+        waits = {j["script"] for j in self.waiting() if self.handed_in(j)} | {j["script"] for j, _ in self.running()}
+        named = dict.fromkeys(x.get("script") for x in said if isinstance(x, dict) and isinstance(x.get("script"), str))
+        if left := [f for f in new if f not in named]:
+            say(f"without a description, so not handed in: {', '.join(left)}")
+        return [f for f in named if f.endswith(".sh") and f in there and (f in new or f not in waits)]
+
     def finish(self, n, rec, best, base):
         """Write down the result of a round that built on `base`. Doing it twice changes nothing."""
         self.git("update-ref", f"refs/heads/round-{n}", rec["commit"])
@@ -3426,7 +3466,7 @@ class Study:
             if self.git("rev-list", "-1", rec["commit"], "^HEAD"):
                 self.git("merge", "-q", "--ff-only", rec["commit"])
             self.state["jobs"] += [{"id": f"r{n}-{Path(f).stem}", "script": f,
-                                    "commit": rec["commit"], "status": "waiting"} for f in new]
+                                    "commit": rec["commit"], "status": "waiting"} for f in self.handing_in(rec, new)]
         last = rec["audits"][-1]
         lines = [f"## Round {n}: " + (f"one more fix of round {rec['fix_of']}: " if "fix_of" in rec
                                       else "") + f"{best['proposal']['title']} ({now()})",
@@ -3588,6 +3628,113 @@ class Study:
         rec = read_json(self.meta / "rounds" / f"{int(n[1]):03}.json", {}) if n else {}
         found = (rec.get("summary") or {}).get("experiments")
         return next((x for x in found if isinstance(x, dict) and x.get("script") == job["script"]), {}) if isinstance(found, list) else {}
+
+    def read_replies(self):
+        """What two AIs have to read of the experiments that have ended, before the AIs plan with it."""
+        for j in self.state["jobs"]:
+            if j["status"] == "finished" and not j.get("reading") and (p := readers.plan(self.handed_in(j).get("reading"))[0]):
+                self.read_job(j, p)
+
+    def cannot_read(self):
+        """Why the readers cannot read now, or "". It takes both, so one that is off or low is waited for."""
+        why = [f"{NAMES[a]} is switched off" for a in readers.READERS if self.is_off(a)]
+        why += [f"{NAMES[a]} rests until {when(t)}" for a in readers.READERS if a not in self.awake() and not self.is_off(a)
+                and (t := self.state["rest"].get(a, 0)) > time.time()]
+        return "; ".join(why + [x["text"] for x in too_low(readers.READERS) if x["left"] < plan()["keep"][x["ai"]]])
+
+    def read_job(self, j, p):
+        """Send the replies of one experiment to both readers. Each request is written down when it is through, so
+        that a stop or a restart sends none of them again."""
+        id, both, f = j["id"], [NAMES[a] for a in readers.READERS], self.meta / "readings" / f"{j['id']}.json"
+        src, guard = f"results/{id}/{p['file']}", threading.Lock()
+        f.parent.mkdir(exist_ok=True)
+
+        def failed(why):
+            self.keep_reading(j, {"read_by": "", "question": p["question"], "failed": why})
+        try:
+            if src not in j.get("files", {}):
+                raise ValueError("the experiment did not write its file")
+            texts, long, over = readers.load((self.dir / src).read_text(), p["most"])
+            if not texts:
+                raise ValueError("there is no reply in it that can be sent")
+        except (ValueError, OSError) as e:
+            return failed(f"{p['file']} cannot be used, because {e}.")
+        now_ = read_json(f) or {"key": {a: readers.shuffled(texts) for a in readers.READERS}, "got": {a: {} for a in readers.READERS},
+                                "sent": {a: {} for a in readers.READERS}, "models": {}}
+        write_json(f, now_)
+        left = lambda a: [(str(n), ids) for n, ids in enumerate(readers.batches(now_["key"][a])) if ids[0] not in now_["got"][a]]
+        spent = lambda: [a for a in readers.READERS for n, _ in left(a) if now_["sent"][a].get(n, 0) >= readers.TRIES]
+
+        def read(a):
+            for n, ids in left(a):
+                if now_["sent"][a].get(n, 0) >= readers.TRIES:
+                    return
+                with guard:
+                    now_["sent"][a][n] = now_["sent"][a].get(n, 0) + 1
+                    write_json(f, now_)
+                try:
+                    got, model = self.one_reading(a, p, ids, texts)
+                except Unavailable as e:
+                    if isinstance(e, SwitchedOff) or is_limit(str(e)):  # nothing was judged, so it does not count as a try
+                        with guard:
+                            now_["sent"][a][n] -= 1
+                            write_json(f, now_)
+                    raise
+                with guard:
+                    if got:
+                        now_["got"][a].update(got)
+                        now_["models"][a] = model
+                    write_json(f, now_)
+        say(f"experiment {id}: {' and '.join(both)} read {len(texts)} replies, separately")
+        while any(left(a) for a in readers.READERS):
+            self.check_stop()
+            if spent():
+                return failed(f"{NAMES[spent()[0]]} gave no usable answer in {readers.TRIES} tries, and one reader alone is not enough.")
+            self.hold(lambda: not self.cannot_read(), lambda: f"experiment {id}: two AIs have to read its replies. Waiting, because {self.cannot_read()}")
+            self.each([a for a in readers.READERS if left(a)], read)
+        self.keep_reading(j, readers.compare(p, {a: now_["got"][a] for a in readers.READERS}, long, over, NAMES, now_["models"],
+                                             sum(sum(x.values()) for x in now_["sent"].values())))
+
+    def one_reading(self, ai, p, ids, texts):
+        """One request to one reader, in an empty folder of its own. No message of the person's and no note on the study goes with it."""
+        cfg, used, began, looked = self.choice(ai), {}, time.time(), []
+        (home() / "reading").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=home() / "reading") as t:
+            (Path(t) / "_trio").mkdir()
+            own, private = str(Path(t).resolve()), [str(self.dir), str(home()), str(home().parent), str(studies_folder())]
+            try:
+                out = ask_ai(ai, cfg, Path(t), readers.task(p, [texts[i] for i in ids]), "readings", self.cfg["loop"]["step_minutes"],
+                             lambda _: ("off", "") if self.is_off(ai) else None, used, rules=readers.RULES,
+                             take=lambda e: looked.append(1) if readers.peeked(e, own, private) else None)
+            except Unavailable as e:
+                say(f"{ai}: unavailable for the reading. {e}")
+                if not isinstance(e, SwitchedOff) and is_limit(str(e)):
+                    self.state["rest"][ai] = self.rest_until(ai, str(e))
+                raise
+            finally:
+                note_use(path=str(self.dir), ai=ai, s=round(time.time() - began, 1))
+        if looked:
+            say(f"{ai}: looked outside the texts it was given, so this reading does not count")
+            return None, ""
+        return readers.answers(p, ids, out), " and then ".join(used.get("models") or [cfg["model"]])
+
+    def keep_reading(self, j, result):
+        """Put a reading into the study, next to the output of its experiment and as well protected."""
+        to = self.dir / "results" / (j["id"] + BY_AIS)
+        to.mkdir(parents=True, exist_ok=True)
+        (to / "reading.json").write_text(json.dumps(result, indent=1, ensure_ascii=False))
+        j["reading"] = "failed" if result.get("failed") else "done"
+        j["files"][f"results/{j['id']}{BY_AIS}/reading.json"] = hashlib.sha256((to / "reading.json").read_bytes()).hexdigest()
+        self.log(f"## Experiment {j['id']}: replies read by AIs ({now()})\n{readers.sentence(result)}")
+        self.git("add", "-f", "--", f"results/{j['id']}{BY_AIS}")
+        self.commit(f"experiment {j['id']}: replies read by AIs")
+        self.save()
+        say(f"experiment {j['id']}: " + ("the reading did not work" if result.get("failed") else "its replies are read"))
+
+    def read_out(self, j):
+        """What came out of the reading, in one line, or "" if there was none."""
+        r = read_json(self.dir / "results" / (j["id"] + BY_AIS) / "reading.json", None) if j.get("reading") else None
+        return " " + readers.sentence(r) if r else ""
 
     def follow_job(self, p, out, start, note):
         """Wait for a script and note how far it is. Nothing that goes wrong here may stop it."""
@@ -4248,7 +4395,7 @@ class Page:
                 "advice": self.view.advice(r["said"] if r else {}, {"run": "Run it", "skip": "Do not run it"}),
                 "meanwhile": "it keeps waiting. " + (
                     "This study gets no new round until you decide." if s.stuck() else "This study can go on with other steps."),
-                "ways": [{"how": "run", "name": "Approve and run", "time": card["time"], "takes": "It uses your graphics card, not your AIs' limits.",
+                "ways": [{"how": "run", "name": "Approve and run", "time": card["time"], "takes": "It uses your graphics card, not your AIs' limits." if not card["reading"] else "It uses your graphics card. The reading after it uses a little of your AIs' limits.",
                           "what": "Your PC runs it now. If you stop it, what it has computed so far is lost."},
                          {"how": "skip", "name": "Don't run it", "time": "", "takes": "", "what": "The study goes on without this answer, and the AIs read your reason."}]}
 
@@ -4331,7 +4478,7 @@ class Page:
         for j in s.state["jobs"]:
             if j["status"] in ("finished", "failed"):
                 f = f"results/{j['id']}/answer.json"
-                out.append({"id": j["id"], "ok": j["status"] == "finished", **self.ran(s, j["id"]), "answer": self.view.answer(read_json(s.dir / f, None))
+                out.append({"id": j["id"], "ok": j["status"] == "finished", **self.ran(s, j["id"]), "answer": self.view.answer(read_json(s.dir / f, None)) + s.read_out(j)
                             if j["id"] not in changed and f in j.get("files", {}) else ""})
         return out
 
@@ -4493,7 +4640,7 @@ class Page:
                 run, tail = {}, ""
             answer = ""
             if j["id"] not in changed and f"results/{j['id']}/answer.json" in j.get("files", {}):
-                answer = self.view.answer(read_json(out / "answer.json", None))
+                answer = self.view.answer(read_json(out / "answer.json", None)) + s.read_out(j)
             told = ""  # what it wrote for people, when it has no answer in one sentence
             if j["id"] not in changed and f"results/{j['id']}/summary.md" in j.get("files", {}):
                 told = (out / "summary.md").read_text(errors="replace")[:30_000]

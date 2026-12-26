@@ -347,6 +347,17 @@ stops other programs. An experiment's results go into its study before its next 
 `LOG.md` in the study is the story so far, and `CLAIMS.md` is what has been established. The full
 conversation is in `.trio/rounds/`.
 
+## When replies have to be read
+
+Some questions cannot be counted by a script, such as whether an answer mentions a hint. A study can then ask for a
+reading by two AIs, GPT and Gemini. The question and its possible answers are part of what the auditors check and you
+approve, together with the number of requests. After the experiment, Trio sends the same replies to both, in an order of
+its own and without anything that names the study or the condition. Neither sees the other's answers, and Trio keeps the
+key. The result says how often they agree, also with chance taken off, and that it was read by AIs. A reply on which they
+differ stays unclear. If one of the two is switched off or below the share that you keep, Trio waits and says so. It
+never goes on with one reader. The code is in `readers.py`. GPT can open other files on your computer, so Trio watches
+what it opens and does not count a reading that looked at the study.
+
 ## Safety: what it does and does not protect
 
 - **The AIs' shell commands run in each tool's own sandbox**, set to write only to their copy of

@@ -4,6 +4,8 @@ Everything here is worked out from what the AIs and trio.py already wrote. When 
 clear what something is, it is called by a neutral name instead of guessed at."""
 import datetime as dt, json, os, re, time
 
+import readers
+
 AIS = ("claude", "gpt", "gemini")
 NAMES = {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini"}
 
@@ -769,6 +771,7 @@ def experiment(handed_in, script, about):
             out["outcomes"].append({"text": t, "name": few(x.get("name"), 6)})
     out["full"] = all(out.values()) and len(out["outcomes"]) == len(said)
     out["asks"], out["internet"], out["reads"] = asks(mine), net or ("It does not say what for." if mine.get("internet") else ""), more if isinstance(more, list) else []
+    out["reading"] = readers.about(mine.get("reading"), {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini"})
     if not out["what"]:
         text, line = re.sub(r"\A[A-Z ,]{8,}:?\n|\*\*|`", "", about), ""
         text = " ".join(text.split("\n\n")[0].split())
