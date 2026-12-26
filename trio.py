@@ -93,6 +93,13 @@ passes work between you. The folder you are in is your own copy of the study.
 - The script also writes $TRIO_OUT/answer.json, from its own output: {"answer": "what came out, in
   one plain sentence of at most 30 words"}. The person reads it first, so it must also be right
   when the result is unclear or a part failed.
+- The script keeps $TRIO_OUT/progress.json up to date, before the first item and after each one, so
+  that the person sees how far it is: {"unit": "replies", "failed": 0, "parts": [{"name":
+  "3 passes", "done": 0, "total": 300, "cost": 1}]}. Write it under another name and rename it.
+  List all parts from the start, in the order in which they run, each with a name of at most 8
+  plain words. cost is your guess of how long one item takes compared with the other parts.
+  failed counts items that gave nothing usable. The file holds nothing about what came out, so
+  that nobody stops a run at a lucky moment.
 - If a result is worth a chart, the script also writes $TRIO_OUT/chart.json (or
   chart-NAME.json), from its own output: {"title": "...", "x_label": "...", "y_label": "...",
   "note": "...", "series": [{"name": "...", "points": [{"x": 1, "y": 0.2, "low": 0.1,
@@ -206,7 +213,9 @@ End with only this JSON:
  "uses": "graphics card, memory, programs, internet: at most 20 words",
  "touches": "every file or folder outside $TRIO_OUT that it may write, change or delete, and any
  other risk: at most 25 words", "stop": "what ends it, and what it leaves running: at most 20
- words", "outcomes": ["If ..., then ...: one line for each possible result, at most 20 words"]}],
+ words", "outcomes": [{"plain": "If ..., then ...: one plain sentence for each possible result, at most 20
+ words, without the script's own names for results or parts of the study", "name": "the script's
+ own name for that result, or empty"}]}],
  "short": "one plain sentence of at most 25 words: what came out",
  "points": ["at most three short points, of at most 15 words each, that the person must know"],
  "plain_summary": "3 to 5 sentences for a reader outside the field: what you tried, what
@@ -230,6 +239,7 @@ includes a step in stages.json marked "done" without evidence that holds, a find
 _trio/library.json that was used without a new check here, and an entry under "library" in the
 summary that says more than its source. Compare each entry under "experiments" with its script,
 line by line: block if it is missing, wrong, or leaves out a risk, for the person approves from it.
+Block as well if a script's progress.json holds or hints at results.
 If _trio/problems.json is there, it lists what auditors blocked on earlier, each with an id.
 Check each one yourself in this work, and give it in "earlier" as fixed or not. If one is not
 fixed and still makes the work wrong, unsafe or misleading, the verdict is "block". Do not
@@ -1479,6 +1489,15 @@ def shorten():
     print(f"{len(found)} of {len(texts)} ideas now have a short form")
 
 
+def card_load():
+    """How busy the graphics card is, in percent, or None."""
+    try:
+        return int(subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+                                  capture_output=True, text=True, timeout=10, check=True).stdout.split()[0])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
 def card_in_use(limit):
     """What keeps the graphics card busy, or "". Under WSL the tool names no programs, so this
     goes by memory and load: it cannot say who it is, and never stops anything."""
@@ -2427,9 +2446,7 @@ class Study:
                                      # so the card stays taken even if this program is killed
                                      pass_fds=(line.held.fileno(),))
                 try:
-                    code = p.wait(timeout=self.cfg["jobs"]["hours"] * 3600)
-                except subprocess.TimeoutExpired:
-                    code = "stopped at the time limit"
+                    code = self.follow_job(p, out, start, note)
                 finally:
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(p.pid, 9)  # also what the script left behind
@@ -2438,6 +2455,7 @@ class Study:
                 {"script": job["script"], "commit": job["commit"], "exit": code,
                  "started": dt.datetime.fromtimestamp(start).isoformat(timespec="seconds"),
                  "seconds": round(time.time() - start)}, indent=1))
+            info.pop("progress", None)
             note(exit=code, files={
                 f"results/{id}/{p.relative_to(out)}": hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in sorted(out.rglob("*")) if p.is_file()},
@@ -2457,6 +2475,30 @@ class Study:
             with contextlib.suppress(SystemExit):
                 self.lock()  # takes them in
                 self._lock.close()
+
+    def follow_job(self, p, out, start, note):
+        """Wait for a script and note how far it is. Nothing that goes wrong here may stop it."""
+        import view
+        known, shown, looked = None, None, 0
+        while True:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                return p.wait(timeout=2)
+            if time.time() - start > self.cfg["jobs"]["hours"] * 3600:
+                return "stopped at the time limit"
+            with contextlib.suppress(Exception):
+                if said := view.progress(read_json(out / "progress.json")):
+                    known = view.track(known, said, time.time(), start)
+                    new = known
+                elif not known and time.time() - looked > 15:
+                    looked = time.time()
+                    new = {"none": True, "card": card_load(), "last": max(
+                        f.stat().st_mtime for f in [*out.rglob("*")] if f.is_file())}
+                else:
+                    continue
+                key = {k: v for k, v in new.items() if k != "end"}
+                if key != shown:
+                    shown = key
+                    note(progress=new)
 
     def take_in(self, j, info):
         """Put the results of an experiment into the study and its record."""
@@ -2882,7 +2924,7 @@ class Page:
                 "gaps": bool(re.search(r"(?m)^\((the result that would settle it|models, data, code, hardware)",
                                        (s.dir / "BRIEF.md").read_text())),
                 "turn": "" if busy else Line.holder("turn"), "receipt": story.receipt(inbox, busy, on),
-                "research": self.current(s, story, asked),
+                "research": self.current(s, story, asked), "live": self.live(s), "ended": self.ended(s),
                 "needs": self.needs(s, busy, on, asked, story),
                 "update": version() != self.version, "next": start,
                 "events": [{"at": e.get("at", ""), "who": e["who"], "to": e.get("to"),
@@ -2930,7 +2972,7 @@ class Page:
                 "facts": r["facts"], "now": st["now"], "next": st["next"], "ends": st["ends"], "busy": busy,
                 "working": bool(busy and st["who"]) or any(i["status"] == "running" for i in runs),
                 "paused": s.paused() and not busy, "waits": bool(runs) or busy and st["now"].startswith("This study waits"),
-                "needs": self.needs(s, busy, on, asked, story)}
+                "needs": self.needs(s, busy, on, asked, story), "live": self.live(s), "ended": self.ended(s)}
 
     def go_on(self, s, story, busy, on):
         """How to go on after the newest round, if that was set aside. None if it was not."""
@@ -2978,6 +3020,20 @@ class Page:
                 raise ValueError("That model or effort is not in the list for this plan.")
         s.choose(a, new)
 
+    def live(self, s):
+        """How far each running experiment is. Nothing here says what comes out."""
+        return [(i.get("progress") or {}) | {"id": j["id"], "at": i["at"]} for j, i in s.running() if i["status"] == "running"]
+
+    def ended(self, s):
+        """The experiments that have ended, each with its answer in one sentence."""
+        changed, out = {job for job, _ in s.changed_results(self.digest)}, []
+        for j in s.state["jobs"]:
+            if j["status"] in ("finished", "failed"):
+                f = f"results/{j['id']}/answer.json"
+                out.append({"id": j["id"], "ok": j["status"] == "finished", "answer": self.view.answer(read_json(s.dir / f, None))
+                            if j["id"] not in changed and f in j.get("files", {}) else ""})
+        return out
+
     def roles(self, s):
         """What each experiment is for: what the AIs handed in with it, or what is written in
         .trio/roles.json for one from an older version. And how far it is."""
@@ -3017,6 +3073,10 @@ class Page:
         """What waits for the person. `go` is the tab that has it."""
         out = [{"text": f"The experiment {j['id']} waits for your approval.", "go": "Experiments"}
                for j in asked]
+        for x in self.live(s):
+            if x.get("state") == "stuck":
+                out.append({"text": f"The experiment {x['id']} looks stuck: nothing new since {dt.datetime.fromtimestamp(x['last']):%H:%M}. "
+                                    "You can wait, or stop it. Stopping loses what it has computed so far.", "go": "Experiments"})
         if story.question and not busy:
             out.append({"text": "They ask: " + story.question + (
                 "\nYour answer is saved. Press Run rounds to go on." if story.answered else

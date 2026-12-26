@@ -697,6 +697,16 @@ class Many(Web):
         (self.d / ".trio/roles.json").write_text(json.dumps({"jobs": {"r0-old": {"role": "check", "step": 1}}, "stages": {"2": "Build the test setup"}})); self.assertEqual(work(), ["2 checks: 1 done, 1 waiting", ""]); self.assertEqual([x["plain"] for x in look()["research"]["stages"]], ["", "Build the test setup"])
         self.assertEqual(json.loads(self.req("GET", "/research")[1])["results"][0]["kind"], "Check for the design"); (self.ctl / "slow").touch(); self.do(do="approve", id="r1-pilot"); self.until(lambda: work()[0] == "2 checks: 1 done, 1 running"); (self.ctl / "slow").unlink(); self.until(lambda: work()[0] == "2 checks: 2 done")
 
+    def test_many_live_progress(self):
+        self.two_jobs(); (self.ctl / "slow").touch(); self.do(do="approve", id="r1-pilot"); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); out = self.d / ".trio/running/r1-pilot"
+        self.until(lambda: look()["live"] and look()["live"][0].get("none")); self.assertEqual(look()["ended"], [])
+        def put(done, failed=0): (out / "p.tmp").write_text(json.dumps({"unit": "replies", "failed": failed, "answer": "SECRET", "parts": [{"name": "3 passes", "done": done, "total": 10, "verdict": "SECRET"}, {"name": "5 passes", "done": 0, "total": 10}]})); (out / "p.tmp").replace(out / "progress.json")
+        put(2); self.until(lambda: look()["live"][0].get("done") == 2); put(5, 1); self.until(lambda: look()["live"][0].get("done") == 5); x = look()["live"][0]
+        self.assertEqual((x["total"], x["unit"], x["failed"], x["part"], x["part_done"], x["of"], x["state"]), (20, "replies", 1, "3 passes", 5, 2, "running")); self.assertGreater(x["end"], time.time()); self.assertNotIn("SECRET", json.dumps([look()["live"], self.home()])); self.assertEqual(self.one("study")["live"][0]["done"], 5)
+        (out / "progress.json").write_text("{half"); time.sleep(3); self.assertEqual(look()["live"][0]["done"], 5)  # a file that cannot be read changes nothing
+        f = self.d / ".trio/jobs/r1-pilot.json"; info = json.loads(f.read_text()); info["progress"]["state"] = "stuck"; f.write_text(json.dumps(info)); self.assertIn("looks stuck", look()["needs"][0]["text"])
+        (self.ctl / "slow").unlink(); self.until(lambda: look()["ended"]); self.assertEqual((look()["ended"], look()["live"], look()["needs"]), ([{"id": "r1-pilot", "ok": True, "answer": "It was 42."}], [], []))
+
     def test_many_undo(self):
         self.two_jobs(); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); no = lambda: json.loads(self.req("GET", "/research")[1])["declined"]; self.assertEqual(self.do(do="decline", id="r1-pilot", reason="misclick"), 200); self.assertEqual((look()["jobs"], no()), ([], [{"id": "r1-pilot", "kind": "", "reason": "misclick", "undo": True}]))
         self.assertEqual(self.do(do="undecline", id="r1-pilot"), 200); self.assertEqual([j["id"] for j in look()["jobs"]], ["r1-pilot"]); self.assertEqual(self.do(do="undecline", id="r1-pilot"), 400); self.assertFalse((self.ctl / "jobs").exists())
@@ -898,9 +908,17 @@ class View(unittest.TestCase):
 
     def test_story_experiment_in_short(self):
         self.assertEqual([view.role(x) for x in ({"role": "main", "step": 5}, {"role": "boss", "step": True}, {"role": ["x"], "step": 0}, None)], [{"role": "main", "step": 5}] + [{"role": "", "step": None}] * 3); J = lambda r, s: {"role": r, "state": s}; self.assertEqual(view.of_step([J("check", "done"), J("check", "not run"), J("main", "running"), J("", "failed")]), "2 checks: 1 done, 1 not run. 1 main run: running. 1 experiment: failed"); self.assertEqual(view.of_step([]), "")
+        P = lambda *d, cost=(1, 1, 1): view.progress({"unit": "replies", "parts": [{"name": f"part {n}", "done": x, "total": 100, "cost": c} for n, (x, c) in enumerate(zip(d, cost))]}); t, now = None, 1000
+        for bad in (None, [], {}, {"parts": []}, {"parts": [{"done": 1, "total": 0}]}, {"parts": [{"done": "1", "total": 5}]}, {"parts": [{"done": True, "total": 5}]}): self.assertIsNone(view.progress(bad))
+        t = view.track(t, P(0, 0, 0, cost=(1, 1, 3)), now, 1000); self.assertEqual((t["state"], t["end"]), ("loading", None)); now += 60
+        for k in range(1, 101): t = view.track(t, P(k, 0, 0, cost=(1, 1, 3)), now, 1000); now += 2
+        self.assertAlmostEqual(t["end"] - now, 258 * 4, delta=20); self.assertEqual((t["done"], t["part"], t["state"], t["moved"]), (100, "part 1", "loading", ""))  # 1.0 and then 3 times as long
+        for k in range(1, 60): t = view.track(t, P(100, k, 0, cost=(1, 1, 3)), now, 1000); now += 8
+        self.assertEqual(t["moved"]["why"], "the part 'part 1' is slower than expected"); self.assertGreater(t["moved"]["to"] - t["moved"]["from"], 600); s = lambda more: view.track(t, P(100, 59, 0, cost=(1, 1, 3)), t["last"] + more, 1000)["state"]; self.assertEqual([s(5), s(200), s(301)], ["running", "slow", "stuck"])
+        t = view.track(t, P(100, 100, 100), now, 1000); self.assertEqual((t["state"], t["end"]), ("finishing", None)); self.assertEqual(view.track(t, P(100, 100, 100), now + 1000, 1000)["state"], "stuck")
         e = view.experiment; card = {"script": "jobs/a.sh", "what": "Counts.", "why": "To know.", "time": "5 minutes", "uses": "The graphics card.", "touches": "Nothing else.", "stop": "It ends by itself.", "outcomes": ["If more, then yes.", "If fewer, then no."]}
-        self.assertEqual(e([{"script": "jobs/b.sh", "what": "Other."}, 3, card], "jobs/a.sh", "x"), {k: v for k, v in card.items() if k != "script"} | {"full": True})
-        d = e([card | {"touches": "w " * 60, "outcomes": ["If more, then yes.", "w " * 60]}], "jobs/a.sh", ""); self.assertEqual((d["touches"], d["outcomes"], d["full"]), ("", ["If more, then yes."], False))  # too long is not shown, and said
+        self.assertEqual(e([{"script": "jobs/b.sh", "what": "Other."}, 3, card], "jobs/a.sh", "x"), {k: v for k, v in card.items() if k != "script"} | {"full": True, "outcomes": [{"text": x, "name": ""} for x in card["outcomes"]]})
+        d = e([card | {"touches": "w " * 60, "outcomes": ["If more, then yes.", "w " * 60]}], "jobs/a.sh", ""); self.assertEqual((d["touches"], d["outcomes"], d["full"]), ("", [{"text": "If more, then yes.", "name": ""}], False)); self.assertEqual(e([card | {"outcomes": [{"plain": "If it breaks rules, then go on.", "name": "USABLE"}, {"plain": 5}, 7]}], "jobs/a.sh", "")["outcomes"], [{"text": "If it breaks rules, then go on.", "name": "USABLE"}])  # too long is not shown, and said
         about = "WHAT THIS DOES, IN PLAIN WORDS\nIt starts a server on 127.0.0.1 six times. It asks\nsix prompts. " + "It says more here and there. " * 9 + "\nHOW LONG: about 10 to 25 minutes. That is a guess.\n\nMORE\nx"
         for given in (None, "x", [card]): d = e(given, "jobs/other.sh", about); self.assertEqual((d["what"], d["time"], d["why"], d["touches"], d["outcomes"], d["full"]), ("It starts a server on 127.0.0.1 six times. It asks six prompts. It says more here and there.", "about 10 to 25 minutes.", "", "", [], False))
         self.assertEqual((e(None, "x", "")["what"], view.answer({"answer": " It  works. "}), view.answer({"answer": "w " * 60}), view.answer([1]), view.answer(None)), ("", "It works.", "", "", ""))

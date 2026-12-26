@@ -530,6 +530,78 @@ def of_step(jobs):
     return ". ".join(out)
 
 
+def progress(said):
+    """What a running script says about how far it is, or None if it is not in the agreed form.
+    Only these fields are ever shown, so that no result can slip in."""
+    number = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x < 1e12
+    parts = said.get("parts") if isinstance(said, dict) else None
+    if not isinstance(parts, list) or not 0 < len(parts) <= 40:
+        return None
+    out = []
+    for n, p in enumerate(parts, 1):
+        if not isinstance(p, dict) or not number(p.get("done")) or not number(p.get("total")) or not p["total"]:
+            return None
+        cost = p.get("cost")
+        out.append({"name": few(p.get("name"), 8) or f"part {n}", "done": min(int(p["done"]), int(p["total"])),
+                    "total": int(p["total"]), "cost": cost if number(cost) and cost else 1})
+    failed = said.get("failed")
+    return {"unit": few(said.get("unit"), 2) or "steps", "failed": int(failed) if number(failed) else 0, "parts": out}
+
+
+def track(t, p, now, start):
+    """How a running experiment gets on. `t` is what was known before, `p` what progress() gives.
+    The end comes from the measured time per item, part by part: a part that is still to come
+    counts with the cost that the script gave it. Loading time belongs to the part it comes before."""
+    t = json.loads(json.dumps(t)) if t else {"at": {}, "last": start, "gap": 0, "load": 0, "told": None, "moved": ""}
+    done, total = sum(x["done"] for x in p["parts"]), sum(x["total"] for x in p["parts"])
+    i = next((n for n, x in enumerate(p["parts"]) if x["done"] < x["total"]), len(p["parts"]) - 1)
+    part, began = p["parts"][i], None
+    if done > t.get("done", 0):
+        for n, x in enumerate(p["parts"]):
+            a = t["at"].get(str(n))
+            if x["done"] and not a:  # its first item: until now it was loading
+                a = t["at"][str(n)] = {"from": t["last"], "first": now, "n": x["done"]}
+                t["load"] = max(t["load"], now - t["last"])
+            elif a and x["done"] > a.get("done", 0):
+                t["gap"] = max(t["gap"], now - t["last"])
+            if a and x["done"] > a.get("done", 0):
+                a["done"], a["last"] = x["done"], now
+        t["last"] = now
+    t.update(done=done, total=total, unit=p["unit"], failed=p["failed"], part=part["name"], n=i + 1, of=len(p["parts"]),
+             part_done=part["done"], part_total=part["total"])
+
+    def pace(n, whole):  # seconds per item of cost 1; whole: with the loading before it
+        a, x = t["at"].get(str(n)), p["parts"][n]
+        if not a or a["last"] == a["from" if whole else "first"]:
+            return None
+        items = a["done"] if whole else a["done"] - a["n"]
+        return (a["last"] - a["from" if whole else "first"]) / (items * x["cost"])
+    seen = [(n, r) for n in range(len(p["parts"])) if (r := pace(n, p["parts"][n]["done"] == p["parts"][n]["total"]))]
+    t["end"], own = None, pace(i, False)
+    if seen and done >= 3 and done < total:
+        weigh = [(p["parts"][n]["done"] * p["parts"][n]["cost"], r) for n, r in seen]
+        usual = sum(w * r for w, r in weigh) / sum(w for w, _ in weigh)
+        left = (part["total"] - part["done"]) * part["cost"] * (own or usual) - (now - t["last"])
+        t["end"] = now + max(0, left) + sum(x["total"] * x["cost"] * usual for x in p["parts"][i + 1:])
+        if now - start > 120 or done > total / 20:
+            if t["told"] is None:
+                t["told"] = t["end"]
+            elif abs(t["end"] - t["told"]) > 600:
+                before = [r for n, r in seen if n < i]
+                why = own and before and own / before[-1]
+                t["moved"] = {"to": t["end"], "from": t["told"], "why": f"the part '{part['name']}' is " + (
+                    "slower" if why > 1 else "faster") + " than expected" if why and not .8 < why < 1.25 else ""}
+                t["told"] = t["end"]
+    quiet = now - t["last"]
+    loading = not part["done"]
+    limit = max(600, 3 * t["load"]) if loading else max(300, 6 * t["gap"]) if len(seen) and done > 2 else 1800
+    t["state"] = ("finishing" if done == total and quiet < 900 else "stuck" if quiet > limit else
+                  "slow" if quiet > limit / 2 else "loading" if loading else "running")
+    if done == total and quiet >= 900:
+        t["state"] = "stuck"
+    return t
+
+
 def experiment(handed_in, script, about):
     """What the person needs to decide on an experiment. Without the short fields it is the start
     of the script's own description, and nothing is made up for the rest."""
@@ -538,7 +610,11 @@ def experiment(handed_in, script, about):
                                                 ("touches", 38), ("stop", 30))}
     said = mine.get("outcomes")
     said = said if isinstance(said, list) else []
-    out["outcomes"] = [t for x in said[:6] if (t := few(x, 30))]
+    out["outcomes"] = []
+    for x in said[:6]:  # in plain words, with the script's own name for it in small print
+        x = x if isinstance(x, dict) else {"plain": x}
+        if t := few(x.get("plain"), 30):
+            out["outcomes"].append({"text": t, "name": few(x.get("name"), 6)})
     out["full"] = all(out.values()) and len(out["outcomes"]) == len(said)
     if not out["what"]:
         text, line = re.sub(r"\A[A-Z ,]{8,}:?\n|\*\*|`", "", about), ""

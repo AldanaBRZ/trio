@@ -136,6 +136,10 @@ stops other programs. An experiment's results go into its study before its next 
 - **What an experiment is for** stands on its card: a check for the design, a pilot or the main run.
   Each stage shows the experiments that belong to it. The AIs hand this in, and the auditors compare
   it with the script.
+- **A running experiment** shows how far it is: a bar, the present part, the expected end from the
+  measured speed, the last sign of life, and a warning when it looks stuck. The script reports this
+  in a small file that must not hold results, so that nobody stops a run at a lucky moment. When it
+  has ended, a notification gives its answer in one sentence.
 - **What this PC has** is one text for all new studies and for the scout. Leave out private names.
 
 ## From a terminal

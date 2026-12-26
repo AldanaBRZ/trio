@@ -79,7 +79,7 @@ table{border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid var(
 @keyframes bob{50%{transform:translateY(-3px)}}@keyframes wink{0%,94%,100%{transform:none}97%{transform:scaleY(.1)}}@keyframes flow{to{stroke-dashoffset:-16}}@keyframes sway{50%{transform:rotate(7deg)}}@keyframes party{0%{transform:translateY(8px);opacity:0}25%{opacity:1}100%{transform:translateY(-16px);opacity:0}}
 .sketch{width:120px;margin:0 auto 10px}
 .kv{display:flex;gap:8px;align-items:baseline}#models{display:grid;gap:14px;border-top:1px solid var(--line);padding-top:14px}#models .pick{padding:0}.msg.more-of{margin-top:-10px}.msg.more-of .bubble{border-radius:16px}.score-chip{margin-left:auto;font-weight:600}
-html{scroll-padding:16px 0 118px}textarea::placeholder{color:var(--dim);opacity:1}#text:placeholder-shown{white-space:nowrap;overflow:hidden}input:disabled{opacity:.45}#goon .pill{margin-left:8px}
+html{scroll-padding:16px 0 118px}textarea::placeholder{color:var(--dim);opacity:1}#text:placeholder-shown{white-space:nowrap;overflow:hidden}input:disabled{opacity:.45}#goon .pill{margin-left:8px}.live{margin:10px 0;display:grid;gap:6px}.live .row{gap:8px;align-items:center}.live p{margin:0}
 #say{position:sticky;bottom:10px;z-index:7;flex-wrap:wrap;gap:2px 8px;border:2px solid var(--accent);box-shadow:0 -2px 24px #1f213826}#receipt{flex-basis:100%;padding:0 14px 2px}#say textarea{max-height:30vh}
 #steps li small{white-space:nowrap}#steps .failed i{background:var(--bad);border-color:var(--bad);color:var(--card)}#steps .failed{color:var(--bad);font-weight:600}#steps .failed small{color:inherit}#steps .back i{border-color:var(--warnline)}#steps .aside i{background:var(--dim);border-color:var(--dim);color:var(--card)}#steps .aside{color:var(--ink);font-weight:600}#steps .failed::before,#steps .back::before,#steps .aside::before{background:color-mix(in srgb,var(--dim) 35%,var(--card))}
 .limits .line{grid-template-columns:auto minmax(30px,1fr) auto}.limits .all{justify-self:start;border:0;background:none;padding:0;color:var(--dim);text-decoration:underline;font-size:13px}.limits .alert{font-weight:600}
@@ -113,7 +113,7 @@ html{scroll-padding:16px 0 118px}textarea::placeholder{color:var(--dim);opacity:
 <h3>How far each AI may be used</h3><div id="nightkeep" class="fields"></div><label>If one gets that low <select id="nightlow"><option value="without">go on without it, if two others have enough</option><option value="wait">wait until it resets</option></select></label>
 <label><input type="checkbox" id="nighttwo"> Two studies at the same time, when there is enough</label><small>The second one starts only if every AI has clearly more left than two rounds usually take. This uses up your limits faster.</small>
 <h3>Before you go</h3><ul id="nightbefore"></ul><small>It never approves an experiment and never uses a free reset.</small><div class="row"><button class="main">Start</button></div></form></details></section><form id="new" class="card"><h2>New study</h2><label>Name (optional)<input id="newname" maxlength="60" autocomplete="off" aria-describedby="namehint"></label><small id="namehint">Leave empty and I'll suggest a short name.</small><label>What do you want to find out? You can leave this empty and let them propose topics.<textarea id="newask" rows="3"></textarea></label><div id="newbrief"></div><details class="more"><summary>What this PC has</summary><label>New studies and the scout get this text. Leave out names of private projects.<textarea id="pctext" rows="6"></textarea></label><div class="row"><button type="button" id="pcsave">Save</button><small id="pcsaved" role="status"></small></div></details><div class="row"><button class="main">Make this study</button><small>Nothing starts yet. You start its first round yourself.</small></div></form><section id="scout" class="card"><h2>Scout</h2><p>Once a week the cheaper models look for new topics. You get a list of ideas. It never starts a study.</p><div class="row"><label class="row"><input type="checkbox" id="scouton">Look every</label><select id="scoutday" aria-label="Day of the week"></select><button id="looknow">Look now</button><button id="scoutstop" hidden>Cancel</button></div><p><span id="scoutmark" class="pill mid" role="status"></span> <span id="scoutsays"></span></p><ol id="scoutsteps" aria-label="Steps of the scout"></ol><div id="scoutais"></div><div id="scoutask"></div><div id="ideas"></div></section><section id="library" class="card"><h2>Library</h2><p>What each study leaves for the others. They get it as information, not as evidence: a finding needs a new check in the study that uses it.</p><div id="shelf"></div></section></div></div>
-<div id="top" class="st"><section id="hero" class="card" aria-label="This round, right now"><div id="now"><div id="words"><h2 id="sentence" role="status">Connecting…</h2><p id="then"></p><p id="ends" class="dim" hidden></p><div id="trying"></div></div><div id="scene"></div><p id="stepat" class="label"></p><ol id="steps" aria-label="Steps of this round"></ol></div></section>
+<div id="top" class="st"><section id="hero" class="card" aria-label="This round, right now"><div id="now"><div id="words"><h2 id="sentence" role="status">Connecting…</h2><p id="then"></p><p id="ends" class="dim" hidden></p><p id="expline" class="dim" hidden></p><div id="trying"></div></div><div id="scene"></div><p id="stepat" class="label"></p><ol id="steps" aria-label="Steps of this round"></ol></div></section>
 <section id="research" class="card" aria-label="Current research"><div><span class="label">The question</span><p id="ask"></p><details class="more"><summary id="moreabout"></summary><div id="about"></div></details></div>
 <div><div id="project"><span class="label" id="stageat">Whole study</span><ol id="stages"></ol></div><small id="facts"></small></div></section></div>
 <section id="needs" class="card"><h2 id="needshead">Nothing needs you</h2><ul id="needslist"></ul></section>
@@ -278,7 +278,7 @@ function top(d) {
     else if (x.note) li.append(el("small", x.note)); return li; }));
   const some = d.needs.length > 0; if (some !== ($("needs").nextElementSibling === $("top"))) $("top")[some ? "before" : "after"]($("needs")); $("needs").classList.toggle("some", some); put("needshead", d.needs.length ? "Needs you" : "Nothing needs you right now");
   if (changed("needs", d.needs)) $("needslist").replaceChildren(...d.needs.map(n => { const li = el("li", null, "", el("span", n.text)); if (n.ask) li.append(asks(n)); if (n.go) { const b = el("button", n.go === "say" ? "Answer" : "Read and decide", "main"); b.onclick = () => { if (n.go === "say") return $("text").focus(); tab = n.go === "goon" ? "Summary" : n.go; show(); $("tabs").scrollIntoView({block: "start"}); $("panel").focus({preventScroll: true}); }; li.append(b); } return li; }));
-  document.title = (d.needs.length ? `(${d.needs.length}) ` : "") + d.name + ": " + (d.busy ? s.part || "working" : "not running") + " - Trio";
+  document.title = (d.needs.length ? `(${d.needs.length}) ` : "") + d.name + ": " + (d.live.length && d.live[0].total ? `experiment ${percent(d.live[0])}%` : d.live.length ? "experiment running" : d.busy ? s.part || "working" : "not running") + " - Trio";
   for (const a of d.ais) {
     const c = cols[a.name], x = s.ais[a.name]; c.on = a.on; c.c.classList.toggle("off", !a.on); c.c.classList.toggle("on", !!x.since); models(a, c, x); put2(c.b, a.on ? "Switch off" : "Switch on");
     const bits = [el("b", x.text)]; if (x.since) bits.push(el("small", "for " + ago(x.since) + (x.doing ? ". Last: " + x.doing : "")));
@@ -342,13 +342,13 @@ const put2 = (e, t) => { if (e.textContent !== t) e.textContent = t; };
 const canNotify = "Notification" in window;
 const noteState = () => { $("notify").hidden = !canNotify || Notification.permission === "granted"; if (canNotify && Notification.permission === "denied") { $("notify").textContent = "Notifications are blocked in Chrome"; $("notify").disabled = true; } };
 $("notify").onclick = async () => { await Notification.requestPermission(); noteState(); if (Notification.permission === "granted") new Notification("Trio", {body: "Notifications are on."}); };
-const tell = text => { if (canNotify && Notification.permission === "granted") { const n = new Notification("Trio", {body: text}); n.onclick = () => { window.focus(); n.close(); }; } };
+const tell = (text, tag) => { if (canNotify && Notification.permission === "granted") { const n = new Notification("Trio", {body: text, ...(tag ? {tag} : {})}); n.onclick = () => { window.focus(); n.close(); }; } };
 function news(d) {
   if (last) {
     const old = new Set(last.needs.map(n => n.text)); for (const n of d.needs) if (!old.has(n.text)) tell("Needs you: " + n.text);
     if (d.story.outcome && (d.story.outcome !== last.story.outcome || d.story.part !== last.story.part)) tell(d.story.part + " is finished" + ({passed: ": the work passed.", parked: ": the work was set aside.", pitched: "."}[d.story.outcome] || "."));
   }
-  const first = !last; last = d; if (first && tab === "Summary") show();
+  hasEnded(study, d.name, d.ended); const first = !last; last = d; if (first && tab === "Summary") show();
 }
 
 // the tabs
@@ -492,7 +492,7 @@ addEventListener("resize", wires);
 function brief(j) {
   const k = j.card, facts = [["Time", k.time], ["Uses", k.uses], ["May touch", k.touches], ["How it stops", (k.stop ? k.stop.replace(/[.\s]*$/, ". ") : "") + `Trio ends it after ${j.hours} hours at the latest, and you can stop it at any time.`]].filter(f => f[1]);
   return [el("h3", "What it does"), el("p", k.what || "The script does not say."), ...(k.why ? [el("h3", "Why"), el("p", k.why)] : []), el("dl", null, "facts", ...facts.map(([a, b]) => el("div", null, "", el("dt", a), el("dd", b)))),
-    ...(k.outcomes.length ? [el("h3", "What the result would mean"), el("ul", null, "", ...k.outcomes.map(x => el("li", x)))] : []), ...(k.full ? [] : [el("p", "The AIs did not give every short fact for this one. The full description may say more.", "dim")])];
+    ...(k.outcomes.length ? [el("h3", "What the result would mean"), el("ul", null, "", ...k.outcomes.map(x => el("li", null, "", x.text, ...(x.name ? [el("small", ` (the script calls this ${x.name})`)] : []))))] : []), ...(k.full ? [] : [el("p", "The AIs did not give every short fact for this one. The full description may say more.", "dim")])];
 }
 function folded(j) { const a = el("details", null, "more"), b = el("details", null, "more"), c = el("details", null, "more"); a.append(el("summary", "Full description, in the AIs' words"), j.about ? md(j.about) : el("p", "The script has none.")); b.append(el("summary", "The script"), el("pre", j.text)); c.append(el("summary", "Other files from the same round, which it may use"), el("pre", j.files)); return [a, b, c]; }
 const kind = x => x.kind ? [el("span", x.kind, "pill plain")] : [];
@@ -501,7 +501,36 @@ function going(j) {
   c.append(el("p", on ? "It runs on your PC since " + clock(j.run.at) + ". Its results go into the study before the next round." : (j.run.why ? j.run.why[0].toUpperCase() + j.run.why.slice(1) + ". " : "") + "It starts by itself when the graphics card is free."));
   const stop = el("button", on ? "Stop it" : "Take back the approval"), row = el("div", null, "row", stop); stop.onclick = () => { if (!on || confirm(`Stop ${j.id}? What it has computed so far is lost. You can approve it again later.`)) act({do: "stop-job", id: j.id}); };
   if (!on && j.run.other) { const b = el("button", "Start it anyway"); b.onclick = () => { if (confirm("Start it while another program uses the graphics card? Both can become slow, or run out of memory.")) act({do: "go-job", id: j.id}); }; row.append(b); }
+  if (on) { const l = el("div", null, "live"); l.dataset.job = j.id; c.append(l); }
   c.append(row, ...brief(j), ...folded(j)); return c;
+}
+// how far a running experiment is, never what comes out of it
+const oclock = t => new Date(Math.ceil(t / 300) * 300000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}), num = n => n.toLocaleString("en-GB");
+const since = t => { const s = Math.max(0, Math.round(Date.now() / 1000 - t)); return s < 60 ? `${s} seconds` : ago(t); }, one = u => u.replace(/ies$/, "y").replace(/s$/, "");
+const percent = p => Math.floor(100 * p.done / p.total);
+function liveLine(p) {
+  if (!p.total) return `Running for ${ago(p.at)}. ` + (p.none ? "Its script does not report progress." : "No progress reported yet.");
+  const end = p.end ? `, ends at about ${oclock(p.end)}` : ""; return p.state === "stuck" ? `Looks stuck: nothing new for ${since(p.last)}. ${percent(p)}% done` : p.state === "finishing" ? "Finishing: all items are done, it writes its result" : `${percent(p)}% done${end}` + (p.state === "slow" ? ". Slower than usual" : "");
+}
+function liveCard(p) {
+  if (!p.total) return [el("p", `It has been running for ${ago(p.at)}.`), ...(p.none ? [el("p", `Its script does not report progress, so there is no percentage and no expected end. Last file change ${since(p.last)} ago` + (p.card === null ? "." : `, graphics card ${p.card}% busy.`), "dim")] : [])];
+  const bar = el("progress"), state = {running: "● Running", loading: "● Loading", slow: "Slower than usual", stuck: `Looks stuck: nothing new for ${since(p.last)}`, finishing: "● Finishing"}[p.state]; bar.max = p.total; bar.value = p.done; bar.setAttribute("aria-label", "How far the experiment is");
+  return [el("div", null, "row", el("b", `${num(p.done)} of ${num(p.total)} ${p.unit}`), el("span", `${percent(p)}%`), el("span", state, "pill " + (p.state === "stuck" ? "bad" : p.state === "slow" ? "mid" : "good"))), bar,
+    el("p", p.state === "finishing" ? "All items are done. It is writing its result." : `Now: ${p.part}, ${num(p.part_done)} of ${num(p.part_total)}` + (p.of > 1 ? ` (part ${p.n} of ${p.of}).` : ".")),
+    el("p", `Running for ${ago(p.at)}. ` + (p.state === "finishing" ? "" : p.state === "stuck" ? "" : p.end ? `Expected end: about ${oclock(p.end)}.` : "Expected end: not known yet.")),
+    ...(p.moved ? [el("p", `Now expected at ${oclock(p.moved.to)} instead of ${oclock(p.moved.from)}` + (p.moved.why ? `, because ${p.moved.why}.` : "."))] : []),
+    ...(p.state === "stuck" ? [el("p", "You can wait, or stop it below. Stopping loses what it has computed so far.")] : []),
+    el("p", (p.done ? `Last ${one(p.unit)} ${since(p.last)} ago. ` : "") + `${p.failed ? num(p.failed) : "No"} ${p.failed === 1 ? one(p.unit) : p.unit} failed or unreadable so far.`, "dim"),
+    el("p", "The result is shown when it has ended, so that nobody stops at a lucky moment.", "dim")];
+}
+function live(d) {
+  for (const l of document.querySelectorAll("#jobs .live")) { const p = d.live.find(p => p.id === l.dataset.job); if (p) l.replaceChildren(...liveCard(p)); }
+  put("expline", d.live.map(p => `Experiment ${p.id}: ${liveLine(p)}.`.replace(/\.\.$/, ".")).join(" ")); $("expline").hidden = !d.live.length;
+}
+let endedBefore = {};
+function hasEnded(id, name, xs, quiet) {
+  const old = endedBefore[id]; endedBefore[id] = new Set(xs.map(x => x.id)); if (!old) return;
+  for (const x of xs) if (!old.has(x.id) && !quiet) tell(`${name}: the experiment ${x.id} ` + (x.ok ? "has ended. " : "failed. ") + (x.answer || "Open the Experiments tab to read what came out."), `end ${id} ${x.id}`);
 }
 function jobs(xs) {
   const open = xs.filter(j => !j.run).length; put("tab-Experiments", "Experiments" + (open ? ` (${open} waiting)` : "")); if (!changed("jobs", xs)) return;
@@ -559,8 +588,10 @@ const go = (id, where) => { try { sessionStorage.setItem("go", where || ""); } c
 addEventListener("hashchange", () => location.reload());
 $("all").onclick = () => go("all");
 let house = null, knew = null;
+function liveHome(d) { for (const s of d.studies) for (const p of s.live || []) { const e = $("live" + s.id); if (e) put2(e, `${p.id}: ${liveLine(p)}`); } }
 function homeView(d) {
-  left(d); if (!changed("home", {...d, limits: null})) { if (d.scout.busy) scoutCard(d.scout); return; } if ($("needs").nextElementSibling !== $("home")) $("home").before($("needs")); put("study", ""); document.title = "Trio: all studies"; $("update").hidden = !d.update;
+  queueMicrotask(() => liveHome(d)); for (const s of d.studies) if (s.ended) hasEnded(s.id, s.name, s.ended, !document.hidden);
+  left(d); if (!changed("home", {...d, limits: null, studies: d.studies.map(s => ({...s, live: (s.live || []).map(p => p.id)}))})) { if (d.scout.busy) scoutCard(d.scout); return; } if ($("needs").nextElementSibling !== $("home")) $("home").before($("needs")); put("study", ""); document.title = "Trio: all studies"; $("update").hidden = !d.update;
   const needs = d.studies.flatMap(s => s.needs.map(n => ({...n, id: s.id, name: s.name}))); $("needs").classList.toggle("some", needs.length > 0); put("needshead", needs.length ? "Needs you" : "Nothing needs you");
   if (needs.length) document.title = `(${needs.length}) ` + document.title;
   $("needslist").replaceChildren(...needs.map(n => { const b = el("button", n.go === "say" ? "Answer" : n.go ? "Read and decide" : "Open", "main"); b.setAttribute("aria-label", b.textContent + ": " + n.name); b.onclick = () => go(n.id, n.go); return el("li", null, "", el("span", null, "", el("b", n.name + ": "), n.text), n.ask ? asks(n, {study: n.id}) : b); }));
@@ -569,8 +600,8 @@ function homeView(d) {
   const at = document.activeElement && document.activeElement.dataset.study;
   steady(() => $("studies").replaceChildren(...[...backs.values()].filter(x => x.off).map(x => x.line), ...d.studies.map(s => { const c = el("section", null, "card study", el("div", null, "row", el("h2", s.name), el("span", s.missing ? "✕ Not found" : s.paused ? "Paused" : s.needs.length ? "Needs you" : s.working ? "● Working" : s.waits ? "Waiting" : s.busy ? "Between steps" : "Not running", "pill " + (s.missing ? "bad" : s.working && !s.needs.length ? "good" : "mid"))));
     c.setAttribute("aria-label", s.name); if (s.missing) { const b = el("button", "Take it off this list"); b.onclick = () => takeAway("study " + s.id, `Taken off this list: ${s.name}.`, {do: "forget", study: s.id}, () => act({do: "unforget", study: s.id}), () => { same.home = ""; look(); }, {off: true}); c.append(el("p", "Its folder is not there: " + s.path + ". Nothing is deleted when you take it off this list."), b); return c; }
-    const rows = [["Now", s.now + (s.next ? " " + s.next : "")], ["Stage", s.stage ? `${s.stage} (${s.done} of ${s.of} stages done)` : s.of ? `${s.done} of ${s.of} stages done` : "No stages yet"], ...(s.tests && s.tests.length ? [["Experiment", s.tests.join(". ")]] : []), ["So far", s.facts], ...(s.ends ? [["Ends", ending(s.ends)]] : [])], b = el("button", "Open"); b.dataset.study = s.id; b.setAttribute("aria-label", "Open " + s.name); b.onclick = () => go(s.id); const re = el("button", "Rename"); re.setAttribute("aria-label", "Rename " + s.name); re.dataset.study = "re" + s.id; re.onclick = () => rename(s.id, s.name);
-    c.append(el("p", s.question || "No question yet.", "ask"), el("dl", null, "", ...rows.map(([k, v]) => el("div", null, "", el("dt", k), el("dd", v)))), el("div", null, "row acts", b, re)); return c; })));
+    const rows = [["Now", s.now + (s.next ? " " + s.next : "")], ["Stage", s.stage ? `${s.stage} (${s.done} of ${s.of} stages done)` : s.of ? `${s.done} of ${s.of} stages done` : "No stages yet"], ...(s.tests && s.tests.length ? [["Experiment", s.tests.join(". ")]] : []), ...(s.live.length ? [["Progress", ""]] : []), ["So far", s.facts], ...(s.ends ? [["Ends", ending(s.ends)]] : [])], b = el("button", "Open"); b.dataset.study = s.id; b.setAttribute("aria-label", "Open " + s.name); b.onclick = () => go(s.id); const re = el("button", "Rename"); re.setAttribute("aria-label", "Rename " + s.name); re.dataset.study = "re" + s.id; re.onclick = () => rename(s.id, s.name);
+    c.append(el("p", s.question || "No question yet.", "ask"), el("dl", null, "", ...rows.map(([k, v]) => el("div", null, "", el("dt", k), Object.assign(el("dd", v), k === "Progress" ? {id: "live" + s.id} : {})))), el("div", null, "row acts", b, re)); return c; })));
   if (at) { const b = [...$("studies").querySelectorAll("button")].find(x => x.dataset.study === at); if (b) b.focus({preventScroll: true}); }
 }
 async function rename(id, name) { const x = prompt("A name for this study. Its folder stays as it is.", name); if (x !== null && x.trim() && x.trim() !== name) await act({do: "rename", id, name: x}); }
@@ -704,7 +735,7 @@ async function look1() {
   let d; try { if (house === null) await choose(); if (house) { homeView(await api("/home")); if (lost) { lost = false; problem(""); } return; } if (many && ++turns % 5 === 0) others(await api("/home")); d = await api("/look?from=" + next); } catch (e) { lost = true; put("sentence", "Not connected"); problem("Lost contact with Trio. If you closed its window, double-click Trio again."); throw e; }
   if (lost) { lost = false; problem(""); }
   next = d.next; d.events.forEach(event); put("study", d.name); put("folder", d.folder); $("update").hidden = !d.update;
-  $("pitch").disabled = d.busy; $("run").disabled = d.busy || !d.ready; $("runwhy").hidden = d.busy || d.ready; $("rounds").disabled = !d.ready; $("run").classList.toggle("main", d.ready); $("pitch").classList.toggle("main", !d.ready); $("receipt").hidden = !d.receipt; put("receipt", d.receipt); goOn(d.goon, d.busy); $("stop").disabled = !d.busy || d.stopping; $("stopnow").disabled = !d.busy; for (const k of ["run", "many", "pitch", "runnote"]) $(k).hidden = d.busy; runNote(d); for (const k of ["stop", "stopnow"]) $(k).hidden = !d.busy; $("discuss").checked = d.discuss; $("cheaper").checked = d.cheaper; top(d); jobs(d.jobs); news(d);
+  $("pitch").disabled = d.busy; $("run").disabled = d.busy || !d.ready; $("runwhy").hidden = d.busy || d.ready; $("rounds").disabled = !d.ready; $("run").classList.toggle("main", d.ready); $("pitch").classList.toggle("main", !d.ready); $("receipt").hidden = !d.receipt; put("receipt", d.receipt); goOn(d.goon, d.busy); $("stop").disabled = !d.busy || d.stopping; $("stopnow").disabled = !d.busy; for (const k of ["run", "many", "pitch", "runnote"]) $(k).hidden = d.busy; runNote(d); for (const k of ["stop", "stopnow"]) $(k).hidden = !d.busy; $("discuss").checked = d.discuss; $("cheaper").checked = d.cheaper; top(d); jobs(d.jobs); live(d); news(d);
 }
 $("loadnew").onclick = async () => { try { await api("/do", {do: "load-new"}); } catch (e) { return problem(e.message); } $("loadnew").disabled = true; for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 500)); try { if (i > 1 && (await fetch("/", {cache: "no-store"})).ok) return location.reload(); } catch {} } problem("The new version did not answer. Double-click Trio again."); };
 $("pitch").onclick = () => act({do: "pitch"}); const howMany = () => Math.min(50, Math.max(1, Math.floor(+$("rounds").value) || 1));
