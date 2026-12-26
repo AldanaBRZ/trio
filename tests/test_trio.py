@@ -62,7 +62,7 @@ elif "Give your two best" in task or "ideas.json holds" in task:
     if (ctl / f"mute-{me}").exists(): sys.exit("plan limit")
     r = {"ideas": [{"title": f"Idea {i} of {me}", "question": "Is it so?", "why": "w", "prior": "Ünï <b>x</b> https://example.org/x", "first": "f", "settles": "", "short_name": "Is it so?" if i else f"Idea of {me}", "ask": "Is it so in short?", "matters": "w " * 60, "paper": {"title": "X", "link": "https://example.org/x"}, "fits": "yes"} for i in range(3)] + ["odd"]}
     if "ideas.json holds" in task: r = {"ideas": [{"id": x["id"], "short_name": "Short name here", "ask": "Short?", "paper": {"title": "T", "link": "https://evil.example/x" if i else "https://example.org/x"}} for i, x in enumerate(json.load(open("_trio/ideas.json")))]}
-elif "single most valuable" in task or "research question in AI" in task: r = {"title": {"claude": "Alpha", "gpt": "Beta", "gemini": "Gamma"}[me], "plan": "p", "why": "w", "could_fail_because": "c", "needs_human": None}
+elif "single most valuable" in task or "research question in AI" in task: r = {"title": {"claude": "Alpha", "gpt": "Beta", "gemini": "Gamma"}[me], "plan": "p", "why": "w", "could_fail_because": "c", "needs_human": None, "needs_result": (__import__("re").search(r"without a result yet: (\S+)", task) or [0, None])[1] if (ctl / "dull").exists() else None}
 elif phase == "reply": r = {"replies": [{"review": "R1", "answer": "conceded"}, "odd"], "plan": "better plan" if me == "gemini" else None}
 elif phase == "rescore": r = {"scores": [{"id": p["id"], "score": 9 if p["proposal"]["title"] == "Gamma" else 5, "why": "good evidence"} for p in json.load(open("_trio/discussion.json"))] + [{"id": "P9", "score": 10}, 7, {"id": "P1", "score": 99}]}
 elif "Score 0-10" in task: r = {"reviews": [{"id": p["id"], "score": 5, "strongest_objection": "o"} for p in json.load(open("_trio/proposals.json"))]}
@@ -616,6 +616,32 @@ class Many(Web):
         self.assertEqual([i["title"] for i in r["ideas"]], ["Idea 0 of claude", "Idea 1 of claude"]); self.assertRegex(r["note"], r"GPT was left out: GPT has \d\d% of its week left, and you keep 40% for yourself\."); self.assertIn("Gemini gave no answer.", r["note"])
         self.assertEqual({c["argv"][c["argv"].index("--model") + 1] for c in self.calls() if c["ai"] == "claude"}, {"opus"}); self.assertEqual([x["name"] for x in self.home()["studies"]], ["study", "b", "c"]); self.assertIn("## What we have\nTwo old PCs.\n\n## Topics already taken\n- a question\n", (self.t / "home/scout/BRIEF.md").read_text())
         self.assertEqual(post(do="drop-idea", id=r["ideas"][0]["id"]), 200); self.assertEqual(len(s()["ideas"]), 1); self.assertEqual(self.state()["round"], 0)
+
+    def night(self, **x):
+        ids = {s["name"]: s["id"] for s in self.home()["studies"]}; q = {"do": "night-start", "until": time.time() + 7200, "studies": [ids[k] for k in x.pop("on", ["study", "b"])], "main": ids.get(x.pop("main", "")), "low": "wait", "keep": {"claude": 0, "gpt": 0, "gemini": 0}} | x
+        return self.req("POST", "/do", q)[0]
+    def nlog(self): return self.home()["night"].get("log", [])
+    def end(self):
+        self.req("POST", "/do", {"do": "night-end"}); self.until(lambda: not self.home()["night"].get("works"), 40)
+
+    def test_many_night_main_first(self):
+        self.fast(); self.plan({"claude": 90, "gpt": 90, "gemini": 90}); before = (self.t / "home/plan.json").read_text(); self.addCleanup(self.end)
+        for bad in ({"until": time.time() + 5}, {"until": True}, {"on": []}, {"low": "x"}, {"keep": {"claude": 0}}): self.assertEqual(self.night(**bad), 400)
+        self.assertEqual(self.night(main="b"), 200); self.assertEqual(self.night(), 400); n = self.home()["night"]; self.assertTrue(n["on"]); self.assertEqual(self.m.plan()["keep"]["gpt"], 0); self.assertEqual(self.m.plan(own=True)["keep"]["gpt"], 90)
+        self.until(lambda: self.home()["night"].get("why") == {self.ids["study"]: "b has the turn."}); log = self.until(lambda: len(x := self.nlog()) > 1 and x, 60); self.assertEqual([(x["name"], x["round"]) for x in log[:2]], [("b", 1), ("b", 2)])
+        self.end(); n = self.home()["night"]; self.assertFalse(n["on"]); self.assertFalse(n["works"]); self.assertEqual(self.m.plan()["keep"]["gpt"], 90); self.assertEqual((self.t / "home/plan.json").read_text(), before); self.assertEqual(self.req("POST", "/do", {"do": "night-seen"})[0], 200); self.assertNotIn("plan", self.home()["night"])
+
+    def test_many_night_goes_on_without_busywork(self):
+        self.fast(); self.plan({"claude": 0, "gpt": 0, "gemini": 0}); self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0); self.assertTrue(self.m.Study(self.d).waiting()); self.ctl.joinpath("dull").touch(); self.addCleanup(self.end)
+        self.assertEqual(self.night(main="study"), 200); w = self.until(lambda: len(x := {k: v for k, v in self.home()["night"].get("why", {}).items() if "needs the result" in v}) == 2 and x, 60); self.assertEqual([(y["name"], y["round"]) for y in self.nlog() if y["round"]], [("b", 1)])  # then b waits for an experiment of its own; s = self.m.Study(self.d); self.assertIn("needs the result of the experiment r1-", s.stuck()); self.assertEqual(s.state["round"], 1)
+        s = self.m.Study(self.d); self.assertIn("needs the result of the experiment r1-pilot", s.stuck()); s.tell("go on anyway", "all"); self.assertEqual(self.m.Study(self.d).stuck(), "")  # an answer frees it
+
+    def test_many_night_choices(self):
+        m, d = self.m, str(self.d); N = m.Night(); far = time.time() + 86400; put = lambda **x: m.write_json(m.home() / "night.json", {"on": True, "since": 0, "until": far, "studies": [d, str(self.ds[1])], "main": None, "low": "without", "keep": {}} | x); put()
+        self.assertEqual(N.pick(m.night())[0], d); m.append(m.home() / "night-log.jsonl", {"t": 1, "path": d}); self.assertEqual(N.pick(m.night())[0], str(self.ds[1])); self.assertEqual(N.blocked(d, time.time() + 600)[1], "time"); N.dry[d] = 2; self.assertEqual(N.blocked(d, far)[1], "person")
+        s = m.Study(d); low = [{"ai": "gpt", "row": "Week", "text": "GPT has 1%", "resets": far + 9}]; s.night_off(low); self.assertEqual((s.state["rest"], s.awake()), ({"gpt": far}, ["claude", "gemini"])); s.night_off([{**low[0], "ai": "claude"}]); self.assertEqual(s.awake(), ["claude", "gemini"])  # two are always left
+        put(low="wait"); s.state["rest"] = {}; s.night_off(low); self.assertEqual(s.state["rest"], {}); self.assertEqual([m.minutes(x) for x in ("10 to 25 minutes", "about 2 hours, at most 3 h", "1.5 days", "soon", None)], [25, 180, 2160, None, None])
+        m.write_json(m.home() / "night-now.json", {"why": {}, "work": [d], "at": 5, "boot": "old"}); m.write_json(s.meta / "open.json", {"n": 1, "at": "audit"}); N.came_back(); x = m.night_log({"since": 6})[-1]; self.assertEqual((x["restart"], x["gone"], x["cost"]), (True, 5, ["study: round 1 goes on, and repeats at most the step it was in (audit)"])); (s.meta / "open.json").unlink(); put(on=False)
 
     def scouting(self): return self.home()["scout"]
     def do(self, **x): return self.req("POST", "/do", x)[0]

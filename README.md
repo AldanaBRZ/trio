@@ -90,6 +90,12 @@ stops other programs. An experiment's results go into its study before its next 
   it. A round also waits when a 5-hour limit has less left than a round usually takes.
 - **Shares.** Give each study a share, for example 60, 30 and 10. The study that is furthest below
   its share works next, counted by the time the AIs worked in the last seven days.
+- **While I'm away** starts rounds one after another until a time that you choose, also after each reset.
+  You choose the studies, their order, how far each AI may be used, and what happens when one gets that
+  low. The main study gets the next round whenever it can use one. The others work when it waits for you,
+  or for an experiment that takes longer than a round. Your saved limits hold again afterwards. It says
+  why each study waits, and ends with a report. It keeps the PC awake while it runs, never approves an
+  experiment and never uses a free reset. A study that needs an experiment's result first stops there.
 - **A limit in the middle of a round.** When the lead runs out, the round waits for the reset and
   goes on from the same step, also after a restart. Such a round is not a failed one.
 - **The stop rule.** After two failed audits in a row, a study stops and asks how to go on. You can
