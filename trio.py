@@ -21,7 +21,7 @@ nothing can be billed to one by accident. Python 3.11+, standard library only.
 To stop cleanly after the current step, create a file called STOP in DIR/.trio.
 """
 import argparse, concurrent.futures as cf, contextlib, datetime as dt, fcntl, hashlib, hmac
-import http.server, json, os, re, secrets, shutil, signal, socket, subprocess, sys
+import http.server, json, math, os, re, secrets, shutil, signal, socket, subprocess, sys
 import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
 
@@ -941,6 +941,27 @@ def usual_drop(ai):
     return min(60, drops[len(drops) // 2]) if drops else 0
 
 
+def room(ais):
+    """Why a second study may not work beside the first one now, or "". Every AI needs enough for both
+    above what is kept: two and a half times what a round usually takes. What is not known counts as no."""
+    keep, rows, used = plan()["keep"], readings(ais), usage()
+    for a in ais:
+        found = {r["name"]: r["left"] for r in rows.get(a, []) if r["left"] is not None}
+        if not found:
+            return f"What {NAMES[a]} has left could not be read."
+        for row, kind in (("5-hour", "drops"), ("Week", "week")):
+            if row not in found:
+                continue
+            took = sorted([x[kind][a] for x in used if a in x.get(kind, {})][-5:])
+            if not took:
+                return f"It is not known yet how much of {NAMES[a]}'s {'week' if kind == 'week' else '5-hour limit'} a round takes."
+            need = keep[a] + 2.5 * took[len(took) // 2]
+            if found[row] < need:
+                return (f"{NAMES[a]} has {found[row]:.0f}% of its {'week' if kind == 'week' else '5-hour limit'} left. "
+                        f"Two studies at once need about {min(100, math.ceil(need))}%.")
+    return ""
+
+
 def readings(ais, age=300):
     """What is left of each plan, by the tools' own output, shared by all studies."""
     f = home() / "limits.json"
@@ -1103,6 +1124,8 @@ def said():
 def beside(ais):
     """Why the scout has to wait for the round that is running, or "": with too little left, the
     round could be cut off."""
+    if Line.holder("side"):
+        return "Two studies work at the same time now."
     keep, rows = plan()["keep"], readings(ais)
     for a in ais:
         if a not in rows:
@@ -1248,7 +1271,7 @@ def windows(ask={"at": 0}):
 
 class Night:
     def __init__(self):
-        self.kids, self.dry, self.told, self.at = {}, {}, None, 0
+        self.kids, self.dry, self.told, self.at, self.lanes = {}, {}, None, 0, {}
 
     def note(self, **x):
         append(home() / "night-log.jsonl", {"t": time.time()} | x)
@@ -1292,24 +1315,25 @@ class Night:
             rec = s.last_record() or {}
             self.note(path=path, name=s.name, round=s.state["round"] if done else None, passed=rec.get("passed") if done else None)
 
-    def start(self, path):
+    def start(self, path, side=False):
         s = Study(path)
         with open(s.meta / "run.log", "w") as log:
-            p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "run", path, "--rounds", "1"],
-                                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "run", path, "--rounds", "1"]
+                                 + ["--side"] * side, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         self.kids[path] = p, s.state["round"]
+        self.lanes[path] = "side" if side else "turn"
         end = time.time() + 5
         while p.poll() is None and not s.busy() and time.time() < end:
             time.sleep(0.05)
 
-    def pick(self, n):
-        """The next study, and why each of the others gets no round now."""
+    def pick(self, n, two=False):
+        """The next study, and why each of the others gets no round now. two: it may work beside the main study."""
         why = {p: self.blocked(p, n["until"]) for p in n["studies"]}
         free = [p for p in n["studies"] if not why[p][0]]
         main, say_ = n.get("main"), {p: w for p, (w, _) in why.items()}
         ran, shares = [x.get("path") for x in night_log(n)], plan()["shares"]
         first = main if main in free else None
-        if not first and why.get(main, ("", ""))[1] not in ("busy", "short") and free:
+        if not first and (two or why.get(main, ("", ""))[1] not in ("busy", "short")) and free:
             # by the shares, if there are any. Else they take turns, in the order that the person gave them.
             first = min(free, key=lambda p: (turn_rank(p) if shares else 0, ran.count(p), n["studies"].index(p)))
         name = next((x["name"] for x in studies() if x["path"] == (first or main)), "Another study")
@@ -1353,11 +1377,18 @@ class Night:
         try:
             while n := night():
                 self.reap()
+                two, no = bool(n.get("two")), ""
                 if self.kids:
-                    name = next((x["name"] for x in studies() if x["path"] in self.kids), "Another study")
-                    self.tell({p: f"{name} has the turn." for p in n["studies"] if p not in self.kids})
+                    if two and len(self.kids) == 1:
+                        no = room([a for a in AIS if not Study(next(iter(self.kids))).is_off(a)])
+                        first, why = (None, {}) if no else self.pick(n, True)
+                        if first:
+                            self.start(first, "turn" in [self.lanes[p] for p in self.kids])
+                    name = " and ".join(x["name"] for x in studies() if x["path"] in self.kids) or "Another study"
+                    text = f"{name} {'have' if len(self.kids) > 1 else 'has'} the turn." + (f" {no}" if no else "")
+                    self.tell({p: self.blocked(p, n["until"])[0] or text for p in n["studies"] if p not in self.kids})
                 else:
-                    first, why = self.pick(n)
+                    first, why = self.pick(n, two and not room(list(AIS)))
                     if first:
                         self.start(first)
                         why.pop(first, None)
@@ -1463,6 +1494,7 @@ class Study:
         self.inbox = self.meta / "messages.jsonl"
         self.part = f"Pitches, {now()}"  # the heading for what is said now
         self.line, self.kids = None, []
+        self.lane = "turn"  # a second study at the same time stands in the line "side"
 
     @property
     def name(self):
@@ -1501,7 +1533,7 @@ class Study:
 
     @contextlib.contextmanager
     def turn(self):
-        self.line = Line("turn", self.name, str(self.dir), turn_rank)
+        self.line = Line(self.lane, self.name, str(self.dir), turn_rank)
         try:
             self.wait_turn()
             yield
@@ -1512,7 +1544,7 @@ class Study:
         told = None
         while not self.line.take():
             self.check_stop()
-            msg = f"waiting for its turn. {Line.holder('turn') or 'Another study'} is working"
+            msg = f"waiting for its turn. {Line.holder(self.lane) or 'Another study'} is working"
             if msg != told:
                 say(msg)
                 told = msg
@@ -2231,14 +2263,16 @@ class Study:
 
     def note_drops(self, before):
         """How much of each 5-hour limit this round took, with whatever the person used meanwhile."""
-        five, drops = lambda rows: next((r for r in rows if r["name"] == "5-hour"), None), {}
+        pick, took = lambda rows, name: next((r for r in rows if r["name"] == name), None), {"drops": {}, "week": {}}
         for a, rows in readings(list(before), 60).items():
-            x, y = five(before[a]), five(rows)
-            if x and y and None not in (x["left"], y["left"], x["resets"], y["resets"]) \
-                    and abs(x["resets"] - y["resets"]) < 600 and x["left"] > y["left"]:
-                drops[a] = round(x["left"] - y["left"], 1)
-        if drops:
-            note_use(drops=drops)
+            for name, kind in (("5-hour", "drops"), ("Week", "week")):
+                x, y = pick(before[a], name), pick(rows, name)
+                if x and y and None not in (x["left"], y["left"], x["resets"], y["resets"]) \
+                        and abs(x["resets"] - y["resets"]) < 600 and x["left"] >= y["left"]:
+                    if kind == "week" or x["left"] > y["left"]:
+                        took[kind][a] = round(x["left"] - y["left"], 1)
+        if took := {k: v for k, v in took.items() if v}:
+            note_use(**took)
 
     def finish(self, n, rec, best, base):
         """Write down the result of a round that built on `base`. Doing it twice changes nothing."""
@@ -3186,7 +3220,7 @@ class Home:
             raise ValueError("Give a whole number from 0 to 100.")
         left = {a: [{k: r[k] for k in ("name", "left")} for r in rows] for a, rows in self.rows().items()}
         (home() / "night-now.json").unlink(missing_ok=True)
-        write_json(f, {"on": True, "since": time.time(), "until": end, "studies": chosen, "low": q["low"],
+        write_json(f, {"on": True, "since": time.time(), "until": end, "studies": chosen, "low": q["low"], "two": q.get("two") is True,
                        "main": main if main in chosen else None, "keep": {a: keep[a] for a in AIS}, "left": left})
         self.begin_night()
 
@@ -3696,6 +3730,7 @@ def main():
             p.add_argument("--from", dest="source")
         if c == "run":
             p.add_argument("--rounds", type=int)
+            p.add_argument("--side", action="store_true", help=argparse.SUPPRESS)  # beside another study, for a night plan
         if c in ("approve", "decline", "say"):
             p.add_argument("arg")
         if c == "decline":
@@ -3767,6 +3802,7 @@ def main():
         import view
         if not view.ready((s.dir / "BRIEF.md").read_text()):
             sys.exit(NO_QUESTION)
+        s.lane = "side" if a.side else "turn"
         target = s.state["round"] + (a.rounds or s.cfg["loop"]["rounds"])
         try:
             while s.state["round"] < target:
@@ -3777,9 +3813,11 @@ def main():
                     break
                 with s.turn():
                     s.budget()
-                    before = readings(s.awake())
+                    before, side = readings(s.awake()), {"turn": "side", "side": "turn"}[s.lane]
+                    alone = not Line.holder(side)
                     going = s.round()
-                    s.note_drops(before)
+                    if alone and not Line.holder(side):  # else the numbers are of two rounds
+                        s.note_drops(before)
                 if not going:
                     break
             if s.cfg["jobs"]["run"] == "auto":

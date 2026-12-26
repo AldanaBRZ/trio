@@ -96,6 +96,7 @@ stops other programs. An experiment's results go into its study before its next 
   or for an experiment that takes longer than a round. Your saved limits hold again afterwards. It says
   why each study waits, and ends with a report. It keeps the PC awake while it runs, never approves an
   experiment and never uses a free reset. A study that needs an experiment's result first stops there.
+  If you allow it, two studies work at the same time while every AI has clearly enough left for both.
 - **A limit in the middle of a round.** When the lead runs out, the round waits for the reset and
   goes on from the same step, also after a restart. Such a round is not a failed one.
 - **The stop rule.** After two failed audits in a row, a study stops and asks how to go on. You can

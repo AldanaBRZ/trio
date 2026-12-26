@@ -53,6 +53,7 @@ phase = "reply" if "Answer each objection" in task else "rescore" if "final scor
 if (ctl / f"fail-{me}-{phase}").exists(): sys.exit("plan limit")
 step = "audit" if Path("_trio/changes.diff").exists() else "fix" if Path("_trio/audits.json").exists() else "work" if Path("_trio/chosen.json").exists() else ""
 if (ctl / f"limit-{step}").exists(): (ctl / f"limit-{step}").unlink(); Path("half").write_text("x"); sys.exit("You've hit your 5-hour limit")
+if (ctl / "slow-ai").exists(): time.sleep(.6)
 if (ctl / ("hang-" + me)).exists() and not sid and "PLEASE" not in task:
     k = subprocess.Popen(["sleep", "300"]); (ctl / ("kid-" + me)).write_text(str(k.pid)); time.sleep(300)
 if "short name for a list" in task:
@@ -642,6 +643,15 @@ class Many(Web):
         s = m.Study(d); low = [{"ai": "gpt", "row": "Week", "text": "GPT has 1%", "resets": far + 9}]; s.night_off(low); self.assertEqual((s.state["rest"], s.awake()), ({"gpt": far}, ["claude", "gemini"])); s.night_off([{**low[0], "ai": "claude"}]); self.assertEqual(s.awake(), ["claude", "gemini"])  # two are always left
         put(low="wait"); s.state["rest"] = {}; s.night_off(low); self.assertEqual(s.state["rest"], {}); self.assertEqual([m.minutes(x) for x in ("10 to 25 minutes", "about 2 hours, at most 3 h", "1.5 days", "soon", None)], [25, 180, 2160, None, None])
         m.write_json(m.home() / "night-now.json", {"why": {}, "work": [d], "at": 5, "boot": "old"}); m.write_json(s.meta / "open.json", {"n": 1, "at": "audit"}); N.came_back(); x = m.night_log({"since": 6})[-1]; self.assertEqual((x["restart"], x["gone"], x["cost"]), (True, 5, ["study: round 1 goes on, and repeats at most the step it was in (audit)"])); (s.meta / "open.json").unlink(); put(on=False)
+
+    def week(self, week=90, **five): self.m.write_json(self.m.home() / "limits.json", {a: {"tried": time.time() + 900, "at": time.time(), "rows": [{"name": "5-hour", "left": five.get(a, 90), "resets": time.time() + 9999}, {"name": "Week", "left": week, "resets": time.time() + 99999}]} for a in ("claude", "gpt", "gemini")})
+
+    def test_many_night_two_at_once(self):
+        m = self.m; self.fast(); self.plan({"claude": 20, "gpt": 20, "gemini": 20}); all_ = ["claude", "gpt", "gemini"]; use = lambda **x: (m.home() / "usage.jsonl").write_text(json.dumps({"t": 1} | {k: dict.fromkeys(all_, v) for k, v in x.items()}) + "\n")
+        self.week(); self.assertIn("not known yet how much of Claude's 5-hour", m.room(all_)); use(drops=20); self.assertIn("Claude's week", m.room(all_)); use(drops=20, week=4); self.assertEqual(m.room(all_), ""); self.week(gemini=69); self.assertIn("Gemini has 69% of its 5-hour limit left. Two studies at once need about 70%", m.room(all_)); self.week(week=29); self.assertIn("29% of its week", m.room(all_))
+        self.addCleanup(self.end); self.week(); self.ctl.joinpath("slow-ai").touch(); self.assertEqual(self.night(main="study", two=True, on=["study", "b", "c"]), 200)
+        both = lambda: {m.Line.holder("turn"), m.Line.holder("side")}; self.until(lambda: both() == {"study", "b"}, 30); self.assertIn("Two studies", m.beside(["claude"])); w = self.until(lambda: self.home()["night"]["why"].get(self.ids["c"])); self.assertEqual(w, "study and b have the turn.")
+        self.week(gpt=30); log = self.until(lambda: len(x := [y["name"] for y in self.nlog() if y["round"]]) > 3 and x, 80); self.assertIn("study", log[2:])
 
     def scouting(self): return self.home()["scout"]
     def do(self, **x): return self.req("POST", "/do", x)[0]
