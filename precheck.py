@@ -181,7 +181,9 @@ def run_tests(T, s, ref, seconds=ALL, strict=True):
             shutil.copytree(folder, mine)
             out.mkdir(exist_ok=True)
             start = mine / "_trio-test.sh"
+            start.unlink(missing_ok=True)  # never write our runners through a study's link
             if strict:
+                (mine / "_trio-test.py").unlink(missing_ok=True)
                 (mine / "_trio-test.py").write_text(WATCH)
                 (out / "ran").unlink(missing_ok=True)
             start.write_text(f"exec nice -n 19 {python} -B {'_trio-test.py ' if strict else ''}{f}\n")
@@ -357,6 +359,10 @@ def review(T, s, base, ref, summary, strict=True, rules=None):
         # Without an entry a script cannot run, so this blocks nothing. A later round can hand it in.
         alone = [f"{f} is new or changed but has no entry in experiments. Add one if it should run. If only a comment or a shared part changed, leave it." for f in scripts if f not in named]
         block += [f"The script {f} is missing from jobs/." for f in sorted(named) if f and (f not in there or not re.fullmatch(r"jobs/.+\.sh", f))]
+        for f in sorted(named & there):  # what the person approves must not start something that nobody described to them
+            code = "\n".join(x for x in (read(f) or "").splitlines() if not x.lstrip().startswith("#"))
+            block += [f"{f} uses {x}, which has no entry in experiments. Put shared code in src/ or give that script its own entry."
+                      for x in sorted(there - named) if re.fullmatch(r"jobs/.+\.sh", x) and re.search(r"(?<![\w-])" + re.escape(x) + r"(?![\w-])", code)]
         scripts = sorted(set(scripts) | (named & there))
         for x in entries:
             rule = x.get("rule")

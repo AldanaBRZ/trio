@@ -1241,6 +1241,11 @@ def kept(rec):
     return bool(rec["passed"] or rec.get("accepted"))
 
 
+def needs_entry(rec):
+    """Only old rounds without an experiments field used the script itself as the request."""
+    return rec.get("rules", 1) >= 2 or "experiments" in rec["summary"]
+
+
 def notes_left(rec):
     """What is still open in a round that was set aside, as (who, text)."""
     last = rec["audits"][-1] if rec["audits"] else {}
@@ -3908,7 +3913,7 @@ class Study:
             self.git("merge", "-q", "--ff-only", new)
         new = self.head()
         scripts = self.git("diff", "--name-only", "--diff-filter=AM", base, rec["commit"], "--", "jobs").splitlines()
-        self.add_jobs(n, new, [f for f in scripts if f.endswith(".sh")])
+        self.add_jobs(n, new, self.handing_in(rec | {"commit": new}, [f for f in scripts if f.endswith(".sh")]))
         left = notes_left(rec)
         some, by = f"{len(left)} open note{'' if len(left) == 1 else 's'}", " and ".join(
             NAMES[a] for a, v in rec["audits"][-1].items() if v.get("verdict") != "pass" or v.get("blocking"))
@@ -4426,7 +4431,7 @@ class Study:
                             (folder / "_trio" / f"{name}.json").write_text(json.dumps(data, indent=1))
             # Written down only after the first try, so that a clean start gets no such note.
             write_json(self.meta / "open.json", o | {"begun": True})
-            self.phase, easy = o["at"], not fix and not rec["audits"] and o["easy"]  # a fix is always for the main model
+            self.phase, easy = o["at"], not fix and not rec["audits"] and o.get("easy", False)  # a fix is always for the main model
             summary = self.ask_lead(o, folder, (FIX if fix else MEND if mend else WORK + (ROUTINE if easy else "")) + self.about_known(rec.get("known")) + self.about_checks(rec.get("small") is True) + ("" if rec.get("small") is True else FIRST_WORK.format(most=paper.MINUTES) + self.about_first()), easy)
             if not summary and mend:  # then the auditors see the work as it was
                 o.update(at="audit", begun=False)
@@ -4510,9 +4515,13 @@ class Study:
         """The scripts that wait for approval after this round: those that the AIs described, also one that an earlier
         round brought along without a description. `new` are the scripts that this round wrote or changed."""
         said = rec["summary"].get("experiments")
+        if not needs_entry(rec):
+            return new
         if not isinstance(said, list):
-            return new  # an account without that part, as in an older version: the page shows the script's own description
-        there = self.git("ls-tree", "-r", "--name-only", rec["commit"], "--", "jobs").splitlines()
+            said = []
+        # A link could run a different script from the one shown for approval.
+        there = {line.split("\t", 1)[1] for line in self.git("ls-tree", "-r", rec["commit"], "--", "jobs").splitlines()
+                 if line.startswith("100")}
         waits = {j["script"] for j in self.waiting() if self.handed_in(j)} | {j["script"] for j, _ in self.running()}
         named = dict.fromkeys(x.get("script") for x in said if isinstance(x, dict) and isinstance(x.get("script"), str))
         if left := [f for f in new if f not in named]:
@@ -4790,8 +4799,7 @@ class Study:
     def request_for(self, job):
         rec = self.job_record(job)
         asked = self.handed_in(job, rec)
-        # Before the list of experiments existed, the description was in the script.
-        if not rec or not asked and "experiments" in rec["summary"]:
+        if not rec or not asked and needs_entry(rec):
             raise ValueError(NO_RECORD)
         return rec, asked
 
@@ -5018,9 +5026,16 @@ class Study:
 
     def broken(self):
         """Only the last try of a script can still need another try, and only until a later round has handed in a test."""
+        def repeatable(j):
+            rec = self.job_record(j)
+            if not rec:
+                return "files" not in j  # older failures without a manifest still need the record at approval
+            return not needs_entry(rec) or self.handed_in(j, rec)
+
         of = lambda j: int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else 0
         latest, last = {j["script"]: j for j in self.state["jobs"]}, max(map(of, self.state["jobs"]), default=0)
-        return [j for j in reversed(latest.values()) if j["status"] == "failed" and of(j) == last and not self.no_answer(j)]
+        return [j for j in reversed(latest.values()) if j["status"] == "failed" and of(j) == last and not self.no_answer(j)
+                and repeatable(j)]
 
     def retry(self, id):
         """Keep the original audited commit and round. Nothing here gives approval."""
@@ -5100,6 +5115,10 @@ class Study:
             for j in self.waiting():
                 if j.get("retry"):
                     continue  # another try always needs the person's own yes
+                try:
+                    self.request_for(j)
+                except ValueError:
+                    continue
                 (self.meta / "jobs").mkdir(exist_ok=True)
                 self.kids.append(subprocess.Popen(
                     [sys.executable, "-u", os.path.abspath(__file__), "approve", str(self.dir), j["id"]],

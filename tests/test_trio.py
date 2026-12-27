@@ -1286,6 +1286,238 @@ class Evidence(Base):
         self.assertEqual(r["precheck"][-1]["ref"], r["commit"])
         self.assertEqual(len([s for s in r["steps"] if s["step"] == "fix"]), 1)
 
+    def script_round(self, files, *scripts, parked=False, **more):
+        s = self.s = trio.Study(self.d)
+        s.commit("edits by hand")
+        base, n = s.head(), s.state["round"] + 1
+        folder = s.copy("work", bare=True)
+        for name, text in files.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text)
+        summary = {"summary": "Count dots.", "experiments": [{"script": f} for f in scripts]}
+        rec = self.record(n, commit=s.capture(folder, "count"), passed=not parked, cut=False,
+                          routine={"cheaper": False, "why": "test"}, summary=summary, **more)
+        if parked:
+            rec["audits"][0]["gemini"] = {"verdict": "block", "blocking": ["Explain the seed."], "harm": False,
+                                          "plain": [{"text": "Missing detail.", "weight": "detail"}]}
+        s.arrived = 0
+        with mock.patch.object(trio, "say"):
+            s.finish(n, rec, rec["proposals"][0], base)
+        return rec
+
+    def test_script_missing_list_and_stale_approval(self):
+        s, f = self.s, "jobs/dots.sh"
+        (self.d / f).write_text('echo ran > "$TRIO_OUT/marker"\n')
+        s.commit("dots")
+        for summary in ({}, {"experiments": None}, {"experiments": {"script": f}}, {"experiments": []}):
+            with self.subTest(summary=summary), mock.patch.object(trio, "say"):
+                r = self.record(1, summary=summary)
+                self.assertEqual(s.handing_in(r, [f]), [])
+        # A current-format job saved before the restart must still have its own entry.
+        self.record(1, summary={"summary": "No tests."})
+        s.add_jobs(1, s.head(), [f])
+        s.save()
+        j, = s.waiting()
+        page = trio.Page(self.d)
+        with mock.patch.object(subprocess, "Popen") as start:
+            self.assertRaisesRegex(ValueError, "record", page.do, {"do": "approve", "id": j["id"]})
+            s.cfg["jobs"]["run"] = "auto"
+            s.between_rounds()
+            start.assert_not_called()
+        self.assertIn("record", self.cli("approve", j["id"], ok=False))
+        self.assertFalse((self.d / "results").exists())
+        j.update(status="failed", files={})
+        s.save()
+        self.assertRaises(ValueError, page.do, {"do": "retry", "id": j["id"]})
+        (self.rounds / "001.json").unlink()
+        self.assertRaises(ValueError, page.do, {"do": "retry", "id": j["id"]})
+        self.assertEqual(self.state()["jobs"], [j])
+
+    def test_script_accept_with_notes(self):
+        old, named, alone, alias = "jobs/before.sh", "jobs/a/dots.sh", "jobs/b/dots.sh", "jobs/link.sh"
+        self.script_round({old: "echo before\n", alias: "echo original\n"})
+        self.script_round({named: "echo yes\n", alone: "echo no\n"}, named, old, alias, parked=True)
+        self.assertEqual(self.state()["jobs"], [])
+        # Acceptance refits the work over intervening edits. This name is now a link to the unlisted job.
+        (self.d / alias).unlink()
+        (self.d / alias).symlink_to("b/dots.sh")
+        self.cli("accept", "2")
+        s = trio.Study(self.d)
+        self.assertEqual(s.last_record()["accepted"]["open"], 1)
+        self.assertTrue((self.d / alone).is_file())
+        self.assertEqual([j["script"] for j in s.waiting()], [named, old])
+        self.assertEqual([s.approval(j)["asked"]["script"] for j in s.waiting()], [named, old])
+        self.assertIn("no waiting", self.cli("approve", "r2-dots-1", ok=False))
+
+    def test_script_night_fix_first_look_and_restart(self):
+        extra, pilot = "jobs/sub/extra.sh", "jobs/pilot.sh"
+        self.script_round({extra: "echo no\n"}, extra, parked=True)
+        trio.write_json(self.ctl / "short", {"experiments": [Many.LOOK]})
+        trio.write_json(self.ctl / "audit.json", dict.fromkeys(trio.AIS, {"first": True}))
+        path, night = str(self.d), trio.Night()
+        plan = {"studies": [path], "since": 0, "until": time.time() + 86400}
+        night.mend(plan)
+        self.assertEqual(trio.chosen(path), "fix")
+        with mock.patch.object(self.s, "finish", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.s.round()
+        self.assertEqual(self.state()["jobs"], [])
+        self.assertEqual(trio.read_json(self.s.meta / "open.json")["at"], "finish")
+        # A fresh scheduler picks the unfinished study back up.
+        night = trio.Night()
+        self.assertEqual(night.pick(plan)[0], path)
+        night.start(path)
+        self.assertEqual(night.kids[path][0].wait(30), 0, (self.s.meta / "run.log").read_text())
+        night.reap()
+        s = trio.Study(self.d)
+        r = s.last_record()
+        self.assertEqual((r["fix_of"], r["rule"], r["passed"]), (1, "first", True))
+        self.assertEqual(sum(x["step"] == "mend" for x in r["steps"]), 1)
+        self.assertEqual([x["mended"] for x in r["precheck"]], [False, True])
+        for check in r["precheck"]:
+            remark, = check["wrong"]
+            self.assertIn(extra + " is new or changed", remark)
+            self.assertFalse(check["block"])
+        self.assertEqual([j["script"] for j in s.waiting()], [pilot])
+        self.assertFalse((self.d / "results").exists())
+        # A previous supervisor left no live lock. Auto can restart only the listed job.
+        (s.meta / "jobs").mkdir(exist_ok=True)
+        trio.write_json(s.meta / "jobs/r2-pilot.json", {"status": "running", "attempt": "interrupted"})
+        s = trio.Study(self.d)
+        s.cfg["jobs"]["run"] = "auto"
+        with mock.patch.object(subprocess, "Popen") as start:
+            s.between_rounds()
+            start.assert_called_once()
+            cmd = start.call_args.args[0]
+            start.call_args.kwargs["stdout"].close()
+        self.assertEqual(cmd[3:], ["approve", path, "r2-pilot"])
+        self.run_script(cmd)
+        self.assertEqual((self.d / "results/r2-pilot/n").read_text(), "42\n")
+        self.assertEqual(len((self.ctl / "jobs").read_text().splitlines()), 2)
+        self.assertFalse((self.s.meta / "jobs/r2-extra.log").exists())
+        self.assertIn("no waiting", self.cli("approve", "r2-extra", ok=False))
+
+    def run_script(self, cmd):
+        # Run the actual approve command and checkout, with only our invented scripts and no GPU or login shell.
+        with mock.patch.object(sys, "argv", cmd[2:]), mock.patch.object(signal, "signal"), mock.patch.multiple(
+                trio, say=mock.Mock(), card_unseen=lambda: "", shielded=lambda script, *_: ["bash", script],
+                surroundings=lambda out: ({"PATH": self.env["PATH"], "FAKE": str(self.ctl), "TRIO_OUT": str(out)}, True)):
+            self.assertEqual(trio.main(), 0)
+
+    def test_script_waiting_approval_and_retry_use_original_files(self):
+        done, broken, shared = "jobs/a/dots.sh", "jobs/b/dots.sh", "src/shared.sh"
+        old = 'echo old > "$TRIO_OUT/seen"\n. src/shared.sh\n'
+        r = self.script_round({done: old, broken: old + "exit 1\n", shared: 'echo shared >> "$TRIO_OUT/seen"\n'}, done, broken)
+        page = trio.Page(self.d)
+        page.limits.refresh = lambda *a: None
+
+        def click(card):
+            with mock.patch.object(subprocess, "Popen") as start:
+                start.return_value.poll.return_value = start.return_value.returncode = 0
+                page.do({"do": "approve", "id": card["id"], "request": card["request"], "script": "jobs/other.sh"})
+                start.assert_called_once()
+                cmd = start.call_args.args[0]
+            self.assertEqual(cmd[3:], ["approve", str(self.d), card["id"], "--request", card["request"]])
+            return cmd
+
+        first, second = page.look(-1)["jobs"]
+        cmd = click(first)
+        # The first is approved and the second still waits when the unlisted changes land.
+        self.script_round(dict.fromkeys((done, broken, shared), 'echo new > "$TRIO_OUT/seen"\n'))
+        self.assertEqual([j["id"] for j in self.s.waiting()], [first["id"], second["id"]])
+        self.assertEqual([j["text"] for j in page.look(-1)["jobs"]], [old, old + "exit 1\n"])
+        self.assertRaises(ValueError, page.do, {"do": "approve", "id": second["id"], "request": first["request"]})
+
+        def waiting(seconds):
+            job, info = trio.Study(self.d).running()[0]
+            self.assertEqual((job["id"], info["status"]), (first["id"], "waiting"))
+            go = {"do": "go-job", "id": job["id"], "attempt": info["attempt"]}
+            self.assertRaises(ValueError, page.do, go | {"attempt": "old"})
+            page.do(go)
+
+        with mock.patch.object(trio, "card_in_use", return_value="busy"), mock.patch.object(trio, "time", wraps=time) as clock:
+            clock.sleep.side_effect = waiting
+            self.run_script(cmd)
+            clock.sleep.assert_called_once()
+        self.run_script(click(second))
+        self.assertEqual([j["status"] for j in self.state()["jobs"]], ["finished", "failed"])
+        self.script_round({broken: "exit 0\n", done: "exit 1\n", shared: "exit 2\n"})
+        self.assertEqual(self.s.waiting(), [])
+        self.assertRaises(ValueError, page.do, {"do": "retry", "id": first["id"]})
+        page.do({"do": "retry", "id": second["id"]})
+        s = trio.Study(self.d)
+        s.cfg["jobs"]["run"] = "auto"
+        with mock.patch.object(subprocess, "Popen") as start:
+            s.between_rounds()
+            start.assert_not_called()
+        retry, = page.look(-1)["jobs"]
+        self.assertEqual((retry["script"], retry["text"]), (broken, old + "exit 1\n"))
+        self.run_script(click(retry))
+        self.assertEqual([j["status"] for j in self.state()["jobs"]], ["finished", "failed", "failed"])
+        for j in self.state()["jobs"]:
+            out = self.d / "results" / j["id"]
+            self.assertEqual(trio.read_json(out / "run.json")["commit"], r["commit"])
+            self.assertEqual((out / "seen").read_text(), "old\nshared\n")
+
+    def test_script_paths_and_indirect_runs(self):
+        extra, alias, listed = "jobs/sub/dots.sh", "jobs/link.sh", "jobs/check.sh"
+        (self.d / alias).symlink_to("sub/dots.sh")
+        (self.d / "other").symlink_to(extra)
+        r = self.script_round({"PAPER.json": "{}", extra: 'echo ran > "$TRIO_OUT/hidden"\n',
+                               listed: 'bash jobs/sub/dots.sh\necho ok > "$TRIO_OUT/seen"\n',
+                               "tests/test_count.py": 'import os, subprocess\nfrom pathlib import Path\n'
+                               'subprocess.call(["bash", "jobs/sub/dots.sh"])\n'
+                               'subprocess.call(["bash", "other"])\n'
+                               'assert not (Path(os.environ["TRIO_OUT"]) / "hidden").exists()\n'}, listed)
+        s = self.s
+        job, = s.waiting()
+        self.assertEqual(job["script"], listed)
+        for name in (alias, "./" + extra, "jobs//sub/dots.sh", "jobs/../" + extra, "dots.sh", extra + " ", [extra]):
+            with self.subTest(name=name), mock.patch.object(trio, "say"):
+                summary = {"experiments": [None, {"script": name}]}
+                self.assertEqual(s.handing_in(r | {"summary": summary}, [extra]), [])
+        page = trio.Page(self.d)
+        with mock.patch.object(subprocess, "Popen") as start:
+            for action in ("approve", "retry", "go-job"):
+                self.assertRaises(ValueError, page.do, {"do": action, "id": "r1-dots", "script": extra})
+            start.assert_not_called()
+        self.assertIn("no waiting", self.cli("approve", "r1-dots", ok=False))
+        with self.subTest("approved wrapper"):
+            report = trio.precheck.review(trio, s, r["commit"] + "^", r["commit"], r["summary"])
+            self.assertIn(f"{listed} uses {extra}, which has no entry", str(report["block"]))
+        with self.subTest("a test may read an older script"):
+            self.script_round({listed: "# as in jobs/sub/dots.sh\necho ok\n",
+                               "tests/test_count.py": f'assert "ran" in open("{extra}").read()\n'}, listed)
+            rec = trio.Study(self.d).last_record()
+            with mock.patch.object(trio, "shielded", side_effect=lambda script, *_: ["bash", script]), \
+                    mock.patch.object(trio, "surroundings", return_value=(self.env, True)):
+                report = trio.precheck.look(trio, trio.Study(self.d), rec["commit"] + "^", rec["commit"], rec["summary"])
+            self.assertEqual((report["block"], [x["result"] for x in report["tests"]]), ([], ["passed"]))
+
+    def test_script_clean_and_later(self):
+        named, extra = "jobs/dots.sh", "jobs/unlisted.sh"
+        for n in (1, 2):
+            change = f"echo {n}\n"
+            fault = {"id": f"r{n}-K1", "round": n, "by": "gpt", "text": "Count dots.", "place": "count.py:1",
+                     "when": "always", "fixed": False}
+            self.script_round({named: "echo old\n", extra: "echo no\n"} if n == 1 else {}, named, known=[fault])
+            jobs = self.state()["jobs"]
+            trio.write_json(self.ctl / "repairs", {"write": {named: change, extra: change, "jobs/sub/new.sh": change}})
+            if n == 2:
+                self.s.pause()
+                self.s.set_option("alone", True)
+            self.cli("clean", "--night", str(n))
+            if n == 2:
+                self.assertIn("r2-K1", trio.clean.read(self.s.meta)["pending"])
+                self.assertEqual(self.state()["jobs"], jobs)
+                self.cli("clean", "--check", "--night", str(n))
+            self.assertEqual((self.d / extra).read_text(), change)
+            self.assertEqual((self.d / named).read_text(), "echo old\n")
+            self.assertFalse((self.d / "jobs/sub/new.sh").exists())
+            self.assertEqual(self.state()["jobs"], jobs)
+            self.assertIn("no waiting", self.cli("approve", f"r{n}-unlisted", ok=False))
+            self.assertFalse((self.d / "results").exists())
+
     def test_precheck_compiles_and_reads_the_actual_commit(self):
         (self.d / "PAPER.json").write_bytes(b"\xff")
         (self.d / "oops.py").write_text("return 5\n")
