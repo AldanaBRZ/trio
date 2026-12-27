@@ -28,8 +28,11 @@ import getpass, http.server, json, math, os, re, secrets, shlex, shutil, signal,
 import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
 import app as trio_app
+import byhand
 import clean
 import front
+import idle
+import inwords
 import readers
 import workspaces
 
@@ -134,7 +137,8 @@ passes work between you. The folder you are in is your own copy of the study.
   "3 passes", "done": 0, "total": 300, "cost": 1}]}. Write it under another name and rename it.
   List all parts from the start, in the order in which they run, each with a name of at most 8
   plain words. cost is your guess of how long one item takes compared with the other parts.
-  failed counts items that gave nothing usable. The file holds nothing about what came out, so
+  failed counts items that gave nothing usable. If the script loads a model more than once, add "loads":
+  how many times, next to "unit". The file holds nothing about what came out, so
   that nobody stops a run at a lucky moment.
 - If a result is worth a chart, the script also writes $TRIO_OUT/chart.json (or
   chart-NAME.json), from its own output: {"title": "...", "x_label": "...", "y_label": "...",
@@ -245,8 +249,8 @@ End with only this JSON:
  its limits, in 1 or 2 sentences", "source": "..."}],
  "experiments": [{"script": "jobs/NAME.sh", "role": "check" or "pilot" or "main", "step": the
  number of the step in the brief's order of work that it belongs to, or null, "asks": "the
- one thing it finds out, as a question of at most 12 words", "what": "what it does, at most 25 words",
- "why": "what we learn from it, at most 25 words", "time": "about how long the whole run takes, and at most how long: at most 12 words",
+ one thing it finds out, as a plain question of at most 12 words", "what": "what it does, at most 25 words",
+ "why": "why it is worth running, in one plain sentence of at most 20 words", "time": "about how long the whole run takes, and at most how long: at most 8 words",
  "uses": "graphics card, memory, programs: at most 20 words", "internet": "what it needs the internet
  for and which sites: at most 20 words, or empty if it needs none", "reads": ["full path of each other
  file or folder that it has to read outside the study, mostly none"], "reading": null, or, if two AIs have to
@@ -254,7 +258,7 @@ End with only this JSON:
  at most 1500 characters", "answers": ["2 to 5 short answers, without unclear"], "most": the number of replies, at most 200},
  "touches": "every file or folder outside $TRIO_OUT that it may write, change or delete, and any
  other risk: at most 25 words", "stop": "what ends it, and what it leaves running: at most 20
- words", "outcomes": [{"plain": "If ..., then ...: one plain sentence for each possible result, at most 20
+ words", "outcomes": [{"plain": "If ..., then ...: one plain sentence for each possible result, the most likely two first, at most 14
  words, without the script's own names for results or parts of the study", "name": "the script's
  own name for that result, or empty"}]}],
  "short": "one plain sentence of at most 25 words: what came out",
@@ -274,7 +278,8 @@ End with only this JSON:
 whole study so far: at most three, the ones that matter most for the question, newest first, each
 backed by CLAIMS.md. "answer" stays empty until the main run has ended.
 "experiments" has one entry for each script in jobs/ that you hand in, else it is empty. The
-person decides from it whether the script may run. A script without an entry is never shown to them and cannot run; a later round can hand it in. A field that is too long is not shown. "role":
+person decides from it whether the script may run. A script without an entry is never shown to them and cannot run; a later round can hand it in. A field that is too long is not shown.
+"asks", "why" and "outcomes" stand at the top of what the person reads: no technical terms and no abbreviations there. "role":
 a check settles a question of the design or shows that something works, a pilot is a small trial
 of the study itself, and the main run is the one that answers the question.
 The person reads "short" and "points" first, so they must not claim more than the rest."""
@@ -743,6 +748,19 @@ def read_event(ai, d, got):
     return None
 
 
+def add_tokens(got, d):
+    """What a step used, as the tool itself reports it when it ends: {"in", "cached", "out"}. Only numbers."""
+    r = d.get("result")
+    u = d.get("usage") or (r.get("usage") or r.get("stats") if isinstance(r, dict) else None)
+    if d.get("type") not in ("result", "turn.completed") or not isinstance(u, dict):
+        return
+    n = lambda *keys: next((u[k] for k in keys if isinstance(u.get(k), int) and not isinstance(u[k], bool)), 0)
+    cached = n("cached_input_tokens", "cache_read_input_tokens", "cached_tokens", "cached")
+    all_ = n("input_tokens", "prompt_tokens", "input") + (cached + n("cache_creation_input_tokens") if "cache_read_input_tokens" in u else 0)
+    new, old = {"in": all_, "cached": cached, "out": n("output_tokens", "completion_tokens", "output")}, got.get("tokens") or {}
+    got["tokens"] = {k: v + old.get(k, 0) for k, v in new.items()}
+
+
 def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None):
     """Run one step, writing what the AI does to the feed. `poll` can cut it short.
     `take` gets each line of the output as it is, and must not write it anywhere: it can hold a signed link.
@@ -758,6 +776,7 @@ def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None):
                 d = json.loads(line)
                 if take and isinstance(d, dict):
                     take(d)
+                add_tokens(got, d)
                 text = read_event(ai, d, got) or ""
                 todo = got.pop("todo", None)  # the AI's own to-do list, if it has one
                 feed(ai, text, **({"todo": todo} if todo else {}))
@@ -831,6 +850,8 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
                                    minutes, last, poll, *([take] if take else []))
             except FileNotFoundError as e:
                 raise Unavailable(f"{e.filename} is not installed")
+            if used is not None and got.get("tokens"):
+                used["tokens"] = {k: v + used.get("tokens", {}).get(k, 0) for k, v in got["tokens"].items()}
             if used is not None and got.get("model"):
                 used["model"] = got["model"]
                 used["models"] = list(dict.fromkeys(
@@ -2222,6 +2243,7 @@ class Night:
         self.kids, self.dry, self.told, self.at, self.lanes, self.kinds = {}, {}, None, 0, {}, {}
         self.since = {}  # when the work on each study in `kids` began
         self.tidying, self.kept_out = set(), {}  # studies whose known faults are cleaned up now
+        self.idle = None  # the paused study that is always cleaned up, see idle.py
 
     def note(self, **x):
         append(home() / "night-log.jsonl", {"t": time.time()} | x)
@@ -2280,11 +2302,11 @@ class Night:
             rec = s.last_record() or {}
             self.note(path=path, name=s.name, round=s.state["round"] if done else None, passed=rec.get("passed") if done else None, began=began)
 
-    def start(self, path, lane="turn"):
+    def start(self, path, lane="turn", more=()):
         s = Study(path)
         with open(s.meta / "run.log", "w") as log:
             p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "run", path, "--rounds", "1"]
-                                 + ["--lane", lane], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                                 + ["--lane", lane, *more], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         self.kids[path], self.since[path] = (p, s.state["round"]), time.time()
         self.lanes[path] = lane
         end = time.time() + 5
@@ -2308,8 +2330,9 @@ class Night:
                 while r - 1 - k in given:
                     k += 1
                 why = fixes_end(rec, read_json(s.meta / "rounds" / f"{r - 1:03}.json", None), k)
-                if not why and s.is_off(rec["lead"]):
-                    why = f"{NAMES[rec['lead']]}, which did the work, is switched off."
+                if not why:
+                    who, no = s.fixer(rec["lead"])
+                    why = "" if who else no
                 if why:
                     if not any(x.get("nofix") == r and x["t"] >= n["since"] for x in mine):
                         self.note(path=path, name=s.name, nofix=r, why=why)
@@ -2351,6 +2374,49 @@ class Night:
         self.since[path] = time.time()
         return True
 
+    def keep_clean(self, used, w):
+        """Always clean up one paused study, if the person wants that. Called when no round could use this place now and none waits."""
+        on, _ = idle.wanted(w)
+        if not on:
+            self.idle = None
+            return
+        mine = self.idle or {"path": None, "why": "", "asks": [], "done": {}, "at": 0, "do": ""}
+        self.idle = mine
+        if mine["path"] in self.kids:
+            return
+        if time.time() - mine["at"] < 10 or self.tidying & set(self.kids):
+            return
+        mine["at"] = time.time()
+        if mine["do"] == "clean" and mine["path"]:  # its pass has just ended
+            with contextlib.suppress(SystemExit, OSError, ValueError):
+                s = Study(mine["path"])
+                run = (clean.read(s.meta)["runs"] or [{}])[-1]
+                if run.get("why") or self.kept_out.get(mine["path"], 0) > time.time():
+                    mine["done"][mine["path"]] = [idle.left_to_do(ME, s), time.time(), run.get("why") or "cut"]
+            mine["do"] = ""
+        got = idle.next_(ME, w["order"], mine["path"], mine["done"], self.kids)
+        mine["asks"] = got["asks"]
+        if not got["path"]:
+            mine.update(why=got["why"], path=None)
+            return
+        s, free = Study(got["path"]), [x for x in LANES if x not in used]
+        why = ("A film plan in Trio Studio goes first." if studio_goes_first() else "A round waits for its turn." if queue() else
+               "Every place is taken by a round." if len(used) >= w["many"] or not free else crowded(len(used)) or (
+                   "" if len(clean.able(ME, s, len(used), True)) > 1 else "The AIs have only enough left for the rounds of the others."))
+        mine.update(why=why)
+        if why:
+            return
+        if got["do"] == "fix":
+            self.start(got["path"], free[0], ["--kept"])
+        else:
+            with open(s.meta / "run.log", "w") as log:
+                p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "clean", got["path"], "--small", "--kept", str(w.get("tidy_since") or 1)],
+                                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            self.kids[got["path"]], self.lanes[got["path"]] = (p, time.time()), free[0]
+            self.tidying.add(got["path"])
+            self.since[got["path"]] = time.time()
+        mine.update(path=got["path"], do=got["do"])
+
     def pick(self, n, two=False):
         """The next study, and why each of the others gets no round now. two: it may work beside another one."""
         w = work()
@@ -2384,7 +2450,7 @@ class Night:
             self.start(path, next(x for x in LANES if x not in used))
 
     def tell(self, why, offer=None):
-        now_ = {"why": why, "work": list(self.kids), "since": dict(self.since), "kinds": self.kinds, "offer": offer}
+        now_ = {"why": why, "work": list(self.kids), "since": dict(self.since), "kinds": self.kinds, "offer": offer, "idle": self.idle and {k: self.idle[k] for k in ("path", "do", "why", "asks", "done")}}
         if now_ != self.told or time.time() > self.at + 30:
             self.at = time.time()
             write_json(home() / "night-now.json", now_ | {"at": self.at, "boot": boot()})
@@ -2413,7 +2479,7 @@ class Night:
         os.set_inheritable(lock.fileno(), True)
         sys.stdout.flush()
         os.execv(sys.executable, [sys.executable, "-u", os.path.abspath(__file__), "night", "--handed", json.dumps(
-            {"lock": lock.fileno(), "kids": kids, "lanes": self.lanes, "dry": self.dry, "since": self.since, "tidying": list(self.tidying), "kept_out": self.kept_out})])
+            {"lock": lock.fileno(), "kids": kids, "lanes": self.lanes, "dry": self.dry, "since": self.since, "tidying": list(self.tidying), "kept_out": self.kept_out, "idle": self.idle})])
 
     def take_over(self, handed):
         """What the older version of this program worked on."""
@@ -2421,6 +2487,7 @@ class Night:
         os.set_inheritable(lock.fileno(), False)
         self.kids = {p: (Child(pid), had) for p, (pid, had) in handed["kids"].items()}
         self.lanes, self.dry, self.tidying, self.kept_out = handed["lanes"], handed["dry"], set(handed["tidying"]), handed["kept_out"]
+        self.idle = handed.get("idle")
         self.since = handed.get("since") or {}  # an older version did not hand it over
         return lock
 
@@ -2476,7 +2543,7 @@ class Night:
                             if not no and not line:
                                 self.start(first, next(x for x in LANES if x not in used))
                         else:
-                            self.tidy(n, used)
+                            self.tidy(n, used) or self.keep_clean(used, w)
                     names = [x["name"] for x in studies() if x["path"] in self.kids] or sorted(at_work().values()) or ["Another study"]
                     text = f"{', '.join(names[:-1])}{' and ' if names[1:] else ''}{names[-1]} {'have' if names[1:] else 'has'} the turn." + (f" {no}" if no else "")
                     line = queue()
@@ -2486,8 +2553,8 @@ class Night:
                     if first:
                         self.start(first)
                         why.pop(first, None)
-                    elif away:
-                        self.tidy(n, used)
+                    elif not (away and self.tidy(n, used)):
+                        self.keep_clean(used, w)
                     self.tell(why)
                     stops = {p: self.blocked(p, n["until"])[1] for p in n["studies"]} if not first else {}
                     if away and not self.kids and stops and all(x == "time" for x in stops.values()):
@@ -2585,6 +2652,17 @@ def card_unseen():
     if not shutil.which(card_tool()):
         return "the tool nvidia-smi was not found"
     return "the tool nvidia-smi gave no answer" if card_now() is None else ""
+
+
+def card_free_at():
+    """When the experiment that has the graphics card should end, or None if nothing is known."""
+    for x in studies():
+        for f in (Path(x["path"]) / ".trio/jobs").glob("*.json"):
+            i = read_json(f, None) or {}
+            if i.get("status") == "running" and time.time() - f.stat().st_mtime < 3600:
+                p = i.get("progress") or {}
+                return p.get("end") or (p.get("plan") or [None])[-1]
+    return None
 
 
 def card_load():
@@ -2884,6 +2962,12 @@ class Study:
         tmp.replace(f)
 
     def call(self, ai, folder, task, need, rest=True, easy=False):
+        if byhand.offered(self, ME, ai, self.phase):  # the person may ask it in the Gemini app
+            out = byhand.ask(self, ME, ai, self.phase, folder, task, need, lambda _: self.is_off(ai))
+            if out:
+                self.used[ai] = byhand.USED
+                self.steps.append({"step": self.phase, "ai": ai, "model": byhand.USED, "asked": byhand.USED, "effort": "", "cheaper": False, "by_hand": True})
+                return out
         inbox = self.messages()
         seen = len(inbox)
         note = [] if self.deaf else [m["text"] for m in inbox[self.state.get("read", 0):] if m["to"] in ("all", ai)]
@@ -2930,7 +3014,7 @@ class Study:
                     self.state.setdefault("blocked", {})[ai] = {"t": time.time(), "step": self.phase, "why": str(e)[-200:]}
                 raise
             finally:
-                note_use(path=str(self.dir), ai=ai, s=round(time.time() - began, 1))
+                note_use(path=str(self.dir), ai=ai, s=round(time.time() - began, 1), step=self.phase, round=self.state["round"] + 1, **({"tokens": used["tokens"]} if used.get("tokens") else {}))
         really = " and then ".join(used.get("models") or [asked])
         self.used[ai] = really
         self.state.get("blocked", {}).pop(ai, None)
@@ -3266,12 +3350,27 @@ class Study:
             tmp.replace(self.meta / "next.json")
         return c
 
+    def fixer(self, lead):
+        """Who repairs the work of `lead` once more, and why: the same AI, or if it is switched off or has little of its
+        week left, the one of the two others that has the most. ("", why) if nobody can."""
+        off, left = self.is_off(lead), idle.week(ME, [a for a in AIS if not self.is_off(a)])
+        low = not off and (left.get(lead, 100) < 5 or any("its week" in x["text"] for x in too_low([lead])))
+        if not off and not low:
+            return lead, f"{NAMES[lead]} repairs, because it did the work."
+        others = sorted((a for a in AIS if a != lead and not self.is_off(a)), key=lambda a: -left.get(a, 0))
+        if len(others) < 2:  # the one that did the work may check a repair too, but not alone
+            return ("", f"{NAMES[lead]}, which did the work, is switched off, and the repair needs two other AIs: one repairs, one checks.") if off else (
+                lead, f"{NAMES[lead]} repairs, because it did the work and no two others are switched on.")
+        why = "is switched off here" if off else f"has {left[lead]:.0f}% of its week left" if lead in left else "has little of its week left"
+        return others[0], f"{NAMES[others[0]]} repairs, because {NAMES[lead]}, which did the work, {why}."
+
     def one_more_fix(self, n):
-        """The same lead fixes the same work once more. The others check it as always."""
+        """The same lead fixes the same work once more, or another AI if that one cannot. The others check it as always."""
         old = self.last_record()
-        lead, was = old["lead"], old["round"]
-        if self.is_off(lead):
-            say(f"{lead} has to be switched on for one more fix of its work")
+        made, was = old["lead"], old["round"]
+        lead, why = self.fixer(made)
+        if not lead:
+            say(why)
             return False
         ref = self.refit(old["commit"])
         if not ref:
@@ -3282,7 +3381,7 @@ class Study:
         best = {k: v for k, v in old["proposals"][0].items() if k in ("author", "id", "proposal", "score")}
         best |= {"reviews": [], "asked": []}
         rec = {"round": n, "began": time.time(), "proposals": [best], "audits": [], "steps": self.steps, "fix_of": was, "small": old.get("small") is True,
-               "why_lead": f"{NAMES[lead]} leads: a fix stays with the AI that did the work.", "known": self.known_now(old.get("problems") or problems_after([], old["audits"][-1])),
+               "why_lead": why, **({"made_by": made} if made != lead else {}), "known": self.known_now(old.get("problems") or problems_after([], old["audits"][-1])),
                "problems": old.get("problems") or problems_after([], old["audits"][-1]),
                "routine": {"cheaper": False, "why": "fixes always go to the main model"}}
         self.step("fix")
@@ -3444,6 +3543,7 @@ class Study:
             say(f"round {n}: its work no longer fits the study, so it starts again")
             (self.meta / "open.json").unlink()
         self.read_replies()
+        self.put_in_words()
         choice = self.take_choice()
         if choice and choice["how"] == "fix":
             return self.one_more_fix(n)
@@ -3622,6 +3722,15 @@ class Study:
                         self.hold(lambda: all(self.is_off(a) or a in self.awake() for a in shut), lambda: (
                             f"round {n}: waiting, because {' and '.join(NAMES[a] for a in shut)} could not open the files to check this work"))
                         audits |= self.each([a for a in shut if not self.is_off(a)], audit)
+                    if audits and all(a.get("by_hand") for a in audits.values()):  # nobody ran anything: that is no check
+                        say(f"round {n}: only the Gemini app looked at this, and it can't run tests, so the check is done again with tools")
+                        audits, self.no_hand = {}, True
+                self.no_hand = False
+                if set(audits) == {rec.get("made_by")}:  # the one whose work was repaired may check too, but not alone
+                    say(f"round {n}: only {NAMES[rec['made_by']]} checked this repair of its own work, so another AI has to check it too")
+                    self.hold(lambda: any(a in self.awake() for a in AIS if a not in (lead, rec["made_by"])), lambda: (
+                        f"round {n}: waiting for an AI that did not do this work, to check it"))
+                    continue
                 if small and not all(a.get("small") is True for a in audits.values()):
                     rec["small"] = False
                     say(f"round {n}: an auditor doubts that this is only a small first check, so it is audited again by the full rule")
@@ -3812,14 +3921,16 @@ class Study:
                 other = ""
                 if not line.take():
                     who = Line.holder("card") or "another study"
+                    until = card_free_at()
                     why = ("Trio Studio is finishing one thing for a film on the graphics card" if who == StudioCard.NAME
                            else f"an experiment of {who} comes first")
                 else:
+                    until = None
                     why = other = "" if (d / f"{id}.go").exists() else card_in_use(
                         self.cfg["jobs"].get("card_mb", 5000))
                     if not why:
                         break
-                note(why=why, other=bool(other))
+                note(why=why, other=bool(other), until=until)
                 if re.sub(r"\(.*", "", why) != said:
                     said = re.sub(r"\(.*", "", why)
                     say(f"experiment {id}: waiting, {why}")
@@ -3847,7 +3958,7 @@ class Study:
                                      # so the card stays taken even if this program is killed
                                      pass_fds=(line.held.fileno(),))
                 try:
-                    code = self.follow_job(p, out, start, note, self.allowed(job))
+                    code = self.follow_job(p, out, start, note, self.allowed(job), job["script"])
                 finally:
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(p.pid, 9)  # also what the script left behind
@@ -3901,6 +4012,12 @@ class Study:
         for j in self.state["jobs"]:
             if (j["status"] == "finished" or self.no_answer(j)) and not j.get("reading") and (p := readers.plan(self.handed_in(j).get("reading"))[0]):
                 self.read_job(j, p)
+
+    def put_in_words(self):
+        """The last two experiments that ran to their end, in plain words for the person. Older ones stay as they are."""
+        for j in [j for j in self.state["jobs"] if j["status"] in ("finished", "failed")][-2:]:
+            if (j["status"] == "finished" or self.no_answer(j)) and not inwords.show(self, ME, j["id"]):
+                inwords.make(ME, self, j)
 
     def cannot_read(self):
         """Why the readers cannot read now, or "". It takes both, so one that is off or low is waited for."""
@@ -4003,10 +4120,14 @@ class Study:
         r = read_json(self.dir / "results" / (j["id"] + BY_AIS) / "reading.json", None) if j.get("reading") else None
         return " " + readers.sentence(r) if r else ""
 
-    def follow_job(self, p, out, start, note, most):
+    def follow_job(self, p, out, start, note, most, script=""):
         """Wait for a script and note how far it is. Nothing that goes wrong here may stop it."""
         import view
-        known, shown, looked = None, None, 0
+        known, shown, looked, card, loads = None, None, 0, None, self.meta / "loads.json"
+        asked = self.handed_in({"id": out.name, "script": script}) if script else {}
+        plan, usual = view.planned(asked.get("time")), view.usual_load(read_json(loads, []))
+        named = re.search(r"(\d+(?:\.\d+)?) ?GB", str(asked.get("uses") or ""))
+        about = {"plan": plan and [start + 60 * x for x in plan], "usual": usual, "gb": usual["gb"] if usual else float(named[1]) if named else None}
         while True:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 return p.wait(timeout=2)
@@ -4016,11 +4137,19 @@ class Study:
                 return f"stopped by Trio: the approved time of {in_words(most)} was over"
             with contextlib.suppress(Exception):
                 if said := view.progress(read_json(out / "progress.json")):
-                    known = view.track(known, said, time.time(), start)
-                    new = known
+                    before = known or {"part_done": 0, "n": 1, "last": start}
+                    known = view.track(known, said, time.time(), start, usual)
+                    if known["part_done"] and card and (not before["part_done"] or before["n"] != known["n"]):
+                        old = read_json(loads, [])  # the model has just answered for the first time
+                        write_json(loads, (old if isinstance(old, list) else [])[-19:] + [[round(known["last"] - before["last"]), card]])
+                        card = None
+                    if known["state"] in ("loading", "slow", "stuck") and not known["part_done"] and time.time() - looked > 8:
+                        looked = time.time()
+                        card = card_now() or card
+                    new = known | about | ({"card": card, "free": free_memory() if known["state"] != "loading" else None} if not known["part_done"] else {})
                 elif not known and time.time() - looked > 15:
                     looked = time.time()
-                    new = {"none": True, "card": card_load(), "last": max(
+                    new = {"none": True, "plan": about["plan"], "card": card_load(), "last": max(
                         f.stat().st_mtime for f in [*out.rglob("*")] if f.is_file())}
                 else:
                     continue
@@ -4478,7 +4607,7 @@ class Page:
         ready = self.view.ready((s.dir / "BRIEF.md").read_text())
         inbox = s.messages()
         return {"busy": busy, "paused": s.paused(), "stopping": busy and (s.meta / "STOP").exists(),
-                "discuss": s.option("discuss"), "cheaper": s.option("cheaper"), "round": s.state["round"],
+                "discuss": s.option("discuss"), "cheaper": s.option("cheaper"), "byhand": byhand.settings(s.meta, ME), "round": s.state["round"],
                 "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "folder": str(s.dir),
                 "name": s.name, "story": story.state(busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready,
                                                          [i | {"id": j["id"]} for j, i in runs],
@@ -4592,7 +4721,8 @@ class Page:
         ideas, fixes = k * (4 if s.option("discuss") else 2), s.cfg["loop"]["max_fixes"]
         whole = f"About {ideas + k} AI steps, up to {ideas + k + fixes * k} if it has to be fixed." if fixes else f"About {ideas + k} AI steps."
         began = story.part == f"Round {n + 1}"
-        lead = self.view.NAMES[last["lead"]]
+        who, why = s.fixer(last["lead"])
+        lead = self.view.NAMES[who or last["lead"]]
         return {"round": n, "next": n + 1, "began": began, "chosen": c["how"] if c else "pause" if s.paused() else None, "paused": s.paused(), "can": not began or bool(c) and not busy,
                 "sent": bool(c and c["sent"]), "ways": [
                     {"how": h, "name": name, "what": what, "steps": steps, "no": no,
@@ -4602,8 +4732,7 @@ class Page:
                          " If it only hands in small first checks, the auditors block it on less: harm, a wrong description, or a likely fault that nobody would notice.", whole, ""),
                         ("fix", "One more fix", f"{lead} gets one extra try at the same work with the auditors' last "
                          "objections, then the others check it again. If it passes it is kept, if not it is set "
-                         "aside again.", f"About {k} AI steps.",
-                         "" if last["lead"] in on else f"Switch {lead} on first, because it did this work."),
+                         "aside again." + (f" {why}" if who else ""), f"About {k} AI steps.", "" if who else why),
                         ("else", "Try something else", "The next round makes new proposals and does not build on "
                          f"this work, which stays saved on its branch, round-{n}.", whole, ""))] + ([
                     {"how": "accept", "name": "Accept it with these notes", "what": "", "steps": "No AI steps.", "text": "",
@@ -4633,9 +4762,8 @@ class Page:
             happened += f" Rounds {f[-2]} and {f[-1]} both did not pass, so this study has stopped."
         plan_ = in_force()
         goes = not s.held_up() and plan_ and str(s.dir) in plan_["studies"]
-        lead = NAMES[r["lead"]]
         more = {"smaller": (time_["round"], all_, "The next round starts from this work and does only its smallest useful part. If it only hands in small first checks, the auditors block it on less: harm, a wrong description, or a likely fault that nobody would notice."),
-                "fix": (time_["fix"], "Less of your limits than a whole round.", f"{lead} gets one more try at the same work, and the others check it again."),
+                "fix": (time_["fix"], "Less of your limits than a whole round.", "One more try at the same work, and then a check by the others. " + s.fixer(r["lead"])[1]),
                 "else": (time_["round"], all_, f"The next round makes new proposals and does not use this work, which stays saved on its branch, round-{n}."),
                 "accept": ("", "Nothing of your limits.", f"The work is kept as it is. The record says that you accepted it with {some(left, 'open note')} and that "
                            f"{r['acceptable']} blocked it. The notes go to the known faults. "
@@ -4812,6 +4940,8 @@ class Page:
             out.append({"short": "your answer is saved. Start a round to go on." if story.answered else "they ask you something.", "text": "They ask: " + story.question + (
                 "\nYour answer is saved. Press \"Run 1 round\" to go on." if story.answered else
                 "\nAnswer in the message box, then press \"Run 1 round\"."), "go": "say"})
+        if busy and (hand := byhand.waiting(s, ME)):
+            out.append({"short": hand["title"] + ", about 2 minutes.", "text": f"{hand['title']}, about 2 minutes. You can do it until {when(hand['until'])}.", "go": "", "hand": hand})
         for x in (read_json(s.meta / "waits.json", []) if busy else []):
             name, till = NAMES[x["ai"]], f" until {when(x['resets'])}" if x["resets"] else ""
             out.append({"short": f"{name} is low. Choose if this round uses it.", "text": x["text"] + ", so this study waits" + till + "."
@@ -4821,7 +4951,8 @@ class Page:
                    ] * s.spare(x["ai"]) + [
                 {"label": f"Use {name} down to 1% until it resets", "do": "spend", "ai": x["ai"], "row": x["row"]}]})
         g = self.go_on(s, story, busy, on)
-        if g and not busy and not g["began"] and not g["chosen"]:
+        asked = str(s.dir) in ((read_json(home() / "night-now.json", {}) or {}).get("idle") or {}).get("asks", [])  # a paused study that cannot be cleaned up before that
+        if g and not busy and not g["began"] and (not g["chosen"] or asked and g["chosen"] == "pause"):
             last = next(r for r in self.rounds(s) if r["round"] == g["round"])
             main = f" The main problem: {last['weak'][0]['text']}" if last["weak"] else ""
             out.append({"short": f"round {g['round']} was set aside. Choose how to go on.", "text": f"Rounds {f[-2]} and {f[-1]} did not pass the audit, so this study has "
@@ -4923,8 +5054,10 @@ class Page:
             told = ""  # what it wrote for people, when it has no answer in one sentence
             if j["id"] not in changed and f"results/{j['id']}/summary.md" in j.get("files", {}):
                 told = (out / "summary.md").read_text(errors="replace")[:30_000]
-            none = s.no_answer(j)
-            results.append({"id": j["id"], "status": "unclear" if none else j["status"], "ok": j["id"] not in changed,
+            none, did = s.no_answer(j), self.view.progress(read_json(out / "progress.json", None))
+            results.append({"words": inwords.show(s, ME, j["id"]) if j["id"] not in changed else None,
+                            "count": {"done": sum(p["done"] for p in did["parts"] if p["total"] > 1), "unit": did["unit"], "bad": did["failed"]} if did else None,
+                            "id": j["id"], "status": "unclear" if none else j["status"], "ok": j["id"] not in changed,
                             "answer": answer, "told": told, "verdict": "" if answer else self.view.verdict(told),
                             "charts": charts, "odd": odd, "files": list(j.get("files", {})),
                             "kind": kinds[j["id"]]["kind"], "small": kinds[j["id"]]["small"], "failed": self.ran(s, j["id"])["why"], "seconds": run.get("seconds"), "exit": run.get("exit"),
@@ -4979,6 +5112,10 @@ class Page:
                        | {q["ai"] if q["how"] == "leave" else f"{q['ai']} {q['row']}": q["how"]})
         elif what == "spend" and q.get("ai") in AIS:
             allow(q["ai"], q.get("row"))
+        elif what == "byhand":
+            byhand.take(s, ME, q)
+        elif what == "byhand-set":
+            byhand.change(s, ME, q)
         elif what in ("discuss", "cheaper"):
             s.set_option(what, bool(q.get("on")))
         elif what == "models" and q.get("ai") in AIS:
@@ -5060,7 +5197,7 @@ class Page:
 
 OPEN = ("new", "kept")  # the scout's ideas that still wait for the person
 CLOSED = "closed. Unfinished steps start again next time"
-HOUSE = ("plan-name", "work", "work-pause", "anyway", "stop-all", "switch-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
+HOUSE = ("plan-name", "tidy", "work", "work-pause", "anyway", "stop-all", "switch-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
          "scout", "drop-idea", "keep-idea", "undo-idea", "idea-study", "look-now", "scout-say",
          "scout-now", "scout-stop", "pc", "library-out", "library-in")
 
@@ -5403,7 +5540,24 @@ class Home:
             "chosen": {ids[p]: how for p in ids if (how := chosen(p))}, "ended": bool(w.get("ended")), "works": locked(home() / "night.lock"), "cost": round_cost(self.limits.last),
             "why": {ids[p]: t for p, t in now_.get("why", {}).items() if p in ids},
             "offer": {k: v for k, v in o.items() if k != "path"} | {"id": ids[o["path"]]} if (o := now_.get("offer")) and o["path"] in ids else None,
-            "kinds": {ids[p]: t for p, t in now_.get("kinds", {}).items() if p in ids}}
+            "kinds": {ids[p]: t for p, t in now_.get("kinds", {}).items() if p in ids}, "tidy": self.kept_clean(w, now_.get("idle") or {}, ids)}
+
+    def kept_clean(self, w, now_, ids):
+        """The switch "Always clean up one paused study", and what it does now."""
+        on, least = idle.wanted(w)
+        works = on and w["on"] and locked(home() / "night.lock")
+        busy = works and now_.get("path") in ids and now_.get("do") and not now_.get("why")
+        return {"on": on, "least": least, "id": ids[now_["path"]] if busy else None, "do": now_.get("do") if busy else "",
+                "why": "" if busy or not on else "It works while the studies run by themselves. Press Start for that." if not w["on"] else now_.get("why") or "It looks for the next thing to do.",
+                "asks": [ids[p] for p in now_.get("asks") or [] if p in ids] if works else []}
+
+    def set_tidy(self, q):
+        w, least = work(), q.get("least", idle.wanted(work())[1])
+        if not isinstance(q.get("on"), bool):
+            raise ValueError("That is not one of the answers.")
+        if isinstance(least, bool) or not isinstance(least, int) or not 0 <= least <= 100:
+            raise ValueError("Give a number from 0 to 100.")
+        change_plan(work=w | {"tidy": q["on"], "tidy_least": least} | ({"tidy_since": time.time()} if q["on"] and not w.get("tidy") else {}))
 
     def set_work(self, q):
         if q["do"] == "work-pause":
@@ -5444,6 +5598,8 @@ class Home:
             write_json(home() / "plans.json", read_json(home() / "plans.json", {}) | {q["ai"]: front.plan_name(q["name"])})
         elif q["do"] in ("work", "work-pause"):
             self.set_work(q)
+        elif q["do"] == "tidy":
+            self.set_tidy(q)
         elif q["do"] == "switch-all":
             if q.get("ai") not in AIS:
                 raise ValueError("That AI is not known.")
@@ -5847,6 +6003,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     return self.send(200, page.look(int(q.get("from", -1))))
                 if url.path == "/talk":
                     return self.send(200, {"messages": page.study().conversation()[-400:]})
+                if url.path == "/byhand":  # the file for the Gemini app
+                    return self.send(200, {"text": byhand.file(page.study(), ME)})
                 if url.path == "/research":
                     return self.send(200, page.research())
                 if url.path == "/doc" and q.get("name") in DOCS:
@@ -6113,9 +6271,11 @@ def main():
         if c == "run":
             p.add_argument("--rounds", type=int)
             p.add_argument("--lane", choices=LANES, default="turn", help=argparse.SUPPRESS)  # beside other studies
+            p.add_argument("--kept", action="store_true", help=argparse.SUPPRESS)  # a fix that the person chose in a paused study
         if c == "clean":
             p.add_argument("--night", type=float, default=0, help=argparse.SUPPRESS)
             p.add_argument("--small", action="store_true", help="also the small remarks")
+            p.add_argument("--kept", type=float, default=0, help=argparse.SUPPRESS)  # the paused study that is always cleaned up
         if c in ("approve", "accept", "decline", "say"):
             p.add_argument("arg")
         if c == "decline":
@@ -6202,7 +6362,7 @@ def main():
                     say("this run ends here, because the studies work as set on the home page now")
                     break
                 s.between_rounds()
-                if why := s.held_up():
+                if (why := s.held_up()) and not (a.kept and idle.fix_chosen(s)):
                     say(why)
                     break
                 with s.turn():
@@ -6225,7 +6385,7 @@ def main():
         for j in s.waiting():
             say(f"experiment {j['id']} waits for your approval")
     elif a.cmd == "clean":
-        clean.go(ME, s, a.night, a.small)
+        clean.go(ME, s, a.night, a.small, a.kept)
     elif a.cmd == "accept":
         try:
             s.accept(int(a.arg) if a.arg.isdigit() else 0)

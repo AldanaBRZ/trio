@@ -73,6 +73,15 @@ named and the others check it again. Trio stops with that when an auditor says t
 possible, or does not say, and when an extra fix leaves an earlier fault unrepaired. Then the choice is yours,
 and the report says why. It never accepts a round and never approves an experiment.
 
+**Ask in the Gemini app**, under "Settings" and off by default, lets you do some of Gemini's steps by hand, because the
+app has a limit of its own. When a check, a review of ideas or an idea comes up, Trio packs one text file with the
+task, the study's texts and the changes. One click saves it, copies the question and opens gemini.google.com. You add
+the file, ask, copy the answer and press "Take the answer". Trio checks its form and gives you a sentence to paste
+back if something is missing. If you don't answer in the time you set, the step goes the usual way, or on without
+Gemini. The file goes to Google, so look at what is in it before the first time. Trio takes out home folders, addresses,
+keys and every line with a name that you list. The app can only read, so such a check is marked "couldn't run
+anything", and it never counts alone. Trio never opens or clicks that page by itself. The code is in `byhand.py`.
+
 **An app of its own.** On Windows, `python3 trio.py shortcut` puts "Trio" with its picture on the desktop and into
 the Start menu. It opens the page in a Chrome window without tabs, and brings that window to the front if it is open
 already. `python3 trio.py ui --tab` opens it as a normal tab. To pin it, right-click "Trio" in the Start menu and

@@ -644,7 +644,7 @@ function setFilm(p, draft=false, files=[]){
   for(const k in names)$("use-"+k).checked=p.team.includes(k);
   loadCut(p.cut);updateDirection();$("rounds").replaceChildren();$("results").replaceChildren();
   if(p.id)here=state.films.find(f=>f.id===p.id)?.project||"";
-  history.replaceState(null,"",p.id?"#"+p.id:"#new");lastList="";place("film");homes();list();message();controls();tab("brief");
+  history.replaceState(null,"",p.id?"#"+p.id:"#new");lastList="";if(view!=="film")scrollTo(0,0);place("film");homes();list();message();controls();tab("brief");
 }
 for(const k of ["title","goal","audience","duration","format","languages","notes","hook","music","question"]){
   $(k).oninput=()=>{modified();if(k==="duration")total();if(k==="title")$("heading").textContent=$("title").value||"New film";};
@@ -667,6 +667,7 @@ const day=t=>new Date(t*1000).toDateString()===new Date().toDateString()?clock(t
 const many2=(n,w)=>n+" "+w+(n===1?"":"s");
 function place(v){view=v;$("shelf").hidden=v!=="shelf";$("inside").hidden=v!=="project";document.querySelector("main").hidden=v!=="film";$("new").hidden=v!=="film";}
 function doingNow(films){const a=state.active;return a&&films.some(f=>f.id===a.id)?(a.waiting?"Waits: ":a.draft?"Making a draft film: ":a.make?"Making pictures or sounds: ":"Planning: ")+a.title+(a.bar&&!a.waiting?", ready at about "+clock(a.bar.end):""):"";}
+const wide=new Set();
 function card(name,lines,open,on){const b=button(name,open,"");for(const x of on.filter(Boolean))b.append(make("small",x,"on"));for(const x of lines)b.append(make("small",x));return b;}
 function homes(){
   const s=$("inproject"),own=saved?state.films.find(f=>f.id===saved.id)?.project||"":here;
@@ -681,7 +682,8 @@ function shelf(){
     if(!box.children.length)box.append(make("p","Make a project for films that belong together, or start with a single film.","muted"));
   }else{
     const films=inProject(here);$("pname").textContent=p?.name||"Other films";$("rename").hidden=$("putAway").hidden=$("samebox").hidden=!here;
-    box.replaceChildren(...films.map(f=>card(f.title,[f.format+"  ·  "+f.seconds+" s","Changed "+day(f.updated)],()=>openFilm(f.id).catch(fail),[doingNow([f]),f.plans?"New plans to compare":""])));
+    box.replaceChildren(...(films.length>9&&!wide.has(here)?films.slice(0,6):films).map(f=>card(f.title,[f.format+"  ·  "+f.seconds+" s","Changed "+day(f.updated)],()=>openFilm(f.id).catch(fail),[doingNow([f]),f.plans?"New plans to compare":""])));
+    if(films.length>9){const b=button(wide.has(here)?"Show only 6":"Show all "+films.length+" films",()=>{wide.has(here)?wide.delete(here):wide.add(here);lastShelf="";shelf();},"allfilms");wide.has(here)?box.prepend(b):box.append(b);}
     if(!films.length)box.append(make("p","No film here yet.","muted"));
     if(p&&here&&sameOf!==here){sameOf=here;for(const k of SAMES)$("same-"+k).value=p.same[k];$("sameSave").disabled=true;$("sameSaid").textContent="";$("samebox").open=false;}
     if(p?.same)$("sameshort").textContent=Object.values(p.same).some(Boolean)?"":"Empty";

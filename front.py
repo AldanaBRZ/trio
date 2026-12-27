@@ -4,7 +4,8 @@ import time
 
 NOW = {"propose": "new ideas", "critique": "the ideas are criticised", "reply": "answers to the critics", "rescore": "last scores",
        "work": "{lead} does the work", "audit": "the work is checked", "fix": "{lead} repairs the work",
-       "sort": "{lead} sorts the known faults", "sortcheck": "the sorting is checked", "repair": "{lead} repairs known faults", "recheck": "the repairs are checked"}
+       "sort": "{lead} sorts the known faults", "sortcheck": "the sorting is checked", "repair": "{lead} repairs known faults", "recheck": "the repairs are checked",
+       "words": "the last result is put into plain words", "wordscheck": "the plain words are checked"}
 UNIT = {"5-hour": "5 hours"}
 
 

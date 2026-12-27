@@ -69,6 +69,9 @@ if "You judge short texts" in task:
     if say.get("peek"): out({"type": "item.started", "item": {"type": "command_execution", "command": f"cat {say['peek']}"}})
     texts = __import__("re").findall(r"<<(\w+) T(\d+)\n(.*?)\n\1>>", task, __import__("re").S)
     r = {"odd": 1} if bad else {"readings": [{"id": "T" + i, "answer": next((v for k, v in say.get("say", {}).items() if k in t), "No ")} for _, i, t in texts]}
+elif "Say in a few plain words what came of it" in task or "into a few plain words for the person" in task:
+    if not (ctl / "words").exists(): sys.exit("no words in this test")
+    first = "Say in a few plain words what came of it" in task; n = len(list(ctl.glob(f"words-{first}-*"))); (ctl / f"words-{first}-{n}").write_text(me); say = json.loads((ctl / "words").read_text())["write" if first else "check"]; r = say[min(n, len(say) - 1)]
 elif "short name for a list" in task:
     if (ctl / f"mute-{me}").exists(): sys.exit("plan limit")
     r = {"name": (ctl / "name").read_text() if (ctl / "name").exists() else '"Checks in small models."'}
@@ -209,7 +212,7 @@ echo hi > /tmp/x; cat $own/x > seen; bwrap --dev-bind / / --ro-bind / / --bind /
         self.assertEqual([trio.in_words(x) for x in (1, 32, 180, 182, 720)], ["1 minute", "32 minutes", "3 hours", "3 hours and 2 minutes", "12 hours"])
 
     def test_time_over_ends_the_run_and_keeps_what_it_has(self):
-        out = self.t / "r1-x"; out.mkdir(); s = trio.Study.__new__(trio.Study)
+        out = self.t / "r1-x"; out.mkdir(); s = trio.Study.__new__(trio.Study); s.meta = self.t
         p = subprocess.Popen(["bash", "-c", f"trap 'echo saved > {out}/n; exit 0' TERM; echo up > {out}/up; sleep 300 & wait"], start_new_session=True); self.addCleanup(p.wait); self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, 9)); self.until(lambda: (out / "up").exists()); t = time.time()
         with mock.patch.object(trio, "say"): self.assertEqual(s.follow_job(p, out, t, lambda **x: 0, 0.05), "stopped by Trio: the approved time of 0.05 minutes was over")
         self.assertLess(time.time() - t, 20); self.assertEqual((out / "n").read_text(), "saved\n"); self.assertRaises(ProcessLookupError, os.killpg, p.pid, 0)
@@ -226,6 +229,60 @@ echo hi > /tmp/x; cat $own/x > seen; bwrap --dev-bind / / --ro-bind / / --bind /
     def test_card_that_cannot_be_checked_is_said(self):
         self.cli("run", "--rounds", "1"); (self.t / "bin/nvidia-smi").write_text("#!/bin/sh\nexit 9\n"); say = self.cli("approve", "r1-pilot"); self.assertIn("could not check whether the graphics card is free, because the tool nvidia-smi gave no answer", say)
         r = json.loads((self.d / "results/r1-pilot/run.json").read_text()); self.assertIs(r["card_checked"], False); self.assertIn("PATH", r["surroundings"])
+
+
+class ByHand(Base):
+    """A step that the person asks in the Gemini app. Trio packs a file and takes the answer, and never uses that page."""
+    def go(self, **x):
+        (self.d / ".trio/byhand.json").write_text(json.dumps({"on": True, "wait": 10} | x)); self.s = trio.Study(self.d); self.s.set_option("discuss", False); return self.start("run", "--rounds", "1")
+
+    def open(self, step):
+        f = self.d / ".trio/byhand-open.json"
+        return self.until(lambda: (o := trio.read_json(f, None)) and o["step"] == step and o)
+
+    def answer(self, step, **q):
+        o = self.open(step); trio.byhand.take(self.s, trio, {"id": o["id"], **q}); self.until(lambda: (trio.read_json(self.d / ".trio/byhand-open.json", None) or {}).get("id") != o["id"]); return o
+
+    def test_a_round_with_the_app(self):
+        p = self.go(); self.answer("propose", how="usual"); o = self.open("critique"); ids = [x["id"] for x in json.loads((Path(o["folder"]) / "_trio/proposals.json").read_text())]
+        with self.assertRaisesRegex(ValueError, "Paste this back: There is no review with a score from 0 to 10 for " + ids[1]): trio.byhand.take(self.s, trio, {"id": o["id"], "text": json.dumps({"reviews": [{"id": ids[0], "score": 7}]})})
+        self.answer("critique", text="Here it is:\n```json\n" + json.dumps({"reviews": [{"id": i, "score": 10, "strongest_objection": "x", "improve": "y", "routine": False} for i in ids]}) + "\n```")
+        o = self.open("audit"); pack = trio.byhand.file(self.s, trio); w = trio.byhand.waiting(self.s, trio)
+        for x in ("a question", "===== _trio/changes.diff =====", "You cannot run code"): self.assertIn(x, pack)
+        for x in (str(self.t), "===== _trio/library.json", os.environ.get("USER") or "no-user"): self.assertNotIn(x, pack)
+        self.assertEqual((w["title"], w["name"], w["first"], w["link"]), ("Gemini app: check round 1", "trio-round-1-audit.txt", True, "https://gemini.google.com/app")); self.assertNotIn("folder", w)
+        for bad, why in (("no json", "can't find the JSON"), ('{"a": 1}', 'has no "verdict"'), ('{"verdict": "ok"}', '"pass" or "block"'), ('{"verdict": "block", "blocking": []}', "is empty"), ('{"verdict": "pass", "known": "x"}', "must be a list")):
+            with self.assertRaisesRegex(ValueError, "Paste this back: .*" + re.escape(why)): trio.byhand.take(self.s, trio, {"id": o["id"], "text": bad})
+        self.answer("audit", text='{"verdict": "pass", "checked": ["the change"], "blocking": [], "minor": []}'); self.assertEqual(p.wait(30), 0)
+        r = json.loads((self.d / ".trio/rounds/001.json").read_text()); a = r["audits"][-1]; self.assertGreater(len(a), 1); self.assertTrue(a["gemini"]["by_hand"]); self.assertIn("couldn't run anything", a["gemini"]["checked"][0])
+        self.assertIn("Gemini app, by hand", [m.get("model") for m in self.s.conversation() if m["from"] == "gemini" and m["kind"] == "audit"]); self.assertFalse(list((self.d / ".trio").glob("byhand-*")))
+        with self.assertRaisesRegex(ValueError, "does not wait"): trio.byhand.take(self.s, trio, {"id": o["id"], "text": "{}"})
+
+    def test_without_an_answer(self):
+        trio_, s = trio, None; self.go(then="without").kill(); s = trio.Study(self.d); s.part = "Round 3"; f = s.copy("x"); say = mock.patch.object(trio, "say"); say.start(); self.addCleanup(say.stop)
+        for then, want in (("usual", None), ("without", trio.Unavailable)):
+            trio.write_json(s.meta / "byhand.json", {"on": True, "wait": 10, "then": then}); clock = iter([1000, 1000 + 601]); real = time.time
+            with mock.patch.object(trio.byhand.time, "time", side_effect=lambda: next(clock, 1601 + 1000)):
+                if want: self.assertRaises(want, trio.byhand.ask, s, trio, "gemini", "audit", f, "t", "verdict", lambda _: False)
+                else: self.assertIsNone(trio.byhand.ask(s, trio, "gemini", "audit", f, "t", "verdict", lambda _: False))
+        with self.assertRaises(trio.SwitchedOff): trio.byhand.ask(s, trio, "gemini", "audit", f, "t", "verdict", lambda _: True)
+        self.assertFalse(list(s.meta.glob("byhand-*")))
+
+    def test_who_is_asked(self):
+        s = trio.Study(self.d)
+        with mock.patch.dict(os.environ, self.env):
+            self.assertFalse(trio.byhand.offered(s, trio, "gemini", "audit")); trio.byhand.change(s, trio, {"on": True, "wait": 45}); self.assertTrue(trio.byhand.offered(s, trio, "gemini", "audit"))
+            for ai, step in (("gpt", "audit"), ("gemini", "work"), ("gemini", "fix")): self.assertFalse(trio.byhand.offered(s, trio, ai, step))
+            trio.write_json(trio.home() / "night.json", {"on": True, "until": time.time() + 99}); self.assertFalse(trio.byhand.offered(s, trio, "gemini", "audit")); (trio.home() / "night.json").unlink()
+            s.switch("gpt", False); self.assertFalse(trio.byhand.offered(s, trio, "gemini", "audit"))
+            for bad in ({}, {"wait": 7}, {"on": "yes"}, {"then": "else"}): self.assertRaises(ValueError, trio.byhand.change, s, trio, bad)
+
+    def test_what_goes_out(self):
+        c = lambda t: trio.byhand.clean(t, "/home/robinx")
+        self.assertEqual(c("/home/robinx/a C:\\Users\\Robin\\b /mnt/c/Users/Robin/d me@example.org robinx Robinxa RobinxZZ/my-app /home/other/x"), "~/a ~\\b ~/d [address] the person the person person/[project] ~/x"); self.assertEqual(c("k AIza" + "x" * 30), "k [key]"); self.assertNotIn("abc", c("-----BEGIN PRIVATE KEY-----\nabc"))
+        self.assertEqual(trio.byhand.clean("a\nwith Robin: no\nRobinson", "/home/x", ["robin"]), "a\n[a private line was left out]\nRobinson")
+        d = self.t / "p"; (d / "_trio").mkdir(parents=True); (d / "_trio/library.json").write_text("other study"); (d / "_trio/summary.json").write_text("{}"); (d / "DESIGN.md").write_text("x" * (trio.byhand.EACH + 1)); (d / "CLAIMS.md").symlink_to("/etc/hostname")
+        text, names, out = trio.byhand.pack(d, "do it"); self.assertEqual(([n["name"] for n in names], out), (["_trio/summary.json"], ["DESIGN.md"])); self.assertIn("because it would get too large: DESIGN.md", text); self.assertNotIn("other study", text)
 
 
 class Loop(Base):
@@ -461,6 +518,24 @@ class Loop(Base):
             was = (out / name).read_text(); (out / name).write_text(text); self.assertFalse(trio.no_answer(out), text); (out / name).write_text(was)
         self.assertTrue(trio.no_answer(out))
 
+    def test_results_in_plain_words(self):
+        import inwords
+        good = {"question": "Do lamps stay on?", "answer": "Cannot  say", "why": "Only 42 lamps were tried.", "next": "Try more lamps.", "person": "", "bars": [{"label": "Lamps that stayed on", "count": 21, "of": 42}], "from": ["21: 20 and 1 in the first table"]}
+        w = lambda *write, check=({"verdict": "pass"},): (self.ctl / "words").write_text(json.dumps({"write": write, "check": check})); asked = lambda: [len(list(self.ctl.glob(f"words-{x}-*"))) for x in (True, False)]
+        self.cli("run", "--rounds", "1"); self.cli("approve", "r1-pilot"); w(good | {"why": "See src/a.py"}, good)
+        self.cli("run", "--rounds", "1"); P = trio.Page(self.d); r = P.research()["results"][0]
+        self.assertEqual(asked(), [2, 1])  # Trio itself sends the first back, so no other AI has to check it
+        self.assertEqual((r["words"]["answer"], r["words"]["bars"][0]["count"], r["answer"]), ("cannot say", 21, "It was 42.")); self.assertNotEqual(r["words"]["by"], r["words"]["check"])
+        self.assertNotIn("Only 42 lamps", (self.d / "LOG.md").read_text()); self.cli("run", "--rounds", "1"); self.assertEqual(asked(), [2, 1])  # once only
+        f = self.d / ".trio/words/r1-pilot.json"; f.unlink(); [x.unlink() for x in self.ctl.glob("words-*")]; w(good, check=({"verdict": "block", "wrong": ["It is a clear yes."]},))
+        self.cli("run", "--rounds", "1"); self.assertEqual((asked(), trio.Page(self.d).research()["results"][0]["words"]), ([2, 2], None))  # twice at most, and nothing unchecked is shown
+        self.assertIn("It is a clear yes.", next(json.loads(x.read_text()) for x in sorted(self.ctl.glob("seen-*"), reverse=True) if "wrong.json" in x.read_text())["files"]["wrong.json"])
+        self.cli("run", "--rounds", "1"); self.assertEqual(asked(), [2, 2])
+        few = view.few; bad = lambda **k: inwords.tidy(good | k, few)[1]
+        self.assertEqual(bad(), [])
+        for k in ({"why": "word " * 25}, {"answer": "maybe"}, {"bars": []}, {"bars": good["bars"] * 5}, {"bars": [{"label": "A", "count": 3, "of": 2}]}, {"bars": [{"label": "A", "count": True, "of": 2}]}, {"question": ""}, {"next": "Run the_next_part"}): self.assertTrue(bad(**k), k)
+        self.assertEqual(len(inwords.numbers(inwords.tidy(good, few)[0], ["42 lamps"], [])), 1); self.assertEqual(inwords.numbers(inwords.tidy(good, few)[0], ["42 lamps"], good["from"]), [])
+
     def test_reading_waits_for_both_and_never_goes_on_with_one(self):
         self.to_read(n=3, gpt={}, gemini={}); (self.d / ".trio/off-gemini").touch(); p = self.start("run", "--rounds", "1")
         try:
@@ -668,6 +743,38 @@ class Loop(Base):
         self.say_(repairs={"write": {"src/a.py": "good\n", "src/b.py": "bad\n", "src/new.py": "bad\n"}, "files": {"r1-K1": ["src/a.py"], "r1-K2": ["src/b.py", "src/new.py"]}}, rechecks={"0": bad, "1": bad})
         out = self.cli("clean"); s = trio.Study(self.d); self.assertIn("only the repair of r1-K2 is taken back", out); self.assertEqual([f["state"] for f in s.known()], ["fixed", "open"])
         self.assertEqual(((self.d / "src/a.py").read_text(), (self.d / "src/b.py").read_text(), (self.d / "src/new.py").exists()), ("good\n", "old\n", False)); r = trio.clean.report(trio.clean.read(s.meta)["runs"][-1], s.known()); self.assertIn("The repair of r1-K2 was taken back", r["back"][0]); self.assertIn("it breaks the port", r["back"][0]); self.assertIn("1 fixed", r["says"])
+
+    def test_clean_waits_for_files_of_an_experiment(self):
+        s = self.faulty("one", "two", "three"); C = trio.clean; ids = lambda: [f["id"] for f in C.next_ones(s, C.read(s.meta), None, True)[0] + C.next_ones(s, C.read(s.meta), None, True)[1]]
+        data = C.read(s.meta); data["sorted"] = {f"r1-K{i}": {"weight": "detail", "why": "", "t": 1.0} for i in (1, 2, 3)}; trio.write_json(s.meta / "clean.json", data); self.assertEqual(len(ids()), 3)
+        with mock.patch.object(C, "locked", lambda s, f: f["id"] == "r1-K1"): self.assertEqual(sorted(ids()), ["r1-K2", "r1-K3"])
+        self.assertFalse(C.locked(s, s.known()[0]))  # nothing runs or waits
+        with mock.patch.object(s, "waiting", lambda: [{"id": "x"}]), mock.patch.object(C, "kept_files", lambda *a: ["src/tool.py"]): C.KEPT.clear(); self.assertTrue(C.locked(s, {"place": "src/tool.py:1", "full": ""})); self.assertFalse(C.locked(s, {"place": "other/src/tool.py:1", "full": ""}))
+        C.KEPT.clear(); self.assertIn("locked", C.ENDS)
+
+    def test_tidy_picks_one_paused_study(self):
+        s = self.faulty("one", "two"); I = trio.idle; path = str(self.d); week = {"claude": 70, "gpt": 90, "gemini": 25}
+        with mock.patch.dict(os.environ, {"TRIO_HOME": str(self.t / "home")}), mock.patch.object(I, "week", lambda T, ais, age=300: {a: week[a] for a in ais}):
+            go = lambda done={}: I.next_(trio, [path], None, done)
+            self.assertIsNone(go()["path"])  # it is not paused
+            trio.write_json(s.meta / "paused.json", {"t": 1.0}); self.assertTrue(trio.Study(self.d).paused()); x = go(); self.assertEqual((x["path"], x["do"]), (path, "clean")); self.assertEqual(I.pair(trio, trio.Study(self.d))[0], ["gpt", "claude"])
+            self.assertIsNone(go({path: [I.left_to_do(trio, trio.Study(self.d)), time.time(), "empty"]})["path"])  # nothing new since it ended
+            week["claude"] = 12; x = go(); self.assertIsNone(x["path"]); self.assertIn("Claude has 12% of its week left", x["why"]); self.assertIn("at least 30%", x["why"])
+            self.assertEqual((I.wanted({}), I.wanted({"tidy": True, "tidy_least": 10}), I.wanted({"tidy": True, "tidy_least": 500})), ((False, 30), (True, 10), (True, 30)))
+
+    def test_tidy_never_chooses_a_way_on(self):
+        self.audits(gpt={"verdict": "block", "blocking": ["it is wrong"]}); f = self.d / ".trio/config.toml"; f.write_text(re.sub(r"max_fixes = \d", "max_fixes = 0", f.read_text())); self.cli("run", "--rounds", "1"); s = trio.Study(self.d); self.assertFalse(s.last_record()["passed"])
+        trio.write_json(s.meta / "paused.json", {"t": 1.0}); path = str(self.d)
+        with mock.patch.object(trio.idle, "week", lambda T, ais, age=300: {a: 80 for a in ais}):
+            x = trio.idle.next_(trio, [path], None, {}); self.assertEqual((x["path"], x["asks"]), (None, [path]))
+            with mock.patch.object(trio.idle, "fix_chosen", lambda s: True): self.assertEqual(trio.idle.next_(trio, [path], None, {})["do"], "fix")
+
+    def test_step_tokens_are_numbers_only(self):
+        def of(*ds):
+            got = {}; [trio.add_tokens(got, d) for d in ds]; return got.get("tokens")
+        self.assertEqual(of({"type": "result", "usage": {"input_tokens": 10, "cache_read_input_tokens": 80, "cache_creation_input_tokens": 5, "output_tokens": 7}}), {"in": 95, "cached": 80, "out": 7})
+        g = {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 60, "output_tokens": 9}}; self.assertEqual(of(g, g), {"in": 200, "cached": 120, "out": 18})
+        self.assertIsNone(of({"type": "result", "result": "text"}, {"type": "assistant", "usage": {"input_tokens": 3}}, {"type": "result", "result": {"response": "x"}})); self.assertEqual(of({"type": "result", "usage": {"input_tokens": "secret", "output_tokens": True}}), {"in": 0, "cached": 0, "out": 0})
 
     def test_clean_board_says_where_each_fault_stands(self):
         s = self.faulty("one", "two", "three"); B = lambda live=False: trio.clean.board(trio, trio.Study(self.d), live); b = B()
@@ -892,13 +999,25 @@ class Web(Base):
     def test_one_more_fix(self):
         old = self.parked(); d = self.look(); self.assertEqual([n["go"] for n in d["needs"]], ["goon"]); self.assertEqual((d["goon"]["chosen"], d["goon"]["began"]), (None, False)); self.assertEqual(self.main_jobs(), "")
         self.assertEqual(self.req("POST", "/do", {"do": "go-on", "round": 1, "how": "fix", "text": "something else"})[0], 400)
-        self.req("POST", "/do", {"do": "switch", "ai": "claude", "on": False}); self.assertIn("Switch Claude on", self.choose("fix")[1]); self.req("POST", "/do", {"do": "switch", "ai": "claude", "on": True})
+        self.assertIn("Claude repairs, because it did the work", str(self.look()["goon"]["ways"]))
         (self.d / "notes.md").write_text("by hand"); n = len(self.calls()); self.assertEqual(self.choose("fix", "Mind the seed")[0], 200); rec = self.record(2)
         self.assertEqual((rec["fix_of"], rec["lead"], rec["passed"], [set(x) for x in rec["audits"]]), (1, "claude", True, [{"gpt", "gemini"}])); self.assertEqual(sorted(c["ai"] for c in self.calls()[n:]), ["claude", "gemini", "gpt"])
         self.assertIn("jobs/pilot.sh", self.main_jobs()); self.assertEqual((self.d / "notes.md").read_text(), "by hand"); self.assertIn("Mind the seed", (self.ctl / "task-claude").read_text())
         seen = next(json.loads(p.read_text()) for p in sorted(self.ctl.glob("seen-claude-*"), reverse=True)); self.assertIn("seed is wrong", seen["files"]["audits.json"]); self.assertNotIn("gemini", seen["files"]["audits.json"])
         d = self.look(); self.assertIsNone(d["goon"]); self.assertEqual([s["label"] for s in d["story"]["steps"]], ["One more fix", "Audit", "Done"]); self.assertIn("one more fix of round 1", (self.d / "LOG.md").read_text())
         self.assertEqual(old["commit"], subprocess.run(["git", "-C", self.d, "rev-parse", "round-1"], text=True, capture_output=True).stdout.strip())
+
+    def test_one_more_fix_by_another_ai(self):
+        self.parked(); (self.ctl / "block").unlink(); self.req("POST", "/do", {"do": "switch", "ai": "claude", "on": False}); self.assertIn("because Claude, which did the work, is switched off here", str(self.look()["goon"]["ways"]))
+        self.assertEqual(self.choose("fix")[0], 200); rec = self.record(2); self.assertIn(rec["lead"], ("gpt", "gemini")); self.assertEqual((rec["made_by"], rec["fix_of"]), ("claude", 1)); self.assertIn("switched off here", rec["why_lead"])
+        self.assertTrue(rec["audits"]); [self.assertEqual(set(a), {"gpt", "gemini"} - {rec["lead"]}) for a in rec["audits"]]
+
+    def test_who_repairs_once_more(self):
+        self.parked(); s = trio.Study(self.d); left = {}
+        with mock.patch.object(trio.idle, "week", lambda T, ais, age=300: {a: left[a] for a in ais if a in left}), mock.patch.object(trio, "too_low", lambda ais, rows=None: []):
+            left.update(claude=60, gpt=50, gemini=40); self.assertEqual(s.fixer("claude")[0], "claude")
+            left.update(claude=3); lead, why = s.fixer("claude"); self.assertEqual(lead, "gpt"); self.assertIn("has 3% of its week left", why)
+            left.update(gpt=20); self.assertEqual(s.fixer("claude")[0], "gemini")
 
     def test_one_more_fix_needs_a_pass(self):
         self.parked(); (self.ctl / "blocked").unlink(); self.choose("fix"); rec = self.record(2); self.assertEqual((rec["passed"], len(rec["audits"])), (False, 1)); self.assertEqual((self.main_jobs(), self.state()["jobs"]), ("", []))
@@ -1313,7 +1432,8 @@ class Many(Web):
     def test_many_night_mend_is_off_by_default_and_ends_with_the_plan(self):
         self.fast(); self.plan({"claude": 0, "gpt": 0, "gemini": 0}); m, d, far = self.m, str(self.d), time.time() + 86400; self.addCleanup(self.end); (self.ctl / "audit.json").write_text(json.dumps({"gemini": {"verdict": "block", "blocking": ["seed is wrong"], "harm": False}}))
         self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0); N = m.Night(); plan = {"on": True, "since": time.time() - 1, "until": far, "studies": [d], "fix": True}
-        N.mend(plan | {"until": time.time() + 60}); self.assertIsNone(m.Study(d).choice_made())  # no time for it
+        with mock.patch.object(m, "lengths", lambda s: (900, 3000)): N.mend(plan | {"until": time.time() + 60})
+        self.assertIsNone(m.Study(d).choice_made())  # no time for it
         N.mend(plan); N.mend(plan); c = m.Study(d).choice_made(); self.assertEqual((c["how"], c["by"], c["sent"]), ("fix", "night", False)); N.unmend([d]); self.assertIsNone(m.Study(d).choice_made())
         log = [x for x in m.night_log(plan)]; self.assertEqual([sorted(set(x) & {"fix", "unfix"}) for x in log], [["fix"], ["unfix"]])
         N.mend(plan); self.assertEqual(m.night_log(plan)[-1]["nth"], 1); N.unmend([d])  # one that never began does not count
@@ -1861,6 +1981,11 @@ class View(unittest.TestCase):
 
     def test_story_page_has_no_function_twice(self):
         names = re.findall(r"^(?:async )?function (\w+)", (Path(SRC).parent / "page.html").read_text(), re.M); self.assertGreater(len(names), 30); self.assertEqual(sorted(names), sorted(set(names)))  # the second one would silently win
+
+        for page in ("page.html", "home.html", "studio.html"):  # a constant that is there twice stops the whole page
+            part = re.findall(r"<script[^>]*>(.*?)</script>", (Path(SRC).parent / page).read_text(), re.S)[-1]
+            named = re.findall(r"^(?:const|let|var|(?:async )?function) (\w+)", part, re.M); named += re.findall(r"^const \w+ = [^;\n]*?, (\w+) = (?:\w+|\([^()]*\)) =>", part, re.M)
+            self.assertEqual([x for x in set(named) if named.count(x) > 1], [], page)
 
     def test_story_short_lines(self):
         s = view.short; self.assertEqual(view.sentence("**Done.** It is version 1.5 of it. Next."), "Done. It is version 1.5 of it."); self.assertEqual(view.sentence("no end at all"), "no end at all")

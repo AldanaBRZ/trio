@@ -135,9 +135,26 @@ def on_list(s, small):
 
 def next_ones(s, data, run=None, small=None):
     """todo() for the known faults, and for the small remarks once no known fault is left."""
-    new, fix = todo(s.known(), data, run)
+    free = lambda new, fix: (new, [f for f in fix if not locked(s, f)])  # those wait, and lose no try
+    new, fix = free(*todo(s.known(), data, run))
     small = (run or {}).get("small") if small is None else small
-    return (new, fix) if new or fix or not small else todo(s.small(), data, run)
+    return (new, fix) if new or fix or not small else free(*todo(s.small(), data, run))
+
+
+KEPT = {}
+
+
+def locked(s, f):
+    """Whether a fault is in a file that a running or waiting experiment uses, so that nobody may repair it now."""
+    ids = tuple(sorted([j["id"] for j in s.waiting()] + [j["id"] for j, _ in s.running()]))
+    if not ids:
+        return False
+    key = (str(s.dir), s.head(), ids)
+    if key not in KEPT:
+        KEPT.clear()
+        KEPT[key] = kept_files(s, code_of(s))
+    where = f["place"] or f["full"]
+    return any(re.search(r"(?<![\w./-])" + re.escape(k) + r"(?!\w)", where) for k in KEPT[key])
 
 
 def todo(faults, data, run=None, chosen=()):
@@ -178,7 +195,7 @@ def verdicts(rows, sorted_, checked, by, checker, now):
 
 def ending(run, left):
     """Why no more passes follow, or "". left: whether there is still something that it may do."""
-    most = MOST * 2 if run.get("small") else MOST
+    most = float("inf") if run.get("kept") else MOST * 2 if run.get("small") else MOST  # kept: it goes on until nothing is left
     whole = [p for p in run["passes"] if not p.get("cut")]
     if not left:
         return "empty"
@@ -187,7 +204,7 @@ def ending(run, left):
     return "most" if len(whole) >= most else "cut" if len(run["passes"]) - len(whole) >= 2 else ""
 
 
-ENDS = {"empty": "It went through the whole list.", "most": "It ended after as many passes as one clean-up may take.",
+ENDS = {"locked": "The faults that are left are in files of an experiment that runs or waits. They come after it.", "empty": "It went through the whole list.", "most": "It ended after as many passes as one clean-up may take.",
         "worse": "It ended because its last pass closed fewer faults than it added.",
         "cut": "It ended because an AI could not go on, twice.", "stop": "It was stopped.", "limits": "It ended because fewer than two AIs had enough left."}
 
@@ -265,13 +282,14 @@ def kept_files(s, files):
     return sorted(out)
 
 
-def able(T, s, beside):
+def able(T, s, beside, kept=False):
     """The AIs that may clean now, the one that did the least of it first. Each keeps what the person keeps, and beside
-    other studies also enough for their rounds."""
-    ais = s.awake()
+    other studies also enough for their rounds. kept: for the paused study that is always cleaned up, see idle.py."""
+    ais = T.idle.pair(T, s, 60)[0] if kept else s.awake()
     low = {x["ai"] for x in T.too_low(ais)}
     did = read(s.meta).get("did", {})
-    return sorted((a for a in ais if a not in low and not (beside and T.tight([a], beside + 1))), key=lambda a: did.get(a, 0))
+    good = [a for a in ais if a not in low and not (beside and T.tight([a], beside + 1))]
+    return good if kept else sorted(good, key=lambda a: did.get(a, 0))
 
 
 def why_not(T, s, run=None, digest=None, small=None):
@@ -530,8 +548,9 @@ def repair(T, s, data, run, p, batch, ais):
             how = next((x.get("how") for x in out["faults"] if x.get("id") == i), "")
             data["fixed"][i] = {"t": time.time(), "by": lead, "how": " ".join(str(how or "").split())[:300]}
         else:
-            data["tries"][i] = data["tries"].get(i, 0) + 1
             mine = next((x for x in out["faults"] if x.get("id") == i), {})
+            if mine.get("done") is True or not any(k in str(mine.get("how") or "") for k in keep):  # what an experiment locks was not tried
+                data["tries"][i] = data["tries"].get(i, 0) + 1
             no = next((x.get("why") for v in audits.values() for x in v["faults"] if x.get("id") == i and x.get("fixed") is not True and x.get("why")), "")
             why = str(mine.get("how") or "") if mine.get("done") is not True else str(no or "") or "The check found a problem in the repairs that came with it, so they were taken back together."
             data.setdefault("tried", {})[i] = " ".join(why.split())[:300]
@@ -576,7 +595,7 @@ def one_pass(T, s, run):
     save()
     try:
         others = len([x for x in T.at_work().values() if x != s.name])
-        ais = able(T, s, others)
+        ais = able(T, s, others, run.get("kept"))
         if len(ais) < 2:
             raise Cut("Fewer than two AIs have enough left.")
         new, fix = next_ones(s, data, run)
@@ -585,7 +604,9 @@ def one_pass(T, s, run):
             save()
             s.check_stop()
         new, fix = next_ones(s, data, run)
-        ais = able(T, s, others)
+        if new and run.get("kept") and (T.queue() or T.crowded(others)):
+            fix = []  # a round waits: what was sorted is saved, and the repair has time
+        ais = able(T, s, others, run.get("kept"))
         if fix and len(ais) < 2:
             raise Cut("Fewer than two AIs have enough left.")
         if fix:
@@ -606,22 +627,26 @@ def one_pass(T, s, run):
     s.save()
     new, fix = next_ones(s, data, run)
     run["why"] = ending(run, bool(new or fix))
+    if run["why"] == "empty" and any(locked(s, f) for f in todo(on_list(s, run.get("small")), data, run)[1]):
+        run["why"] = "locked"
     if run["why"]:
         run["ended"] = time.time()
     save()
     T.say(f"clean-up: finished. {report(run, on_list(s, True))['says']}")
 
 
-def started(T, s, night=0, small=False):
-    """The run that goes on in this night, or a new one."""
+def started(T, s, night=0, small=False, kept=0):
+    """The run that goes on in this night, or a new one. kept: since when one paused study is always cleaned up."""
     data = read(s.meta)
     last = data["runs"][-1] if data["runs"] else None
     if night and last and last.get("night") == night:
         return last
-    return {"id": (last["id"] if last else 0) + 1, "t": time.time(), "night": night, "start": len(ids := [f["id"] for f in open_(on_list(s, small))]), "ids": ids, "small": bool(small), "passes": [], "added": [], "why": ""}
+    if kept and last and last.get("kept") == kept and not last["why"]:
+        return last
+    return {"id": (last["id"] if last else 0) + 1, "t": time.time(), "night": night, "start": len(ids := [f["id"] for f in open_(on_list(s, small))]), "ids": ids, "small": bool(small), "passes": [], "added": [], "why": ""} | ({"kept": kept} if kept else {})
 
 
-def place(T, s, patient):
+def place(T, s, patient, kept=False):
     """Take a free place that no round can use now. patient: only after it was free for a while, so that a round goes first."""
     since, told = None, None
     while True:
@@ -631,7 +656,7 @@ def place(T, s, patient):
             free = [x for x in T.LANES if x not in used]
             why = ("A film plan goes first" if T.studio_goes_first() else T.held_by_studio(ais) or (
                 "A round waits for its turn" if T.queue() else "Every place is taken" if len(used) >= T.work()["many"] or not free else
-                T.crowded(len(used)).rstrip(".") or ("Fewer than two AIs have enough left" if len(able(T, s, len(used))) < 2 else "")))
+                T.crowded(len(used)).rstrip(".") or ("Fewer than two AIs have enough left" if len(able(T, s, len(used), kept)) < 2 else "")))
             since = since or time.time() if not why else None
             if not why and time.time() - since >= (15 if patient else 0):
                 line = T.Line(free[0], s.name, str(s.dir), T.turn_rank)
@@ -646,13 +671,13 @@ def place(T, s, patient):
         time.sleep(1)
 
 
-def go(T, s, night=0, small=False):
+def go(T, s, night=0, small=False, kept=0):
     """By day up to three passes, one after another, and a round may go in between. At night one, and the
-    night plan starts the next."""
+    night plan starts the next. The same for the paused study that is always cleaned up."""
     s.commit("edits by hand")
     s.settle()
     s.check_results()
-    s.part, s.deaf, run = f"Clean-up, {T.now()}", True, started(T, s, night, small)
+    s.part, s.deaf, run = f"Clean-up, {T.now()}", True, started(T, s, night, small, kept)
     s.cleaning = run
     try:
         while not run["why"]:
@@ -660,7 +685,7 @@ def go(T, s, night=0, small=False):
                 T.say(f"clean-up: nothing to do. {why}")
                 break
             seconds(T, seed=True)
-            place(T, s, not night)
+            place(T, s, not night, bool(kept))
             try:
                 before, began = T.readings(s.awake()), time.time()
                 others = len(T.at_work()) > 1
@@ -669,7 +694,7 @@ def go(T, s, night=0, small=False):
             finally:
                 s.line.leave()
             s.settle()
-            if night:
+            if night or kept:
                 break
     finally:
         note(T, s)

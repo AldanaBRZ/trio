@@ -1,0 +1,85 @@
+"""Always cleans up one paused study, slowly, beside the ones that do research. Off unless the person wants it.
+
+A paused study starts no rounds. Its known faults can still be repaired, because that changes nothing in its
+question, its design or its results. The program that starts the rounds asks next_() what to do here, and only
+when no round could use the place or waits for an AI. One study at a time, one pass at a time. The AI with most
+of its week left repairs, the next one, of another company, checks. It never chooses a way to go on after a
+round that did not pass: it only starts a fix that the person has already chosen. `T` is trio.py."""
+import time
+
+LEAST = 30  # percent of an AI's week, below which this does not use it. The person can change it.
+AGAIN = 1800  # seconds until a study is tried again after an AI could not go on
+
+
+def wanted(w):
+    """What the person chose, from the plan: (on, the least that an AI must have left of its week)."""
+    n = w.get("tidy_least", LEAST)
+    return w.get("tidy") is True, n if isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= 100 else LEAST
+
+
+def week(T, ais, age=300):
+    """{ai: percent of its week that is left}, only where that could be read."""
+    out = {}
+    for a, rows in T.readings(ais, age).items():
+        left = next((r["left"] for r in rows if r["name"] == "Week" and r["left"] is not None), None)
+        if left is not None:
+            out[a] = left
+    return out
+
+
+def pair(T, s, age=300):
+    """The AIs that may clean this study, the one with most of its week left first, and why there are not two."""
+    least = wanted(T.work())[1]
+    on = [a for a in T.AIS if not s.is_off(a)]
+    left = week(T, on, age)
+    good = sorted((a for a in s.awake() if left.get(a, -1) >= least), key=lambda a: -left[a])
+    if len(good) > 1:
+        return good, ""
+    low = [f"{T.NAMES[a]} has {left[a]:.0f}% of its week left" for a in on if a in left and left[a] < least]
+    unread = [f"what {T.NAMES[a]} has left could not be read" for a in on if a not in left]
+    rests = [f"{T.NAMES[a]} waits for its limit" for a in on if left.get(a, -1) >= least and a not in good]
+    why = " and ".join(low + unread + rests) or "fewer than two AIs are switched on in this study"
+    return good, f"{why[0].upper()}{why[1:]}" + (f", and this needs two with at least {least}%" if low else "") + "."
+
+
+def fix_chosen(s):
+    """Whether the person has chosen one more fix for its last round, and it has not begun yet."""
+    c = s.choice_made()
+    return bool(c and c["how"] == "fix" and not c["sent"] and c.get("by") != "night")
+
+
+def left_to_do(T, s):
+    """The faults and remarks that a pass could still work on, as one text to compare."""
+    new, fix = T.clean.next_ones(s, T.clean.read(s.meta), None, True)
+    return " ".join(sorted(f["id"] for f in new + fix))
+
+
+def next_(T, order, last, done, skip=()):
+    """What to do now: {"path", "do": "clean" or "fix"} or {"path": None}, with why it rests and which studies ask something.
+    order: the paths of all studies. last: the one that it worked on. done: {path: [what was left when it ended, when]}."""
+    asks, low, some = [], "", False
+    for path in sorted(order, key=lambda p: p != last):
+        try:
+            s = T.Study(path)
+        except (SystemExit, OSError, ValueError):
+            continue
+        if not s.paused() or s.busy() or path in skip:
+            continue
+        rec = s.last_record()
+        if rec and not T.kept(rec) and not (s.meta / "open.json").exists():
+            if not fix_chosen(s):
+                asks.append(path)
+                continue
+            do = "fix"
+        elif T.clean.why_not(T, s, small=True):
+            continue
+        else:
+            was, do = done.get(path), "clean"
+            if was and was[0] == left_to_do(T, s) and (was[2] != "cut" or time.time() - was[1] < AGAIN):
+                continue
+        some = True
+        ais, why = pair(T, s)
+        if len(ais) > 1:
+            return {"path": path, "do": do, "asks": asks, "why": ""}
+        low = low or f"{s.name}: {why}"
+    return {"path": None, "do": "", "asks": asks, "why": low if some else "Nothing is left that it can do in the paused studies."}

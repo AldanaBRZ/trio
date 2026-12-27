@@ -357,7 +357,9 @@ class Story:
         since = self.experiment["at"] if alone else self.since if self.part else None
         # an ordinary step, which the lines of the three AIs tell in full
         plain = bool(busy and self.part and not self.waiting and not alone and self.phase in LINES)
-        return {"now": now, "plain": plain, "next": then, "ends": self.ends(working, max_fixes, discuss), "steps": steps, "part": self.part, "title": self.title,
+        kind = ("" if not self.part else "Clean-up of known faults" if self.part.startswith("Clean-up") else "They propose topics" if self.part.startswith("Pitches") else
+                f"One more fix of round {self.fix_of}" if self.fix_of else "New round: they plan and do the next step")
+        return {"now": now, "plain": plain, "kind": kind, "next": then, "ends": self.ends(working, max_fixes, discuss), "steps": steps, "part": self.part, "title": self.title,
                 "who": names(working) if working else "", "since": since if busy or alone else None,
                 "outcome": self.outcome, "phase": self.phase if self.part else "",
                 "lead": self.lead, "ideas": sorted(self.proposals), "experiment": bool(
@@ -455,6 +457,8 @@ class Story:
             "sortcheck": (f"{who} {'is' if len(working) < 2 else 'are'} checking which known faults still matter.", "Then the ones that do are repaired."),
             "repair": (f"{lead} is repairing known faults.", "Then the others check only these repairs."),
             "recheck": (f"{who} {'is' if len(working) == 1 else 'are'} checking the repairs of {lead}.", "What does not pass stays out of the study."),
+            "words": (f"{who or 'One of them'} is putting the result of the last experiment into plain words for you.", "Then another AI checks them against the numbers."),
+            "wordscheck": (f"{who or 'Another AI'} is checking the plain words against the numbers.", "Then the round begins."),
             "propose": (f"{who} {'is' if len(working) == 1 else 'are'} working out, each alone, what to do."
                         if working else "Each AI works out alone what to do.",
                         "Then they criticise each other's ideas."),
@@ -532,6 +536,8 @@ LINES = {"sort": ("sorting the known faults", "has sorted the known faults"),
          "sortcheck": ("checking how the faults were sorted", "has checked the sorting"),
          "repair": ("repairing known faults", "has repaired them"),
          "recheck": ("checking the repairs", "has checked the repairs"),
+         "words": ("putting the last result into plain words", "has put the last result into plain words"),
+         "wordscheck": ("checking the plain words", "has checked the plain words"),
          "propose": ("working out an idea", "has handed in its idea"),
          "critique": ("criticising the others' ideas", "has criticised the others' ideas"),
          "reply": ("answering the critics of its own idea", "has answered its critics"),
@@ -692,13 +698,36 @@ def progress(said):
         out.append({"name": few(p.get("name"), 8) or f"part {n}", "done": min(int(p["done"]), int(p["total"])),
                     "total": int(p["total"]), "cost": cost if number(cost) and cost else 1})
     failed = said.get("failed")
-    return {"unit": few(said.get("unit"), 2) or "steps", "failed": int(failed) if number(failed) else 0, "parts": out}
+    loads = said.get("loads")
+    return {"loads": loads if isinstance(loads, int) and 1 < loads < 100 else 0, "unit": few(said.get("unit"), 2) or "steps", "failed": int(failed) if number(failed) else 0, "parts": out}
 
 
-def track(t, p, now, start):
+def planned(said):
+    """The shortest and the longest time that a short text names, in minutes, or None. "About an hour, at most 2" counts both."""
+    said = re.sub(r"\b(half an hour)\b", "30 min", re.sub(r"\b(?<!half )an? hour\b", "1 hour", str(said or "").lower()))
+    said = re.sub(r"(\d+)\s*h(?:ours?|rs?)?\b,?\s*(?:and\s*)?(\d+)\s*m(?:in(?:utes?)?)?\b", lambda m: f"{int(m[1]) * 60 + int(m[2])} min", said)
+    found = re.findall(r"(\d+(?:\.\d+)?)\s*(h(?:ours?|rs?)?\b|days?\b|min(?:utes?)?\b)?", said)
+    got, unit = [], next((u[0] for _, u in reversed(found) if u), None)  # also for "20 minutes, at most 40"
+    for n, u in reversed(found):
+        unit = u[0] if u else unit  # "10 to 25 minutes": the unit after it holds for the first number too
+        got += [float(n) * {"h": 60, "d": 1440, "m": 1}[unit]] if unit else []
+    return [min(got), max(got)] if got and max(got) > 0 else None
+
+
+def usual_load(past):
+    """What earlier loads of a model took here: the shortest and longest of the last eight in seconds, and the memory
+    of the graphics card that was then in use. None without at least two."""
+    past = [x for x in past if isinstance(x, list) and len(x) == 2 and all(isinstance(n, (int, float)) for n in x)][-8:] if isinstance(past, list) else []
+    if len(past) < 2:
+        return None
+    return {"low": min(x[0] for x in past), "top": max(x[0] for x in past), "gb": sorted(x[1] for x in past)[len(past) // 2]}
+
+
+def track(t, p, now, start, past=None):
     """How a running experiment gets on. `t` is what was known before, `p` what progress() gives.
     The end comes from the measured time per item, part by part: a part that is still to come
-    counts with the cost that the script gave it. Loading time belongs to the part it comes before."""
+    counts with the cost that the script gave it. Loading time belongs to the part it comes before.
+    past: what usual_load() gives, so that a load which is as slow as an earlier one is no alarm."""
     t = json.loads(json.dumps(t)) if t else {"at": {}, "last": start, "gap": 0, "load": 0, "told": None, "moved": ""}
     done, total = sum(x["done"] for x in p["parts"]), sum(x["total"] for x in p["parts"])
     i = next((n for n, x in enumerate(p["parts"]) if x["done"] < x["total"]), len(p["parts"]) - 1)
@@ -713,8 +742,10 @@ def track(t, p, now, start):
                 t["gap"] = max(t["gap"], now - t["last"])
             if a and x["done"] > a.get("done", 0):
                 a["done"], a["last"] = x["done"], now
+        same = t.get("n") == i + 1  # the speed is that of the last ten items of this part
+        t["recent"] = ((t.get("recent") or []) if same else [])[-10:] + [[now, done]]
         t["last"] = now
-    t.update(done=done, total=total, unit=p["unit"], failed=p["failed"], part=part["name"], n=i + 1, of=len(p["parts"]),
+    t.update(done=done, total=total, loads=p["loads"], unit=p["unit"], failed=p["failed"], part=part["name"], n=i + 1, of=len(p["parts"]),
              part_done=part["done"], part_total=part["total"])
 
     def pace(n, whole):  # seconds per item of cost 1; whole: with the loading before it
@@ -723,6 +754,8 @@ def track(t, p, now, start):
             return None
         items = a["done"] if whole else a["done"] - a["n"]
         return (a["last"] - a["from" if whole else "first"]) / (items * x["cost"])
+    a, b = (t.get("recent") or [[0, 0]])[0], (t.get("recent") or [[0, 0]])[-1]
+    t["pace"] = (b[0] - a[0]) / (b[1] - a[1]) if part["done"] and b[1] - a[1] >= 2 else None
     seen = [(n, r) for n in range(len(p["parts"])) if (r := pace(n, p["parts"][n]["done"] == p["parts"][n]["total"]))]
     t["end"], own = None, pace(i, False)
     if seen and done >= 3 and done < total:
@@ -741,7 +774,7 @@ def track(t, p, now, start):
                 t["told"] = t["end"]
     quiet = now - t["last"]
     loading = not part["done"]
-    limit = max(600, 3 * t["load"]) if loading else max(300, 6 * t["gap"]) if len(seen) and done > 2 else 1800
+    limit = max(600, 3 * t["load"], 2.4 * (past or {}).get("top", 0)) if loading else max(300, 6 * t["gap"]) if len(seen) and done > 2 else 1800
     t["state"] = ("finishing" if done == total and quiet < 900 else "stuck" if quiet > limit else
                   "slow" if quiet > limit / 2 else "loading" if loading else "running")
     if done == total and quiet >= 900:
