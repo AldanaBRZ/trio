@@ -277,6 +277,8 @@ stops other programs. An experiment's results go into its study before its next 
   for an experiment or for you. Changing this never breaks a round that is running. It stops by itself
   when the main study has done its last stage, and asks you which study is next.
 - **Shares.** If you choose shares instead of equal turns, the study that is furthest below its share works next, counted by the time the AIs worked in the last seven days.
+- **An AI that cannot open its files** is shown under "Needs you". A round that needs its audit waits and tries
+  it again after an hour, so that a missing check never looks like a passed one. Switch that AI off to go on without it.
 - **While I'm away** starts rounds one after another until a time that you choose, also after each reset.
   You choose the studies, how far each AI may be used, and what happens when one gets that
   low. They work in the way that you set on the page of all studies. The main study gets the next round whenever it can use one. The others work when it waits for you,

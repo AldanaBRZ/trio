@@ -521,6 +521,13 @@ class Unavailable(Exception):
     """This AI could not give a usable answer right now."""
 
 
+class Blocked(Unavailable):
+    """An AI that answers, but could not open a file or run a command. Nothing that it says about the work counts."""
+
+
+NO_WAY_IN = re.compile(r"(can(no|['’])?t|could not|couldn['’]t|unable to|not able to|fail(s|ed)?)\b[^.]{0,90}\b(read|open|access|run|start|execute|create)", re.I)
+
+
 class SwitchedOff(Unavailable):
     """The person switched this AI off."""
 
@@ -697,9 +704,11 @@ def read_event(ai, d, got):
         elif item.get("type") == "agent_message" and kind == "item.completed":
             return item["text"]
         elif item.get("type") == "command_execution" and kind == "item.started":
+            got["ran"] = got.get("ran", 0) + 1
             return "> " + short(item["command"])
         elif item.get("type") == "command_execution" and kind == "item.completed" and (
                 item.get("status") == "declined" or "denied by sandbox" in str(item.get("aggregated_output"))[:300].lower()):
+            got["denied"] = got.get("denied", 0) + 1
             return "> refused: " + short(item["command"], 200)
         elif item.get("type") == "mcp_tool_call" and kind == "item.started":  # its name only: the rest can be private
             return "> app: " + short(f"{item.get('server')} {item.get('tool')}", 120)
@@ -839,6 +848,8 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
             if out and need in out:
                 return out
             prompt, session, tries = ASK, None, tries + 1
+    if 0 < got.get("ran", 0) <= got.get("denied", 0) or NO_WAY_IN.search(got["reply"][:1500]):
+        raise Blocked("could not open its files or run a command: " + short(got["reply"], 200))
     raise Unavailable("answered without the JSON that was asked for")
 
 
@@ -2910,11 +2921,14 @@ class Study:
                 say(f"{ai}: unavailable{', resting it' if rest else ''}. {e}")
                 if rest:
                     self.state["rest"][ai] = self.rest_until(ai, str(e))
+                if isinstance(e, Blocked):
+                    self.state.setdefault("blocked", {})[ai] = {"t": time.time(), "step": self.phase, "why": str(e)[-200:]}
                 raise
             finally:
                 note_use(path=str(self.dir), ai=ai, s=round(time.time() - began, 1))
         really = " and then ".join(used.get("models") or [asked])
         self.used[ai] = really
+        self.state.get("blocked", {}).pop(ai, None)
         self.steps.append({"step": self.phase, "ai": ai, "model": really, "asked": asked,
                            "effort": cfg["effort"], "cheaper": cfg["easy"]})
         if not cfg["easy"]:
@@ -3570,7 +3584,13 @@ class Study:
                     if not others():
                         self.team()
                     self.step("audit")
-                    audits = self.each(others(), audit)
+                    asked = others()
+                    audits = self.each(asked, audit)
+                    while shut := [a for a in asked if a not in audits and a in self.state.get("blocked", {}) and not self.is_off(a)]:
+                        # an audit that nobody could do must not look like one that found nothing
+                        self.hold(lambda: all(self.is_off(a) or a in self.awake() for a in shut), lambda: (
+                            f"round {n}: waiting, because {' and '.join(NAMES[a] for a in shut)} could not open the files to check this work"))
+                        audits |= self.each([a for a in shut if not self.is_off(a)], audit)
                 if small and not all(a.get("small") is True for a in audits.values()):
                     rec["small"] = False
                     say(f"round {n}: an auditor doubts that this is only a small first check, so it is audited again by the full rule")
@@ -4772,6 +4792,12 @@ class Page:
                                 "How do you want to go on?" if s.was_cut(s.last_record()) else
                                 f"Round {g['round']} did not pass the audit and was set aside.{main} "
                                 "How do you want to go on?", "go": "goon"})
+        for a, x in s.state.get("blocked", {}).items():
+            if a in on:
+                out.append({"short": f"{NAMES[a]} cannot open its files. Its part is missing.", "text": f"{NAMES[a]} answered at {dt.datetime.fromtimestamp(x['t']):%H:%M} that it cannot open "
+                            f"its files or run a command. This is a fault in Trio or in {NAMES[a]}'s program, not in the study. "
+                            + ("The round waits, and its check is tried again after an hour. " if busy and x.get("step") == "audit" else "Trio tries it again after an hour. ")
+                            + f"To try it now, switch {NAMES[a]} off and on. To go on without it, leave it off.", "go": ""})
         if len(on) < 2:
             out.append({"short": "at least two AIs must be on.", "text": "At least two AIs must be on, because no work is kept until "
                                 "another AI has checked it. Switch one on to go on.", "go": ""})

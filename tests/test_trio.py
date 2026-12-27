@@ -1,5 +1,5 @@
 """Tests with stand-ins for claude, codex and agy. Run: python3 tests/test_trio.py"""
-import ast, fcntl, http.client, importlib.util, json, os, re, shutil, signal, socket, subprocess, sys, tempfile
+import contextlib, ast, fcntl, http.client, importlib.util, json, os, re, shutil, signal, socket, subprocess, sys, tempfile
 import threading, time, unittest
 from pathlib import Path
 from unittest import mock
@@ -55,6 +55,9 @@ task = Path("_trio/TASK.md").read_text()
 phase = "reply" if "Answer each objection" in task else "rescore" if "final score, 0 to 10" in task else "other"
 (ctl / f"seen-{me}-{time.time_ns()}").write_text(json.dumps({"ai": me, "phase": phase, "files": {p.name: p.read_text() for p in Path("_trio").iterdir() if p.is_file()}, "tree": sorted(str(p) for p in Path(".").rglob("*"))}))
 if (ctl / f"fail-{me}-{phase}").exists(): sys.exit("plan limit")
+if (ctl / f"shut-{me}").exists() and Path("_trio/changes.diff").exists():
+    for x in ("started", "completed"): out({"type": "item." + x, "item": {"type": "command_execution", "command": "cat _trio/TASK.md", "status": "declined" if x == "completed" else "in_progress"}})
+    a[a.index("-o") + 1:][:1] and Path(a[a.index("-o") + 1]).write_text('{"status": "blocked", "reason": "The sandbox fails before any command runs."}'); sys.exit()
 step = "audit" if Path("_trio/changes.diff").exists() else "fix" if Path("_trio/audits.json").exists() else "work" if Path("_trio/chosen.json").exists() else ""
 if (ctl / f"limit-{step}").exists(): (ctl / f"limit-{step}").unlink(); Path("half").write_text("x"); sys.exit("You've hit your 5-hour limit")
 if (ctl / "slow-ai").exists(): time.sleep(float((ctl / "slow-ai").read_text() or .6))
@@ -585,6 +588,19 @@ class Loop(Base):
         f = self.d / ".trio/config.toml"; f.write_text("\n".join(x for x in f.read_text().splitlines() if not x.startswith("discuss")))
         self.cli("pitch"); self.assertIn("Gamma: 5.0 to 9.0", (self.d / "PITCHES.md").read_text())
         n = len(self.calls()); f.write_text(f.read_text().replace("[loop]", "[loop]\ndiscuss = false")); self.cli("pitch"); self.assertEqual(len(self.calls()) - n, 6)
+
+    def test_an_auditor_that_cannot_open_files_is_waited_for(self):
+        (self.ctl / "shut-gpt").touch(); log = self.t / "said"; end = time.time() + 40
+        with open(log, "w") as f: p = subprocess.Popen([sys.executable, "-u", SRC, "run", str(self.d), "--rounds", "1"], env=self.env, stdin=subprocess.DEVNULL, stdout=f, stderr=f); self.addCleanup(p.kill)
+        while "could not open the files" not in log.read_text() and p.poll() is None and time.time() < end: time.sleep(.2)
+        self.assertIsNone(p.poll(), log.read_text()); self.assertIn("could not open the files", log.read_text()); self.assertFalse((self.d / ".trio/rounds/001.json").exists()); self.assertIn("gpt", self.state()["blocked"])
+        (self.ctl / "shut-gpt").unlink(); (self.d / ".trio/wake-gpt").touch()
+        with contextlib.suppress(subprocess.TimeoutExpired): p.wait(30)
+        self.assertEqual(p.poll(), 0, log.read_text()); self.assertTrue(self.rec()["passed"]); self.assertIn("gpt", self.rec()["audits"][-1]); self.assertEqual(self.state()["blocked"], {})
+
+    def test_no_way_in(self):
+        for x in ("I couldn't read _trio/TASK.md", "The sandbox fails before any command can run: it can’t start.", "Unable to access the workspace."): self.assertTrue(trio.NO_WAY_IN.search(x), x)
+        for x in ("Here is my plan in words.", "I found nothing wrong."): self.assertFalse(trio.NO_WAY_IN.search(x), x)
 
     def test_declined_is_never_run(self):
         self.cli("run", "--rounds", "1"); m = self.d / ".trio"
