@@ -12,7 +12,8 @@ USED = "Gemini app, by hand"
 ONLY_READ = "Gemini app, by hand: it could only read these files and couldn't run anything."
 WAITS = (10, 20, 45, 120)
 LINK = "https://gemini.google.com/app"
-MOST, EACH = 700_000, 150_000  # characters: of the whole file, of one part
+MOST, EACH, TEXT = 700_000, 150_000, 300_000  # characters: of the whole file, of one part, of one of the study's own texts
+MORE = 30  # minutes that one press on "I need more time" adds
 HEAD = """You are asked in an app, by hand. This one file holds everything you get, and there is no folder.
 - You can only read. You cannot run code, open other files or start an experiment. Where the task below asks for
   that, judge by reading alone and say so. Never write that you ran or opened something.
@@ -55,7 +56,7 @@ def clean(text, home="", private=()):
         text = "\n".join("[a private line was left out]" if named.search(x) else x for x in text.split("\n"))
     text = re.sub(r"(?i)/mnt/[a-z]/Users/[^/\s\"'\\]+|[a-z]:[\\/]+Users[\\/]+[^\\/\s\"']+", "~", text)
     text = re.sub(r"/home/[^/\s\"'`:;,)]+", "~", text.replace(str(home or Path.home()), "~"))
-    text = re.sub(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "[address]", text)
+    text = re.sub(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "[address]", text)
     text = re.sub(r"\b(?:AIza[\w-]{20,}|sk-[\w-]{20,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|hf_\w{20,}|xox[a-z]-[\w-]{10,}|AKIA[A-Z0-9]{12,})", "[key]", text)
     text = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", "[key]", text, flags=re.S)
     # the account's name, also at the start of a longer one, and a repository that belongs to it
@@ -73,14 +74,15 @@ def pack(folder, task, private=()):
     small = sorted((p for p in folder.glob("results/*/*") if p.name in ("summary.md", "summary.json", "answer.json")),
                    key=lambda p: p.stat().st_mtime, reverse=True)
     parts, names, out, size = [], [], [], 0
-    for p in dict.fromkeys([*own, *texts, *(folder / c for c in changed), *sorted(folder.glob("jobs/*.sh")), *small]):
+    tests = [folder / c for c in changed if c.startswith("tests/")]  # it cannot run them, so they come last
+    for p in dict.fromkeys([*own, *texts, *(folder / c for c in changed if folder / c not in tests), *small, *tests, *sorted(folder.glob("jobs/*.sh"))]):
         if not p.is_file() or p.is_symlink() or not p.resolve().is_relative_to(folder.resolve()):
             continue
         name, raw = str(p.relative_to(folder)), p.read_bytes()
         if b"\0" in raw[:4000]:
             continue
         text = clean(raw.decode(errors="replace"), private=private)
-        if len(text) > EACH or size + len(text) > MOST:
+        if len(text) > (TEXT if p in texts else EACH) or size + len(text) > MOST:
             out.append(name)
             continue
         size += len(text)
@@ -139,11 +141,12 @@ def ask(s, T, ai, step, folder, task, need, poll):
     text, names, out = pack(folder, task, words(T))
     answer.unlink(missing_ok=True)
     now, what = time.time(), s.part.lower()
-    T.write_json(f, {"id": f"{now:.0f}", "step": step, "need": need, "part": s.part, "at": now, "until": now + 60 * x["wait"], "then": x["then"],
+    T.write_json(f, {"id": f"{now:.0f}", "step": step, "need": need, "part": s.part, "at": now, "until": now + 60 * x["wait"], "then": x["then"], "longer": True,
                      "folder": str(folder), "task": task, "files": names, "out": out, "size": len(text.encode()), "title": f"Gemini app: {STEPS[step][0]} {what}"})
     T.say(f"{ai}: waits for you, to ask this step in the Gemini app, until {time.strftime('%H:%M', time.localtime(now + 60 * x['wait']))}")
+    until = now + 60 * x["wait"]
     try:
-        while time.time() < now + 60 * x["wait"]:
+        while time.time() < until:
             if T.QUIT.is_set():
                 raise T.Unavailable("Trio is closing")
             if (s.meta / "STOP").exists():  # "Stop after this step" must not wait for the person
@@ -157,6 +160,7 @@ def ask(s, T, ai, step, folder, task, need, poll):
                 T.say(f"{ai}: done with {USED}")
                 return marked(got["out"], step)
             time.sleep(0.5)
+            until = (T.read_json(f, None) or {}).get("until", until)  # the person may have asked for more time
         if x["then"] == "without":
             raise T.Unavailable("the Gemini app was not asked, so this step goes on without Gemini, as you set it")
         T.say(f"{ai}: the Gemini app was not asked, so this step goes the usual way")
@@ -166,12 +170,19 @@ def ask(s, T, ai, step, folder, task, need, poll):
             g.unlink(missing_ok=True)
 
 
-def waiting(s, T):
-    """What the page shows while a step waits for the person, or None."""
+SAYS = {"audit": ("Ask your Gemini app to check {}", "It looks for mistakes in {}'s work."),
+        "critique": ("Ask your Gemini app to review the ideas of {}", "It looks for weak points in the others' ideas and scores them."),
+        "propose": ("Ask your Gemini app for an idea for {}", "It proposes what the study should do next.")}
+
+
+def waiting(s, T, lead="", others=()):
+    """What the page shows while a step waits for the person, or None. others: the AIs that work meanwhile."""
     o = T.read_json(s.meta / "byhand-open.json", None)
     if not o or o["until"] < time.time():
         return None
-    return {k: o[k] for k in ("id", "step", "part", "at", "until", "then", "files", "out", "size", "title")} | {"first": not settings(s.meta, T)["seen"], "link": LINK, "words": ", ".join(words(T)),
+    head, says = SAYS[o["step"]]
+    return {"heading": head.format(o["part"].lower()), "says": says.format(T.NAMES.get(lead, "the lead")), "saved": o.get("saved") is True, "longer": o.get("longer") is True,
+            "meanwhile": " and ".join(T.NAMES[a] for a in others) + (" goes" if len(others) == 1 else " go") + " on meanwhile" if others else "The round waits for this"} | {k: o[k] for k in ("id", "step", "part", "at", "until", "then", "files", "out", "size", "title")} | {"first": not settings(s.meta, T)["seen"], "link": LINK, "words": ", ".join(words(T)),
             "name": "trio-" + re.sub(r"\W+", "-", o["part"].lower()).strip("-") + f"-{o['step']}.txt",
             "question": f"Read the attached file completely. It starts with your task. Answer in exactly the form that it asks for: one JSON block and nothing else."}
 
@@ -187,6 +198,12 @@ def take(s, T, q):
     o = T.read_json(s.meta / "byhand-open.json", None)
     if not o or o["id"] != q.get("id") or o["until"] < time.time():
         raise ValueError("This step does not wait for an answer any more.")
+    if q.get("how") == "saved":  # the person has begun, so there must be time enough
+        return T.write_json(s.meta / "byhand-open.json", o | {"saved": True, "until": o["until"] + (60 * MORE if o.get("longer") and not o.get("saved") else 0)})
+    if q.get("how") == "more":
+        if not o.get("longer"):  # a round that began with an older version keeps its first end time
+            raise ValueError("This round can't wait longer, because it began before the last update.")
+        return T.write_json(s.meta / "byhand-open.json", o | {"until": o["until"] + 60 * MORE})
     if q.get("how") in ("usual", "without"):
         return T.write_json(s.meta / "byhand-answer.json", {"how": q["how"]})
     out, wrong = problem(q.get("text"), o["step"], o["need"], T, o["folder"])

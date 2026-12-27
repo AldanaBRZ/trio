@@ -265,6 +265,12 @@ class ByHand(Base):
             with mock.patch.object(trio.byhand.time, "time", side_effect=lambda: next(clock, 1601 + 1000)):
                 if want: self.assertRaises(want, trio.byhand.ask, s, trio, "gemini", "audit", f, "t", "verdict", lambda _: False)
                 else: self.assertIsNone(trio.byhand.ask(s, trio, "gemini", "audit", f, "t", "verdict", lambda _: False))
+        got = []; th = threading.Thread(target=lambda: got.append(self.assertRaises(trio.Unavailable, trio.byhand.ask, s, trio, "gemini", "audit", f, "t", "verdict", lambda _: False)))
+        with mock.patch.object(trio.byhand, "settings", lambda *a: {"on": True, "wait": 0.04, "then": "without", "seen": True}), mock.patch.object(trio.byhand, "MORE", 0.05):
+            t = time.time(); th.start(); o = self.until(lambda: trio.read_json(s.meta / "byhand-open.json", None)); trio.byhand.take(s, trio, {"id": o["id"], "how": "more"}); self.assertAlmostEqual(trio.byhand.waiting(s, trio)["until"] - o["until"], 3, 1); th.join(20)
+        old = {"id": "7", "step": "audit", "until": time.time() + 60}; trio.write_json(s.meta / "byhand-open.json", old); trio.byhand.take(s, trio, {"id": "7", "how": "saved"}); self.assertEqual(trio.read_json(s.meta / "byhand-open.json"), old | {"saved": True})
+        self.assertRaisesRegex(ValueError, "began before", trio.byhand.take, s, trio, {"id": "7", "how": "more"}); (s.meta / "byhand-open.json").unlink()  # a program that would not look
+        self.assertGreater(time.time() - t, 5)  # more time: the step reads its end from the file
         with self.assertRaises(trio.SwitchedOff): trio.byhand.ask(s, trio, "gemini", "audit", f, "t", "verdict", lambda _: True)
         self.assertFalse(list(s.meta.glob("byhand-*")))
 
@@ -281,7 +287,7 @@ class ByHand(Base):
         c = lambda t: trio.byhand.clean(t, "/home/robinx")
         self.assertEqual(c("/home/robinx/a C:\\Users\\Robin\\b /mnt/c/Users/Robin/d me@example.org robinx Robinxa RobinxZZ/my-app /home/other/x"), "~/a ~\\b ~/d [address] the person the person person/[project] ~/x"); self.assertEqual(c("k AIza" + "x" * 30), "k [key]"); self.assertNotIn("abc", c("-----BEGIN PRIVATE KEY-----\nabc"))
         self.assertEqual(trio.byhand.clean("a\nwith Robin: no\nRobinson", "/home/x", ["robin"]), "a\n[a private line was left out]\nRobinson")
-        d = self.t / "p"; (d / "_trio").mkdir(parents=True); (d / "_trio/library.json").write_text("other study"); (d / "_trio/summary.json").write_text("{}"); (d / "DESIGN.md").write_text("x" * (trio.byhand.EACH + 1)); (d / "CLAIMS.md").symlink_to("/etc/hostname")
+        d = self.t / "p"; (d / "_trio").mkdir(parents=True); (d / "_trio/library.json").write_text("other study"); (d / "_trio/summary.json").write_text("{}"); (d / "DESIGN.md").write_text("x" * (trio.byhand.TEXT + 1)); (d / "CLAIMS.md").symlink_to("/etc/hostname")
         text, names, out = trio.byhand.pack(d, "do it"); self.assertEqual(([n["name"] for n in names], out), (["_trio/summary.json"], ["DESIGN.md"])); self.assertIn("because it would get too large: DESIGN.md", text); self.assertNotIn("other study", text)
 
 
@@ -877,6 +883,23 @@ class Web(Base):
         if key is not None: h["X-Trio-Key"] = key or self.key
         c.request(m, path, json.dumps(body) if body else None, h); r = c.getresponse(); t = r.read().decode(); c.close()
         return r.status, t
+
+    @unittest.skipUnless(os.environ.get("TRIO_TEST_BROWSER"), "needs a folder with node and chrome-headless-shell")
+    def test_by_hand_buttons_in_a_browser(self, without=False):
+        kit = Path(os.environ["TRIO_TEST_BROWSER"]); node, chrome = next(kit.rglob("bin/node")), next(kit.rglob("chrome-headless-shell/**/chrome-headless-shell"), None) or next(p for p in kit.rglob("chrome-headless-shell") if p.is_file())
+        s = self.m.Study(self.d); f = s.copy("gemini-audit"); (f / "_trio").mkdir(exist_ok=True); lock = open(s.meta / "lock", "w"); fcntl.flock(lock, fcntl.LOCK_EX); self.addCleanup(lock.close); s.part = "Round 1"; got = []; have = len(self.m.byhand.pack(f, "x")[1]); [(f / "_trio" / f"part-{i:02}.json").write_text("{}") for i in range(28 - have)]
+        s.meta.joinpath("byhand.json").write_text(json.dumps({"on": True, "wait": 10, "then": "without"})); ask = self.m.byhand.ask if not without else lambda *a: self.assertRaises(self.m.Unavailable, self.m.byhand.ask, *a); th = threading.Thread(target=lambda: got.append(ask(s, self.m, "gemini", "audit", f, "Check the garden plan.", "verdict", lambda _: False))); th.start()
+        o = self.until(lambda: self.m.read_json(s.meta / "byhand-open.json", None)); id = json.loads(self.req("GET", "/home")[1])["studies"][0]["id"]; out = self.t / "saved"; out.mkdir()
+        p = subprocess.run([str(node), str(Path(__file__).parent / "press.js"), str(chrome), f"http://trio.localhost:{self.port}" + self.link().split(str(self.port), 1)[1], id, str(out)], capture_output=True, text=True, timeout=90, env=os.environ | ({"WITHOUT": "1"} if without else {})); self.assertEqual(p.returncode, 0, p.stdout + p.stderr); r = json.loads(p.stdout); th.join(10)
+        self.assertFalse(th.is_alive()); self.assertEqual(r["files"], 1); self.assertEqual(self.m.read_json(self.m.home() / "private.json", None), ["garden", "Fern"])
+        if without: return
+        self.assertEqual((r["errors"], r["alert"], r["listOpen"], r["opened"]), ([], "", False, "https://gemini.google.com/app")); self.assertIn("one JSON block", r["copied"]); self.assertEqual(r["again"], r["copied"]); self.assertGreater(r["full"], .9)
+        self.assertEqual((r["still"], r["asks"], r["field"], r["parts"]), (True, True, True, 28)); self.assertIn('no "verdict"', r["sentence"]); self.assertLessEqual(r["scroll"], 240); self.assertGreater(r["read"], 500)
+        self.assertEqual(((r["after"] - r["before"]) % 1440, (r["more"] - r["after"]) % 1440), (30, 30)); self.assertIn("Check the garden plan.", (out / "trio-round-1-audit.txt").read_text()); self.assertTrue(got[0]["by_hand"]); self.assertEqual(got[0]["verdict"], "pass")
+
+    @unittest.skipUnless(os.environ.get("TRIO_TEST_BROWSER"), "needs a folder with node and chrome-headless-shell")
+    def test_by_hand_go_on_without_in_a_browser(self):
+        self.test_by_hand_buttons_in_a_browser(True)
 
     def test_doors(self):
         self.assertEqual(self.srv.server_address[0], "127.0.0.1")
@@ -1946,7 +1969,7 @@ class View(unittest.TestCase):
         A = [("propose", 6), ("critique", 5), ("work", 20), ("audit", 8)]; round_(1, *A); feed("round 1: blocked, claude is fixing"); round_(1, ("fix", 30), ("audit", 6)); feed("round 1: parked")
         st("Round 2", "propose", 0); feed("claude: working with m"); self.assertEqual(s.ends(["claude"], 1, False, T[0]), {"none": "First round on this PC, so no end time yet."}); feed("claude: done with m", 8); round_(2, *A[1:]); feed("round 2: blocked, claude is fixing"); round_(2, ("fix", 40), ("audit", 6)); feed("round 2: passed")
         st("Round 3", "propose", 0); feed("claude: working with m"); self.assertEqual(mins(s.ends(["claude"], 1, False, T[0])), (8 + 5 + 20 + 8 + 40 + 8, 8 + 5 + 20 + 8 + 40 + 8)); self.assertEqual(mins(s.ends(["claude"], 0, False, T[0])), (41, 41)); self.assertEqual(s.ends(["claude"], 1, True, T[0]), {"none": "First round on this PC, so no end time yet."}); self.assertIsNone(s.ends([], 1, False))
-        e = s.ends(["claude"], 1, False, T[0] + 9 * 60); self.assertEqual((e["over"], e["step"], e["low"], e["top"], "about" in e), (True, "Propose", 6, 8, False)); n = len(s.took["propose"]); feed("claude: unavailable, resting it. x", 50); round_(3, *A[1:2]); self.assertEqual(len(s.took["propose"]), n)  # a step that was cut off says nothing
+        e = s.ends(["claude"], 1, False, T[0] + 9 * 60); self.assertEqual((e["over"], e["step"], e["low"], e["top"], "about" in e), (True, "Propose", 6, 8, False)); self.assertGreater(e["late"][0], T[0] + 9 * 60); self.assertGreaterEqual(e["late"][1], e["late"][0]); n = len(s.took["propose"]); feed("claude: unavailable, resting it. x", 50); round_(3, *A[1:2]); self.assertEqual(len(s.took["propose"]), n)  # a step that was cut off says nothing
         feed('round 4: one more fix of round 3, claude leads "x"'); st("Round 4", "fix", 0); feed("claude: working with m"); self.assertEqual(mins(s.ends(["claude"], 2, True, T[0] + 60)), (48, 48))
 
     def test_story_end_time_from_other_studies(self):
@@ -2014,10 +2037,18 @@ class View(unittest.TestCase):
 
     def test_story_no_general_style_hits_the_working_studies(self):
         page = (Path(SRC).parent / "page.html").read_text(); css = re.sub(r"/\*.*?\*/", "", re.search(r"<style[^>]*>(.*?)</style>", page, re.S)[1], flags=re.S)
-        named = set(re.findall(r'\$\("(?:hlanes|hmany)"\)\.classList\.toggle\("([\w-]+)"', page)); self.assertEqual(named, {"two", "wide"}); named |= {"in", "bars"}  # and what their boxes are made of
+        named = set(re.findall(r'\$\("(?:hlanes|hmany|hexps)"\)\.classList\.toggle\("([\w-]+)"', page)); self.assertEqual(named, {"wide"}); named |= {"in", "bars"}  # and what their boxes are made of
         general = [x.strip() for part in re.findall(r"([^{}]+)\{", css) for x in part.split(",") if re.match(r"\s*\.([\w-]+)", x) and re.match(r"\s*\.([\w-]+)", x)[1] in named]
         self.assertEqual(general, [])  # such a rule squeezed all working studies into one narrow column as soon as a test ran
-        for x in ("#hlanes.two", "#hmany.wide", ".deal .two>div"): self.assertIn(x, css)
+        for x in (":is(#hmany,#hexps).wide", ".deal .two>div"): self.assertIn(x, css)
+
+    def test_story_page_calls_only_what_is_there(self):
+        """A name that is written nowhere stops a button without a word. That happened to the box of the Gemini app."""
+        known = set("ResizeObserver IntersectionObserver Uint8Array Option scrollBy trioTitle min rotate scale translate var if for while switch catch return function async await typeof new of in Array Blob Boolean CSS Date Error Intl JSON KeyboardEvent Map Math Notification Number Object Promise RegExp Set String URL URLSearchParams addEventListener alert atob btoa clearInterval clearTimeout confirm decodeURIComponent encodeURIComponent fetch getComputedStyle getSelection isNaN matchMedia parseFloat parseInt prompt queueMicrotask removeEventListener requestAnimationFrame scrollTo setInterval setTimeout structuredClone".split())
+        for page in ("page.html", "home.html", "studio.html"):
+            s = "".join(re.findall(r"<script[^>]*>(.*?)</script>", (Path(SRC).parent / page).read_text(), re.S)); s = re.sub(r"(?m)(^|\s)//.*$", "", s); s = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', s)
+            called = set(re.findall(r"(?<![\w$.#-])([A-Za-z_]\w*)\(", s)); code = re.sub(r"\b\w+\(", "(", s) ; made = set(re.findall(r"(?<![\w$.])([A-Za-z_]\w*)(?=\s*(?:=(?!=)|,|\)|\]|\}|;| of ))", code)) | set(re.findall(r"function\*? (\w+)", s))
+            self.assertEqual(sorted(called - made - known), [], page)
 
     def test_story_page_has_no_function_twice(self):
         names = re.findall(r"^(?:async )?function (\w+)", (Path(SRC).parent / "page.html").read_text(), re.M); self.assertGreater(len(names), 30); self.assertEqual(sorted(names), sorted(set(names)))  # the second one would silently win

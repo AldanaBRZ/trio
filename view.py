@@ -372,9 +372,9 @@ class Story:
         if not working or not self.part.startswith("Round") or self.phase in ("", "done"):
             return None
         took, by = self.pool or (self.took, self.by)
-        first = ["propose", "critique"] + (["reply", "rescore"] if discuss else []) + ["work", "audit"]
-        if self.fix_of:
-            first = ["fix", "audit"]
+        first = ["fix", "audit"] if self.fix_of else ["propose", "critique"] + (["reply", "rescore"] if discuss else []) + ["work", "audit"]
+        if self.phase in BEFORE:  # short steps before the round's own ones
+            first = list(BEFORE) + first
         left = 0 if self.fix_of else max_fixes - self.fixes  # fixes that can still follow
         if self.phase in first and not self.fixes:
             rest = first[first.index(self.phase) + 1:]
@@ -392,10 +392,12 @@ class Story:
         now = now or time.time()
         gone, mine = now - self.since, times(self.phase)
         low, top = (lambda k: times(k)[int(len(times(k)) * .15)]), (lambda k: times(k)[-1 - int(len(times(k)) * .15)])
-        out = {"step": dict(STEPS).get(self.step, ""), "low": round(low(self.phase) / 60), "top": round(top(self.phase) / 60)}
-        if gone > top(self.phase):
-            return out | {"over": True, "last": self.last}
+        out = {"step": BEFORE.get(self.phase) or dict(STEPS).get(self.step) or "This step", "low": round(low(self.phase) / 60), "top": round(top(self.phase) / 60)}
         mid = lambda k: times(k)[len(times(k)) // 2]
+        if gone > top(self.phase):  # nobody knows how long still: from a quarter of its usual time to all of it once more
+            late = [now + part + sum(map(f, rest)) + n * (f("fix") + f("audit") if left else 0) for part, f, n in (
+                (mid(self.phase) / 4, mid, more), (top(self.phase), top, left))]
+            return out | {"over": True, "last": self.last, "late": [round(min(late)), round(max(late))]}
         about = max(mid(self.phase), next(t for t in mine if t >= gone)) - gone + sum(map(mid, rest)) + more * (mid("fix") + mid("audit") if left else 0)
         slow = top(self.phase) - gone + sum(map(top, rest)) + left * (top("fix") + top("audit") if left else 0)
         return out | {"about": round(now + min(about, slow)), "slow": round(now + max(about, slow))}
@@ -532,6 +534,7 @@ class Story:
 
 # What each AI does in a step, and what it says once it is ready. In a discussion every AI is the author
 # of its own idea and a critic of the others.
+BEFORE = {"words": "Putting the last result into plain words", "wordscheck": "Checking the plain words"}
 LINES = {"sort": ("sorting the known faults", "has sorted the known faults"),
          "sortcheck": ("checking how the faults were sorted", "has checked the sorting"),
          "repair": ("repairing known faults", "has repaired them"),

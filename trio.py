@@ -4877,8 +4877,15 @@ class Page:
         for j, i in s.running():
             if i["status"] == "running":
                 said = said if said is not None else {r["round"]: r for r in self.rounds(s)}
-                out.append((i.get("progress") or {}) | {"id": j["id"], "at": i["at"], "about": self.about(said, j)})
+                out.append((i.get("progress") or {}) | {"id": j["id"], "at": i["at"], "about": self.about(said, j),
+                                                             "uses_card": self.uses_card(said, j)})
         return out
+
+    def uses_card(self, said, j):
+        """Whether an experiment works on the graphics card, as the approval said."""
+        r = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None)
+        uses = self.view.entry(r and r["experiments"], j["script"]).get("uses")
+        return bool(re.search(r"graphics|\bgpu|\brtx|geforce|nvidia|cuda|vram", str(uses or ""), re.I))
 
     def about(self, said, j):
         """In one sentence, what an experiment is for. `said`: the records of the rounds."""
@@ -4965,8 +4972,8 @@ class Page:
             out.append({"short": "your answer is saved. Start a round to go on." if story.answered else "they ask you something.", "text": "They ask: " + story.question + (
                 "\nYour answer is saved. Press \"Run 1 round\" to go on." if story.answered else
                 "\nAnswer in the message box, then press \"Run 1 round\"."), "go": "say"})
-        if busy and (hand := byhand.waiting(s, ME)):
-            out.append({"short": hand["title"] + ", about 2 minutes.", "text": f"{hand['title']}, about 2 minutes. You can do it until {when(hand['until'])}.", "go": "", "hand": hand})
+        if busy and (hand := byhand.waiting(s, ME, story.lead, [a for a in on if a != byhand.AI and story.ai[a]["working"]])):
+            out.append({"short": hand["title"] + ", about 2 minutes.", "text": f"{hand['title']}. Take your time: it waits until {when(hand['until'])}, and you can ask for more.", "go": "", "hand": hand})
         for x in (read_json(s.meta / "waits.json", []) if busy else []):
             name, till = NAMES[x["ai"]], f" until {when(x['resets'])}" if x["resets"] else ""
             out.append({"short": f"{name} is low. Choose if this round uses it.", "text": x["text"] + ", so this study waits" + till + "."
