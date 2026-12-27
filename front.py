@@ -52,6 +52,19 @@ def needs(here):
     return sorted(rows, key=lambda x: not x.get("approval"))
 
 
+def signal(story, experiment):
+    """Report a measured count or a round's step markers. Steps are not equal units of time."""
+    if experiment:
+        done, total = experiment.get("done"), experiment.get("total")
+        if isinstance(done, (int, float)) and isinstance(total, (int, float)) and 0 <= done <= total and total > 0:
+            return {"done": done, "total": total}
+    elif story:
+        marks = [step["mark"] for step in story.get("steps", [])]
+        if "now" in marks:
+            return {"marks": marks, "step": marks.index("now") + 1}
+    return None
+
+
 def research(look, names, now=None):
     """The studies: what each one that works does now, what needs the person, and what is new."""
     now, w, here = now or time.time(), look["work"], [s for s in look["studies"] if not s.get("missing")]
@@ -60,17 +73,24 @@ def research(look, names, now=None):
         t, tests = s["story"] or {}, [p for p in s["live"] if p.get("state") != "stuck"]
         if not s["working"] and not s["turn"]:
             continue
-        says, end = "", None
+        says, end, meter = "", None, None
         if s["turn"] and t.get("who"):
+            meter = signal(t, None)
             says = NOW.get(t["phase"], "working").format(lead=names.get(t["lead"], "the lead"))
             says, end = f"{t['part']}: {says}" if t["part"] else says, (t["ends"] or {}).get("about")
         elif tests:
             p = tests[0]
-            says, end = "Its experiment is running" + (f", {p['done']} of {p['total']} {p.get('unit', '')}".rstrip() if p.get("total") else ""), p.get("end")
+            meter = signal(None, p)
+            says, end = "Experiment" + (f" · {p['done']} of {p['total']} {p.get('unit', '')}".rstrip() if meter else " running"), p.get("end")
+        elif s["turn"] and t.get("plain") and (meter := signal(t, None)):
+            # A round can be between two calls. Name the step without claiming an AI is speaking.
+            says = t["part"] + " · " + t["steps"][meter["step"] - 1]["label"]
+            end = (t["ends"] or {}).get("about")
         else:
-            says = "Waits: " + (s["needs"][0]["short"] if s["needs"] else "it goes on by itself")
+            says = t.get("limit") or (s["needs"][0]["short"] if s["needs"] else "Resumes automatically")
         rows.append({"name": s["name"], "color": s["color"], "star": s["id"] == main, "now": says,
-                     "until": end if end and end > now else None, "at": s["id"], "go": ""})
+                     "until": end if end and end > now else None, "at": s["id"], "go": "",
+                     "signal": meter, "active": bool(meter or s["turn"] and t.get("who") or tests)})
     rows.sort(key=lambda r: not r["star"])
     n = len(rows)
     return {"says": f"{n} {'study' if n == 1 else 'studies'} working" if n else f"{len(here)} {'study' if len(here) == 1 else 'studies'}",

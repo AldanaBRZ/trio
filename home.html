@@ -32,13 +32,27 @@ button.quiet{background:none;border-color:transparent;padding:2px 7px;font-weigh
 body.loading>:not(#loading):not(#alert){display:none!important}
 </style></head><body class="loading">
 <p id="loading" class="card" role="status">Loading Trio…</p>
-<header><svg width="34" height="32" viewBox="0 0 34 32" role="img" aria-label="Trio"><circle cx="17" cy="11" r="9" fill="var(--claude)"/><circle cx="11" cy="21" r="9" fill="var(--gpt)"/><circle cx="23" cy="21" r="9" fill="var(--gemini)"/></svg>{{SWITCHER}}<button id="away">While I'm away</button><button id="setopen">Settings</button></header>
+<header>{{SWITCHER}}<button id="away">While I'm away</button><button id="setopen">Settings</button></header>
+<section id="welcome" aria-labelledby="greeting">
+  <div id="welcomeText">
+    <p id="today"></p>
+    <h1 id="greeting"></h1>
+    <p id="overview"></p>
+    <div id="shortcuts" class="row"></div>
+  </div>
+</section>
 <div id="update" class="card row" hidden><span>A new version of Trio is installed. Loading it does not stop a running round.</span><button id="loadnew" class="main">Load it</button></div>
 <div id="alert" class="card" role="alert" hidden></div>
 <section id="needs" class="card" aria-label="Needs you" hidden></section>
-<main id="modes" class="two"></main>
-<section aria-labelledby="lefthead"><div class="row"><h2 id="lefthead">What you have left</h2><small id="read"></small></div><div id="left" class="three"></div></section>
-<div class="two"><section id="latest" class="card" aria-label="Latest"></section><section id="pc" class="card" aria-label="Your PC"></section></div>
+<main id="dashboard">
+  <div id="modes"></div>
+  <section id="allowances" class="card" aria-labelledby="lefthead">
+    <div class="row"><h2 id="lefthead">AI limits</h2><small>Remaining <span id="read"></span></small></div>
+    <div id="left"></div>
+  </section>
+  <section id="latest" class="card" aria-label="Recent activity"></section>
+  <section id="pc" class="card" aria-label="Your PC"></section>
+</main>
 <p id="heard" role="status" class="dim" hidden></p>
 <dialog id="set" aria-labelledby="sethead"><div class="row"><h2 id="sethead">Settings</h2><button id="setshut">Close</button></div><div id="setbody"></div></dialog>
 <dialog id="sure" aria-labelledby="sureq"><form method="dialog"><h2 id="sureq"></h2><p id="suretext"></p><div class="row"><button value="" autofocus>Cancel</button><button id="sureyes" class="main" value="yes"></button></div></form></dialog>
@@ -69,16 +83,96 @@ function picture(film, id) {
   if (!pictures[k]) pictures[k] = fetch(`/api/studio?id=${film}&media=${id}`, {headers: {"X-Trio-Key": KEY}}).then(r => r.ok ? r.blob() : Promise.reject()).then(b => URL.createObjectURL(b));
   pictures[k].then(u => { img.src = u; }, () => { delete pictures[k]; img.remove(); }); return img;
 }
+// A count is measurable. A round shows the steps themselves instead of an invented percentage.
+function signal(m) {
+  if (!m) return null;
+  if (m.marks) {
+    const strip = el("span", null, "phaseStrip", ...m.marks.map(mark => el("i", null, mark)));
+    strip.setAttribute("aria-hidden", "true");
+    return strip;
+  }
+  const bar = el("progress", null, "sampleCount");
+  bar.max = m.total; bar.value = m.done;
+  bar.setAttribute("aria-label", "Experiment progress");
+  return bar;
+}
+function emblem(color) {
+  const shape = svg("svg", {viewBox:"0 0 44 44", "aria-hidden":"true"});
+  const curves = [
+    [3, "ellipse", {cx:22, cy:22, rx:17.5, ry:7.5}, 60],
+    [8, "ellipse", {cx:22, cy:15, rx:6, ry:10}, 45],
+    [4, "rect", {x:10, y:10, width:24, height:24, rx:3}, 22.5],
+    [3, "circle", {cx:22, cy:15, r:10}, 120]
+  ];
+  const [n, tag, attrs, angle] = curves[color % curves.length] || curves[0];
+  for (let i=0; i<n; i++) shape.append(svg(tag, {...attrs, transform:"rotate(" + (i*angle-15) + " 22 22)"}));
+  return el("span", null, "emblem", shape);
+}
+function rowLink(c, r) {
+  const a = link(null, "studyLine", c.path, r);
+  a.style.setProperty("--tone", "var(--i" + Number(r.color) + ",var(--signal))");
+  const phase = r.signal && r.signal.step ? " · Step " + r.signal.step + " of " + r.signal.marks.length : "";
+  const state = c.key === "research" && el("span", r.active ? "Running" : "Waiting", "state" + (r.active ? " busy" : ""));
+  a.append(emblem(r.color),
+    el("span", null, "studyText", el("b", (r.star ? "★ " : "") + r.name), el("small", r.now + phase), signal(r.signal)),
+    el("span", null, "timing", state, r.until && el("small", "Est. " + five(r.until))));
+  if (r.star) a.title = "Your main study";
+  a.dataset.k = r.at;
+  return a;
+}
+let nickname = "";
+try { nickname = (localStorage.getItem("trio-greeting") || "").slice(0, 24); } catch {}
+function greet() {
+  const date = new Date(), hour = date.getHours();
+  const part = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
+  if (changed("greeting", [date.toDateString(), part, nickname])) {
+    $("today").textContent = date.toLocaleDateString("en-GB", {weekday:"long", day:"numeric", month:"long"});
+    $("greeting").replaceChildren(nickname ? "Good " + part + ", " : "Good ", el("em", (nickname || part) + "."));
+  }
+}
+function welcome(d) {
+  greet();
+  const card = d.modes.find(c => c.key === "research"), n = d.needs.length;
+  const running = card.rows.filter(r => r.active).length, waiting = card.rows.length - running;
+  const status = [running && (running === 1 ? "1 study running" : running + " studies running"),
+    waiting && (waiting === 1 ? "1 study waiting" : waiting + " studies waiting"),
+    ...d.modes.filter(c => c.bar).map(c => c.name + " · " + c.says),
+    n && (n === 1 ? "1 item needs you" : n + " items need you")].filter(Boolean);
+  const text = status.length ? status.join(" · ") : card.says + " · No active work";
+  if ($("overview").textContent !== text) $("overview").textContent = text;
+  draw("shortcuts", [n, card.path, card.new, card.at], () => {
+    const fresh = named(link("+  New study", "b " + (n ? "go" : "main"), card.path, card.new), "create");
+    if (!n) return [fresh, named(link("View studies", "b go", card.path, card), "view")];
+    const review = named(el("button", n === 1 ? "Review request" : "Review requests", "main"), "review");
+    review.onclick = () => {
+      const first = $("needs").querySelector("a, button");
+      if (first) { first.focus({preventScroll:true}); $("needs").scrollIntoView({block:"start"}); }
+    };
+    return [review, fresh];
+  });
+}
 function mode(c) {
   const icon = svg("svg", {class: "ico", viewBox: "0 0 24 24", "aria-hidden": "true"}); icon.append(svg("path", {d: ICON[c.key] || "M4 4h16v16H4z"}));
-  const box = el("section", null, "card", el("div", null, "head", icon, el("div", null, "", el("h2", c.name), el("small", c.says)), named(link(c.new.text, "b go", c.path, c.new), c.key + "new"), named(link("Open", "b main", c.path, c), c.key + "open")));
+  const studies = c.key === "research";
+  const open = named(link(studies ? "View all →" : "Open " + c.name + " →", "moreLink", c.path, c), c.key + "open");
+  const create = !studies && named(link(c.new.text, "b go", c.path, c.new), c.key + "new");
+  const box = el("section", null, "card mode", el("div", null, "head", icon,
+    el("div", null, "", el("h2", studies ? "Studies" : c.name), !studies && el("small", c.says)), open));
+  box.dataset.mode = c.key;
   box.setAttribute("aria-label", c.name);
-  for (const r of c.rows) { const dot = el("span", null, "dot i" + r.color); box.append(link(null, "line", c.path, r)); box.lastChild.append(dot, el("b", (r.star ? "★ " : "") + r.name), el("small", r.until ? "until about " + five(r.until) : ""), el("span", r.now, "now")); if (r.star) box.lastChild.title = "Your main study"; box.lastChild.dataset.k = r.at; }
+  for (const r of c.rows) box.append(rowLink(c, r));
   const f = c.film; if (f) box.append(el("div", null, "film", ...f.pictures.map(p => picture(f.at, p)), el("div", null, "", el("b", f.name), el("br"), el("small", `${f.seconds} seconds` + (f.shots ? `, ${f.shots} shots` : "") + (c.bar ? "" : `. Last changed ${when(f.when)}`)))));
-  if (c.bar) { const b = c.bar, i = el("i"), stop = named(el("button", "Stop", "stop"), "stop"), says = el("p"); i.id = "filmbar"; says.id = "filmsays"; stop.onclick = async () => { if (await ask("Stop this?", "What is made already stays.", "Stop it")) act("/api/" + c.key, {do: "stop", id: b.at, round: b.round}); }; box.append(el("span", null, "bar", i), el("div", null, "row", says, stop)); }
-  if (c.idle) box.append(el("p", c.idle, "dim")); return box;
+  if (c.bar) { const b = c.bar, i = el("i"), stop = named(el("button", "Stop", "stop"), "stop"), says = el("p"); i.id = "filmbar"; says.id = "filmsays"; stop.onclick = async () => { if (await ask("Stop this?", "What is made already stays.", "Stop it")) act("/api/" + c.key, {do: "stop", id: b.at, round: b.round}); }; const track = el("span", null, "bar", i);
+    track.setAttribute("role", "progressbar"); track.setAttribute("aria-label", "Studio progress");
+    box.append(track, el("div", null, "row", says, stop)); }
+  if (c.idle) box.append(el("p", c.idle, "dim"));
+  if (create) box.append(create);
+  return box;
 }
-function progress(d) { const b = d.modes.map(c => c.bar).find(Boolean); if (!b || !$("filmbar")) return; $("filmbar").style.width = Math.round(100 * (b.done || 0)) + "%"; const t = (b.of ? `Step ${b.number} of ${b.of}: ${b.step[0].toLowerCase()}${b.step.slice(1)}.` : b.step + ".") + (b.end ? ` Ready at about ${five(b.end)}.` : ""); if ($("filmsays").textContent !== t) $("filmsays").textContent = t; }
+function progress(d) { const b = d.modes.map(c => c.bar).find(Boolean); if (!b || !$("filmbar")) return;
+  $("filmbar").parentNode.hidden = !Number.isFinite(b.done);
+  const value = Math.max(0, Math.min(100, Math.round(100 * (b.done || 0))));
+  $("filmbar").style.width = value + "%"; $("filmbar").parentNode.setAttribute("aria-valuenow", value); const t = (b.of ? `Step ${b.number} of ${b.of}: ${b.step[0].toLowerCase()}${b.step.slice(1)}.` : b.step + ".") + (b.end ? ` Ready at about ${five(b.end)}.` : ""); if ($("filmsays").textContent !== t) $("filmsays").textContent = t; }
 async function keep(a, v) { editing = ""; same.left = ""; await act("/do", {do: "plan", keep: {...Object.fromEntries(last.left.map(x => [x.ai, x.keep])), [a]: v}}); draw1(); }
 function plan(x) {
   let mine; if (editing === x.ai) { const i = named(el("input"), "keep" + x.ai); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = x.keep; i.setAttribute("aria-label", `Keep for yourself, ${x.name}, percent`); let done = false; const save = () => { if (done) return; if (!i.checkValidity()) return i.reportValidity(); done = true; +i.value === x.keep ? (editing = "", same.left = "", draw1()) : keep(x.ai, +i.value); }; i.onblur = save; i.onkeydown = e => { if (e.key === "Enter") save(); if (e.key === "Escape") { done = true; editing = ""; same.left = ""; draw1(); } }; mine = el("label", null, "", "Keep", i, "%"); }
@@ -94,13 +188,13 @@ function needButton(x) {
 }
 function draw1() {
   const d = last, n = d.needs, keep = Math.max(3, n.filter(x => x.approval).length), shown = more ? n : n.slice(0, keep);
-  $("needs").hidden = !n.length; trioTitle("", n.length);
+  welcome(d); $("needs").hidden = !n.length; trioTitle("", n.length);
   draw("needs", [n, more], () => [el("h2", "Needs you"), ...shown.map((x, k) => el("div", null, "need", el("span", null, "", el("small", x.mode + ": "), el("b", x.who), ", " + x.text), named(needButton(x), "need" + k),
     ...(x.also || []).flatMap((n, i) => [el("span", n.short), n.retry && named(needButton({...x, ...n}), "need" + k + "-" + i)]))), n.length > keep && (() => { const b = named(el("button", more ? "Show fewer" : `${n.length - keep} more`, "quiet"), "more"); b.onclick = () => { more = !more; draw1(); }; return b; })()]);
   draw("modes", d.modes.map(c => ({...c, bar: c.bar && [c.bar.at, c.bar.round]})), () => d.modes.map(mode)); progress(d);
   if (!(editing && $("left").contains(document.activeElement))) draw("left", [d.left.map(x => ({...x, read: 0})), editing], () => d.left.map(plan));
   const read = d.left.map(x => x.read).filter(Boolean), m = read.length ? Math.floor((Date.now() / 1000 - Math.min(...read)) / 60) : null, t = m === null ? "" : m < 1 ? "read just now" : `read ${m} min ago`; if ($("read").textContent !== t) $("read").textContent = t;
-  draw("latest", [d.latest, day(Date.now() / 1000)], () => [el("h2", "Latest"), ...(d.latest.length ? d.latest.map((x, k) => { const a = named(link(null, "line", x.path, x), "new" + k); a.append(el("small", when(x.when)), el("span", null, "", el("b", x.who), "  " + x.text)); a.title = x.text; return a; }) : [el("p", "Nothing yet.", "dim")])]);
+  draw("latest", [d.latest, day(Date.now() / 1000)], () => [el("h2", "Recent activity"), ...(d.latest.length ? d.latest.map((x, k) => { const a = named(link(null, "line", x.path, x), "new" + k); a.append(el("small", when(x.when)), el("span", null, "", el("b", x.who), "  " + x.text)); a.title = x.text; return a; }) : [el("p", "Nothing yet.", "dim")])]);
   const p = d.pc, local = p.tools.filter(x => !x.plan), gone = local.filter(x => !x.ready), plans = p.tools.filter(x => x.plan).map(x => x.name);
   draw("pc", [p, p.end && five(p.end)], () => { const dl = el("dl"), row = (a, b) => dl.append(el("dt", a), el("dd", b));
     row("Graphics card", p.who ? (p.far ? `Test of ${p.who}: ${p.far}` : `Used by ${p.who}`) + (p.end ? `, until about ${five(p.end)}` : "") : p.other === null ? "Not found" : p.other > 5 ? `Used by another program (${Math.round(p.other)} GB)` : "Free"); if (p.waits.length) row("Waits for it", p.waits.join(", "));
@@ -168,7 +262,16 @@ async function settings() {
   for (const x of last.left) { const i = el("input"), s = el("span", "%"); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = x.keep; i.onchange = async () => { if (!i.reportValidity()) return; await keep(x.ai, +i.value); s.textContent = "% ✓"; }; mine.append(el("label", null, "pick", el("span", x.name), i, s)); }
   for (const a in NAMES) if (c[a].asks) { const i = el("input"), s = el("span"); i.maxLength = 30; i.value = last.left.find(x => x.ai === a).plan; i.placeholder = "for example Pro"; i.onchange = async () => { if (await act("/do", {do: "plan-name", ai: a, name: i.value})) s.textContent = "✓"; }; mine.append(el("small", `${NAMES[a]}'s tool does not say the name of your plan. You can write it here.`), el("label", null, "pick", el("span", NAMES[a]), i, s)); }
   const tools = el("section", null, "", el("h3", "Connected"), el("ul", null, "", ...last.pc.tools.map(x => el("li", x.name + (x.plan ? ", on your plan" : x.ready ? ", on this PC" : ", not found"), x.ready ? "yes" : "no"))));
-  box.replaceChildren(models, mine, tools);
+  const name = el("input");
+  name.maxLength = 24; name.value = nickname; name.placeholder = "Optional"; name.autocomplete = "off";
+  const saved = el("small", "Only on this browser.");
+  name.onchange = () => {
+    nickname = name.value.trim(); greet();
+    try { localStorage.setItem("trio-greeting", nickname); saved.textContent = "Saved on this browser."; }
+    catch { saved.textContent = "Browser storage is off. This lasts until you reload."; }
+  };
+  const display = el("section", null, "", el("h3", "Home greeting"), el("label", null, "pick", el("span", "Name"), name), saved);
+  box.replaceChildren(display, models, mine, tools);
   try { tools.before(credit(await api("/credit"))); } catch { tools.before(el("p", "Claude credit could not be read.")); }
 }
 $("setopen").onclick = settings; $("setshut").onclick = () => $("set").close();
