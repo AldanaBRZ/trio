@@ -22,8 +22,10 @@ Anthropic, OpenAI or Google.
 1. **Propose.** Each AI proposes the next step alone.
 2. **Criticise.** Each attacks the others' proposals, without being told who wrote them.
 3. **Discuss** (optional). Authors answer their critics, who may then change their scores. The
-   best-scored proposal goes ahead, led by its author. If others are within half a point of it, they
-   take turns: the AI that has led least in all your studies goes first. A fix stays with the AI
+   best-scored proposal goes ahead, led by its author. When plans are within half a point of the best
+   and all eligible authors have current five-hour readings, Trio favors those less than 10 percentage
+   points behind the fullest window. Among those, or when readings are missing, the AI that has led
+   least in all your studies goes first. A fix stays with the AI
    that did the work. The page says why an AI leads.
 4. **Work.** The lead does it in its own copy of the study, with the objections in hand.
 5. **Audit.** The other two try to break it. A fault stops the work if, in normal use, it could change
@@ -41,6 +43,11 @@ Anthropic, OpenAI or Google.
 7. **Done.** Work that passes is merged. Work that does not is set aside on its own branch, and
    the page asks how to go on: try again smaller, one more fix of the same work, or something
    else. There is no way to keep work that no other AI has passed.
+
+Each study task starts with a short guide made from that copy and its commit. The AIs can
+search `_trio/files.txt` and open the sources they judge. In `results/` and `data/`, the map
+groups more than 12 files with the same extension in one folder. It lists up to 600 lines
+and goes three folders deep under `results/`. The last line counts any files left out.
 
 If a step needs an experiment, the AIs write a script for it. You read it and approve
 or decline it. Trio runs only the version that passed the audit, and keeps its log. If you decline,
@@ -69,7 +76,9 @@ studies work at the same time, so that rounds do not crowd it out. The code is i
 
 **Let GPT repair now, others check later** is off by default. Switch it on for a paused study and press
 **Clean up this list**, or let GPT use a free place while studies run by themselves.
-Each repair stays on `repairs-to-check` in the study's own repository. Even a fault GPT says is gone
+GPT can repair up to eight faults in one step when they name separate files. Trio checks the actual
+changed paths and tries the repairs individually if it cannot separate them. Repairs sharing a file
+get separate checks. Each repair stays on `repairs-to-check` in the study's own repository. Even a fault GPT says is gone
 stays open. Switching the option off or pressing **Go on** leaves the repairs there for checking.
 Press **Check them now**, or let the next clean-up with two available AIs check them. Only what another
 AI passes goes into the study. If a round has already fixed the fault, Trio drops the waiting repair.
@@ -448,8 +457,19 @@ stops other programs. An experiment's results go into its study before its next 
     python3 trio.py approve ~/my-study JOB
     python3 trio.py decline ~/my-study JOB [--reason "..."]
     python3 trio.py status ~/my-study
+    python3 trio.py usage [DIR] YYYY-MM-DD [--ai claude]
 
-`LOG.md` in the study is the story so far, and `CLAIMS.md` is what has been established. The full
+`usage` compares averages per AI call before and since local midnight on that date. Omit DIR for
+all studies. It reads only Trio's `usage.jsonl`. Minutes count time spent in calls, including calls
+that ran together. New input excludes reported cache writes and reads. A dash means no measurement,
+and an asterisk means only some calls reported that count. Older calls without a step name appear as
+`other`.
+
+`LOG.md` in the study is the story so far, and `CLAIMS.md` is what has been established.
+**Archive older log entries** in the study settings is off by default. When on, before a new round
+Trio checks whether `LOG.md` exceeds 64,000 bytes. It moves only whole round and clean-up entries
+before the last 32,000 bytes to `LOG.archive.md`. Pointers in the log give their byte ranges.
+Details still shows the full history. Turning the switch off stops further moves. The full
 conversation is in `.trio/rounds/`.
 
 ## When replies have to be read

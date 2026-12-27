@@ -265,7 +265,7 @@ def code_of(s, ref="HEAD"):
         info, path = line.split("\t", 1)
         size = info.split()[-1]
         if path.endswith(CODE) and size.isdigit() and int(size) < 400_000 and path.split("/")[0] not in (
-                "results", "recounts", "BRIEF.md", "LOG.md", "CLAIMS.md", "PITCHES.md", "stages.json"):
+                "results", "recounts", "BRIEF.md", "LOG.md", "LOG.archive.md", "CLAIMS.md", "PITCHES.md", "stages.json"):
             try:
                 out[path] = s.git("show", f"{ref}:{path}")
             except UnicodeDecodeError:
@@ -289,13 +289,19 @@ def kept_files(s, files):
     return sorted(out)
 
 
+def low(T, ais, rows):
+    """Even before we have measured a round, an empty window cannot pay for a check."""
+    empty = {a for a in ais if any(r["name"] == "5-hour" and r["left"] == 0 for r in rows.get(a, []))}
+    return empty | {x["ai"] for x in T.too_low(ais, rows)}
+
+
 def able(T, s, beside, kept=False):
     """The AIs that may clean now, the one that did the least of it first. Each keeps what the person keeps, and beside
     other studies also enough for their rounds. kept: for the paused study that is always cleaned up, see idle.py."""
     ais = T.idle.pair(T, s, 60)[0] if kept else s.awake()
-    low = {x["ai"] for x in T.too_low(ais)}
+    short = low(T, ais, T.readings(ais, 60))
     did = read(s.meta).get("did", {})
-    good = [a for a in ais if a not in low and not (beside and T.tight([a], beside + 1))]
+    good = [a for a in ais if a not in short and not (beside and T.tight([a], beside + 1))]
     return good if kept else sorted(good, key=lambda a: did.get(a, 0))
 
 

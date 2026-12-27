@@ -1141,7 +1141,86 @@ class ByHand(Base):
         text, names, out = trio.byhand.pack(d, "do it"); self.assertEqual(([n["name"] for n in names], out), (["_trio/summary.json", "results/r1-a-read-by-ais/reading.json"], ["DESIGN.md"])); self.assertIn("never a reason to block", text); self.assertIn("because it would get too large: DESIGN.md", text); self.assertNotIn("other study", text)
 
 
+class FileMap(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def files(self, name, count, suffix=".csv"):
+        d = self.folder / name
+        d.mkdir(parents=True, exist_ok=True)
+        for i in range(count):
+            (d / f"{i:03}{suffix}").write_bytes(b"abc")
+
+    def test_only_large_groups_in_one_data_or_results_folder_share_a_line(self):
+        self.files("data", 12)
+        self.files("data/sub", 13)
+        self.files("results/job", 13)
+        self.files("results/job", 1, ".md")
+        self.files("src", 13, ".py")
+        (self.folder / "data/link.csv").symlink_to("000.csv")
+        lines = trio.precheck.contents(self.folder).splitlines()
+        self.assertEqual(len(lines), 12 + 1 + 2 + 13)
+        self.assertIn("data/011.csv  3 bytes", lines)
+        self.assertIn("data/sub/*.csv  13 files, 39 bytes", lines)
+        self.assertIn("results/job/*.csv  13 files, 39 bytes", lines)
+        self.assertIn("results/job/000.md  3 bytes", lines)
+        self.assertTrue(any(x.startswith("src/012.py ") and "Python code" in x for x in lines))
+
+    def test_only_results_have_a_depth_limit(self):
+        self.files("results/a/b/c", 1)
+        self.files("results/a/b/c/d", 13)
+        self.files("results/a/b/c/d/e", 1)
+        self.files("data/a/b/c/d", 1)
+        self.files("_trio", 5)
+        lines = trio.precheck.contents(self.folder).splitlines()
+        self.assertEqual(lines, ["data/a/b/c/d/000.csv  3 bytes", "results/a/b/c/000.csv  3 bytes", "14 files omitted."])
+
+    def test_last_line_counts_files_lost_to_both_limits(self):
+        self.files("src", 600, ".txt")
+        lines = trio.precheck.contents(self.folder).splitlines()
+        self.assertEqual(len(lines), 600)
+        self.assertTrue(lines[-1].startswith("src/599.txt "))
+        self.files("src", 603, ".txt")
+        self.files("results/a/b/c/d", 2)
+        self.assertEqual(trio.precheck.contents(self.folder).splitlines(), lines[:599] + ["6 files omitted."])
+
+    def test_a_group_displaced_by_the_count_still_counts_in_full(self):
+        self.files(".", 599)
+        self.files("data", 13)
+        self.files("results", 1)
+        lines = trio.precheck.contents(self.folder).splitlines()
+        self.assertEqual((len(lines), lines[-1]), (600, "14 files omitted."))
+
+
 class Loop(Base):
+    def test_round_says_why_the_fuller_plan_leads(self):
+        s = trio.Study(self.d); s.switch("gemini", False); s.set_option("discuss", False)
+        limits = {a: {"at": time.time(), "tried": time.time(), "rows": [{"name": "5-hour", "left": left, "resets": None}]}
+                  for a, left in (("claude", 12), ("gpt", 80))}
+        trio.write_json(self.t / "home/limits.json", limits)
+        self.cli("run", "--rounds", "1")
+        rec = self.rec()
+        self.assertEqual((rec["lead"], list(rec["audits"][0])), ("gpt", ["claude"]))
+        self.assertIn("80% of its 5-hour", rec["why_lead"])
+
+    def test_lead_uses_only_clear_current_five_hour_differences(self):
+        def lead(score, left, able=trio.AIS):
+            rows = [{"author": "claude", "score": 9}, {"author": "gpt", "score": score}, {"author": "gemini", "score": 7}]
+            return trio.who_leads(rows, {"gpt": 5}, able, "one", left)
+        left = {"claude": 5, "gpt": 70, "gemini": 99}
+        best, why = lead(8.5, left)
+        self.assertEqual(best["author"], "gpt"); self.assertIn("70% of its 5-hour", why)
+        self.assertEqual(lead(8.49, left)[0]["author"], "claude")
+        self.assertEqual(lead(8.5, left, ["claude"])[0]["author"], "claude")
+        for readings in ({"gpt": 99}, left | {"gpt": 14}, left | {"claude": None}):
+            self.assertEqual(lead(9, readings)[0]["author"], "claude")
+        with mock.patch.dict(os.environ, self.env):
+            row = lambda t, reset: {"at": t, "rows": [{"name": "5-hour", "left": 44, "resets": reset}]}
+            trio.write_json(trio.home() / "limits.json", {"claude": row(time.time(), 1), "gpt": row(1, None), "gemini": row(time.time(), None)})
+            self.assertEqual(trio.five_left(), {"gemini": 44})
+
     def audits(self, **by):
         import trio
         (self.ctl / "audit.json").write_text(json.dumps(by))
@@ -1515,6 +1594,75 @@ class Loop(Base):
 
     def rec(self, n=1): return json.loads((self.d / f".trio/rounds/{n:03}.json").read_text())
 
+    def test_archive_only_moves_complete_old_log_entries(self):
+        s = trio.Study(self.d); log, old = self.d / "LOG.md", self.d / "LOG.archive.md"
+        head = b"# Log\n\n"
+        first = "## Round 1: a (2025-01-01 11:10)\r\nÜ  \r\n".encode() + b"x " * 20000 + b"\n\n"
+        keep = b"## Rules\nNo changes.\n## Experiment 1: finished\n42\n\n"
+        second = b"## Clean-up of known faults (2025-02-01 11:10)\nDone.\n\n"
+        recent = b"## Round 2: b (2025-02-01 12:10)\n" + b"y" * 33000 + b"\n\n"
+        full = head + first + keep + second + recent
+        log.write_bytes(full)
+        for f in ("PLAN.md", "rules.md", "CLAIMS.md", "results/run/answer.json"):
+            p = self.d / f; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(full)
+        s.commit("long log"); before = s.head()
+        cfg = s.meta / "config.toml"; cfg.write_text(re.sub(r"(?m)^archive = .*\n", "", cfg.read_text()))
+        s.archive(); self.assertFalse(s.option("archive")); self.assertFalse(old.exists())
+        with mock.patch.dict(os.environ, self.env):
+            trio.Page(self.d).do({"do": "archive", "on": True})
+        self.assertTrue(s.option("archive"))
+        opened = s.meta / "open.json"; opened.touch(); s.archive(); self.assertFalse(old.exists()); opened.unlink()
+        s.archive()
+        self.assertEqual(old.read_bytes(), first + second)
+        self.assertEqual(s.history(), full.decode().replace("\r\n", "\n"))
+        self.assertIn(keep, log.read_bytes()); self.assertTrue(log.read_bytes().endswith(recent))
+        self.assertIn(old.name, log.read_text())
+        self.assertEqual(set(s.git("diff", "--name-only", before).split()), {old.name, log.name})
+        at = s.head(); s.archive(); self.assertEqual(s.head(), at)
+        extra = recent.replace(b"Round 2", b"Round 3")
+        log.write_bytes(log.read_bytes() + extra); s.commit("more"); s.archive()
+        self.assertEqual(old.read_bytes(), first + second + recent)
+        self.assertEqual(s.history(), (full + extra).decode().replace("\r\n", "\n"))
+        folder = s.copy("lead-work"); (folder / old.name).write_text("changed")
+        with contextlib.redirect_stdout(io.StringIO()): ref = s.capture(folder, "work")
+        self.assertFalse(s.git("diff", "HEAD", ref))
+        folder = s.copy("lead-work"); (folder / old.name).rename(folder / "other.md")
+        with contextlib.redirect_stdout(io.StringIO()): ref = s.capture(folder, "work")
+        self.assertFalse(s.git("diff", "HEAD", ref, "--", old.name))
+
+    def test_archive_skips_missing_logs_and_existing_files(self):
+        s = trio.Study(self.d); s.set_option("archive", True)
+        log, old = self.d / "LOG.md", self.d / "LOG.archive.md"
+        log.unlink(); s.archive(); self.assertFalse(log.exists() or old.exists())
+        log.write_text("## Round 1: old\n" + "x" * 35000 + "\n## Round 2: new\n" + "y" * 35000)
+        old.write_text("belongs to the person"); s.commit("hand edits")
+        head = s.head(); s.archive(); self.assertEqual((s.head(), old.read_text()), (head, "belongs to the person"))
+        old.unlink(); old.symlink_to("BRIEF.md"); s.commit("link")
+        s.archive(); self.assertTrue(old.is_symlink()); self.assertEqual(old.read_text(), "a question")
+
+    def test_guide_uses_the_steps_commit_even_without_a_log(self):
+        s = trio.Study(self.d); s.set_option("discuss", False)
+        (self.d / "LOG.md").unlink()
+        (self.d / "BRIEF.md").write_text("# Brief\n## Question\nDoes it run?\n## Limits\nOnly here.")
+        (self.d / "source.py").write_text('"""Count answers."""\na = 1\n')
+        (self.d / "other.py").write_text("import json\ndef read_answers(): pass\n")
+        (self.d / "link.py").symlink_to("source.py")
+        for i in range(25): (self.d / f"z{i}.txt").write_text("a" * 100)
+        s.commit("inputs"); head = s.head()
+        self.cli("run", "--rounds", "1")
+        for p in self.ctl.glob("seen-*-*"):
+            files = json.loads(p.read_text())["files"]
+            guide = files["TASK.md"].split("# Your task\n")[1].split("File map")[0]
+            audit = "changes.diff" in files
+            self.assertIn(self.rec()["commit"] if audit else head, guide)
+            self.assertIn("Does it run?", guide); self.assertIn("Open the sources", guide)
+            self.assertEqual("First gap in PAPER.json" in guide, audit)
+            self.assertLess(len(guide), 2000)
+            index = files["files.txt"]
+            for name in ("source.py", "2 lines", "Count answers.", "read_answers", "z24.txt"): self.assertIn(name, index)
+            for name in ("link.py", "LOG.md", "_trio/", ".trio/"): self.assertNotIn(name, index)
+        self.assertIn("## Round 1:", (self.d / "LOG.md").read_text())
+
     def test_discussion_decides_and_hides_names(self):
         self.cli("run", "--rounds", "1"); rec = self.rec(); top = rec["proposals"][0]
         self.assertEqual((rec["lead"], top["first_score"], top["score"]), ("gemini", 5, 9))
@@ -1598,6 +1746,42 @@ class Loop(Base):
             try: trio.clean.go(trio, s, small=small, check=check)
             finally: s._lock.close()
         return trio.Study(self.d)
+
+    def test_alone_batches_while_checker_is_empty(self):
+        self.audits(gpt={"known": [{"text": x, "place": p, "when": "always"} for x, p in (("a", "a.py:1"), ("b", "b.py:1"), ("c", "a.py:2"))]})
+        self.cli("run", "--rounds", "1")
+        s = trio.Study(self.d); s.pause(); s.set_option("alone", True); s.switch("gemini", False)
+        (self.d / "LOG.md").unlink(); s.commit("without log")
+        head, read = s.head(), len(self.calls())
+        self.say_(repairs={"write": {"a.py": "one", "b.py": "two"}, "files": {"r1-K1": ["a.py"], "r1-K2": ["b.py"]},
+                           "r1-K3": {"write": {"a.py": "three"}}})
+        rows = {a: [{"name": "Week", "left": 80, "resets": None}] for a in ("claude", "gpt")}
+        rows["claude"].append({"name": "5-hour", "left": 0, "resets": None})
+        with mock.patch.object(trio, "readings", side_effect=lambda ais, *args: {a: rows[a] for a in ais}):
+            # The first and third name the same file. The second can go with the first.
+            self.alone(); self.alone(check=True)
+            self.assertEqual([x["ai"] for x in self.calls()[read:]], ["gpt"] * 3)
+            self.assertEqual((s.head(), len(trio.clean.read(s.meta)["pending"])), (head, 3))
+            self.assertFalse((self.d / "a.py").exists())
+            self.assertEqual(s.git("diff", "--name-only", head, "repairs-to-check~2").split(), ["a.py"])
+            rows["claude"][-1]["left"] = 90
+            s = self.alone(check=True)
+        self.assertEqual([x["ai"] for x in self.calls()[read + 3:]], ["claude"] * 2)
+        self.assertEqual((self.d / "a.py").read_text(), "three")
+        self.assertTrue(all(f["state"] == "fixed" for f in s.known()))
+        self.assertEqual((self.d / "LOG.md").read_text().count("Clean-up of known faults"), 2)
+
+    def test_alone_ambiguous_files_are_retried_separately(self):
+        self.audits(gpt={"known": [{"text": x, "place": f"{x}.py", "when": "always"} for x in ("a", "b")]})
+        self.cli("run", "--rounds", "1")
+        s = trio.Study(self.d); s.pause(); s.set_option("alone", True)
+        self.say_(repairs={"write": {"shared.py": "bad"}, "files": dict.fromkeys(["r1-K1", "r1-K2"], ["shared.py"]),
+                           "r1-K1": {"write": {"a.py": "one"}}, "r1-K2": {"write": {"b.py": "two"}}})
+        s = self.alone()
+        self.assertEqual(s.git("diff", "--name-only", "HEAD", "repairs-to-check").split(), ["a.py", "b.py"])
+        self.assertEqual(len(trio.clean.read(s.meta)["pending"]), 2)
+        with self.assertRaises(trio.clean.Cut):
+            trio.later.check(trio, s, {}, {}, {}, [], "gpt", [], [])
 
     def test_alone_waits_on_one_branch(self):
         s = self.faulty("one", "two", "three", "four"); s.pause(); s.set_option("alone", True)
@@ -1910,6 +2094,26 @@ class Loop(Base):
         with mock.patch.object(trio.idle, "week", lambda T, ais, age=300: {a: 80 for a in ais}):
             x = trio.idle.next_(trio, [path], None, {}); self.assertEqual((x["path"], x["asks"]), (None, [path]))
             with mock.patch.object(trio.idle, "fix_chosen", lambda s: True): self.assertEqual(trio.idle.next_(trio, [path], None, {})["do"], "fix")
+
+    def test_usage_table_counts_each_input_once(self):
+        day = "2026-03-04"; when = trio.dt.datetime.fromisoformat(day).timestamp()
+        line = {"t": when, "s": 90, "path": str(self.d), "ai": "claude", "step": "audit"}
+        old = {"in": 60, "cached": 20, "out": 9}
+        tokens = {"in": 95, "fresh": 10, "writes": 5, "cached": 80, "out": 7}
+        rows = [line | {"t": when - 1, "tokens": old, "ai": "gpt"}, line | {"tokens": tokens, "credit": True},
+                line | {"s": 30, "tokens": {"in": 85, "cached": 50, "writes": 15, "out": 3}},
+                line | {"step": "fix"}, line | {"path": "another", "step": "repair"}, line | {"path": "another"}, {"t": when, "drops": {}},
+                {"t": when, "s": 60, "studio": True}, line | {"s": "unknown"}]
+        (self.t / "home/usage.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows) + '{"t":')
+        table = self.cli("usage", day)
+        self.assertEqual([x.split() for x in table.splitlines()[2:]],
+                         [["audit", "before", "1", "1.50", "40.0", "-", "20.0", "9.0"],
+                          ["audit", "since", "2", "1.00", "15.0", "10.0", "65.0", "5.0"],
+                          ["fix", "since", "1", "1.50", "-", "-", "-", "-"]])
+        self.assertNotIn("audit ", self.cli("usage", day, "--ai", "gemini"))
+        with mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()) as out:
+            trio.usage_table(trio.dt.date.fromisoformat(day))
+        self.assertIn("repair", out.getvalue()); self.assertIn("15.0*", out.getvalue())
 
     def test_step_tokens_are_numbers_only(self):
         def of(*ds):

@@ -1,4 +1,5 @@
 """GPT prepares one repair per commit. Only an independent check can move the study on."""
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -36,7 +37,7 @@ def gpt(T, s, beside):
     # At zero the plan may continue on credits. Study.call handles a limit reported by Codex.
     if keep and (week is None or week <= keep):
         return False
-    return not T.too_low(["gpt"], rows) and not (
+    return not clean.low(T, ["gpt"], rows) and not (
         beside and T.tight(["gpt"], beside + 1, weekly=False))
 
 
@@ -138,23 +139,80 @@ def sort(T, s, data, p, rows, ref):
             data["pending"][i] = {"gone": item | {"id": i, "is": "gone", "kind": text("kind"), "check": text("check")}}
 
 
-def repair(T, s, data, f, parent, keep, done):
-    """One copy and one commit, even when two faults name the same file."""
-    i = f["id"]
+def together(rows, data):
+    """Use the places as hints only. Unknown places and retries get a copy of their own."""
+    batch, used = [], set()
+    for f in rows:
+        item = data["sorted"].get(f["id"])
+        if not item or item.get("single"):
+            break
+        files = set(re.findall(r"\b[\w.-]+\.[a-zA-Z]\w*\b", " ".join((f["place"], f["full"], f["text"]))))
+        if files and not used & files:
+            batch.append(f)
+            used.update(files)
+        elif not batch:
+            break
+        if len(batch) == clean.BATCH:
+            break
+    return batch or rows[:1]
+
+
+def separate(s, parent, ref, ids, out, files):
+    """Only split a batch if every changed path belongs to exactly one repair. Never split a recount."""
+    rows = out["faults"]
+    if out["recounts"] or len(rows) != len(ids) or any(x.get("done") is not True or not isinstance(x.get("files"), list)
+                                                       or not x["files"] or x.get("id") not in ids for x in rows):
+        return
+    by = {x["id"]: x for x in rows}
+    paths = [f for x in rows for f in x["files"]]
+    if len(by) != len(ids) or not all(isinstance(f, str) for f in paths) or sorted(paths) != sorted(files):
+        return
+    pending = {}
+    with tempfile.TemporaryDirectory(dir=s.meta) as tmp:
+        idx = Path(tmp) / "index"
+        s.git("read-tree", parent, index=idx)
+        for i in ids:
+            s.git("--literal-pathspecs", "reset", "-q", ref, "--", *by[i]["files"], index=idx)
+            tree = s.git("write-tree", index=idx).strip()
+            one = s.git("commit-tree", tree, "-p", parent, "-m", f"clean-up: {i}").strip()
+            if sorted(changed(s, parent, one)) != sorted(by[i]["files"]):
+                return
+            pending[i] = {"ref": one, "out": out | {"faults": [by[i]]}, "again": False}
+            parent = one
+    return pending
+
+
+def repair(T, s, data, batch, parent, keep, done):
+    """One commit per fault, so even after a stop each can be checked or dropped on its own."""
+    ids = [f["id"] for f in batch]
+    i = ids[0]
     old = data["pending"].get(i, {})
     again = "retry" in old
     base = fit(s, old["ref"], parent) if old.get("ref") else parent
     if not base:
         return leave(data, i, STALE)
-    start(T, s, "repair", [f], again=again)
+    start(T, s, "repair", batch, again=again)
     more = {"audits__json": {"auditor 1": old["retry"]}, "summary__json": old.get("out", {})} if again else {}
-    out, folder = clean.ask(T, s, "gpt", "repair", clean.REPAIR, "faults", base, clean.AGAIN if again else "",
-                            repair__json=clean.repair_rows([f], data), keep__json=keep, finished__json=done, **more)
+    apart = "\nKeep the repairs independent. If two would change the same file, leave one open. List every changed file under its fault."
+    out, folder = clean.ask(T, s, "gpt", "repair", clean.REPAIR, "faults", base, clean.AGAIN if again else apart if len(ids) > 1 else "",
+                            repair__json=clean.repair_rows(batch, data), keep__json=keep, finished__json=done, **more)
     for k in ("faults", "recounts"):
         out[k] = [x for x in out[k] if isinstance(x, dict)] if isinstance(out.get(k), list) else []
-    out["faults"] = [x for x in out["faults"] if x.get("id") == i]
+    out["faults"] = [x for x in out["faults"] if x.get("id") in ids]
     s.talk("repair", "gpt", [], out | {"lines": clean.words(out["faults"], lambda x: x.get("how", ""))})
     clean.tidy(s, folder, keep, s.git("ls-tree", "-r", "--name-only", parent).splitlines(), parent)
+    if len(ids) > 1:
+        ref = s.capture(folder, "clean-up: known faults", parent)
+        files = changed(s, parent, ref)
+        if not protected(T, files, keep) and (parts := separate(s, parent, ref, ids, out, files)):
+            data["pending"].update(parts)
+            for i in ids:
+                data.get("left_by_gpt", {}).pop(i, None)
+        else:
+            T.say("clean-up: cannot tell the repairs apart, so GPT will repair them one at a time")
+            for i in ids:
+                data["sorted"][i]["single"] = True
+        return
     row = out["faults"][0] if len(out["faults"]) == 1 else {}
     if row.get("done") is True:
         ref = s.capture(folder, f"clean-up: {i}", parent)
@@ -178,26 +236,33 @@ def changed(s, base, ref):
 
 
 def summary(items):
-    return {"summary": "\n".join(str(x["out"].get("summary") or "") for x in items),
+    return {"summary": "\n".join(dict.fromkeys(str(x["out"].get("summary") or "") for x in items)),
             **{k: [r for x in items for r in x["out"][k]] for k in ("faults", "recounts")}}
 
 
 def check(T, s, data, run, p, rows, checker, keep, done, paid=False):
     """Check a batch on today's study. Only merge the exact tree that passed."""
+    if checker not in T.AIS or checker == "gpt":
+        raise clean.Cut("Only another AI can check GPT's repairs.")
     pending, head = data["pending"], s.head()
     ref = head
     gone = "gone" in pending[rows[0]["id"]]
-    batch = []
+    batch, used = [], set()
     for f in rows[:clean.BATCH]:
         i = f["id"]
         x = pending[i]
         if ("gone" in x) != gone or "retry" in x:
-            break
+            continue
         if not gone:
+            if used.intersection(changed(s, x["ref"] + "^", x["ref"])):
+                continue
             new = fit(s, x["ref"], ref)
-            if not new or protected(T, changed(s, ref, new), keep):
+            if not new or protected(T, files := changed(s, ref, new), keep):
                 leave(data, i, STALE if not new else "This repair would change a file that has to stay as it is.")
                 continue
+            if used.intersection(files):
+                continue
+            used.update(files)
             ref = new
         batch.append(f)
     if not batch:
@@ -266,7 +331,8 @@ def with_log(T, s, ref, p, rows, out):
     names = {f["id"]: f["text"] or f["full"][:300] for f in rows}
     with tempfile.TemporaryDirectory(dir=s.meta) as tmp:
         folder, idx = Path(tmp), Path(tmp) / "index"
-        (folder / "LOG.md").write_text(s.git("show", "HEAD:LOG.md") + clean.log_text(T, p, names, out).rstrip() + "\n\n")
+        log = s.git("show", "HEAD:LOG.md") if s.git("ls-tree", "HEAD", "LOG.md") else ""
+        (folder / "LOG.md").write_text(log + clean.log_text(T, p, names, out).rstrip() + "\n\n")
         s.git("read-tree", ref, tree=folder, index=idx)
         s.git("add", "LOG.md", tree=folder, index=idx)
         tree = s.git("write-tree", tree=folder, index=idx).strip()
@@ -407,10 +473,12 @@ def work(T, s, data, run, requested):
                         sort(T, s, data, p, batch, live)
                         seen.update(x["id"] for x in batch if x["id"] not in data["sorted"])
                     else:
-                        repair(T, s, data, f, tip(data) or head, keep, done)
-                        seen.add(i)
+                        batch = together(rows, data)
+                        repair(T, s, data, batch, tip(data) or head, keep, done)
+                        if len(batch) == 1 or i in pending:
+                            seen.update(x["id"] for x in batch)
                 elif repair_now:
-                    repair(T, s, data, f, head, keep, done)
+                    repair(T, s, data, [f], head, keep, done)
                     rebuild(s, data, head)
                 else:
                     try:
