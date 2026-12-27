@@ -1144,14 +1144,23 @@ class Many(Web):
         return self.req("POST", "/do", q)[0]
     def nlog(self): return self.home()["night"].get("log", [])
     def end(self):
-        self.req("POST", "/do", {"do": "night-end"}); self.until(lambda: not self.home()["night"].get("works"), 40)
+        self.req("POST", "/do", {"do": "night-end"}); self.until(lambda: self.m.work()["on"] or not self.m.locked(self.m.home() / "night.lock"), 40)
 
     def test_many_night_main_first(self):
         self.fast(); self.plan({"claude": 90, "gpt": 90, "gemini": 90}); before = json.loads((self.t / "home/plan.json").read_text()); self.addCleanup(self.end)
         for bad in ({"until": time.time() + 5}, {"until": True}, {"on": []}, {"low": "x"}, {"keep": {"claude": 0}}): self.assertEqual(self.night(**bad), 400)
         self.assertEqual(self.night(main="b"), 200); self.assertEqual(self.night(main="b"), 400); n = self.home()["night"]; self.assertTrue(n["on"]); self.assertEqual(self.m.plan()["keep"]["gpt"], 0); self.assertEqual(self.m.plan(own=True)["keep"]["gpt"], 90)
         self.until(lambda: self.home()["night"].get("why") == {self.ids["study"]: "b has the turn."}); log = self.until(lambda: len(x := self.nlog()) > 1 and x, 60); self.assertEqual([(x["name"], x["round"]) for x in log[:2]], [("b", 1), ("b", 2)])
-        self.end(); n = self.home()["night"]; self.assertFalse(n["on"]); self.assertFalse(n["works"]); self.assertEqual(self.m.plan()["keep"]["gpt"], 90); self.assertEqual({k: v for k, v in json.loads((self.t / "home/plan.json").read_text()).items() if k != "work"}, before); self.assertEqual(self.req("POST", "/do", {"do": "night-seen"})[0], 200); self.assertNotIn("plan", self.home()["night"])
+        self.end(); n = self.home()["night"]; self.assertFalse(n["on"]); self.assertFalse(n["works"]); self.assertEqual(self.m.plan()["keep"]["gpt"], 90); self.assertEqual({k: v for k, v in json.loads((self.t / "home/plan.json").read_text()).items() if k != "work"}, before); self.assertEqual(self.req("POST", "/do", {"do": "night-seen"})[0], 200); self.assertTrue(self.home()["night"]["plan"]["seen"])
+
+    def test_many_night_report_ends_with_the_plan(self):
+        m, t = self.m, time.time(); d = str(self.d); m.write_json(m.home() / "night.json", {"on": False, "since": t - 900, "until": t - 300, "studies": [d], "clean": [], "low": "wait", "keep": {}, "left": {}})
+        rows = [{"t": t - 800, "round": 1, "passed": True}, {"t": t - 200, "round": 2, "passed": False, "began": t - 400}, {"t": t - 100, "round": 3, "passed": True, "began": t - 250}, {"t": t - 90, "round": 4, "passed": True}, {"t": t - 299, "unfix": 2}]
+        (m.home() / "night-log.jsonl").write_text("".join(json.dumps(x | {"path": d, "name": "study"}) + "\n" for x in rows)); log = self.nlog(); self.assertEqual([x.get("round") for x in log], [1, 2, None])
+        for since, works in ((t - 400, True), (t - 250, False), (None, False)):
+            m.write_json(m.home() / "night-now.json", {"work": [d], "since": {d: since} if since else {}, "why": {}, "at": t})
+            with mock.patch.object(m.Study, "busy", lambda s: True): self.assertIs(m.Home(d).night()["works"], works)
+        self.assertIs(m.Home(d).night()["works"], False)
 
     def test_many_night_mend_rules(self):
         m = self.m; no = lambda harm=False, **x: {"verdict": "block", "blocking": ["x"], "harm": harm} | x; ok = {"verdict": "pass", "blocking": [], "harm": False}
@@ -1713,6 +1722,11 @@ class View(unittest.TestCase):
             x for line in re.findall(r"^const .*", page, re.M) for x in re.findall(r", (\w+) = \w+ => ", line)}
         self.assertIn("later", known); blocks = re.split(r"\n(?=(?:async )?function |const |let |\$\()", page); used = {(b[:40], n) for b in blocks for n in re.findall(r"\b(\w+) = el\(", b) if n in known and re.search(rf"(?<![.\w]){n}\(", b)}
         self.assertEqual(used, set())  # an open idea could not be drawn
+
+    def test_story_every_window_can_be_closed_at_its_top(self):
+        page = (Path(trio.__file__).parent / "page.html").read_text()
+        for x in ("quickshut", "setshut", "panelshut", "nightopen"): self.assertIn(f'id="{x}"', page); self.assertIn(f'$("{x}").onclick', page)
+        for x in ("Close this report", "nightOn", "What waits for you"): self.assertNotIn(x, page)  # only the person decides if the report is open
 
     def test_story_page_has_no_function_twice(self):
         names = re.findall(r"^(?:async )?function (\w+)", (Path(SRC).parent / "page.html").read_text(), re.M); self.assertGreater(len(names), 30); self.assertEqual(sorted(names), sorted(set(names)))  # the second one would silently win

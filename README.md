@@ -280,7 +280,8 @@ stops other programs. An experiment's results go into its study before its next 
   You choose the studies, how far each AI may be used, and what happens when one gets that
   low. They work in the way that you set on the page of all studies. The main study gets the next round whenever it can use one. The others work when it waits for you,
   or for an experiment that takes longer than a round. Your saved limits hold again afterwards. It says
-  why each study waits, and ends with a report. It keeps the PC awake while it runs, never approves an
+  why each study waits, and ends with a short report. You can close the window at any time: a running plan goes on, a line on the page
+  opens it again, and a report that you closed stays there under "Last report". It keeps the PC awake while it runs, never approves an
   experiment and never uses a free reset. A study that needs an experiment's result first stops there.
   If you allow it, two to six studies work at the same time while every AI has clearly enough left for all of them.
   More than four only work while the PC has 3 GB of memory free and no experiment uses the graphics card.
@@ -327,9 +328,8 @@ stops other programs. An experiment's results go into its study before its next 
   `trio.py shorten` makes short forms for ideas from an older version.
 - **Ideas that you decided on** leave the scout's list: after "Not for me", and once there is a study
   from them, also one that you made by hand. "Earlier ideas" shows what became of each.
-- **Undo.** After "Not for me", "Take out" in the library, "Take it off this list" and closing the
-  report of your time away, a line with Undo stays in that place. It goes about 15 seconds after you
-  left it. An experiment that you declined can wait for you again until the next round starts.
+- **Undo.** After "Not for me", "Take out" in the library, and "Take it off this list", a line with
+  Undo stays in that place. It goes about 15 seconds after you left it. An experiment that you declined can wait for you again until the next round starts.
 - **What an experiment is for** stands on its card: a check for the design, a pilot or the main run.
   Each stage shows the experiments that belong to it. The AIs hand this in, and the auditors compare
   it with the script.

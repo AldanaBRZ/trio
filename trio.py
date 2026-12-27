@@ -2204,6 +2204,7 @@ ME = Me()
 class Night:
     def __init__(self):
         self.kids, self.dry, self.told, self.at, self.lanes, self.kinds = {}, {}, None, 0, {}, {}
+        self.since = {}  # when the work on each study in `kids` began
         self.tidying, self.kept_out = set(), {}  # studies whose known faults are cleaned up now
 
     def note(self, **x):
@@ -2248,26 +2249,27 @@ class Night:
             if p.poll() is None:
                 continue
             del self.kids[path]
+            began = self.since.pop(path, None)
             s = Study(path)
             if path in self.tidying:
                 self.tidying.discard(path)
                 run = (clean.read(s.meta)["runs"] or [None])[-1]
                 if run and run["passes"] and run["passes"][-1].get("end", 0) > had:
-                    self.note(path=path, name=s.name, clean=run["id"])
+                    self.note(path=path, name=s.name, clean=run["id"], began=began)
                 else:
                     self.kept_out[path] = time.time() + 600  # it could not begin, so not at once again
                 continue
             done = s.state["round"] > had
             self.dry[path] = 0 if done else self.dry.get(path, 0) + (not s.stuck())
             rec = s.last_record() or {}
-            self.note(path=path, name=s.name, round=s.state["round"] if done else None, passed=rec.get("passed") if done else None)
+            self.note(path=path, name=s.name, round=s.state["round"] if done else None, passed=rec.get("passed") if done else None, began=began)
 
     def start(self, path, lane="turn"):
         s = Study(path)
         with open(s.meta / "run.log", "w") as log:
             p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "run", path, "--rounds", "1"]
                                  + ["--lane", lane], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        self.kids[path] = p, s.state["round"]
+        self.kids[path], self.since[path] = (p, s.state["round"]), time.time()
         self.lanes[path] = lane
         end = time.time() + 5
         while p.poll() is None and not s.busy() and time.time() < end:
@@ -2330,6 +2332,7 @@ class Night:
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         self.kids[path], self.lanes[path] = (p, time.time()), next(x for x in LANES if x not in used)
         self.tidying.add(path)
+        self.since[path] = time.time()
         return True
 
     def pick(self, n, two=False):
@@ -2365,7 +2368,7 @@ class Night:
             self.start(path, next(x for x in LANES if x not in used))
 
     def tell(self, why, offer=None):
-        now_ = {"why": why, "work": list(self.kids), "kinds": self.kinds, "offer": offer}
+        now_ = {"why": why, "work": list(self.kids), "since": dict(self.since), "kinds": self.kinds, "offer": offer}
         if now_ != self.told or time.time() > self.at + 30:
             self.at = time.time()
             write_json(home() / "night-now.json", now_ | {"at": self.at, "boot": boot()})
@@ -2394,7 +2397,7 @@ class Night:
         os.set_inheritable(lock.fileno(), True)
         sys.stdout.flush()
         os.execv(sys.executable, [sys.executable, "-u", os.path.abspath(__file__), "night", "--handed", json.dumps(
-            {"lock": lock.fileno(), "kids": kids, "lanes": self.lanes, "dry": self.dry, "tidying": list(self.tidying), "kept_out": self.kept_out})])
+            {"lock": lock.fileno(), "kids": kids, "lanes": self.lanes, "dry": self.dry, "since": self.since, "tidying": list(self.tidying), "kept_out": self.kept_out})])
 
     def take_over(self, handed):
         """What the older version of this program worked on."""
@@ -2402,6 +2405,7 @@ class Night:
         os.set_inheritable(lock.fileno(), False)
         self.kids = {p: (Child(pid), had) for p, (pid, had) in handed["kids"].items()}
         self.lanes, self.dry, self.tidying, self.kept_out = handed["lanes"], handed["dry"], set(handed["tidying"]), handed["kept_out"]
+        self.since = handed.get("since") or {}  # an older version did not hand it over
         return lock
 
     def run(self, handed=None):
@@ -5088,9 +5092,15 @@ class Home:
         week = next((r["resets"] for r in self.rows().get("claude", []) if r["name"] == "Week"), None)
         out = {"on": bool(on), "until": week if week and time.time() + 3600 < week < time.time() + 86400 * 2 else None,
                "windows": windows(), "awake": bool(shutil.which("powershell.exe"))}
-        if not n or n.get("seen"):
+        if not n:
             return out
-        log = [x | {"id": ids.get(x.get("path"))} for x in night_log(n)]
+        end = float("inf") if on else min(n["until"], n.get("ended") or n["until"])
+        # what began after the plan was over belongs to the day, not into the report
+        log = [x | {"id": ids.get(x.get("path"))} for x in night_log(n) if (x.get("began") or x["t"]) <= end + ("unfix" in x) * 60]
+        began, works = now_.get("since") or {}, False
+        for p in now_.get("work", []):
+            with contextlib.suppress(SystemExit, OSError, ValueError):
+                works = works or n["since"] <= began.get(p, 0) <= end and Study(p).busy()
         tidied = {}
         for p in n.get("clean", []):
             with contextlib.suppress(SystemExit, OSError, ValueError):
@@ -5098,7 +5108,7 @@ class Home:
                 runs = [r for r in clean.read(s.meta)["runs"] if r.get("night") == n["since"]]
                 tidied[ids.get(p, "")] = clean.report(runs[-1], s.known()) if runs else {"none": clean.why_not(ME, s) or "No place was free for it."}
         return out | {"plan": n | {"studies": [ids[p] for p in n["studies"] if p in ids], "clean": [ids[p] for p in n.get("clean", []) if p in ids]}, "tidied": tidied,
-                      "works": locked(home() / "night.lock"), "log": log,
+                      "works": works, "log": log,
                       "why": {ids[p]: w for p, w in now_.get("why", {}).items() if p in ids} if on else {}}
 
     def set_night(self, q):
