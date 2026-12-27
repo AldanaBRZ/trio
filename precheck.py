@@ -54,6 +54,10 @@ def form(summary, files, read):
         for y in x["outcomes"] if isinstance(x.get("outcomes"), list) else []:
             if len(str(y.get("plain") if isinstance(y, dict) else y).split()) > 22:
                 out.append(f"One of the \"outcomes\" in the entry for {f} has more than 22 words. The person reads it as what they will know after the test.")
+        if x.get("first_look") and isinstance(x.get("outcomes"), list):
+            top = [str(y.get("plain") if isinstance(y, dict) else y) for y in x["outcomes"][:2]]
+            if [t[:4].lower() for t in top[:1]] + [t[:3].lower() for t in top[1:]] != ["yes:", "no:"] or any(len(t.split()) < 5 for t in top):
+                out.append(f"The first two \"outcomes\" in the entry for {f} must begin with \"Yes: \" and \"No: \" and say in a whole sentence what the person then knows about the question in \"asks\". They are what the person reads before the test.")
         if x.get("role") not in ("check", "pilot", "main"):
             out.append(f"The entry for {f} does not say if it is a check, a pilot or the main run.")
         if not isinstance(x.get("outcomes"), list) or not x["outcomes"]:

@@ -453,7 +453,9 @@ First looks are possible in this study. A first look is one small test that asks
 bigger is built for it: one script with the role "check" or "pilot", at most {most} minutes in all, no internet and no
 other folders. One auditor checks it instead of two and blocks on less, but its result is marked "First look, not proof"
 and shows no claim. The person still approves it. To hand one in, set "first_look" to {{"gap": "G1"}} in its entry
-under "experiments", with the id of the gap in PAPER.json that it looks at. Trio checks these conditions by itself."""
+under "experiments", with the id of the gap in PAPER.json that it looks at. Its "asks" can be answered with yes or no, and the first two of its
+"outcomes" begin with "Yes: " and "No: " and say what the person then knows about the question, not what the script does.
+Trio checks these conditions by itself."""
 EARLY = """
 The study is still at "Exploring": no plan is fixed. So ask of every proposal whether a first look (one small test of at
 most {most} minutes, never proof) could answer its question sooner. If it could, that version goes first: a proposal says

@@ -1827,7 +1827,7 @@ class Many(Web):
         self.at(self.d, "approve", "r2-pilot"); (self.ctl / "short").unlink(); self.at(self.d, "run", "--rounds", "1"); r = json.loads((self.d / ".trio/rounds/003.json").read_text()); self.assertEqual(r["rule"], "full")  # the next round is an ordinary one
         t = (self.ctl / "task-gpt").read_text() + (self.ctl / "task-claude").read_text() + (self.ctl / "task-gemini").read_text(); self.assertIn("results/r2-pilot", t); self.assertIn("never a result of the study", t); self.assertIn("so its numbers are not a result", (self.d / "LOG.md").read_text())
 
-    LOOK = {"script": "jobs/pilot.sh", "role": "check", "asks": "Does it start at all?", "what": "It starts once.", "why": "So that we know.", "time": "about 1 minute, at most 2", "uses": "processor", "touches": "nothing", "stop": "it ends itself", "outcomes": [{"plain": "If it starts, we go on."}], "rule": {"file": "jobs/pilot.sh", "text": "# Runs the pilot. One minute."}, "first_look": {"gap": "G1"}}
+    LOOK = {"script": "jobs/pilot.sh", "role": "check", "asks": "Does it start at all?", "what": "It starts once.", "why": "So that we know.", "time": "about 1 minute, at most 2", "uses": "processor", "touches": "nothing", "stop": "it ends itself", "outcomes": [{"plain": "Yes: the pilot runs here, so we go on."}, {"plain": "No: it has to be repaired before anything else."}], "rule": {"file": "jobs/pilot.sh", "text": "# Runs the pilot. One minute."}, "first_look": {"gap": "G1"}}
 
     def first_round(self, audit, **more):
         self.fast(); (self.ctl / "short").write_text(json.dumps({"experiments": [self.LOOK | more]})); (self.ctl / "audit.json").write_text(json.dumps(dict.fromkeys(trio.AIS, audit)))
@@ -2011,7 +2011,10 @@ class View(unittest.TestCase):
         self.assertEqual(c(file="src/sum.py", text="if bad > 2:\n  end('NO')"), {"file": "src/sum.py", "text": "if bad > 2:\n  end('NO')"})
         for bad in ({"file": "src/sum.py", "text": "if bad > 3:"}, {"file": "/etc/passwd", "text": "x"}, {"file": "../a", "text": "x"}, {"file": "other.py", "text": "x"}, {"file": "src/sum.py", "text": " "}, {}): self.assertIsNone(c(**bad), bad)
         self.assertIsNone(precheck.copied({"rule": "text"}, read)); e = {"script": "jobs/a.sh", "role": "check", "outcomes": ["x"], **{k: "w?" for k in precheck.WORDS}}
-        self.assertIn("not an exact copy", " ".join(precheck.form({"experiments": [e]}, {"jobs/a.sh"}, read))); self.assertEqual(precheck.form({"experiments": [e | {"rule": {"file": "src/sum.py", "text": "x = 1"}}]}, {"jobs/a.sh"}, read), [])
+        self.assertIn("not an exact copy", " ".join(precheck.form({"experiments": [e]}, {"jobs/a.sh"}, read))); e |= {"rule": {"file": "src/sum.py", "text": "x = 1"}}; self.assertEqual(precheck.form({"experiments": [e]}, {"jobs/a.sh"}, read), [])
+        f = lambda *a: " ".join(precheck.form({"experiments": [e | {"first_look": {"gap": "G1"}, "outcomes": [{"plain": x} for x in a]}]}, {"jobs/a.sh"}, read))
+        for bad in (("If seven pairs are usable, then report counts.", "If fewer are, it stays open."), ("Yes: it does start here.",), ("Yes: ok", "No: it never starts here at all."), ("No: it never starts here at all.", "Yes: it starts here every time.")): self.assertIn("must begin with", f(*bad))
+        self.assertEqual(f("Yes: the word gets into the summary.", "No: the word never gets in.", "Too few usable replies."), "")
 
     def test_story_marks_and_receipt(self):
         s = view.Story(); on = list(view.AIS); inbox = [{"to": "all"}]

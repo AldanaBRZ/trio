@@ -85,7 +85,8 @@ with their state (idea, seen in a first test, shown, ruled out) and evidence, ot
 missing. The AI that leads a round keeps it, the others check it, and Trio compares its numbers with the saved results.
 A claim is "shown" only with a plan that was fixed in `PLAN.md` before the test, fresh data and two checkers that did not
 do the work. The logbook has one entry for each test and each finished round, also for those that failed. Trio writes it,
-and never changes an entry. The code is in `paper.py`.
+and never changes an entry. On the page both are closed at first, with one line on what is new; a click opens them.
+The code is in `paper.py`.
 
 **Trio looks first.** Before an audit, Trio checks what a program can check: missing files, code that does not parse, the
 study's own tests, and the entry that you would approve. The AI that did the work repairs what it finds. This lets no work
