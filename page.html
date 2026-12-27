@@ -14,7 +14,7 @@ input[type=checkbox]{accent-color:var(--fill);width:16px;height:16px;margin:3px 
 h1,h2,h3,p,ol,ul{margin:0}h1{font-size:18px;letter-spacing:-.02em}h2{font-size:15px}h3{font-size:15px}
 p,li,h2,h3,summary{overflow-wrap:anywhere}p{white-space:pre-wrap}.dim,small{color:var(--dim)}small{font-size:13px}
 .label{font-size:13px;font-weight:600;color:var(--dim)}
-header{display:flex;flex-wrap:wrap;gap:8px;align-items:center}header h1{margin-right:auto;display:flex;align-items:center;gap:9px}header h1 small{font-weight:400;letter-spacing:0}#mark circle{mix-blend-mode:multiply}
+header{position:relative;display:flex;flex-wrap:wrap;gap:8px;align-items:center}header h1{margin-right:auto;display:flex;align-items:center;gap:9px}header h1 small{font-weight:400;letter-spacing:0}#mark circle{mix-blend-mode:multiply}
 @media (prefers-color-scheme:dark){#mark circle{mix-blend-mode:screen}}
 .hb{display:none}.home .hb{display:flex}#hneeds{font-size:14px;margin-right:auto;align-items:center;color:var(--dim)}.home header h1{margin-right:6px}.home header h1 small{display:none}#hneeds.some{color:var(--plum);font-weight:600}#hbar{flex-wrap:wrap;gap:8px}#hlimits{display:flex;flex-wrap:wrap;gap:4px 14px;border-radius:99px;font-size:14px}#hlimits span{display:flex;gap:6px;align-items:center}#hlimits .low{color:var(--lowtext);font-weight:600}
 .ring{width:22px;height:22px;transform:rotate(-90deg);fill:none;stroke-width:4;flex:none}.ring .bg{stroke:color-mix(in srgb,var(--dim) 25%,var(--card))}.ring .fg{stroke:var(--me)}
@@ -34,8 +34,8 @@ header{display:flex;flex-wrap:wrap;gap:8px;align-items:center}header h1{margin-r
 #pickicon{position:relative}#pickicon>summary{list-style:none;cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:6px 13px;font-weight:500}#pickicon>summary::-webkit-details-marker{display:none}#pickicon>div{position:absolute;right:0;top:calc(100% + 8px);z-index:8;display:grid;grid-template-columns:repeat(5,1fr);gap:6px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--lift);padding:12px}#pickicon button{padding:3px}#pickicon button[aria-pressed=true]{border-color:var(--accent)}
 @media (max-width:1100px){#mainstudy:not([hidden]){grid-template-columns:auto minmax(0,1fr)}#mainstudy .far{grid-column:1/-1}}
 @media (max-width:700px){#ways,#tiles{grid-template-columns:1fr}#hround{grid-template-columns:1fr}#hsay{font-size:22px}#hscene .scene{margin:auto}.sq.big{width:52px;height:52px}#mainstudy{padding:16px}.line5 li{font-size:13px;overflow-wrap:anywhere}.line5:not(.few) li:not(.now){font-size:0}.home header h1{margin-right:auto}#hneeds{order:5;flex-basis:100%}#pickicon>div{right:auto;left:0}}
-#rounds{width:4.2em}#settings{position:relative}#settings>summary{list-style:none;cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:6px 13px;font-weight:500}#settings>summary:hover{border-color:var(--dim)}#settings>summary::-webkit-details-marker{display:none}
-#settings>div{position:absolute;right:0;top:calc(100% + 8px);z-index:8;width:400px;max-width:90vw;max-height:78vh;overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--lift);padding:16px;display:grid;gap:14px}#settings label{display:grid;grid-template-columns:auto 1fr;gap:10px}#settings label small{display:block}
+#rounds{width:4.2em}#settings>summary{list-style:none;cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:6px 13px;font-weight:500}#settings>summary:hover{border-color:var(--dim)}#settings>summary::-webkit-details-marker{display:none}
+#settings>div{position:absolute;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere;right:0;top:calc(100% + 8px);z-index:8;width:400px;max-width:100%;max-height:78vh;overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--lift);padding:16px;display:grid;gap:14px}#settings label{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px}#settings select{min-width:0;max-width:100%}#settings label small{display:block}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 20px;box-shadow:var(--lift)}
 #hero{padding:12px 22px 12px;background:radial-gradient(60% 120% at 0 0,color-mix(in srgb,var(--claude) 9%,transparent),transparent 70%),radial-gradient(50% 110% at 55% 0,color-mix(in srgb,var(--gpt) 9%,transparent),transparent 70%),radial-gradient(60% 120% at 100% 0,color-mix(in srgb,var(--gemini) 9%,transparent),transparent 70%),var(--card)}
 #research{display:grid;gap:12px;align-content:start}
@@ -97,7 +97,7 @@ table{border-collapse:collapse;font-size:13px}td,th{border-bottom:1px solid var(
 @keyframes bob{50%{transform:translateY(-3px)}}@keyframes wink{0%,94%,100%{transform:none}97%{transform:scaleY(.1)}}@keyframes flow{to{stroke-dashoffset:-16}}@keyframes sway{50%{transform:rotate(7deg)}}@keyframes party{0%{transform:translateY(8px);opacity:0}25%{opacity:1}100%{transform:translateY(-16px);opacity:0}}
 .sketch{width:120px;margin:0 auto 10px}
 .kv{display:flex;gap:8px;align-items:baseline}#models{display:grid;gap:14px;border-top:1px solid var(--line);padding-top:14px}#models .pick{padding:0}.msg.more-of{margin-top:-10px}.msg.more-of .bubble{border-radius:16px}.score-chip{margin-left:auto;font-weight:600}
-html{scroll-padding:16px 0 118px;scrollbar-gutter:stable}textarea::placeholder{color:var(--dim);opacity:1}#text:placeholder-shown{white-space:nowrap;overflow:hidden}input:disabled{opacity:.45}#goon .pill{margin-left:8px}.live{margin:10px 0;display:grid;gap:6px}.live .row{gap:8px;align-items:center}.live p{margin:0}
+html{scroll-padding:16px 0 118px;scrollbar-gutter:stable}textarea::placeholder{color:var(--dim);opacity:1}#text:placeholder-shown{white-space:nowrap;overflow:hidden}input:disabled{opacity:.45}#goon .pill{margin-left:8px}#goon .reason{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.live{margin:10px 0;display:grid;gap:6px}.live .row{gap:8px;align-items:center}.live p{margin:0}
 #say{position:sticky;bottom:10px;z-index:7;flex-wrap:wrap;gap:2px 8px;border:2px solid var(--accent);box-shadow:0 -2px 24px #1f213826}#receipt{flex-basis:100%;padding:0 14px 2px}#say textarea{max-height:30vh}
 #steps li small{white-space:nowrap}#steps .failed i{background:var(--bad);border-color:var(--bad);color:var(--card)}#steps .failed{color:var(--bad);font-weight:600}#steps .failed small{color:inherit}#steps .back i{border-color:var(--warnline)}#steps .aside i{background:var(--dim);border-color:var(--dim);color:var(--card)}#steps .aside{color:var(--ink);font-weight:600}#steps .failed::before,#steps .back::before,#steps .aside::before{background:color-mix(in srgb,var(--dim) 35%,var(--card))}
 .limits .line{grid-template-columns:auto minmax(30px,1fr) auto}.limits .all{justify-self:start;border:0;background:none;padding:0;color:var(--dim);text-decoration:underline;font-size:13px}.limits .alert{font-weight:600}
@@ -130,7 +130,7 @@ button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration
 @media (max-width:560px){#steps{flex-wrap:wrap;gap:8px}#steps li{flex:1 0 22%}#steps li::before{display:none}}
 @media (prefers-reduced-motion:reduce){.party{display:none}*,*::before,*::after{animation:none!important;transition:none!important}}
 .kind{font-weight:600;margin:0}.listbar{margin-top:10px;justify-content:flex-start;gap:12px}.listbar.on{position:sticky;top:0;z-index:3;background:var(--card);padding:8px 0}#knownlist .group{border-top:1px solid var(--line);padding:9px 0}#knownlist .group>summary{font-weight:600;cursor:pointer}#knownlist .one{padding:3px 0 3px 14px}#knownlist .one>summary{cursor:pointer;display:flex;gap:8px;align-items:center;min-width:0}#knownlist .one>summary>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}#knownlist .one[open]>summary>span{white-space:normal}#knownlist .one>summary i{font-style:normal;flex:none}
-#paperpage,#logbook{padding:18px 26px;border-radius:18px;display:grid;gap:12px}#paperpage>.head2 h2,#logbook>.head2 h2{font-size:18px}.barline{margin:0 auto 0 0;color:var(--dim)}#rnds .try b{white-space:nowrap}#paperbody[hidden],#logbody[hidden]{display:none}#paperstage{grid-column:1/-1}.ticked{overflow-wrap:anywhere}#paperbody,#logbody{display:grid;gap:16px}#paperbody>p,#logbody>p{max-width:86ch}#paperbody :is(.half,.claims,.claim,ul,ol){grid-template-columns:minmax(0,1fr)}#paperbody :is(li,p,b){overflow-wrap:anywhere}#paperbody .half{display:grid;gap:16px;align-content:start;min-width:0}#paperbody .claims{display:grid;gap:10px}@media (min-width:1050px){#paperbody:has(.half){grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:32px}}#paperbody h3{font-size:15px;margin:0 0 6px}#paperbody ul,#paperbody ol{margin:0;padding-left:20px;display:grid;gap:5px}#paperbody .claim{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:6px}#paperbody .claim>p{margin:0}#paperstage{margin:0;display:flex;flex-wrap:wrap;gap:4px 14px}#paperstage b{color:var(--ink)}#paperstage span{color:var(--dim)}#logbody{gap:0!important}#logbody>p,#logbody>button{margin:0 0 10px}#logbody>button:last-child{margin:12px 0 0;justify-self:start}#logbody details{border-top:1px solid var(--line)}#logbody summary{display:grid;grid-template-columns:7.5em minmax(9em,14em) 12em minmax(0,1fr);gap:4px 14px;align-items:center;padding:10px 4px;cursor:pointer;list-style:none}#logbody summary::-webkit-details-marker{display:none}#logbody summary::after{content:none}#logbody summary:hover{background:var(--soft)}#logbody summary b{overflow-wrap:anywhere}#logbody summary .pill{justify-self:start;white-space:normal}:is(#paperpage,#logbook,#paperbody>div,#logbody,#logbody .inside){min-width:0}:is(#paperpage,#logbook,#logbody,#logbody .inside){grid-template-columns:minmax(0,1fr)}#logbody{overflow-wrap:anywhere}#logbody .when{color:var(--dim);font-size:14px}#logbody .inside{display:grid;gap:8px;padding:4px 4px 16px;max-width:86ch}#logbody .inside p{margin:0}#logbody .asked{font-weight:600}@media (max-width:900px){#logbody summary{display:flex;flex-wrap:wrap}#logbody summary .one{flex:1 0 100%}}#logbody dl{margin:0;display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:4px 12px}#logbody dt{color:var(--dim)}#logbody dd{margin:0}@media (max-width:700px){#paperpage,#logbook{padding:16px}#logbody dl{grid-template-columns:1fr;gap:0}#logbody dd{margin-bottom:6px}}
+#paperpage,#logbook{padding:18px 26px;border-radius:18px;display:grid;gap:12px}#paperpage>.head2 h2,#logbook>.head2 h2{font-size:18px}.barline{margin:0 auto 0 0;color:var(--dim)}#rnds .try b{white-space:nowrap}#paperbody[hidden],#logbody[hidden]{display:none}#paperstage{grid-column:1/-1}.ticked{overflow-wrap:anywhere}#paperbody,#logbody{display:grid;gap:16px}#paperbody>p,#logbody>p{max-width:86ch}#paperbody :is(.half,.claims,.claim,ul,ol){grid-template-columns:minmax(0,1fr)}#paperbody :is(li,p,b){overflow-wrap:anywhere}#paperbody .half{display:grid;gap:16px;align-content:start;min-width:0}#paperbody .claims{display:grid;gap:10px}@media (min-width:1050px){#paperbody:has(.half){grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:32px}}#paperbody h3{font-size:15px;margin:0 0 6px}#paperbody ul,#paperbody ol{margin:0;padding-left:20px;display:grid;gap:5px}#paperbody .claim{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:6px}#paperbody .claim>p{margin:0}#paperstage{margin:0;display:flex;flex-wrap:wrap;gap:4px 14px}#paperstage b{color:var(--ink)}#paperstage span{color:var(--dim)}#logbody{gap:0!important}#logbody>p,#logbody>button{margin:0 0 10px}#logbody>button:last-child{margin:12px 0 0;justify-self:start}#logbody details{border-top:1px solid var(--line)}#logbody summary{display:grid;grid-template-columns:7.5em minmax(9em,14em) 12em minmax(0,1fr);gap:4px 14px;align-items:center;padding:10px 4px;cursor:pointer;list-style:none}#logbody summary::-webkit-details-marker{display:none}#logbody summary::after{content:none}#logbody summary:hover{background:var(--soft)}#logbody summary .one{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#logbody details[open] summary .one{white-space:normal}#logbody summary b{overflow-wrap:anywhere}#logbody summary .pill{justify-self:start;white-space:normal}:is(#paperpage,#logbook,#paperbody>div,#logbody,#logbody .inside){min-width:0}:is(#paperpage,#logbook,#logbody,#logbody .inside){grid-template-columns:minmax(0,1fr)}#logbody{overflow-wrap:anywhere}#logbody .when{color:var(--dim);font-size:14px}#logbody .inside{display:grid;gap:8px;padding:4px 4px 16px;max-width:86ch}#logbody .inside p{margin:0}#logbody .asked{font-weight:600}@media (max-width:900px){#logbody summary{display:flex;flex-wrap:wrap}#logbody summary .one{flex:1 0 100%}}#logbody dl{margin:0;display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:4px 12px}#logbody dt{color:var(--dim)}#logbody dd{margin:0}@media (max-width:700px){#paperpage,#logbook{padding:16px}#logbody dl{grid-template-columns:1fr;gap:0}#logbody dd{margin-bottom:6px}}
 #tidy{display:grid;gap:8px}#tidy .row{justify-content:flex-start;gap:9px;align-items:center}#tidy input[type=number]{width:4.4em}#tidy p{margin:0}
 body.loading>:not(#loading):not(#alert){display:none!important}.lost #hneeds{display:none}
 </style></head><body class="loading">
@@ -218,10 +218,24 @@ const born = b => { b.dataset.born = performance.now(); };
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("button"); if (b && b.dataset.born && performance.now() - b.dataset.born < 1000) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 const stopper = (text, cls = "stop") => { const b = el("button", text, cls); born(b); return b; };
 function ask(title, lines, yes, keep = "Keep working", go = false) {
-  const d = $("sure"); if (d.open) return Promise.resolve(false); $("sureq").textContent = title; $("suretext").replaceChildren(...lines.map(t => el("p", t))); $("sureyes").textContent = yes; $("sureyes").className = go ? "main sure" : "stop sure"; $("surekeep").textContent = keep; d.returnValue = ""; born($("sureyes")); d.onmousedown = e => { if (!e.target.closest("button")) e.preventDefault(); };  // a second click keeps the focus on the safe answer
-  return new Promise(done => { d.onclose = () => done(d.returnValue === "yes"); d.showModal(); $("surekeep").focus(); });
+  const d = $("sure"); if (d.open) return Promise.resolve(false); $("sureq").textContent = title; $("suretext").replaceChildren(...lines.map(t => el("p", t))); $("sureyes").textContent = yes; $("sureyes").className = go ? "main sure" : "stop sure"; $("surekeep").textContent = keep; d.returnValue = ""; $("sureyes").disabled = true;
+  const ready = setTimeout(() => { $("sureyes").disabled = false; }, 1000);
+  d.onmousedown = e => { if (!e.target.closest("button")) e.preventDefault(); };  // a second click keeps the focus on the safe answer
+  return new Promise(done => { d.onclose = () => { clearTimeout(ready); done(d.returnValue === "yes"); }; d.showModal(); $("surekeep").focus(); });
 }
-async function act(body) { try { await api("/do", body); problem(""); await look(); return true; } catch (e) { problem(e.message); return false; } }
+let stopNotice;
+async function act(body) {
+  try {
+    await api("/do", body); problem("");
+    if (["stop", "stop-now", "stop-job", "stop-all"].includes(body.do)) {
+      clearTimeout(stopNotice);
+      put("heard", body.do === "stop" ? "Asked to stop after this step." : "Asked to stop.");
+      $("heard").classList.remove("unseen");
+      stopNotice = setTimeout(() => $("heard").classList.add("unseen"), 6000);
+    }
+    await look(); return true;
+  } catch (e) { problem(e.message); return false; }
+}
 
 for (const a in NAMES) {
   const c = el("section", null, "card ai " + a), info = el("small"), pick = el("details", null, "more pick"), b = el("button"), doing = el("div", null, "doing"), l = el("div", null, "limits"), f = el("div", null, "feed"), nw = el("button", "Newest", "newest"), fw = el("div", null, "fw", f, nw);
@@ -506,7 +520,7 @@ function news(d) {
 }
 
 // the tabs
-let data = null, dataOf = ""; async function load() { const k = study + last.mark; if (k !== dataOf) { data = await api("/research"); dataOf = k; } return data; }
+let data = null, dataOf = ""; async function load() { const k = study + last.mark + older; if (k !== dataOf) { data = await api(older ? "/research?older=1" : "/research"); dataOf = k; } return data; }
 async function show() {
   for (const t in TABS) { $("tab-" + t).setAttribute("aria-expanded", String(t === tab && panelBy !== "briefgo")); $("t-" + t).hidden = t !== tab; } $("panel").hidden = !tab; $("briefgo").setAttribute("aria-expanded", String(tab === "Brief" && panelBy === "briefgo")); put("panelhead", TABS[tab] || "");
   if (!last) return;
@@ -582,15 +596,18 @@ function attempt(r, open, isNew, now) {
   if (r.routine) m.append(el("small", `The work was done by the ${r.routine.cheaper ? "cheaper" : "main"} model, because ${r.routine.why}.`)); if (r.steps.length) m.append(el("h3", "Models used"), el("p", r.steps.map(s => `${s.step}: ${NAMES[s.ai]} with ${s.model}, effort ${s.effort}${s.cheaper ? " (cheaper)" : ""}${s.credit ? " (on credit)" : ""}`).join("\n")));
   c.append(m); let first = open; c.ontoggle = () => { if (first) { first = false; return; } if (c.open) { saw(now, [r.round]); before.rounds.push(r.round); mark.remove(); } }; return c;
 }
-let allRounds = false;
+let allRounds = false, older = false;
 function summary(d) {
   const g = last.goon, going = g && g.began && ["fix", "smaller", "first"].includes(g.chosen) ? g : null, now1 = last.busy && !last.story.limit && last.story.part.startsWith("Round") ? last.story : null; $("rnds").hidden = !last.ready && !d.rounds.length;
   known(d); paperPage(d.paper); logBook(d.logbook || []);
-  if (!changed("summary", [d.rounds, going, now1 && [now1.part, now1.now, last.small, last.why_lead], study, allRounds])) return;
-  const box = $("sums"), was = box.dataset.of === study ? new Set([...box.querySelectorAll("details.try[open]")].map(x => +x.dataset.round)) : new Set(), focus = box.contains(document.activeElement) && document.activeElement.closest("details.try"); box.dataset.of = study; const n = d.rounds.length, ok = d.rounds.filter(r => r.passed).length;
-  put("rndsay", n ? `${ok} of ${n} passed` + (d.rounds.some(r => r.accepted) ? `, ${d.rounds.filter(r => r.accepted).length} accepted by you with open notes` : "") + `. Set aside means the others still found a fault, so the work doesn't count yet.` : "No round is finished yet. When one is, you can read here what they tried and what the others said about it.");
-  const {now, fresh} = unseen(d), cheap = c => { const rs = d.rounds.filter(r => r.routine && r.routine.cheaper === c); return `${count(rs.length, "round")}, ${rs.filter(r => r.blocked).length} blocked at the first audit`; }, more = el("button", `Show all ${n} rounds`, "quiet"); more.onclick = () => { allRounds = true; show(); };
-  box.replaceChildren(...(now1 ? [el("div", null, "try now", el("i", "●", "good"), el("b", now1.part), el("span", now1.now + (going ? going.chosen === "fix" ? ` One more fix of round ${going.round}.` : going.chosen === "first" ? ` A first look, from round ${going.round}.` : ` A smaller try, from round ${going.round}.` : "") + (last.small ? " As a small first check it gets the gentler audit rule." : "") + (last.why_lead ? " " + last.why_lead : ""), "one"), el("small", "Now", "end"))] : []), ...(allRounds ? d.rounds : d.rounds.slice(0, 5)).map(r => attempt(r, was.has(r.round), fresh.rounds.includes(r.round), now)), ...(!allRounds && n > 5 ? [more, " "] : []), ...(d.rounds.some(r => r.routine && r.routine.cheaper) ? [el("small", `Work done by a cheaper model: ${cheap(true)}. By the main model: ${cheap(false)}.`)] : []));
+  if (!changed("summary", [d.rounds, d.total, d.passed, d.accepted, d.cheaper, d.main, going, now1 && [now1.part, now1.now, last.small, last.why_lead], study, allRounds])) return;
+  const box = $("sums"), was = box.dataset.of === study ? new Set([...box.querySelectorAll("details.try[open]")].map(x => +x.dataset.round)) : new Set(), focus = box.contains(document.activeElement) && document.activeElement.closest("details.try"); box.dataset.of = study; const n = d.rounds.length, total = d.total ?? n, ok = d.passed ?? d.rounds.filter(r => r.passed).length, accepted = d.accepted ?? d.rounds.filter(r => r.accepted).length;
+  put("rndsay", n ? (total > n ? `Latest ${n} of ${total}. ` : "") + `${ok} of ${total} passed` + (accepted ? `, ${accepted} accepted by you with open notes` : "") + `. Set aside means the others still found a fault, so the work doesn't count yet.` : "No round is finished yet. When one is, you can read here what they tried and what the others said about it.");
+  const {now, fresh} = unseen(d), cheap = c => `${count(c.rounds, "round")}, ${c.blocked} blocked at the first audit`;
+  const more = el("button", total > n ? `Show latest ${n}` : `Show all ${n} rounds`, "quiet");
+  more.onclick = () => { allRounds = true; show(); };
+  const loadMore = el("button", `Load ${count(total - n, "older round")}`, "quiet"); loadMore.onclick = () => { older = allRounds = true; show(); };
+  box.replaceChildren(...(now1 ? [el("div", null, "try now", el("i", "●", "good"), el("b", now1.part), el("span", now1.now + (going ? going.chosen === "fix" ? ` One more fix of round ${going.round}.` : going.chosen === "first" ? ` A first look, from round ${going.round}.` : ` A smaller try, from round ${going.round}.` : "") + (last.small ? " As a small first check it gets the gentler audit rule." : "") + (last.why_lead ? " " + last.why_lead : ""), "one"), el("small", "Now", "end"))] : []), ...(allRounds ? d.rounds : d.rounds.slice(0, 5)).map(r => attempt(r, was.has(r.round), fresh.rounds.includes(r.round), now)), ...(!allRounds && n > 5 ? [more, " "] : []), ...(total > n ? [loadMore] : []), ...(d.cheaper?.rounds ? [el("small", `Work done by a cheaper model: ${cheap(d.cheaper)}. By the main model: ${cheap(d.main)}.`)] : []));
   if (n) saw(now, []); if (focus) { const x = box.querySelector(`details.try[data-round="${focus.dataset.round}"]>summary`); if (x) x.focus({preventScroll: true}); }
 }
 
@@ -618,14 +635,13 @@ function paperPage(d) {
     ...(x.charts.length ? [el("div", null, "", el("h3", "Charts the paper needs"), el("ul", null, "", ...x.charts.map(c => el("li", null, "", el("span", c.shows), ...(c.chart ? [chart(c.chart)] : [el("small", " (not there yet)")])))))] : [])));
 }
 let allLines = false; const openRows = new Set();
-// what this entry brought, in one line: for work that was set aside what stopped it, else what came out. Cut only between words
+// what this entry brought, in one line: for work that was set aside what stopped it, else what came out
 function brought(x) {
-  const t = String((["Set aside", "Cut off"].includes(x.state) ? x.means : x.result) || x.result || x.did || x.asks || "").trim(), whole = t.replace(/\.$/, ""); if (whole.length <= 90) return whole;
-  const at = Math.max(...["; ", ". ", ", so ", ", because ", ", but ", ", with ", ", and "].map(m => t.lastIndexOf(m, 90))); const part = at >= 25 ? t.slice(0, at) : t.slice(0, t.lastIndexOf(" ", 88)).replace(/[,;:]$/, "") + "…", o = part.lastIndexOf("(");
-  return o > 20 && !part.includes(")", o) ? part.slice(0, o).trim() : part;
+  return String((["Set aside", "Cut off"].includes(x.state) && x.means) || x.result || x.did || x.asks || "").trim().replace(/\.$/, "");
 }
 function logBook(xs) {
-  $("logbook").hidden = !xs.length; if (!changed("logbook", [study, xs, allLines])) return;
+  $("logbook").hidden = !xs.length; if (!xs.length) return;
+  if (!changed("logbook", [study, xs, allLines])) return;
   const name = x => x.kind === "Test" ? x.asks || "This test" : x.id[0].toUpperCase() + x.id.slice(1), low = s => s[0].toLowerCase() + s.slice(1);
   put("logline", `${count(xs.length, "entry", "entries")} · last: ${name(xs[0])} ${low(xs[0].state)}, ${dayTime(xs[0].at)}`);
   const line = x => { const test = x.kind === "Test", good = ["Passed", "Finished", "Accepted by you"].includes(x.state), rows = [["Why", test ? "" : x.asks], ["What was done", x.did], ["What came out", x.result], ["In numbers", x.number], ["What it means", x.means === x.result ? "" : x.means], ["What follows", x.next]].filter(r => r[1]);
@@ -810,24 +826,28 @@ function planEnd(p) {
 const loadText = p => "Loading the model" + (p.card && p.gb ? p.card < .95 * p.gb ? `: ${Math.floor(p.card)} of ${Math.round(p.gb)} GB` : ": it is on the graphics card and gets ready" : "");
 function loadCard(p) {
   const bar = el("progress"), took = Date.now() / 1000 - p.last, long = p.usual ? took > 1.2 * p.usual.top : took > 420, low = p.free !== null && p.free < 1.5; if (p.card && p.gb) { bar.max = p.gb; bar.value = Math.min(p.card, p.gb); } bar.setAttribute("aria-label", "How much of the model is loaded");
-  return [el("div", null, "row", el("b", loadText(p)), el("span", p.state === "stuck" ? "Looks stuck" : long ? "Slower than usual" : "● Loading", "pill " + (p.state === "stuck" ? "bad" : long ? "mid" : "good"))), bar,
+  return [el("div", null, "row", el("b", loadText(p)), el("span", long ? "Slower than usual" : "● Loading", "pill " + (long ? "mid" : "good"))), bar,
     el("p", `${wait(took)} so far` + (p.usual ? `, usually ${range(p.usual.low, p.usual.top)}. ` : ". ") + planEnd(p)),
-    ...(long || p.state === "stuck" ? [el("p", (low ? `Windows has only ${p.free.toFixed(1)} GB of memory free, and that slows it down. Closing large programs helps. ` : "") + (p.state === "stuck" ? "You can wait, or stop it below. Stopping loses what it has computed so far." : "You can just wait."))] : []),
+    ...(long ? [el("p", (low ? `Windows has only ${p.free.toFixed(1)} GB of memory free, and that slows it down. Closing large programs helps. ` : "") + "You can just wait.")] : []),
     el("p", "Loading copies the model from the drive to the graphics card. It gives no replies until then." + (p.loads ? ` This test loads a model ${p.loads} times.` : "") + (p.of > 1 ? ` This is part ${p.n} of ${p.of}` + (p.done ? `, and ${num(p.done)} of ${num(p.total)} ${p.unit} are done.` : ".") : ""), "dim")];
 }
 function liveLine(p) {
+  if (p.state === "stuck") {
+    const far = p.total ? `${num(p.done)} of ${num(p.total)} ${p.unit}.` : "No count yet.";
+    return `${far} Last change ${since(p.last)} ago. Looks stuck, so there’s no end time yet.`;
+  }
   if (!p.total) return `Running for ${ago(p.at)}. ` + (p.plan ? planEnd(p) : p.none ? "Its script does not report progress." : "No progress reported yet.");
-  if (loads(p) && p.state !== "stuck") return loadText(p) + ". " + (p.end || p.plan ? planEnd(p) : ""); const end = p.end ? `, ends at about ${oclock(p.end)}` : ""; return p.state === "stuck" ? `Looks stuck: nothing new for ${since(p.last)}. ${percent(p)}% done` : p.state === "finishing" ? "Finishing: all items are done, it writes its result" : `${percent(p)}% done${end}` + (p.state === "slow" ? ". Slower than usual" : "");
+  if (loads(p)) return loadText(p) + ". " + (p.end || p.plan ? planEnd(p) : ""); const end = p.end ? `, ends at about ${oclock(p.end)}` : ""; return p.state === "finishing" ? "Finishing: all items are done, it writes its result" : `${percent(p)}% done${end}` + (p.state === "slow" ? ". Slower than usual" : "");
 }
 function liveCard(p) {
+  if (p.state === "stuck") return [el("p", liveLine(p), "bad")];
   if (loads(p) && p.total) return loadCard(p);
   if (!p.total) return [el("p", `It has been running for ${ago(p.at)}. ` + (p.plan ? planEnd(p) : "")), ...(p.none ? [el("p", `Its script does not report progress, so there is no percentage. Last file change ${since(p.last)} ago` + (p.card === null ? "." : `, graphics card ${p.card}% busy.`), "dim")] : [])];
-  const bar = el("progress"), state = {running: "● Running", loading: "● Loading", slow: "Slower than usual", stuck: `Looks stuck: nothing new for ${since(p.last)}`, finishing: "● Finishing"}[p.state]; bar.max = p.total; bar.value = p.done; bar.setAttribute("aria-label", "How far the experiment is");
-  return [el("div", null, "row", el("b", `${num(p.done)} of ${num(p.total)} ${p.unit}`), el("span", `${percent(p)}%`), el("span", state, "pill " + (p.state === "stuck" ? "bad" : p.state === "slow" ? "mid" : "good"))), bar,
+  const bar = el("progress"), state = {running: "● Running", loading: "● Loading", slow: "Slower than usual", finishing: "● Finishing"}[p.state]; bar.max = p.total; bar.value = p.done; bar.setAttribute("aria-label", "How far the experiment is");
+  return [el("div", null, "row", el("b", `${num(p.done)} of ${num(p.total)} ${p.unit}`), el("span", `${percent(p)}%`), el("span", state, "pill " + (p.state === "slow" ? "mid" : "good"))), bar,
     el("p", p.state === "finishing" ? "All items are done. It is writing its result." : `Now: ${p.part}, ${num(p.part_done)} of ${num(p.part_total)}` + (p.of > 1 ? ` (part ${p.n} of ${p.of}).` : ".")),
-    el("p", ["finishing", "stuck"].includes(p.state) ? `Running for ${ago(p.at)}.` : planEnd(p) + (p.pace ? ` Speed: ${speed(p.pace)}.` : "")),
+    ...(p.state === "finishing" ? [] : [el("p", planEnd(p) + (p.pace ? ` Speed: ${speed(p.pace)}.` : ""))]),
     ...(p.moved ? [el("p", `That is about ${Math.round(Math.abs(p.moved.to - p.moved.from) / 300) * 5} minutes ${p.moved.to > p.moved.from ? "later" : "earlier"} than first expected` + (p.moved.why ? `, because ${p.moved.why}.` : "."))] : []),
-    ...(p.state === "stuck" ? [el("p", "You can wait, or stop it below. Stopping loses what it has computed so far.")] : []),
     el("p", (p.done ? `Last ${one(p.unit)} ${since(p.last)} ago. ` : "") + `Running for ${ago(p.at)}. ` + `${p.failed ? num(p.failed) : "No"} ${p.failed === 1 ? one(p.unit) : p.unit} failed or unreadable so far.`, "dim"),
     el("p", "The result is shown when it has ended, so that nobody stops at a lucky moment.", "dim")];
 }
@@ -879,9 +899,9 @@ function outcome(r) {
 }
 function results({results: xs, declined, running}) {
   if (!changed("results", [xs, declined, running, $("jobs").childElementCount])) return;
-  const more = [...running.map(id => el("section", null, "sum", el("div", null, "row", el("h2", id), el("span", "✓ Has run, results are read in before the next round", "pill mid")))), ...declined.map(x => el("section", null, "sum", el("div", null, "row", el("h2", x.name), ...kind(x), el("span", "– Not run, you declined it", "pill mid")), el("p", x.reason ? "Your reason: " + x.reason : "You gave no reason."), ...(x.undo ? [undecline(x.id, x.name)] : [])))];
-  if (!xs.length) return $("results").replaceChildren(...more, el("p", ($("jobs").childElementCount ? "No experiment has run yet." : "No experiments yet.") + " Results and charts appear here, drawn only from files that an experiment wrote.", "empty"));
-  $("results").replaceChildren(...running.map((_, i) => more[i]), ...lastFive("results", xs.map(outcome), "results", () => same.results = ""), ...more.slice(running.length));
+  const more = [...running.map(name => el("section", null, "sum", el("div", null, "row", el("h2", name), el("span", "Its results come in before the next round", "dim")))), ...declined.map(x => el("section", null, "sum", el("div", null, "row", el("h2", x.name), ...kind(x), el("span", "– Not run, you declined it", "pill mid")), el("p", x.reason ? "Your reason: " + x.reason : "You gave no reason."), ...(x.undo ? [undecline(x.id, x.name)] : [])))];
+  if (!xs.length && !more.length) return $("results").replaceChildren(el("p", ($("jobs").childElementCount ? "No experiment has run yet." : "No experiments yet.") + " Results and charts appear here, drawn only from files that an experiment wrote.", "empty"));
+  $("results").replaceChildren(...more.slice(0, running.length), ...lastFive("results", xs.map(outcome), "results", () => same.results = ""), ...more.slice(running.length));
 }
 // how to go on after a round that was set aside
 let again = false, savedChoice = "";
@@ -940,19 +960,22 @@ function goOn(g, busy) {
   const chosen = g.ways.find(w => w.how === g.chosen); box.classList.toggle("quiet", !!chosen && !again || !g.can);
   if (!g.can || g.began && busy) { again = false; return box.replaceChildren(el("p", `Round ${g.round} was set aside. Continued in round ${g.next}` + (chosen ? `: ${chosen.name.toLowerCase()}.` : "."))); }
   if (chosen && !again) { const b = el("button", "Change it"); b.onclick = () => { again = true; goOn(g, busy); }; return box.replaceChildren(el("div", null, "row", el("p", `Round ${g.round} was set aside. Saved choice for round ${g.next} is “${chosen.name}”. ` + (busy ? "It is saved for the next round." : chosen.how === "pause" ? "Nothing starts until you go on." : g.paused ? "It is kept, and starts when you go on with this study." : `Press "Run 1 round" to start round ${g.next} with it.`)), b)); }
-  const set = el("fieldset"), own = el("textarea"), shown = el("pre"), send = el("button", busy ? "Save it for the next round" : "Send this and start one round", "main"), keep = el("small"); const hint = g.decision.advice.how; let how = g.ways.some(w => w.how === hint && !w.no) ? hint : "";
+  const set = el("fieldset"), own = el("textarea"), shown = el("pre"), send = el("button", busy ? "Save it for the next round" : "Send this and start one round", "main"), keep = el("small"); const hint = g.decision.advice.how, s = g.ways.find(w => w.how === hint && !w.no); let how = s ? hint : "";
   const text = () => how ? g.ways.find(w => w.how === how).text + (own.value.trim() ? "\n" + own.value.trim() : "") : "", lab = el("details", null, "more", el("summary", "The exact message to the AIs"), el("small", "It goes to all of them, as your words:"), shown), draw = () => { put2(shown, text()); const p = how === "pause", ac = how === "accept"; own.hidden = lab.hidden = p || ac || !how; send.disabled = !how; send.textContent = !how ? "Choose a way first" : ac ? "Accept it with these notes" : p ? "Pause this study" : busy ? "Save it for the next round" : "Send this and start one round"; }; set.setAttribute("aria-label", "How do you want to go on?");
-  for (const w of g.ways) { const r = el("input"), l = el("label", null, "way", r, el("span", null, "", el("b", w.name), w.how === hint ? el("span", "Suggested", "pill mid") : "", el("span", w.what + (w.no ? " " + w.no : ""), "what"), costs(w))); r.type = "radio"; r.name = "how"; r.checked = w.how === how; r.disabled = !!w.no; r.onchange = () => { how = w.how; draw(); }; set.append(l); }
+  const whole = w => ["first", "smaller", "else"].includes(w.how), round = g.ways.find(whole);
+  if (round && round.takes && !(s && whole(s))) set.append(el("small", "For a new round: " + round.takes, "costs"));
+  for (const w of g.ways) { const r = el("input"), l = el("label", null, "way", r, el("span", null, "", el("b", w.name), w.how === hint ? el("span", "Suggested", "pill mid") : "", el("span", w.what + (w.no ? " " + w.no : ""), "what"), costs(whole(w) ? {...w, takes: ""} : w))); r.type = "radio"; r.name = "how"; r.checked = w.how === how; r.disabled = !!w.no; r.onchange = () => { how = w.how; draw(); }; set.append(l); }
   own.oninput = draw; own.setAttribute("aria-label", "Your own words, optional"); own.placeholder = "Add your own words (optional)"; draw(); keep.textContent = g.ways.some(w => w.how === "accept") ? "" : "It cannot be kept as it is, because every auditor blocked it, or what is left could change the conclusion or do harm.";
   send.onclick = async () => { send.disabled = true; again = false; if (!await act({do: "go-on", round: g.round, how, words: own.value, text: text()})) send.disabled = false; };
-  const s = g.ways.find(w => w.how === hint && !w.no), other = el("button", s ? "Choose another way" : "Choose how to go on"), form = el("div", null, "stack otherway", set, own, lab, el("div", null, "row", send, keep)), weak = sameOnce(g.decision.weak || []), first = el("button", s ? s.name : "", "main");
+  const other = el("button", s ? "Choose another way" : "Choose how to go on"), form = el("div", null, "stack otherway", set, own, lab, el("div", null, "row", send, keep)), weak = sameOnce(g.decision.weak || []), first = el("button", s ? s.name : "", "main");
+  const reason = g.decision.reason || weak[0]?.text || g.decision.happened;
   form.hidden = !again; other.setAttribute("aria-expanded", String(again)); other.onclick = () => { form.hidden = !form.hidden; other.setAttribute("aria-expanded", String(!form.hidden)); if (!form.hidden) set.querySelector("input:checked, input:not(:disabled)").focus(); };
   first.onclick = async () => { first.disabled = true; again = false; if (!await act({do: "go-on", round: g.round, how: s.how, words: "", text: s.text})) first.disabled = false; };
   const line = s ? adviceLine(g.decision.advice, [], {[s.how]: s.name.toLowerCase()}) : g.decision.advice.by.length ? adviceLine(g.decision.advice, [], {}) : "The checkers don't suggest one way.";
-  box.replaceChildren(el("section", null, "deal", el("h2", `Round ${g.round} didn't pass. How should it go on?`), el("p", g.decision.happened), el("p", line, "says"),
+  box.replaceChildren(el("section", null, "deal", el("h2", `Round ${g.round} didn't pass. How should it go on?`), el("p", reason, "reason"), ...(s ? [el("p", line, "says")] : []),
     el("div", null, "two", ...(s ? [choice2(first, SHORT[s.how])] : []), choice2(other, "You see every way, and can add your own words.")), form,
-    three([["How long", s && s.time ? [s.time] : []], ["What it uses", s && s.takes ? [s.takes] : []], ["Until you decide", [g.decision.meanwhile.startsWith("nothing") ? "This study waits, the others go on" : "The next round starts anyway"]]]),
-    fold(`What was wrong (${g.decision.open} left, ${g.decision.fixed.length} fixed)`, 0, el("p", g.decision.about), ...(weak.length ? [said3(weak)] : []), ...(g.decision.fixed.length ? [fold("Fixed in this round", g.decision.fixed.length, el("ul", null, "", ...g.decision.fixed.map(x => el("li", x))))] : []), el("p", g.decision.advice.why))));
+    three([["How long", s && s.time ? [s.time] : []], [s && whole(s) ? "For a new round" : "What it uses", s && s.takes ? [s.takes] : []], ["Until you decide", [g.decision.meanwhile.startsWith("nothing") ? "This study waits, the others go on" : "The next round starts anyway"]]]),
+    fold(`What was wrong (${g.decision.open} left, ${g.decision.fixed.length} fixed)`, 0, el("p", g.decision.about), el("p", g.decision.happened), ...(g.decision.reason ? [el("p", reason)] : []), ...(weak.length ? [said3(weak)] : []), ...(g.decision.fixed.length ? [fold("Fixed in this round", g.decision.fixed.length, el("ul", null, "", ...g.decision.fixed.map(x => el("li", x))))] : []), el("p", g.decision.advice.why))));
   $("needs").after(box);
 }
 function hover(e, text) { e.addEventListener("pointermove", v => { const t = $("tip"); t.textContent = text; t.hidden = false; t.style.left = Math.min(v.clientX + 12, innerWidth - t.offsetWidth - 8) + "px"; t.style.top = v.clientY + 14 + "px"; }); e.addEventListener("pointerleave", () => $("tip").hidden = true); }
@@ -991,7 +1014,7 @@ function progressOf(s) {
 }
 function status(s, next) {
   if (s.missing) return ["Its folder was not found", "wait"]; if (s.limit) return [s.limit, "wait"]; if (s.needs.length) return ["Waits for you", "wait"]; if (s.turn) return [`Working on ${s.story.part ? s.story.part.toLowerCase() : "its next round"}` + (s.paused ? ", then it pauses" : ""), "good"];
-  if (s.live.length) return ["Its experiment is running", "good"]; const at = next.indexOf(s.id), mine = chosenNext(s), o = offerOf(s); if (s.paused) return ["Paused by you" + (mine ? ". Your choice for the next round is kept" : ""), ""]; if (o) return [offerSays(o), "wait"]; if (mine && !s.paused) return [mine, "good"]; if (at >= 0) return [(["Next", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth"][at] || `Number ${at + 1}`) + " in line", ""];
+  if (s.live.length) return ["Its experiment is running", "good"]; if (s.waiting_card) return [s.waiting_card, "wait"]; const at = next.indexOf(s.id), mine = chosenNext(s), o = offerOf(s); if (s.paused) return ["Paused by you" + (mine ? ". Your choice for the next round is kept" : ""), ""]; if (o) return [offerSays(o), "wait"]; if (mine && !s.paused) return [mine, "good"]; if (at >= 0) return [(["Next", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth"][at] || `Number ${at + 1}`) + " in line", ""];
   return [s.of && s.done === s.of ? "All its stages are done" : "Not running", ""];
 }
 // one study rests, or goes on. The others are not touched
@@ -1043,25 +1066,55 @@ $("haway").dataset.part = "night"; $("hnew").dataset.part = "new"; $("haway").on
 // what is left, in a small window under the rings: one block for each AI
 function quick(on, back) { $("quick").hidden = !on; $("hlimits").setAttribute("aria-expanded", String(on)); if (!on && back) $("hlimits").focus({preventScroll: true}); }
 $("hlimits").onclick = () => quick($("quick").hidden, true); document.addEventListener("click", e => { if (!$("quick").hidden && !$("sure").open && !e.composedPath().includes($("quickat")) && !e.composedPath().includes($("sure"))) quick(false, !e.target.closest("button,a,input,select,textarea,label,summary")); });
-$("quickat").onkeydown = e => { if (e.key === "Escape" && !$("quick").hidden) { e.preventDefault(); if (keeping) { keeping = ""; same.quick = ""; quickCard(lastHome); $("quick").querySelector("[data-keep]").focus(); } else quick(false, true); } };
+$("quickat").onkeydown = e => { if (e.key === "Escape" && !$("quick").hidden) { e.preventDefault(); if (keeping) { if ($("quick").querySelector("[data-edit]")?.readOnly) return; const a = keeping; keeping = ""; same.quick = ""; quickCard(lastHome); $("quick").querySelector(`[data-keep=${a}]`).focus(); } else quick(false, true); } };
 $("quickshut").onclick = () => quick(false, true);
 $("quickall").onclick = () => { const on = $("quickmore").hidden; $("quickmore").hidden = !on; $("quickall").setAttribute("aria-expanded", String(on)); put("quickall", on ? "Fewer details" : "More details"); };
 let keeping = "", kept = null, lastHome = null;
 const resetAt = t => { if (!t) return ""; if (typeof t === "string") return "resets " + t; const d = new Date(t * 1000), n = new Date(); return "resets " + (d.toDateString() === n.toDateString() ? clockAt(t) : d - n < 6 * 864e5 ? d.toLocaleDateString("en-GB", {weekday: "short"}) + " " + clockAt(t) : d.toLocaleDateString("en-GB", {day: "numeric", month: "short"})); };
-async function keep(a, v, was) { const all = {...lastHome.plan.keep, [a]: v}; keeping = ""; if (await act({do: "plan", keep: all})) { kept = was === undefined ? null : {a, was}; if (kept) { hear(`Saved. You keep ${v}% of ${NAMES[a]}.`); const mine = kept; setTimeout(() => { mine.old = true; same.quick = ""; quickCard(lastHome); }, 2000); setTimeout(() => { if (kept === mine) { kept = null; same.quick = ""; quickCard(lastHome); } }, 10000); } } same.quick = ""; quickCard(lastHome); const b = $("quick").querySelector(`[data-keep=${a}]`); if (b && !$("quick").hidden) b.focus(); }
+async function keep(a, v, was) {
+  await api("/do", {do: "plan", ai: a, keep: {[a]: v}});
+  lastHome.plan.keep[a] = v; keeping = "";
+  kept = was === undefined ? null : {a, was};
+  if (kept) {
+    hear(`Saved. You keep ${v}% of ${NAMES[a]}.`); const mine = kept;
+    setTimeout(() => { mine.old = true; same.quick = ""; quickCard(lastHome); }, 2000);
+    setTimeout(() => { if (kept === mine) { kept = null; same.quick = ""; quickCard(lastHome); } }, 10000);
+  }
+  same.quick = ""; quickCard(lastHome);
+  const b = $("quick").querySelector(`[data-keep=${a}]`); if (b && !$("quick").hidden) b.focus();
+}
+function quickReserve(a, k) {
+  const i = el("input"), note = el("small", null, "bad");
+  i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = k; i.dataset.edit = a;
+  i.setAttribute("aria-label", `Keep for yourself, ${NAMES[a]}, percent`); note.setAttribute("role", "alert");
+  const save = async () => {
+    if (i.readOnly || keeping !== a || !i.reportValidity()) return;
+    if (+i.value === k) { keeping = ""; same.quick = ""; return quickCard(lastHome); }
+    i.readOnly = true; note.replaceChildren();
+    try { await keep(a, +i.value, k); }
+    catch (e) {
+      const retry = el("button", "Try again", "quiet"); retry.onclick = save;
+      note.replaceChildren(e.message, " ", retry);
+    } finally { i.readOnly = false; }
+  };
+  i.oninput = () => note.replaceChildren();
+  i.onblur = () => !note.childElementCount && save();
+  i.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); save(); } };
+  return el("div", null, "", el("label", null, "row", "Keep", i, "%"), note);
+}
 function quickCard(d) {
   lastHome = d; const xs = d.studies.filter(s => s.on), fable = d.studies.some(s => s.fable), read = Object.keys(NAMES).map(a => d.limits[a].now && d.limits[a].now.at).filter(Boolean), mins = read.length ? Math.floor((Date.now() / 1000 - Math.min(...read)) / 60) : null;
   put("quickread", Object.keys(NAMES).some(a => d.limits[a].reading) ? "reading..." : mins === null ? "not read yet" : mins < 1 ? "read just now" : `read ${mins} min ago`);
   if (changed("quickmore", Object.keys(NAMES).map(a => allLimits(a, d.limits[a].now && {...d.limits[a].now, rows: []}, d.limits[a].reading).map(x => x.outerHTML)))) $("quickmore").replaceChildren(...Object.keys(NAMES).map(a => el("div", null, "left " + a, el("b", NAMES[a]), ...allLimits(a, d.limits[a].now && {...d.limits[a].now, rows: []}, d.limits[a].reading))));
-  if (keeping && $("quick").contains(document.activeElement) && document.activeElement.type === "number" || !changed("quick", [d.limits, d.plan.keep, xs.map(s => s.on), fable, keeping, kept])) return;
+  if (keeping && $("quick").querySelector("[data-edit]") || !changed("quick", [d.limits, d.plan.keep, xs.map(s => s.on), fable, keeping, kept])) return;
   const at = document.activeElement, was = $("quickais").contains(at) ? [at.dataset.keep, at.dataset.sw] : null;
   $("quickais").replaceChildren(...Object.keys(NAMES).map(a => {
     const x = d.limits[a].now, k = d.plan.keep[a], n = xs.filter(s => s.on.includes(a)).length, some = n > 0 && n < xs.length, sw = el("input", null, "sw"), kid = svg("svg", {class: "kid", viewBox: "-30 -32 60 62", "aria-hidden": "true"}), top = el("div", null, "nm", el("b", NAMES[a]));
     kid.append(person(a, [0, 0], n ? "" : "asleep", [0, 0])); kid.querySelectorAll("text").forEach(t => t.remove());
     if (some) top.append(el("span", `on in ${n} of ${xs.length} studies`, "some"));
-    if (kept && kept.a === a) { if (!kept.old) top.append(el("span", "Saved", "good")); const u = el("button", "Undo", "quiet"); u.onclick = () => keep(a, kept.was); top.append(u); }
-    if (keeping === a) { const i = el("input"); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = k; i.dataset.edit = "1"; i.setAttribute("aria-label", `Keep for yourself, ${NAMES[a]}, percent`); let done = false; const save = () => { if (done || keeping !== a) return; if (!i.checkValidity()) { i.reportValidity(); return; } done = true; if (+i.value === k) { keeping = ""; same.quick = ""; quickCard(lastHome); } else keep(a, +i.value, k); }; i.onblur = save; i.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); save(); } }; top.append(el("label", null, "row", "Keep", i, "%")); }
-    else { const b = el("button", `Keep ${k}%`); b.dataset.keep = a; b.setAttribute("aria-label", `Keep ${k}% of ${NAMES[a]} for yourself. Change it`); b.onclick = () => { keeping = a; same.quick = ""; quickCard(lastHome); const i = $("quick").querySelector("[data-edit]"); i.focus(); i.select(); }; top.append(b); }
+    if (kept && !keeping && kept.a === a) { if (!kept.old) top.append(el("span", "Saved", "good")); const u = el("button", "Undo", "quiet"); u.onclick = () => keep(a, kept.was).catch(e => problem(e.message)); top.append(u); }
+    if (keeping === a) top.append(quickReserve(a, k));
+    else { const b = el("button", `Keep ${k}%`); b.dataset.keep = a; b.setAttribute("aria-label", `Keep ${k}% of ${NAMES[a]} for yourself. Change it`); b.onclick = () => { if (!keeping) { keeping = a; same.quick = ""; quickCard(lastHome); } const i = $("quick").querySelector("[data-edit]"); i.focus(); i.select(); }; top.append(b); }
     sw.type = "checkbox"; sw.setAttribute("role", "switch"); sw.dataset.sw = a; sw.setAttribute("aria-label", `${NAMES[a]} works in all studies`); sw.checked = n > 0 && !some; sw.indeterminate = some; sw.disabled = !xs.length;
     sw.onchange = async () => { const on = sw.checked; if (!on && d.studies.some(s => s.turn) && !await ask(`Switch off ${NAMES[a]} in all studies?`, ["If it is working now, its present step is lost."], "Switch off")) { sw.checked = true; return; } same.quick = ""; act({do: "switch-all", ai: a, on}); }; top.append(sw);
     const rows = (x && x.rows || []).filter(r => r.left !== null && (!/fable/i.test(r.name) || fable)).map(r => { const v = Math.round(r.left), main = ["5-hour", "Week"].includes(r.name), low = v < Math.max(20, main ? k : 0), i = el("i"), bar = el("span", null, "bar", i); i.style.width = v + "%"; if (main && k > 0) { const u = el("u"); u.style.left = `min(${k}%, 100% - 2px)`; bar.append(u); } return el("div", null, "lim" + (low ? " low" : ""), el("span", r.name === "5-hour" ? "5 hours" : r.name.replace("Week, ", "")), bar, el("b", (low ? "Low: " : "") + v + "%"), el("small", resetAt(r.resets))); });
@@ -1103,7 +1156,7 @@ function byEnd(xs) {
 }
 const SIGN = {ai: ["M12 3v3M5 9h14v10H5zM2 13v3M22 13v3", "M9 13v1.500M15 13v1.500"], pc: ["M3 5h18v11H3z", "M9 20h6M12 16v4M7 12l3-3 2 2 4-4"]};
 function groupHead(id, sign, text, n) { if (!changed(id, [text, n])) return; const g = svg("svg", {viewBox: "0 0 24 24", "aria-hidden": "true"}); g.append(...SIGN[sign].map(p => svg("path", {d: p}))); $(id).replaceChildren(g, el("span", text), ...(n ? [el("b", `(${n})`)] : [])); }
-const testEnds = p => p.state === "stuck" ? "Looks stuck" : p.state === "finishing" ? "Ends in a moment" : p.end ? `Ends at about ${oclock(p.end)}` : p.plan ? p.plan[1] < Date.now() / 1000 ? "Later than expected" : `Ends by about ${oclock(p.plan[1])}` : "No end time yet";
+const testEnds = p => p.state === "stuck" ? "" : p.state === "finishing" ? "Ends in a moment" : p.end ? `Ends at about ${oclock(p.end)}` : p.plan ? p.plan[1] < Date.now() / 1000 ? "Later than expected" : `Ends by about ${oclock(p.plan[1])}` : "No end time yet";
 // The tests that run on this PC, without any AI: the same cards, in a colour of their own
 function testCards(d, works, exps) {
   $("hexp").hidden = !exps.length; $("hrest").hidden = works.length > 0; put("hrest", works.length ? "" : "The AIs rest while it runs."); groupHead("hexphead", "pc", "Running on your PC", exps.length);
@@ -1135,7 +1188,7 @@ async function stopAll(d) {
   for (const {p, s} of exps) if (await ask("Stop the running experiment too?", [`${s.name}: ${p.about || "This test"}`, `What it has computed so far is lost${p.total ? ` (${num(p.done)} of ${num(p.total)} ${p.unit})` : ""}. You can approve it again later.`], "Stop the experiment", "Let it run")) await act({do: "stop-job", id: p.id, study: s.id});
 }
 function liveHome(d) { for (const s of d.studies) for (const p of s.live || []) { const l = $("hx" + s.id + p.id); if (!l) continue; put("he" + s.id + p.id, testEnds(p)); const bar = el("progress"); if (p.total) { bar.max = p.total; bar.value = p.done; bar.setAttribute("aria-label", "How far the experiment is"); }
-  l.replaceChildren(...(p.total ? [bar, el("p", `${num(p.done)} of ${num(p.total)} ${p.unit}. ` + (p.state === "stuck" ? `Looks stuck: nothing new for ${since(p.last)}.` : p.state === "finishing" ? "It is writing its result." : (p.done ? `Last sign of life ${since(p.last)} ago.` : "")), p.state === "stuck" ? "bad" : "")] : [el("p", liveLine(p))]), ...memoryBack(p)); } }
+  l.replaceChildren(...(p.state === "stuck" ? liveCard(p) : p.total ? [bar, el("p", `${num(p.done)} of ${num(p.total)} ${p.unit}. ` + (p.state === "finishing" ? "It is writing its result." : (p.done ? `Last sign of life ${since(p.last)} ago.` : "")))] : [el("p", liveLine(p))]), ...memoryBack(p)); } }
 // how the studies work: one setting for the line and for the time away
 let seenAt = Date.now() / 1000, draft = null, changing = false, draftOf = "";
 const WAYS = {one: ["One study", () => "All rounds go to it until it ends"], turns: ["Take turns", w => w.shares ? "By your shares" : "One round each, in your order"], batches: ["In batches", w => `For example ${w.size} rounds each, then the next`]};
@@ -1147,7 +1200,26 @@ function forecast(w, here) {
 }
 function howCard(d) {
   const w = d.work, form = !w.active || changing, now = JSON.stringify([w.active, w.how, w.main, w.others, w.many, w.size, w.order]); if (now !== draftOf) { draftOf = now; draft = null; } if (!draft) draft = {...w, order: [...w.order]}; const here = d.studies.filter(s => !s.missing); draft.order = [...draft.order.filter(i => here.some(s => s.id === i)), ...here.map(s => s.id).filter(i => !draft.order.includes(i))]; if (!here.some(s => s.id === draft.main)) draft.main = here.length ? here[0].id : null; draft.shares = w.shares;
-  if (!changed("how", [w.active, w.how, w.main, w.size, w.cost, changing, draft, d.plan.shares.map(s => s.share), here.map(s => [s.id, s.name, s.of, s.busy])])) return; const nm = id => (here.find(s => s.id === id) || {}).name || "";
+  if (!changed("how", [w.active, w.how, w.main, w.size, w.cost, changing, draft, d.plan.shares.map(s => s.share), here.map(s => [s.id, s.name, s.of, s.busy, s.paused, s.can_work]), w.on])) return; const nm = id => (here.find(s => s.id === id) || {}).name || "";
+  const can = s => !s.paused && s.can_work !== false;
+  if (!here.length || !here.some(can) && !w.active) {
+    const buttons = [];
+    if (!here.length) {
+      const b = el("button", "New study", "main");
+      b.onclick = () => openPart("new", true, "newname"); buttons.push(b);
+    }
+    if (w.on) {
+      const b = stopper("Pause automatic starts");
+      b.onclick = () => act({do: "work-pause"}); buttons.push(b);
+    }
+    $("howform").hidden = true; $("howline").hidden = false; $("howline").replaceChildren(...buttons);
+    $("how").hidden = !buttons.length;
+    return;
+  }
+  $("how").hidden = false;
+  const main = here.find(s => s.id === draft.main);
+  const blocked = !w.active && draft.how === "one" && (main.close || !draft.others && !can(main));
+  $("howgo").hidden = blocked;
   $("howline").hidden = form; $("howform").hidden = !form; $("howback").hidden = !w.active; put("howgo", w.active ? "Save" : "Start");
   if (!form) { const a = el("button", "Change"), b = stopper("Pause automatic starts"); a.onclick = () => { changing = true; draft = null; howCard(d); $("ways").querySelector("input:checked").focus(); }; b.onclick = () => act({do: "work-pause"});
     $("howline").replaceChildren(el("div", null, "", el("p", null, "", el("b", WAYS[w.how][0] + ": "), w.how === "one" ? `${nm(w.main)} goes first.` : w.how === "turns" ? WAYS.turns[1](w) + "." : `${count(w.size, "round")} each, then the next.`), el("small", "If an AI runs low, Trio asks you first. For nights, use While I'm away.")), el("div", null, "row", a, b)); return; }
@@ -1166,7 +1238,7 @@ function howCard(d) {
     if (w.shares) { const list = el("div"), all = hundred(d.plan.shares.map(s => +s.share || 0)); list.id = "sharelist"; list.append(...d.plan.shares.map((s, n) => { const i = key(el("input"), "share" + s.id); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = all[n]; i.dataset.id = s.id; i.setAttribute("aria-label", `Share of ${s.name}, percent`); i.onchange = () => { const xs = [...list.querySelectorAll("input")]; if (!i.checkValidity()) return; hundred(xs.map(x => +x.value || 0), n).forEach((v, j) => xs[j].value = v); act({do: "plan", shares: Object.fromEntries(xs.map(x => [x.dataset.id, +x.value]))}); }; return el("label", null, "", el("span", s.name), el("span", null, "row", i, "%", el("small", s.used === null ? "" : `had ${s.used}% in 7 days`))); })); more.push(list, el("small", "The study that is furthest below its share works next.", "note")); }
   }
   if (!w.on && here.some(s => s.busy)) more.push(el("small", "Runs that you started with a fixed number of rounds become part of this. The round that runs now goes on, and nothing runs twice.", "note"));
-  if (here.length > 1) { const p = el("p", forecast(draft, here), "note"); p.id = "howwill"; more.push(p); }
+  if (here.length > 1) { const p = el("p", blocked ? "This study can’t start yet. Choose another study." : forecast(draft, here), "note"); p.id = "howwill"; more.push(p); }
   $("howmore").replaceChildren(...more); const c = w.cost[0]; put("howcost", "Rounds run until you pause. " + (c ? `A round takes about ${c.takes}% of ${who(c.ai)}'s week, enough for about ${c.rounds} more.` : "How much a round takes is not known yet."));
   if (at) { const e = [...$("howform").querySelectorAll("[data-k]")].find(e => e.dataset.k === at); if (e && !e.disabled) e.focus({preventScroll: true}); else if (e) (e.parentElement.querySelector("button:enabled") || $("howgo")).focus({preventScroll: true}); }
 }
@@ -1181,7 +1253,7 @@ function tidyCard(d) {
     el("label", null, "row", "It uses only AIs with at least", n, "% of their week left")]));
   if (at) box.querySelector(`[data-k="${at}"]`)?.focus({preventScroll: true});
 }
-$("howform").onsubmit = async e => { e.preventDefault(); const {how, main, others, many, size, order} = draft; await act({do: "work", how, others, many, size, order, on: !draft.active, ...(how === "one" ? {main} : {})}); changing = false; draft = null; same.how = same.home = ""; look(); };
+$("howform").onsubmit = async e => { e.preventDefault(); if ($("howform").hidden || $("howgo").hidden) return; const {how, main, others, many, size, order} = draft; await act({do: "work", how, others, many, size, order, on: !draft.active, ...(how === "one" ? {main} : {})}); changing = false; draft = null; same.how = same.home = ""; look(); };
 $("howback").onclick = () => { changing = false; draft = null; same.how = ""; same.home = ""; look(); };
 // what was fixed since this morning and in the night before, or the other way round
 function fixedLine(d) {
@@ -1207,6 +1279,24 @@ function sinceCard(d) {
   $("since").replaceChildren(el("div", null, "row head2", el("h2", "Since you were last here"), b), el("ul", null, "", ...xs.slice(0, 8).map(row)), ...(xs.length > 8 ? [el("small", `And ${xs.length - 8} more, in the studies.`)] : []));
 }
 document.addEventListener("visibilitychange", () => { if (house && !document.hidden) { same.home = ""; look().catch(() => {}); } });
+let moreNeeds = false;
+function groupNeeds(rows) {
+  const groups = new Map();
+  for (const n of rows) {
+    if (!groups.has(n.text)) groups.set(n.text, []);
+    groups.get(n.text).push(n);
+  }
+  return [...groups].flatMap(([text, group]) => [
+    ...(group.length > 1 ? [el("li", text)] : []),
+    ...group.map(n => {
+      const b = el("button", n.go === "say" ? "Answer" : n.go ? "Read and decide" : "Open", "main");
+      b.setAttribute("aria-label", b.textContent + ": " + n.name); b.onclick = () => go(n.id, n.hand ? "hand" : n.go);
+      return el("li", null, "", el("span", null, "", el("b", n.name), group.length === 1 ? ": " + text : "", files(n)),
+        ...(n.decision ? [lowInfo(n)] : []), n.retry ? retry(n, n.id) : n.ask ? asks(n, {study: n.id}) : b,
+        ...(n.also || []).flatMap(x => [el("span", x.text), x.retry ? retry(x, n.id) : ""]));
+    })
+  ]);
+}
 function homeView(d) {
   homeWork = d.work; sinceCard(d);
   queueMicrotask(() => liveHome(d)); for (const s of d.studies) if (s.ended) hasEnded(s.id, s.name, s.ended, !document.hidden); d.studies.forEach(s => { s.live = s.live || []; });
@@ -1214,9 +1304,16 @@ function homeView(d) {
   const needs = d.needs, w = d.work, main = w.how === "one" ? d.studies.find(s => s.id === w.main && !s.missing) : null, next = upNext(d), stopped = w.ended && !w.on;
   $("needs").classList.toggle("some", needs.length > 0 || stopped); $("needs").hidden = !needs.length && !stopped; put("needshead", "Needs you"); const total = needs.length + stopped; put("hneeds", total ? count(total, "thing needs you", "things need you") : "✓ Nothing needs you"); $("hneeds").classList.toggle("some", total > 0);
   trioTitle("Research", total);
-  const over = () => { const b = el("button", "Choose what comes next", "main"); b.onclick = () => { $("how").scrollIntoView({block: "center"}); $("ways").querySelector("input:checked").focus({preventScroll: true}); }; return el("li", null, "", el("span", (main ? `${main.name} has reached its last stage` : "All stages of all studies are done") + ", so no new rounds start. Choose which study is next."), ...(main && main.close ? [decision(main.close), wayList(main.close.ways), later(main.close)] : []), b); };
-  $("needslist").replaceChildren(...needs.map(n => { const b = el("button", n.go === "say" ? "Answer" : n.go ? "Read and decide" : "Open", "main"); b.setAttribute("aria-label", b.textContent + ": " + n.name); b.onclick = () => go(n.id, n.hand ? "hand" : n.go); return el("li", null, "", el("span", null, "", el("b", n.name + ": "), n.text, files(n)), ...(n.decision ? [lowInfo(n)] : []), n.retry ? retry(n, n.id) : n.ask ? asks(n, {study: n.id}) : b,
-    ...(n.also || []).flatMap(x => [el("span", x.text), x.retry ? retry(x, n.id) : ""])); }), ...(stopped ? [over()] : []));
+  const over = () => { const b = el("button", "Choose what comes next", "main"); b.onclick = () => { if ($("howform").hidden) return openPart("new", true, "newname"); $("how").scrollIntoView({block: "center"}); $("ways").querySelector("input:checked").focus({preventScroll: true}); }; return el("li", null, "", el("span", (main ? `${main.name} has reached its last stage` : "All stages of all studies are done") + ", so no new rounds start. Choose which study is next."), ...(main && main.close ? [decision(main.close), wayList(main.close.ways), later(main.close)] : []), b); };
+  const listNeeds = () => {
+    const show = el("button", moreNeeds ? "Show fewer" : `and ${total - 3} more`, "quiet");
+    show.setAttribute("aria-expanded", String(moreNeeds));
+    show.onclick = () => { moreNeeds = !moreNeeds; listNeeds().focus({preventScroll: true}); };
+    $("needslist").replaceChildren(...groupNeeds(moreNeeds ? needs : needs.slice(0, 3)),
+      ...(stopped && (moreNeeds || needs.length < 3) ? [over()] : []), ...(total > 3 ? [el("li", null, "", show)] : []));
+    return show;
+  };
+  listNeeds();
   homeStudies = d.studies; homeCost = d.cost; fixedLine(d); place(d); nowCard(d); howCard(d); tidyCard(d); tiles(d); nightCard(d); scoutCard(d.scout); shelf(d.library);
   if (knew !== null) for (const n of needs) if (!knew.has(n.id + n.text) && canNotify && Notification.permission === "granted" && document.hidden) new Notification("Trio: " + n.name, {body: n.text}); knew = new Set(needs.map(n => n.id + n.text));
   const at = document.activeElement && document.activeElement.dataset.study, held = document.activeElement && document.activeElement.dataset.hold; const low = d.studies.filter(s => !placed.has(s.id)), inLine = s => { const i = d.work.line.indexOf(s.id); return i < 0 ? 999 : i; }, rest = low.filter(s => s !== main).sort((a, b) => inLine(a) - inLine(b)); mainCard(low.includes(main) ? main : null, next); put("othershead", rest.length < d.studies.length ? "Other studies" : "Studies"); $("others2").hidden = !rest.length && ![...backs.values()].some(x => x.off);
@@ -1310,6 +1407,8 @@ function nightRows(d) {
   const paused = d.studies.filter(s => !s.missing && s.paused);
   $("nightpaused").replaceChildren(...(paused.length ? [el("h3", "Paused")] : []), ...paused.map(s => el("div", null, "row", s.name, hold(s))));
   $("nightlist").replaceChildren(...order.map((id, n) => { const s = ok.find(s => s.id === id), c = el("input"); c.type = "checkbox"; c.value = id; c.checked = !off.has(id); return el("div", null, "row", el("label", null, "", c, s.name)); }));
+  const check = () => { $("nightform").querySelector("button.main").disabled = !$("nightlist").querySelector("input:checked"); };
+  $("nightlist").onchange = check; check();
 }
 function nightFaults(d) {
   const off = new Set([...$("nightfaults").querySelectorAll("input:not(:checked)")].map(i => i.value)), tooSmall = $("nightsmall").checked, some = d.studies.filter(s => !s.missing && !s.paused && (s.faults.n || tooSmall && s.faults.small)), on = $("nightclean").checked;

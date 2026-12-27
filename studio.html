@@ -696,7 +696,7 @@ function shelf(){
 }
 const SAMES=["about","music","audience","format","languages"], sameDirty=()=>view==="project"&&!!here&&!$("sameSave").disabled;
 async function away(){  // from a film, or from the fields of a project, to another place
-  if(busy||view==="film"&&!await canLeave()||sameDirty()&&!await confirmAction("Leave unsaved edits?","“The same in every film” has changes that are not saved.","Leave without saving"))return false;
+  if(busy||!await canLeave())return false;
   ++navigation;const h=here;sameOf=null;if(view==="film"){player.pause();setFilm(empty());dirty=false;here=h;}message();return true;
 }
 async function openProject(id){if(!await away())return;here=id;place("project");history.replaceState(null,"","#p-"+(id||"other"));lastShelf="";shelf();trioTitle("Studio, "+(project(id)?.name||"Other films"));scrollTo(0,0);}
@@ -708,8 +708,16 @@ function askName(title,now=""){
 $("newProject").onclick=async()=>{const name=await askName("New project");if(!name)return;try{const d=await request({do:"project-new",name});await refresh();await openProject(d.id);}catch(e){fail(e);}};
 $("rename").onclick=async()=>{const name=await askName("Rename this project",project(here).name);if(!name)return;try{await request({do:"project-save",id:here,name});await refresh();trioTitle("Studio, "+name);}catch(e){fail(e);}};
 for(const k of SAMES)$("same-"+k).oninput=()=>{$("sameSave").disabled=false;$("sameSaid").textContent="Not saved yet";};
-$("sameSave").onclick=async()=>{try{await request({do:"project-save",id:here,same:Object.fromEntries(SAMES.map(k=>[k,$("same-"+k).value]))});$("sameSave").disabled=true;$("sameSaid").textContent="Saved";await refresh();}catch(e){fail(e);}};
+$("sameSave").onclick=async()=>{
+  const id=here,same=Object.fromEntries(SAMES.map(k=>[k,$("same-"+k).value]));
+  try{
+    await request({do:"project-save",id,same});
+    if(here===id&&SAMES.every(k=>$("same-"+k).value===same[k])){$("sameSave").disabled=true;$("sameSaid").textContent="Saved";}
+    await refresh();
+  }catch(e){fail(e);}
+};
 $("putAway").onclick=async()=>{
+  if(!await canLeave())return;
   const p=project(here);if(!await confirmAction("Remove the project “"+p.name+"”?",(p.films?"No film is deleted. "+(p.films===1?"Its film moves":"Its "+p.films+" films move")+" to “Other films”. ":"It has no films. ")+"What you wrote under “The same in every film” moves to the folder studio-trash.","Remove project",false,true))return;
   try{await request({do:"project-away",id:p.id});$("sameSave").disabled=true;await refresh();await openShelf();}catch(e){fail(e);}
 };
@@ -747,13 +755,13 @@ async function refresh(){
   if(planner)await planner.refresh();
 }
 function canLeave(){
+  if(sameDirty())return confirmAction("Leave unsaved edits?","“The same in every film” has changes that are not saved.","Leave without saving");
   return !dirty||confirmAction("Leave unsaved edits?","Save your changes first to keep them in this film.","Leave without saving");
 }
 async function openFilm(id){
   if(busy||view==="film"&&id&&id===saved?.id)return;
-  if(view==="project"&&sameDirty()&&!await away())return;
   const n=++navigation;
-  if(!id){if(view!=="film"||await canLeave()){const s=project(here)?.same,p=empty();if(s){for(const k of ["audience","languages","format"])if(s[k])p[k]=s[k];p.cut.music=s.music;}setFilm(p);}return;}
+  if(!id){if(await canLeave()){const s=project(here)?.same,p=empty();if(s){for(const k of ["audience","languages","format"])if(s[k])p[k]=s[k];p.cut.music=s.music;}setFilm(p);}return;}
   const d=await request(null,{id});
   if(n===navigation && !busy && await canLeave())setFilm(d.film,false,d.media);
 }
@@ -982,7 +990,7 @@ $("mark").onclick=()=>{
   if(n.value.length+mark.length+1>n.maxLength)return message("Review notes are full.",true);
   n.value+=(n.value?"\n":"")+mark;n.focus();modified();
 };
-addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue="";}});
+addEventListener("beforeunload",e=>{if(dirty||sameDirty()){e.preventDefault();e.returnValue="";}});
 addEventListener("pagehide",()=>{player.pause();bed.pause();});
 // what is left of each plan, small. The first page has all of it
 async function rings(){

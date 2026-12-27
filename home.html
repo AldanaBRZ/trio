@@ -27,7 +27,7 @@ button.quiet{background:none;border-color:transparent;padding:2px 7px;font-weigh
 .lim{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:0 10px;align-items:center;padding:3px 0;font-size:14px}.lim b{min-width:38px;text-align:right}.lim small{grid-column:2/-1}.lim.low b{color:var(--low)}
 .what{font-size:13px;color:var(--accent);font-weight:600;padding-top:3px}#latest .line{grid-template-columns:auto minmax(0,1fr)}#latest .line span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #pc dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 14px;margin:0}#pc dt{color:var(--dim)}#pc dd{margin:0;overflow-wrap:anywhere}
-#alert{color:var(--bad)}dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px 24px;width:min(640px,94vw)}dialog::backdrop{background:#12142480}#set section{padding:12px 0;border-top:1px solid var(--line);display:grid;gap:8px}.pick{display:grid;grid-template-columns:78px minmax(0,1fr) auto;gap:8px;align-items:center}.pick select,.pick input{width:100%;min-width:0}ul{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 12px}.yes::before{content:"✓ ";color:var(--good);font-weight:700}.no::before{content:"– ";color:var(--low);font-weight:700}
+#alert,.saveError{color:var(--bad)}.saveError{display:block;overflow-wrap:anywhere;grid-column:1/-1}.saveError:empty{display:none}.saveError button{margin-left:5px}.reserve{min-width:0}dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px 24px;width:min(640px,94vw)}dialog::backdrop{background:#12142480}#set section{padding:12px 0;border-top:1px solid var(--line);display:grid;gap:8px}.pick{display:grid;grid-template-columns:78px minmax(0,1fr) auto;gap:8px;align-items:center}.pick select,.pick input{width:100%;min-width:0}ul{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 12px}.yes::before{content:"✓ ";color:var(--good);font-weight:700}.no::before{content:"– ";color:var(--low);font-weight:700}
 @media(max-width:820px){body{padding:12px}.three{grid-template-columns:minmax(0,1fr)}.need{grid-template-columns:minmax(0,1fr)}.need>*{justify-self:start}.head{flex-wrap:wrap}.head>div{min-width:150px}}
 body.loading>:not(#loading):not(#alert){display:none!important}
 </style></head><body class="loading">
@@ -173,10 +173,47 @@ function progress(d) { const b = d.modes.map(c => c.bar).find(Boolean); if (!b |
   $("filmbar").parentNode.hidden = !Number.isFinite(b.done);
   const value = Math.max(0, Math.min(100, Math.round(100 * (b.done || 0))));
   $("filmbar").style.width = value + "%"; $("filmbar").parentNode.setAttribute("aria-valuenow", value); const t = (b.of ? `Step ${b.number} of ${b.of}: ${b.step[0].toLowerCase()}${b.step.slice(1)}.` : b.step + ".") + (b.end ? ` Ready at about ${five(b.end)}.` : ""); if ($("filmsays").textContent !== t) $("filmsays").textContent = t; }
-async function keep(a, v) { editing = ""; same.left = ""; await act("/do", {do: "plan", keep: {...Object.fromEntries(last.left.map(x => [x.ai, x.keep])), [a]: v}}); draw1(); }
+function reserve(x, inline = false) {
+  const i = named(el("input"), "keep" + x.ai), mark = el("span", "%"), note = el("small", null, "saveError");
+  i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = x.keep;
+  i.setAttribute("aria-label", `Keep for yourself, ${x.name}, percent`); note.setAttribute("role", "alert");
+  const close = () => { editing = ""; same.left = ""; draw1(); };
+  const save = async () => {
+    if (i.readOnly || inline && editing !== x.ai || !i.reportValidity()) return;
+    if (inline && +i.value === last.left.find(y => y.ai === x.ai).keep) return close();
+    i.readOnly = true; note.replaceChildren(); mark.textContent = "% …";
+    try {
+      await api("/do", {do: "plan", ai: x.ai, keep: {[x.ai]: +i.value}});
+      i.defaultValue = i.value; mark.textContent = "% ✓";
+      last.left.find(y => y.ai === x.ai).keep = +i.value;
+      if (inline) close();
+      look().catch(() => {});
+    } catch (e) {
+      const retry = el("button", "Try again", "quiet"); retry.onclick = save;
+      mark.textContent = "%"; note.replaceChildren(e.message, retry);
+    } finally { i.readOnly = false; }
+  };
+  i.oninput = () => { mark.textContent = "%"; note.replaceChildren(); };
+  i.onblur = () => { if (!note.childElementCount && (inline || i.value !== i.defaultValue)) save(); };
+  i.defaultValue = x.keep;
+  i.onkeydown = e => {
+    if (e.key === "Enter") { e.preventDefault(); save(); }
+    if (inline && e.key === "Escape" && !i.readOnly) { e.preventDefault(); close(); }
+  };
+  return inline ? el("div", null, "reserve", el("label", null, "", "Keep", i, mark), note)
+    : el("div", null, "pick", el("span", x.name), i, mark, note);
+}
 function plan(x) {
-  let mine; if (editing === x.ai) { const i = named(el("input"), "keep" + x.ai); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = x.keep; i.setAttribute("aria-label", `Keep for yourself, ${x.name}, percent`); let done = false; const save = () => { if (done) return; if (!i.checkValidity()) return i.reportValidity(); done = true; +i.value === x.keep ? (editing = "", same.left = "", draw1()) : keep(x.ai, +i.value); }; i.onblur = save; i.onkeydown = e => { if (e.key === "Enter") save(); if (e.key === "Escape") { done = true; editing = ""; same.left = ""; draw1(); } }; mine = el("label", null, "", "Keep", i, "%"); }
-  else { mine = named(el("button", `You keep ${x.keep}%`, "quiet"), "keep" + x.ai); mine.setAttribute("aria-label", `You keep ${x.keep}% of ${x.name}. Change it`); mine.onclick = () => { editing = x.ai; same.left = ""; draw1(); const i = $("left").querySelector("input"); i.focus(); i.select(); }; }
+  let mine;
+  if (editing === x.ai) mine = reserve(x, true);
+  else {
+    mine = named(el("button", `You keep ${x.keep}%`, "quiet"), "keep" + x.ai);
+    mine.setAttribute("aria-label", `You keep ${x.keep}% of ${x.name}. Change it`);
+    mine.onclick = () => {
+      if (!editing) { editing = x.ai; draw1(); }
+      const i = $("left").querySelector("input"); i.focus(); i.select();
+    };
+  }
   const rows = x.rows.map(r => { const i = el("i"), u = x.keep > 0 && r.name === "Week" && el("u"), bar = el("span", null, "bar", i, u), low = r.left < Math.max(20, u ? x.keep : 0); i.style.width = r.left + "%"; if (u) { u.style.left = `min(${x.keep}%, 100% - 2px)`; u.title = "What you keep"; } return el("div", null, "lim" + (low ? " low" : ""), el("span", r.name), bar, el("b", (low ? "Low: " : "") + r.left + "%"), el("small", !r.resets || r.resets < Date.now() / 1000 ? "" : typeof r.resets === "string" ? "Full again " + r.resets : `Full again ${day(r.resets) === day(Date.now() / 1000) ? "at " : ""}${when(r.resets)}`)); });
   return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine), ...(rows.length ? rows : [el("p", x.reading ? "Reading what is left..." : "What is left: not reported", "dim")]), x.rounds !== null && el("p", x.rounds ? `Runs out first: enough for about ${x.rounds} more ${x.rounds === 1 ? "round" : "rounds"}` : "Runs out first: not enough for another round", "what"), x.credit && el("p", x.credit, "dim"));
 }
@@ -186,13 +223,34 @@ function needButton(x) {
   b.onclick = async () => { b.disabled = true; if (await act("/do", {do: "retry", id: x.retry, study: x.at})) link("", "", x.path, x).click(); b.disabled = false; };
   return b;
 }
+function groupNeeds(rows) {
+  const groups = new Map();
+  for (const x of rows) {
+    const reason = x.mode + " · " + x.text;
+    if (!groups.has(reason)) groups.set(reason, []);
+    groups.get(reason).push(x);
+  }
+  return [...groups].flatMap(([reason, group]) => [
+    ...(group.length > 1 ? [el("p", reason)] : []),
+    ...group.map(x => {
+      const key = "need" + x.path + x.at, b = named(needButton(x), key);
+      b.setAttribute("aria-label", b.textContent + " · " + x.who);
+      const name = el("span", null, "", group.length === 1 && el("small", x.mode + ": "), el("b", x.who), group.length === 1 && ", " + x.text);
+      return el("div", null, "need", name, b,
+        ...(x.also || []).flatMap((n, i) => [el("span", n.short), n.retry && named(needButton({...x, ...n}), key + "-" + i)]));
+    })
+  ]);
+}
 function draw1() {
-  const d = last, n = d.needs, keep = Math.max(3, n.filter(x => x.approval).length), shown = more ? n : n.slice(0, keep);
+  const d = last, n = d.needs, shown = more ? n : n.slice(0, 3);
   welcome(d); $("needs").hidden = !n.length; trioTitle("", n.length);
-  draw("needs", [n, more], () => [el("h2", "Needs you"), ...shown.map((x, k) => el("div", null, "need", el("span", null, "", el("small", x.mode + ": "), el("b", x.who), ", " + x.text), named(needButton(x), "need" + k),
-    ...(x.also || []).flatMap((n, i) => [el("span", n.short), n.retry && named(needButton({...x, ...n}), "need" + k + "-" + i)]))), n.length > keep && (() => { const b = named(el("button", more ? "Show fewer" : `${n.length - keep} more`, "quiet"), "more"); b.onclick = () => { more = !more; draw1(); }; return b; })()]);
+  draw("needs", [n, more], () => {
+    const b = named(el("button", more ? "Show fewer" : `and ${n.length - 3} more`, "quiet"), "more");
+    b.setAttribute("aria-expanded", String(more)); b.onclick = () => { more = !more; draw1(); };
+    return [el("h2", "Needs you"), ...groupNeeds(shown), n.length > 3 && b];
+  });
   draw("modes", d.modes.map(c => ({...c, bar: c.bar && [c.bar.at, c.bar.round]})), () => d.modes.map(mode)); progress(d);
-  if (!(editing && $("left").contains(document.activeElement))) draw("left", [d.left.map(x => ({...x, read: 0})), editing], () => d.left.map(plan));
+  if (!editing || !$("left").querySelector("input")) draw("left", [d.left.map(x => ({...x, read: 0})), editing], () => d.left.map(plan));
   const read = d.left.map(x => x.read).filter(Boolean), m = read.length ? Math.floor((Date.now() / 1000 - Math.min(...read)) / 60) : null, t = m === null ? "" : m < 1 ? "read just now" : `read ${m} min ago`; if ($("read").textContent !== t) $("read").textContent = t;
   draw("latest", [d.latest, day(Date.now() / 1000)], () => [el("h2", "Recent activity"), ...(d.latest.length ? d.latest.map((x, k) => { const a = named(link(null, "line", x.path, x), "new" + k); a.append(el("small", when(x.when)), el("span", null, "", el("b", x.who), "  " + x.text)); a.title = x.text; return a; }) : [el("p", "Nothing yet.", "dim")])]);
   const p = d.pc, local = p.tools.filter(x => !x.plan), gone = local.filter(x => !x.ready), plans = p.tools.filter(x => x.plan).map(x => x.name);
@@ -254,13 +312,39 @@ function credit(c) {
 async function settings() {
   const box = $("setbody"); box.replaceChildren(el("p", "Reading...", "dim")); if (!$("set").open) $("set").showModal(); let c; try { c = await api("/front?settings=1"); } catch (e) { box.replaceChildren(el("p", e.message)); return; }
   const models = el("section", null, "", el("h3", "Models"), el("small", "For the main work, in all studies. Each study's own page also has the effort and the model for easy work."));
-  for (const a in NAMES) { const x = c[a], ids = Object.values(x.studies).map(s => s.model), one = new Set(ids).size === 1, s = el("select"); s.setAttribute("aria-label", "Model of " + NAMES[a]);
-    if (!one) s.append(new Option(ids.length ? "Not the same in all studies" : "No study yet", "")); for (const m of [...new Set([...(one ? ids : []), ...x.list.map(m => m.id)])]) s.append(new Option(m, m)); s.value = one ? ids[0] : ""; s.disabled = !x.list.length || !ids.length; const was = s.value;
-    s.onchange = async () => { const m = x.list.find(y => y.id === s.value), n = Object.keys(x.studies).length; if (!m || !await ask(`Use ${m.id} in all ${n} studies?`, "It begins with the next step. A step that runs now goes on as it is.", "Use it")) { s.value = was; return; }
-      try { for (const [id, y] of Object.entries(x.studies)) await api("/do", {study: id, do: "models", ai: a, ...y, model: m.id, effort: m.efforts.includes(y.effort) ? y.effort : m.efforts[m.efforts.length - 1]}); problem(""); } catch (e) { problem(e.message); } settings(); };
-    models.append(el("label", null, "pick", el("span", NAMES[a]), s)); }
+  for (const a in NAMES) {
+    const x = c[a], names = c.names || {}, all = Object.keys(names), ids = all.map(id => x.studies[id]?.model);
+    const s = el("select"), report = el("div"), retry = el("button", "Try the others again", "quiet");
+    report.setAttribute("role", "status"); s.setAttribute("aria-label", "Model of " + NAMES[a]);
+    let was = ids[0] && ids.every(id => id === ids[0]) ? ids[0] : "";
+    const mixed = new Option(all.length ? "Not the same in all studies" : "No study yet", "");
+    s.append(mixed); mixed.disabled = true;
+    for (const m of new Set([was, ...x.list.map(m => m.id)])) if (m) s.append(new Option(m, m));
+    s.value = was; s.disabled = !x.list.length || !all.length;
+    s.onchange = async () => {
+      const model = s.value;
+      if (!await ask(`Use ${model} in all ${all.length} studies?`, "It begins with the next step. A step that runs now goes on as it is.", "Use it")) { s.value = was; return; }
+      const outcomes = new Map();
+      async function apply() {
+        const studies = all.filter(id => !outcomes.get(id)?.ok);
+        s.disabled = true; report.replaceChildren("Checking the studies…");
+        try {
+          const rows = await api("/do", {do: "models-all", ai: a, model, studies});
+          for (const row of rows) outcomes.set(row.id, row);
+        } catch (e) {
+          for (const id of studies) outcomes.set(id, {ok: false, text: e.message});
+        }
+        const done = all.filter(id => outcomes.get(id)?.ok).length;
+        s.value = was = done === all.length ? model : done ? "" : was;
+        s.disabled = false;
+        report.replaceChildren(...all.map(id => el("p", names[id] + ": " + outcomes.get(id).text)), done < all.length && retry || "");
+      }
+      retry.onclick = apply; await apply();
+    };
+    models.append(el("label", null, "pick", el("span", NAMES[a]), s), report);
+  }
   const mine = el("section", null, "", el("h3", "What you keep for yourself"), el("small", "This counts for the week. Below it, Trio asks you before it goes on. The 5-hour limit is used in full, because it is soon full again."));
-  for (const x of last.left) { const i = el("input"), s = el("span", "%"); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = x.keep; i.onchange = async () => { if (!i.reportValidity()) return; await keep(x.ai, +i.value); s.textContent = "% ✓"; }; mine.append(el("label", null, "pick", el("span", x.name), i, s)); }
+  for (const x of last.left) mine.append(reserve(x));
   for (const a in NAMES) if (c[a].asks) { const i = el("input"), s = el("span"); i.maxLength = 30; i.value = last.left.find(x => x.ai === a).plan; i.placeholder = "for example Pro"; i.onchange = async () => { if (await act("/do", {do: "plan-name", ai: a, name: i.value})) s.textContent = "✓"; }; mine.append(el("small", `${NAMES[a]}'s tool does not say the name of your plan. You can write it here.`), el("label", null, "pick", el("span", NAMES[a]), i, s)); }
   const tools = el("section", null, "", el("h3", "Connected"), el("ul", null, "", ...last.pc.tools.map(x => el("li", x.name + (x.plan ? ", on your plan" : x.ready ? ", on this PC" : ", not found"), x.ready ? "yes" : "no"))));
   const name = el("input");

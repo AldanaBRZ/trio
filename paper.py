@@ -236,7 +236,7 @@ def plan_fixed(T, s, commit="HEAD"):
     if not s.git("ls-tree", commit, "--", PLAN):
         return None
     blob = s.git("rev-parse", f"{commit}:{PLAN}").strip()
-    for p in sorted((s.meta / "rounds").glob("*.json")):
+    for p in T.round_files(s.meta):
         r = T.read_json(p, {})
         if r.get("passed") and s.git("ls-tree", r["commit"], "--", PLAN) and s.git("rev-parse", f"{r['commit']}:{PLAN}").strip() == blob:
             return r["round"] if r.get("rule") == "full" and checkers(r) > 1 else None
@@ -401,7 +401,7 @@ def stage(T, s):
 def looks(T, s):
     """How many first looks each gap has had, by the rounds that passed with one."""
     out = {}
-    for p in sorted((s.meta / "rounds").glob("*.json")):
+    for p in T.round_files(s.meta):
         r = T.read_json(p, {})
         if r.get("rule") == "first" and r.get("passed") and (g := (r.get("first") or {}).get("gap")):
             out[g] = out.get(g, 0) + 1
@@ -504,7 +504,7 @@ def due(T, s, final=False, verified=None):
     have, out = {}, []
     for x in lines(s.meta):
         have[x["id"]] = x
-    for p in sorted((s.meta / "rounds").glob("*.json")):
+    for p in T.round_files(s.meta):
         r = T.read_json(p, None)
         if r and r.get("proposals"):
             got = of_round(r)

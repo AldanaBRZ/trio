@@ -3463,11 +3463,11 @@ n.run()
         self.s.pause(True)
         trio.change_plan(work=trio.work() | {"on": True})
         d = self.h.look()
-        self.assertEqual((d["idle"], d["work"]["active"]), ("All studies are paused.", False))
+        self.assertEqual((d["idle"], d["work"]["active"]), ("This study is paused. Press Go on to continue.", False))
         self.s.pause(False)
         s = self.h.look()["studies"][0]
         s["needs"] = [{"go": "goon"}]
-        self.assertEqual(trio.front.idle([s], d["work"]), "Waits for your choice in study.")
+        self.assertEqual(trio.front.idle([s], d["work"]), "Open study and choose how to go on.")
         t = time.time() + 3600
         trio.write_json(self.s.meta / "waits.json", [{"ai": "claude", "resets": t}])
         self.assertEqual(self.p.limit(self.s, True), "Waits for Claude's limit, until about " + trio.when(t) + ".")

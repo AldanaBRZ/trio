@@ -440,8 +440,7 @@ class Story:
             if x["status"] == "running":
                 return ("The test is running on your PC." if name == "This test" else f"{name} Running on your PC.",
                         "Its results go into the study before the next round. Other studies can work meanwhile.")
-            return ("The test is waiting for the graphics card." if name == "This test" else f"{name} Waiting for the graphics card.",
-                    (x["why"][0].upper() + x["why"][1:] + ". " if x["why"] else "") + "It starts by itself.")
+            return card_wait(x)
         if not busy:
             if self.paused:
                 return "This study is paused.", "Nothing starts until you press Go on."
@@ -845,6 +844,13 @@ def asks(e):
     """The question of an experiment, if the AIs gave a short one."""
     q = few(e.get("asks"), 16)
     return q if q.endswith("?") else ""
+
+
+def card_wait(x):
+    """The supervisor still holds this approved test while it waits for the graphics card."""
+    name, why = x.get("name", "This test"), x.get("why")
+    return ("The test is waiting for the graphics card." if name == "This test" else f"{name} Waiting for the graphics card.",
+            (why[0].upper() + why[1:] + ". " if why else "") + "It starts by itself when the card is free.")
 
 
 def test_name(e):

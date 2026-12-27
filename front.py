@@ -13,30 +13,53 @@ def idle(here, w):
     """What keeps the next round from starting, in the order the studies get their turn."""
     if not here:
         return "Start with a new study."
+    for s in here:  # an approved test can start even when rounds are paused
+        if s.get("waiting_card"):
+            return f"{s['name']}: {s['waiting_card']}"
     by = {s["id"]: s for s in here}
-    line = [by[i] for i in w["line"] if i in by and not by[i].get("paused")]
+    then = "" if w["on"] else " Then press Start for automatic rounds."
     if all(s.get("paused") for s in here):
-        return "All studies are paused."
+        if len(here) == 1:
+            return "This study is paused. Press Go on to continue." + then
+        return ("Both" if len(here) == 2 else "All") + " studies are paused. Press Go on in one of them." + then
+    line = [by[i] for i in w["line"] if i in by and not by[i].get("paused")]
+    if w.get("how") == "one" and (main := by.get(w.get("main"))):
+        if main.get("close"):
+            return f"{main['name']} has finished. Choose another study or start a new one."
+        if not w.get("others", True):
+            if main.get("paused"):
+                return f"Press Go on in {main['name']} or choose another study." + then
+            line = [main]
     for s in line:
         if s.get("limit"):
-            return s["limit"]
+            return s["limit"] + ("" if "until" in s["limit"] else " The round goes on when the limit resets.")
     for s in line:
         if s["needs"]:
             need = s["needs"][0]
-            if need["go"] in ("goon", "say") and not need.get("answered") or need.get("approval"):
-                return f"Waits for your choice in {s['name']}."
+            if need["go"] == "say" and not need.get("answered"):
+                return f"Answer the question in {s['name']} to go on."
+            if need["go"] == "goon" or need.get("approval"):
+                return f"Open {s['name']} and choose how to go on."
             return f"{s['name']}: {need['short']}"
     for s in line:
-        if s["queued"] and s.get("waits"):
+        if s.get("waits"):
             return f"{s['name']}: {s['now']} {s['next']}".strip()
+    if line and all(s.get("close") or s.get("ready") is False for s in line):
+        for s in line:
+            if not s.get("close"):
+                return f"Write a question in the brief for {s['name']}."
+        if paused := next((s for s in here if s.get("paused") and not s.get("close")), None):
+            return f"Press Go on in {paused['name']} to continue." + then
+        return "All stages are done. Start a new study to go on."
     if w["on"] or any(s["queued"] for s in line):
         for s in line:
             i = s["id"]
             if w.get("works", True) and (why := w["why"].get(i)):
                 return (f"Next is {s['name']}. " if w["kinds"].get(i) == "" else f"{s['name']}: ") + why
         if w.get("works", True):
-            return "Waiting for a study to take its turn."
-    return "Nothing starts by itself until you start a study."
+            return "The next round starts when a study is ready."
+        return "Automatic starts have stopped. Press Start to try again."
+    return "Rounds wait until you start a study. Press Start for automatic rounds."
 
 
 def needs(here):
@@ -71,7 +94,7 @@ def research(look, names, now=None):
     main, rows = w["main"] if w["how"] == "one" else None, []
     for s in here:
         t, tests = s["story"] or {}, [p for p in s["live"] if p.get("state") != "stuck"]
-        if not s["working"] and not s["turn"]:
+        if not s["working"] and not s["turn"] and not s.get("waiting_card"):
             continue
         says, end, meter = "", None, None
         if s["turn"] and t.get("who"):
@@ -84,19 +107,25 @@ def research(look, names, now=None):
             p = tests[0]
             meter = signal(None, p)
             says, end = "Experiment" + (f" · {p['done']} of {p['total']} {p.get('unit', '')}".rstrip() if meter else " running"), p.get("end")
+        elif s["live"]:  # only stuck experiments remain
+            p = s["live"][0]
+            far = f"{p['done']} of {p['total']} {p.get('unit', '')}".rstrip() if p.get("total") else "No count yet"
+            last = f" Last change at {dt.datetime.fromtimestamp(p['last']):%H:%M}." if p.get("last") else ""
+            says = f"{far}.{last} Looks stuck, so there’s no end time yet."
         elif s["turn"] and t.get("plain") and (meter := signal(t, None)):
             # A round can be between two calls. Name the step without claiming an AI is speaking.
             says = t["part"] + " · " + t["steps"][meter["step"] - 1]["label"]
             end = (t["ends"] or {}).get("about")
         else:
-            says = t.get("limit") or (s["needs"][0]["short"] if s["needs"] else "Resumes automatically")
+            says = t.get("limit") or s.get("waiting_card") or (s["needs"][0]["short"] if s["needs"] else
+                    f"{s['now']} {s['next']}" if s.get("waits") else "Resumes automatically")
         rows.append({"name": s["name"], "color": s["color"], "star": s["id"] == main, "now": says,
-                     "until": end if end and end > now else None, "at": s["id"], "go": "",
+                     "until": end if end and end > now else None, "at": s["id"], "go": "Experiments" if s.get("waiting_card") else "",
                      "signal": meter, "active": bool(meter or s["turn"] and t.get("who") or tests)})
+    n = sum(r["active"] for r in rows)
     rows.sort(key=lambda r: not r["star"])
-    n = len(rows)
     return {"says": f"{n} {'study' if n == 1 else 'studies'} working" if n else f"{len(here)} {'study' if len(here) == 1 else 'studies'}",
-            "rows": rows, "idle": "" if n else "Nothing is running. " + (look.get("idle") or idle(here, w)), "at": "all", "new": {"text": "New study", "at": "all", "go": "new"},
+            "rows": rows, "idle": "" if rows else "Nothing is running. " + (look.get("idle") or idle(here, w)), "at": "all", "new": {"text": "New study", "at": "all", "go": "new"},
             "needs": [{"who": x["name"], "text": x["short"], "at": x["id"], "go": x["go"], "approval": bool(x.get("approval")), "retry": x.get("retry"), "also": x.get("also", []),
                        "button": {"say": "Answer", "": "Open"}.get(x["go"], "Read and decide")} for x in needs(here)],
             "latest": [{"when": e["at"], "who": s["name"], "text": e["text"], "at": s["id"], "go": ""} for s in here for e in s["events"]]}

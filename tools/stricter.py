@@ -115,7 +115,7 @@ def claims(s, rules, out):
 
 def report(s):
     out = {k: [] for k in (3, 4, 14, 6, 11, 41, 13, 2, 5)}
-    rows = [r for f in sorted((s.meta / "rounds").glob("*.json")) if (r := trio.read_round(f))]
+    rows = [r for f in trio.round_files(s.meta) if (r := trio.read_round(f))]
     rules = s.evidence_rules()
     rounds(s, rows, out)
     claims(s, rules, out)
