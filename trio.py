@@ -34,6 +34,7 @@ import front
 import idle
 import inwords
 import later
+import memory
 import paper
 import precheck
 import readers
@@ -1916,9 +1917,9 @@ def room(ais, running=1, main_next=False, what=""):
 CROWD, FREE = 4, 3  # up to so many studies need no look at this PC; more only with so many GB of memory free
 
 
-def free_memory(seen={"at": 0, "gb": None}):
+def free_memory(seen={"at": 0, "gb": None}, fresh=False):
     """GB of memory that this PC has free: what Windows says, else Linux. None if it cannot be read."""
-    if time.time() > seen["at"] + 60:
+    if fresh or time.time() > seen["at"] + 60:
         seen.update(at=time.time(), gb=None)
         with contextlib.suppress(OSError, ValueError, StopIteration, subprocess.SubprocessError):
             if exe := shutil.which("powershell.exe"):  # Linux in Windows sees only its own part
@@ -1937,6 +1938,8 @@ def crowded(running):
     if who := Line.holder("card"):
         return f"{who} uses the graphics card, and meanwhile at most {CROWD} studies work at once."
     gb = free_memory()
+    if (gb is None or gb < FREE) and memory.retry(ME):
+        gb = free_memory(fresh=True)
     if gb is None or gb < FREE:
         return f"More than {CROWD} studies at once need {FREE} GB of free memory, and " + ("it could not be read." if gb is None else f"this PC has {gb:.1f}.")
     return ""
@@ -4195,15 +4198,15 @@ class Study:
                 say(f"experiment {id}: the settings of your terminal could not be read, so it gets those that Trio has")
             asked = self.handed_in(job)
             cmd = shielded(job["script"], folder, out, more_reads(asked.get("reads"))[0], bool(asked.get("internet")))
-            start = time.time()
-            with open(out / "output.log", "w") as f:
+            with open(out / "output.log", "w") as f, memory.experiment(ME, self.meta, folder, asked) as cache:
+                start = time.time()
                 p = subprocess.Popen(cmd, cwd=folder, env=env, stdout=f,
                                      stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      start_new_session=True,
                                      # so the card stays taken even if this program is killed
                                      pass_fds=(line.held.fileno(),))
                 try:
-                    code = self.follow_job(p, out, start, note, self.allowed(job), job["script"])
+                    code = self.follow_job(p, out, start, note, self.allowed(job), job["script"], cache)
                 finally:
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(p.pid, 9)  # also what the script left behind
@@ -4213,6 +4216,7 @@ class Study:
                     x.unlink()  # only files count as output: a link or a pipe could lead somewhere else
             (out / "run.json").write_text(json.dumps(
                 {"script": job["script"], "commit": job["commit"], "exit": code,
+                 **({"memory": message} if cache and (message := cache.message()) else {}),
                  "started": dt.datetime.fromtimestamp(start).isoformat(timespec="seconds"),
                  "seconds": round(time.time() - start), "card_checked": not unseen,
                  "surroundings": {k: env[k] for k in ("PATH", "LD_LIBRARY_PATH") if k in env}}, indent=1))
@@ -4365,7 +4369,7 @@ class Study:
         r = read_json(self.dir / "results" / (j["id"] + BY_AIS) / "reading.json", None) if j.get("reading") else None
         return " " + readers.sentence(r) if r else ""
 
-    def follow_job(self, p, out, start, note, most, script=""):
+    def follow_job(self, p, out, start, note, most, script="", cache=None):
         """Wait for a script and note how far it is. Nothing that goes wrong here may stop it."""
         import view
         known, shown, looked, card, loads = None, None, 0, None, self.meta / "loads.json"
@@ -4373,6 +4377,7 @@ class Study:
         plan, usual = view.planned(asked.get("time")), view.usual_load(read_json(loads, []))
         named = re.search(r"(\d+(?:\.\d+)?) ?GB", str(asked.get("uses") or ""))
         about = {"plan": plan and [start + 60 * x for x in plan], "usual": usual, "gb": usual["gb"] if usual else float(named[1]) if named else None}
+        memory_said = ""
         while True:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 return p.wait(timeout=2)
@@ -4380,6 +4385,12 @@ class Study:
                 say(f"experiment {out.name}: the approved time of {in_words(most)} is over, so it is ended now")
                 end_group(p, signal.SIGTERM, 20)  # time to save what it has
                 return f"stopped by Trio: the approved time of {in_words(most)} was over"
+            if cache:
+                with memory.careful():
+                    cache.watch(p.pid)
+                    if (message := cache.message()) != memory_said:
+                        note(memory=message)
+                        memory_said = message
             with contextlib.suppress(Exception):
                 if said := view.progress(read_json(out / "progress.json")):
                     before = known or {"part_done": 0, "n": 1, "last": start}
@@ -5133,7 +5144,7 @@ class Page:
         for j, i in s.running():
             if i["status"] == "running":
                 said = said if said is not None else {r["round"]: r for r in self.rounds(s)}
-                out.append((i.get("progress") or {}) | {"id": j["id"], "at": i["at"], "about": self.about(said, j),
+                out.append((i.get("progress") or {}) | {"id": j["id"], "at": i["at"], "about": self.about(said, j), "memory": i.get("memory"),
                                                              "uses_card": self.uses_card(said, j)})
         return out
 
@@ -5348,6 +5359,7 @@ class Page:
                             "id": j["id"], "status": "unclear" if none else j["status"], "ok": j["id"] not in changed,
                             "answer": answer, "told": told, "verdict": "" if answer else self.view.verdict(told),
                             "charts": charts, "odd": odd, "files": list(j.get("files", {})),
+                            "memory": run.get("memory") if j["id"] not in changed else "",
                             "kind": kinds[j["id"]]["kind"], "small": kinds[j["id"]]["small"], "first": kinds[j["id"]]["first"], "failed": self.ran(s, j["id"])["why"], "seconds": run.get("seconds"), "exit": run.get("exit"),
                             "tail": tail if j["status"] == "failed" and not none else ""})
         no = [{"id": j["id"], "kind": kinds[j["id"]]["kind"], "reason": why, "undo": j["status"] == "waiting"} for j in reversed(s.state["jobs"])

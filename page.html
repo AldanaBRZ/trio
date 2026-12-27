@@ -818,9 +818,10 @@ function liveCard(p) {
     el("p", (p.done ? `Last ${one(p.unit)} ${since(p.last)} ago. ` : "") + `Running for ${ago(p.at)}. ` + `${p.failed ? num(p.failed) : "No"} ${p.failed === 1 ? one(p.unit) : p.unit} failed or unreadable so far.`, "dim"),
     el("p", "The result is shown when it has ended, so that nobody stops at a lucky moment.", "dim")];
 }
+const memoryBack = p => p.memory ? [el("p", p.memory, "dim")] : [];
 function live(d) {
   $("exps").hidden = !d.live.length; if (changed("exps", d.live.map(p => [p.id, p.about]))) $("exps").replaceChildren(...d.live.map(p => { const l = el("div", null, "live"), a = el("button", "Open", "go"), b = stopper("Stop it"); a.setAttribute("aria-label", "Open this experiment"); l.dataset.job = p.id; a.onclick = () => openTab("Experiments"); b.onclick = () => stopExp(p); return el("div", null, "exp", el("p", "Running on your PC", "label"), el("h2", p.about || p.id), l, el("div", null, "row", a, b)); }));
-  for (const l of document.querySelectorAll("#jobs .live,#exps .live")) { const p = d.live.find(p => p.id === l.dataset.job); if (p) l.replaceChildren(...liveCard(p)); }
+  for (const l of document.querySelectorAll("#jobs .live,#exps .live")) { const p = d.live.find(p => p.id === l.dataset.job); if (p) l.replaceChildren(...liveCard(p), ...memoryBack(p)); }
 }
 async function stopExp(p) { if (await ask("Stop this experiment?", [`What it has computed so far is lost${p.total ? ` (${num(p.done)} of ${num(p.total)} ${p.unit})` : ""}. You can approve it again later.`], "Stop it", "Let it run")) act({do: "stop-job", id: p.id}); }
 let endedBefore = {};
@@ -851,6 +852,7 @@ function outcome(r) {
     el("dl", null, "", el("dt", "What happens next"), el("dd", w.next), el("dt", "For you"), el("dd", w.person || "Nothing to do"))] : [el("div", null, "row", el("h2", r.id), state)]));
   if (!r.ok) c.append(el("p", "Its files are not what the experiment wrote, so nothing is drawn from them."));
   if (r.failed) c.append(el("p", r.failed));
+  c.append(...memoryBack(r));
   const said = r.answer ? el("p", r.answer, "answer") : r.verdict ? words(el("p", null, "answer"), cut(r.verdict, 320)) : r.ok && r.status !== "failed" ? el("p", "It wrote no short answer.", "dim") : "";
   if (!w && said) c.append(said);
   if (facts.length) c.append(three(facts.map(([k, v]) => [k, [v]])));
@@ -1114,7 +1116,7 @@ async function stopAll(d) {
 }
 $("hstart").onclick = () => { $("how").scrollIntoView({block: "center"}); $("howgo").focus({preventScroll: true}); };
 function liveHome(d) { for (const s of d.studies) for (const p of s.live || []) { const l = $("hx" + s.id + p.id); if (!l) continue; put("he" + s.id + p.id, testEnds(p)); const bar = el("progress"); if (p.total) { bar.max = p.total; bar.value = p.done; bar.setAttribute("aria-label", "How far the experiment is"); }
-  l.replaceChildren(...(p.total ? [bar, el("p", `${num(p.done)} of ${num(p.total)} ${p.unit}. ` + (p.state === "stuck" ? `Looks stuck: nothing new for ${since(p.last)}.` : p.state === "finishing" ? "It is writing its result." : (p.done ? `Last sign of life ${since(p.last)} ago.` : "")), p.state === "stuck" ? "bad" : "")] : [el("p", liveLine(p))])); } }
+  l.replaceChildren(...(p.total ? [bar, el("p", `${num(p.done)} of ${num(p.total)} ${p.unit}. ` + (p.state === "stuck" ? `Looks stuck: nothing new for ${since(p.last)}.` : p.state === "finishing" ? "It is writing its result." : (p.done ? `Last sign of life ${since(p.last)} ago.` : "")), p.state === "stuck" ? "bad" : "")] : [el("p", liveLine(p))]), ...memoryBack(p)); } }
 // how the studies work: one setting for the line and for the time away
 let seenAt = Date.now() / 1000, draft = null, changing = false, draftOf = "";
 const WAYS = {one: ["One study", () => "All rounds go to it until it ends"], turns: ["Take turns", w => w.shares ? "By your shares" : "One round each, in your order"], batches: ["In batches", w => `For example ${w.size} rounds each, then the next`]};

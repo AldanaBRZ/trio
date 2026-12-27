@@ -395,6 +395,9 @@ stops other programs. An experiment's results go into its study before its next 
   measured speed, the last sign of life, and a warning when it looks stuck. The script reports this
   in a small file that must not hold results, so that nobody stops a run at a lucky moment. When it
   has ended, a notification gives its answer in one sentence.
+- **On Windows with WSL**, Trio asks Linux to give back memory used to cache large files an
+  experiment reads. It leaves files alone while a program keeps a large part in memory for its
+  calculations. The experiment shows about how much memory went back to Windows.
 - **What this PC has** is one text for all new studies and for the scout. Leave out private names.
 
 ## From a terminal

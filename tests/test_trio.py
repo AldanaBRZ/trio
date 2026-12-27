@@ -9,6 +9,7 @@ SRC = HERE.parent / "trio.py"
 sys.path.insert(0, str(HERE.parent))
 sys.dont_write_bytecode = True
 import trio
+import memory
 import view
 FAKE = r'''#!/usr/bin/env python3
 import json, os, subprocess, sys, time
@@ -232,6 +233,171 @@ echo hi > /tmp/x; cat $own/x > seen; bwrap --dev-bind / / --ro-bind / / --bind /
     def test_card_that_cannot_be_checked_is_said(self):
         self.cli("run", "--rounds", "1"); (self.t / "bin/nvidia-smi").write_text("#!/bin/sh\nexit 9\n"); say = self.cli("approve", "r1-pilot"); self.assertIn("could not check whether the graphics card is free, because the tool nvidia-smi gave no answer", say)
         r = json.loads((self.d / "results/r1-pilot/run.json").read_text()); self.assertIs(r["card_checked"], False); self.assertIn("PATH", r["surroundings"])
+
+
+class Memory(unittest.TestCase):
+    """A small model and a stand-in for the script's part of /proc."""
+    def setUp(self):
+        self.t = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.proc, self.meta = self.t / "proc", self.t / ".trio"
+        self.proc.mkdir(); self.meta.mkdir()
+        self.enterContext(mock.patch.dict(os.environ, TRIO_HOME=str(self.t)))
+        self.enterContext(mock.patch.multiple(memory, PROC=self.proc, LARGE=1024, wsl=lambda: True))
+        self.model = self.file("the model")
+        self.calls = []
+        def advise(fd, start, n, how):
+            self.calls.append((os.fstat(fd).st_ino, fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE, start, n, how))
+        self.advise = self.enterContext(mock.patch.object(os, "posix_fadvise", side_effect=advise))
+
+    def file(self, name, size=65536):
+        f = self.t / name; f.write_bytes(b"x" * size)
+        return f
+
+    def process(self, pid, *args, kids="", opened=(), maps=()):
+        p = self.proc / str(pid); (p / "task" / str(pid)).mkdir(parents=True)
+        (p / "task" / str(pid) / "children").write_text(kids)
+        (p / "cwd").symlink_to(self.t); (p / "cmdline").write_bytes(b"\0".join(map(os.fsencode, args)) + b"\0")
+        (p / "io").write_text("rchar: 500\nread_bytes: 4096\n")
+        (p / "fd").mkdir()
+        for i, f in enumerate(opened): (p / "fd" / str(i)).symlink_to(f)
+        lines, rss = [], []
+        for f, kb in maps:
+            s = f.stat()
+            lines.append(f"1000-2000 r--p 00000000 {os.major(s.st_dev):02x}:{os.minor(s.st_dev):02x} {s.st_ino}  {f}\n")
+            rss.append(lines[-1] + f"Size: 64 kB\nRss: {kb} kB\n")
+        (p / "maps").write_text("".join(lines)); (p / "smaps").write_text("".join(rss))
+        return p
+
+    def test_only_its_own_large_files(self):
+        a, b, c, other = [self.file(x) for x in ("a", "b", "c", "other")]
+        alias = self.t / "alias"; alias.hardlink_to(a)
+        pipe = self.t / "pipe"; os.mkfifo(pipe)
+        self.process(1, "--model=" + str(self.model), "c", self.t, pipe, kids="2")
+        self.process(2, opened=[a, alias, self.file("small", 1024)], maps=[(b, 0)])
+        self.process(3, other, opened=[other], maps=[(other, 64)])
+        found, _ = memory.sample(1); memory.release(found)
+        self.assertCountEqual(self.calls, [(f.stat().st_ino, os.O_RDONLY, 0, 0, os.POSIX_FADV_DONTNEED) for f in (a, b, c, self.model)])
+        with mock.patch.object(os, "getuid", return_value=os.getuid() + 1):
+            self.assertFalse(memory.sample(1)[0]); memory.release(found)
+        self.assertEqual(len(self.calls), 4)
+
+    def test_a_mapping_that_stays_in_memory(self):
+        other = self.file("other")
+        self.process(1, opened=[self.model, other], maps=[(self.model, 0), (other, 1)])
+        p = self.process(2, maps=[(self.model, 4), (self.model, 4)])
+        memory.release(memory.sample(1)[0])
+        self.assertEqual([x[0] for x in self.calls], [other.stat().st_ino])
+        (p / "smaps").unlink()
+        with contextlib.redirect_stdout(io.StringIO()) as log: memory.release(memory.files([self.model]))
+        self.assertEqual(len(self.calls), 1); self.assertIn("FileNotFoundError", log.getvalue())
+
+    def test_before_after_and_next_time(self):
+        other = self.file("other")
+        with memory.experiment(trio, self.meta, self.t, {"reads": [str(self.model), str(self.t)]}):
+            self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(self.calls), 2)
+        with memory.experiment(trio, self.meta, self.t, {"uses": f"Loads {other}."}):
+            self.assertCountEqual([c[0] for c in self.calls[2:]], [p.stat().st_ino for p in (self.model, other)])
+        self.model.rename(self.t / "old"); self.file("the model")
+        self.calls.clear()
+        with memory.experiment(trio, self.meta, self.t, {}):
+            self.assertEqual([c[0] for c in self.calls], [other.stat().st_ino])
+
+    def test_only_when_short_then_once_when_both_are_quiet(self):
+        p = self.process(1, opened=[self.model])
+        with mock.patch.object(trio, "card_now", side_effect=[2, 4, 6, 8, 8, 8, 8]), \
+                mock.patch.object(trio, "free_memory", side_effect=[5, .2]) as free, \
+                memory.experiment(trio, self.meta, self.t, {}) as c:
+            start = c.pressure - 20
+            for t in (4, 20, 36): c.check(1, start + t)
+            self.assertFalse(self.calls)
+            c.check(1, start + 40); self.assertEqual(len(self.calls), 1)
+            (p / "io").write_text("rchar: 65536\nread_bytes: 65536\n")
+            for t in (48, 52): c.check(1, start + t)
+            self.assertEqual(len(self.calls), 1)
+            for t in (56, 64, 80): c.check(1, start + t)
+            self.assertEqual((len(self.calls), free.call_count), (2, 2))
+        self.assertEqual(len(self.calls), 3)
+
+    def test_leave_it_alone_outside_wsl(self):
+        with mock.patch.object(memory, "wsl", return_value=False), mock.patch.object(memory, "files") as read:
+            with memory.experiment(trio, self.meta, self.t, {"reads": [str(self.model)]}) as c: self.assertIsNone(c)
+            self.assertFalse(memory.retry(trio)); read.assert_not_called()
+        self.assertFalse(self.calls); self.assertFalse(list(self.meta.iterdir()))
+
+    def test_a_slow_reading_does_not_hold_up_the_end(self):
+        self.process(1, opened=[self.model])
+        busy, done = threading.Event(), threading.Event()
+        def free(**k):
+            busy.set()
+            done.wait(3)
+            return .1
+        with mock.patch.object(trio, "card_now", return_value=2), mock.patch.object(trio, "free_memory", free):
+            try:
+                with memory.experiment(trio, self.meta, self.t, {}) as c:
+                    c.pressure = 0
+                    c.watch(1)
+                    self.assertTrue(busy.wait(2))
+                self.assertTrue(c.worker.is_alive())
+            finally:
+                done.set()
+                c.worker.join(2)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_idle_before_loading_and_a_single_line_on_the_page(self):
+        self.process(1, self.model)
+        s = trio.Study.__new__(trio.Study); s.meta = self.meta
+        out = self.meta / "test"; out.mkdir(); (out / "output.log").touch()
+        p, notes = mock.Mock(pid=1), []
+        p.wait.side_effect = [subprocess.TimeoutExpired("job", 2)] * 7 + [0]
+        def thread(target, args, **k):
+            return types.SimpleNamespace(start=lambda: target(*args), is_alive=lambda: False)
+        with mock.patch.object(threading, "Thread", thread), mock.patch.object(trio, "card_load", return_value=0), \
+                mock.patch.object(trio, "card_now", side_effect=[1, 1, 1, 12, 12, 12]), \
+                mock.patch.object(trio, "free_memory", return_value=5), mock.patch.object(memory, "cached", side_effect=[16e9, 2e9, 0]), \
+                mock.patch.object(time, "monotonic", side_effect=range(100, 140, 4)), \
+                memory.experiment(trio, self.meta, self.t, {}) as c:
+            self.assertEqual(s.follow_job(p, out, time.time(), lambda **x: notes.append(x), 1, cache=c), 0)
+            self.assertEqual((len(self.calls), trio.card_now.call_count), (1, 6))
+            self.assertEqual([x["memory"] for x in notes if "memory" in x], ["Gave 14 GB of memory back to Windows."])
+        self.assertEqual(len(self.calls), 2)
+
+    def test_errors_do_not_stop_the_job_or_hide_its_error(self):
+        self.advise.side_effect = PermissionError("no")
+        with contextlib.redirect_stdout(io.StringIO()) as log, self.assertRaisesRegex(ValueError, "script"):
+            with memory.experiment(trio, self.meta, self.t, {"reads": [str(self.model)]}) as c:
+                self.assertEqual(c.message(), "")
+                raise ValueError("script")
+        self.assertEqual((self.advise.call_count, len(log.getvalue().splitlines())), (2, 2))
+
+    def test_try_again_before_making_a_round_wait(self):
+        with memory.experiment(trio, self.meta, self.t, {"reads": [str(self.model)]}): pass
+        self.calls.clear()
+        with mock.patch.object(trio, "free_memory", side_effect=lambda fresh=False: 8 if fresh and self.calls else .2):
+            self.assertEqual(trio.crowded(trio.CROWD), "")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_job_gives_back_memory_even_if_it_failed(self):
+        s = trio.Study.__new__(trio.Study); s.dir, s.meta, s.cfg = self.t, self.meta, {"jobs": {"hours": 1}}
+        s.copy, s.busy = lambda *a: self.t, lambda: True
+        s.handed_in = lambda j: {"reads": [str(self.model)]}
+        self.enterContext(mock.patch.multiple(trio, FEED=None, say=mock.Mock(), card_in_use=lambda limit: "", card_unseen=lambda: "",
+                                              surroundings=lambda out: ({}, True), shielded=lambda *a: []))
+        self.enterContext(mock.patch.object(os, "killpg"))
+        for code in (0, 1, KeyboardInterrupt()):
+            job = {"id": "test", "commit": "abc", "script": "go"}
+            p = mock.Mock(pid=1); p.wait.side_effect = [code, 0]
+            events = []
+            with mock.patch.object(subprocess, "Popen", side_effect=lambda *a, **k: events.append("start") or p), \
+                    mock.patch.object(memory, "release", side_effect=lambda files: events.append("release") or 7_000_000_000):
+                if isinstance(code, int):
+                    s.run_job(job)
+                    run = trio.read_json(self.meta / "running/test/run.json")
+                    self.assertEqual((run["exit"], run["memory"]), (code, "Gave 14 GB of memory back to Windows."))
+                    (self.meta / "jobs/test.json").unlink()
+                else:
+                    self.assertRaises(KeyboardInterrupt, s.run_job, job)
+                self.assertEqual(events, ["release", "start", "release"])
 
 
 class ByHand(Base):
