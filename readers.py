@@ -171,6 +171,8 @@ def sentence(r):
     """The result in one line, for the page and the log."""
     if r.get("failed"):
         return f"Two AIs were to read the replies, but it did not work: {r['failed']}"
+    if r.get("replies") == 0:
+        return "No reply needed reading."
     k = r["agreement"]["kappa"]
     return (f"{r['read_by']} Of {r['replies']} replies: " + ", ".join(f"{n} \"{a}\"" for a, n in r["results"].items() if a != OPEN)
             + f", {r['unclear']} {OPEN}. " + (f"Agreement beyond chance (kappa): {k:.2f}." if k is not None else "Agreement beyond chance cannot be worked out here."))

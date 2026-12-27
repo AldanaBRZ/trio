@@ -332,7 +332,8 @@ and uses an available plan or waits. Home shows the amount used beside Claude's 
 The round or clean-up says when it uses credit. Trio records the exact model and counts new
 input, five-minute and one-hour cache writes, cache reads and output separately for credit steps.
 Use [claude-agent-sdk 0.2.205](https://pypi.org/project/claude-agent-sdk/0.2.205/#files)
-in Trio's Python (Linux/WSL x86-64 wheel 158.4 MB, ARM64 160.6 MB, plus dependencies).
+in Trio's Python, or in the folder `tools/claude-agent-sdk-0.2.205` of Trio's home, which can simply be
+deleted again (Linux/WSL x86-64 wheel 158.4 MB, ARM64 160.6 MB, plus dependencies).
 
 [Anthropic covers the API and Agent SDK](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers)
 and excludes Claude Code. The docs do not confirm how an individual relayed SDK call is classified.

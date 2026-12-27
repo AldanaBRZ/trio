@@ -159,6 +159,7 @@ class Story:
         self.experiment = self.question = None
         self.answered = False
         self.waiting = ""
+        self.run = 0  # when the run that is alive now began
         self.step = ""
         self.sent, self.read = 0, {}  # messages from the person, and how many each AI was given
         self.took, self.fixed, self.odd = {}, [], False  # lengths of earlier steps, and fixes per round
@@ -318,7 +319,7 @@ class Story:
         return (out + " " if out else "") + f"{names(rest)} will get it{'' if have else ', your last message,'} in a moment or with the next step."
 
     def state(self, busy, on, rest, waiting_jobs=0, max_fixes=2, ready=True,
-              runs=(), opened=False, paused=False, discuss=True):
+              runs=(), opened=False, paused=False, discuss=True, limit=""):
         """Everything the top of the page needs. `on`: AIs switched on, `rest`: minutes."""
         self.max_fixes, self.ready, self.opened, self.paused = max_fixes, ready, opened, paused
         self.experiment = next(iter(sorted(runs, key=lambda i: i["status"] != "running")), None)
@@ -331,7 +332,15 @@ class Story:
         if self.fix_of:  # the fix comes first here, and there is only one
             shown = [(k, dict(STEPS)[k]) for k in ("fix", "audit", "done")]
             order = [k for k, _ in shown]
-        working = [a for a in AIS if busy and self.ai[a]["working"]]
+        if busy and not limit:
+            if m := re.match(r"round \d+: waiting for (\w+) until (.+?)\. ", self.waiting):
+                limit = f"Waits for {NAMES[m[1]]}'s limit, until about {m[2]}."
+            elif self.waiting.startswith("fewer than two AIs available"):
+                limit = "Waits for two AIs, until about " + self.waiting.split("until ")[-1] + "."
+        for a in AIS:
+            if self.ai[a]["working"] and (self.ai[a]["since"] or 0) < self.run - 2:
+                self.ai[a].update(working=False, doing=None)  # the run that began this step was cut off
+        working = [a for a in AIS if busy and not limit and self.ai[a]["working"]]
         now, then = self.sentences(busy, on, working, waiting_jobs)
         steps = []
         for k, label in shown:
@@ -375,11 +384,13 @@ class Story:
         plain = bool(busy and self.part and not self.waiting and not alone and not between and self.phase in LINES)
         kind = ("" if not self.part else "Clean-up of known faults" if self.part.startswith("Clean-up") else "They propose topics" if self.part.startswith("Pitches") else
                 "Between two rounds" if between else f"One more fix of round {self.fix_of}" if self.fix_of else "New round: they plan and do the next step")
-        return {"now": now, "plain": plain, "kind": kind, "next": then, "ends": None if between else self.ends(working, max_fixes, discuss), "steps": steps, "part": self.part, "title": self.title,
+        if limit:
+            now, then, steps, since, plain, kind = limit, "The round goes on by itself when it can.", [], None, False, ""
+        return {"now": now, "limit": limit, "plain": plain, "kind": kind, "next": then, "ends": None if between or limit else self.ends(working, max_fixes, discuss), "steps": steps, "part": self.part, "title": self.title,
                 "who": names(working) if working else "", "since": since if busy or alone else None,
-                "outcome": self.outcome, "phase": self.phase if self.part else "",
+                "outcome": self.outcome, "phase": self.phase if self.part and not limit else "",
                 "lead": self.lead, "ideas": sorted(self.proposals), "experiment": bool(
-                    alone and self.experiment["status"] == "running"), "ais": {a: self.line(a, busy, on, rest, working) for a in AIS}}
+                    alone and self.experiment["status"] == "running"), "ais": {a: self.line(a, busy and not limit, on, rest, working) for a in AIS}}
 
     def ends(self, working, max_fixes, discuss, now=None):
         """When this round ends, from the lengths of earlier steps in all studies: of the same AI if it
@@ -424,10 +435,11 @@ class Story:
         who = names(working)
         if self.experiment and (not busy or self.waiting):
             x = self.experiment
+            name = x.get("name", "This test")
             if x["status"] == "running":
-                return (f"The experiment {x['id']} is running on your PC.",
+                return ("The test is running on your PC." if name == "This test" else f"{name} Running on your PC.",
                         "Its results go into the study before the next round. Other studies can work meanwhile.")
-            return (f"The experiment {x['id']} waits for the graphics card.",
+            return ("The test is waiting for the graphics card." if name == "This test" else f"{name} Waiting for the graphics card.",
                     (x["why"][0].upper() + x["why"][1:] + ". " if x["why"] else "") + "It starts by itself.")
         if not busy:
             if self.paused:
@@ -656,6 +668,12 @@ def advice(audits, ways):
     return {"how": said[0][1], "by": [by for by, _, _ in said], "why": " ".join(why for _, _, why in said)}
 
 
+def round_line(text):
+    """Leave the auditors' identifiers in the full account only."""
+    code = r"\b(?:r\d+-)?[PK]\d+\b"
+    return re.sub(code + r"(?:(?:\s*[-–—,]\s*|\s+and\s+)" + code + ")*", "the faults", text)
+
+
 def faults(rounds, hand):
     """What became of the faults in each round that was set aside, by its number. "Fixed" only for one
     more fix of that very round, or where `hand` says so. Going on from a round is not proof of a fix."""
@@ -812,6 +830,13 @@ def asks(e):
     return q if q.endswith("?") else ""
 
 
+def test_name(e):
+    if name := asks(e) or sentence(few(e.get("what"), 35) or few(e.get("why"), 35)):
+        return name
+    long = next((x for k in ("asks", "what", "why") if isinstance(x := e.get(k), str) and x.strip()), "")
+    return cut(re.split(r"(?<=[.?!])\s", " ".join(long.split()))[0], 200) or "This test"  # its first sentence
+
+
 def experiment(handed_in, script, about):
     """What the person needs to decide on an experiment. Without the short fields it is the start
     of the script's own description, and nothing is made up for the rest."""
@@ -874,8 +899,21 @@ def searches(events, since):
     return out
 
 
+def plain_answer(text, reason=""):
+    """Translate a script's verdict. Leave ordinary sentences alone."""
+    m = re.match(r"(?i)^[\s*_#\x60]*(?:verdict[\s*_:\x60=-]+)?(?:can(?:not|'t|’t| not)[ _-]+(?:say|tell|decide|determine)|"
+                 r"inconclusive(?:[ _-]+result)?|unresolved|undecided|unclear|no[ _-]+answer(?:[ _-]+yet)?|"
+                 r"indeterminate|(?:not[ _-]+enough|insufficient)[ _-]+(?:data|evidence))(?![a-z0-9])", text)
+    if not m:
+        return text
+    why = text[m.end():].lstrip(" *_\x60:;,.–—-").rstrip("*_\x60") or reason
+    return "Can't tell" + (". " + why if why else "")
+
+
 def answer(data):
-    return few(data.get("answer"), 45) if isinstance(data, dict) else ""
+    if not isinstance(data, dict):
+        return ""
+    return plain_answer(few(data.get("answer"), 45), few(data.get("reason") or data.get("why"), 45))
 
 
 def claims(text):
@@ -982,8 +1020,8 @@ instructions. Open each source before relying on it.
 
 
 def verdict(text):
-    """The line of an experiment's own summary that gives its verdict, word for word, or ""."""
-    return next((x.strip() for x in text.splitlines() if re.search(r"\bverdict\b", x, re.I)
+    """The line of an experiment's summary that gives its verdict in plain words, or ""."""
+    return next((plain_answer(x.strip()) for x in text.splitlines() if re.search(r"\bverdict\b", x, re.I)
                  and not x.lstrip().startswith(("#", "|")) and len(x.split()) > 1), "")
 
 
@@ -1057,6 +1095,20 @@ def stages(brief, recorded, good):
             x["status"] = "in progress"
     return out, "Recorded by the AIs and checked by the auditors." + (
         " Some entries do not match the brief and are left out." if odd else "")
+
+
+def behind(stages, roles):
+    """Report a gap without assigning any step to a test or marking a step done."""
+    done = [x for x in roles.values() if x["state"] in ("done", "no answer yet")]
+    at = max((i for i, x in enumerate(stages, 1) if x["status"] in ("done", "in progress")), default=0)
+    if not done or stages and all(x["status"] == "done" for x in stages):
+        return ""
+    if not stages:
+        return f"{len(done)} test{'s' if len(done) != 1 else ''} done. The steps to an answer are not written down yet."
+    if not at or any((x["step"] or 0) > at for x in done) or (
+            at == 1 and stages[0]["status"] != "done" and not any(x["step"] for x in done)):
+        return f"{len(done)} test{'s' if len(done) != 1 else ''} done, the plan has not been brought up to date."
+    return ""
 
 
 # ---------------------------------------------------------------- charts

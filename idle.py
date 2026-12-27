@@ -75,7 +75,8 @@ def next_(T, order, last, done, skip=(), only=False, beside=0):
             if only:
                 continue
             if not fix_chosen(s):
-                asks.append(path)
+                if not (c := s.choice_made()) or c["how"] == "pause":
+                    asks.append(path)
                 continue
             do = "fix"
         elif T.clean.why_not(T, s, small=small):

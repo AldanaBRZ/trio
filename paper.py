@@ -114,6 +114,8 @@ def checkers(rec):
 def short_of(T, s, id):
     """Why one test cannot show a claim, in plain words, or "" if it can."""
     job = next((j for j in s.state["jobs"] if j["id"] == id), None)
+    if job and s.no_answer(job):
+        return T.UNCLEAR + "."
     if not job or job["status"] != "finished":
         return "The test has no finished result."
     rec = record(T, s, job)
@@ -129,7 +131,7 @@ def short_of(T, s, id):
         return "Its plan was not fixed before the test."
     if now[:3] != then[:3]:
         return "The plan was changed after the test."
-    old = {f for j in s.state["jobs"] if j["id"] != id and j["status"] == "finished" and record(T, s, j).get("rule") in ("first", "small") for f in data_of(s, j)}
+    old = {f for j in s.state["jobs"] if j["id"] != id and s.completed(j) and record(T, s, j).get("rule") in ("first", "small") for f in data_of(s, j)}
     return "It uses data that a first look had already used." if old & data_of(s, job) else ""
 
 
@@ -270,7 +272,7 @@ def of_test(T, s, j):
     card, w, no = view.experiment([s.handed_in(j)], j["script"], ""), inwords.show(s, T, j["id"]), s.no_answer(j)
     why = s.declined(j["id"])
     said = view.answer(T.read_json(s.dir / "results" / j["id"] / "answer.json", None))
-    state = "Not run" if why is not None else "Finished" if j["status"] == "finished" else "No answer yet" if no else "Failed"
+    state = "Not run" if why is not None else "Finished" if j["status"] == "finished" else T.UNCLEAR if no else "Failed"
     chart = next((f for f in j.get("files", {}) if re.fullmatch(r"chart[\w-]*\.json", f.rsplit("/", 1)[-1])), "")
     return {"id": j["id"], "kind": "Test", "asks": (w or {}).get("question") or card["asks"] or card["what"], "did": card["what"], "state": state,
             "result": (w["answer"].capitalize() + ". " + w["why"]) if w else said or (f"You declined it. {why}".strip() if why is not None else ""),
@@ -303,7 +305,7 @@ def due(T, s, final=False):
                 got["state"] = "Accepted by you"
             out.append((p.stat().st_mtime if got["id"] not in have else time.time(), got))
     for j in s.state["jobs"]:
-        ended = j["status"] in ("finished", "failed")
+        ended = j["status"] in T.ENDED
         if ended or s.declined(j["id"]) is not None:
             run = s.dir / "results" / j["id"] / "run.json"
             out.append((run.stat().st_mtime if run.exists() and j["id"] not in have else time.time(), of_test(T, s, j) | {
@@ -311,6 +313,8 @@ def due(T, s, final=False):
     new = []
     for at, x in sorted(out, key=lambda r: r[0]):
         old, waits = have.get(x["id"]), x.pop("waits", False)
+        if old and x["state"] == T.UNCLEAR and old["state"] in ("Failed", "No answer yet"):
+            continue  # the old entry is read as complete, without adding a correction
         if old is None or old["state"] != x["state"] or not old["result"] and x["result"]:
             new.append(x | {"at": at, "waits": waits, **({"corrects": True} if old else {})})
     return new
@@ -329,4 +333,11 @@ def write(T, s, final=False):
 
 def book(T, s):
     """The logbook as the page shows it, newest first, with what has ended and is not written down yet."""
-    return [*reversed(lines(s.meta) + [x | {"open": True} for x in due(T, s) if x["waits"]])]
+    rows = lines(s.meta)
+    unclear = {j["id"] for j in s.state["jobs"] if s.no_answer(j)}
+    for x in rows:
+        if x["id"] in unclear:
+            x["state"] = T.UNCLEAR
+    have = {x["id"] for x in rows}
+    return [*reversed(rows + [x | {"open": x["waits"]} for x in due(T, s)
+                              if x["waits"] or x["kind"] == "Test" and x["id"] not in have])]

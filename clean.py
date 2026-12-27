@@ -276,7 +276,7 @@ def code_of(s, ref="HEAD"):
 def finished(s, files):
     """Finished experiments with saved results, and the code that made them."""
     return [{"experiment": j["id"], "script": j["script"], "results": f"results/{j['id']}/", "code": sorted(uses(j["script"], files))}
-            for j in s.state["jobs"] if j["status"] == "finished" and j.get("files")]
+            for j in s.state["jobs"] if s.completed(j) and j.get("files")]
 
 
 def kept_files(s, files):
@@ -305,6 +305,8 @@ def why_not(T, s, run=None, digest=None, small=None):
     if (s.meta / "open.json").exists():
         return "Its round is not finished yet."
     if (rec := s.last_record()) and not T.kept(rec):
+        if (c := s.choice_made()) and c["how"] != "pause":
+            return "Its last round was set aside. The next round has to go ahead with your choice first."
         return "Its last round was set aside. Choose first how it goes on."
     if s.changed_results(digest) if digest else s.changed_results():
         return "A finished result was changed by hand. Look at that first."
