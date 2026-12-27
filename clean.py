@@ -59,6 +59,8 @@ The files in _trio/keep.json belong to an experiment that runs or waits for the 
 as they are. If a fault can only be repaired there, leave it and say so.
 Test each repair on a tiny case, also that what worked before still works. If one cannot be done safely,
 take it back and leave that fault open: that is a good answer.
+Each time that one fault is repaired and tested, add its id as a line to _trio/repaired.txt at once. The person
+sees there how far you are.
 _trio/finished.json lists finished experiments with the code that they used. If you change code that reads, counts
 or judges replies, count the saved replies of each of them again with the new code, without asking any model.
 The old files in results/ stay as they are. Write the new count to recounts/EXPERIMENT/ beside them, with a
@@ -126,6 +128,18 @@ def open_(faults):
     return [f for f in faults if f["state"] in ("open", "next")]
 
 
+def on_list(s, small):
+    """What a clean-up may work on: the known faults, and the small remarks too if the person asked for that."""
+    return s.known() + (s.small() if small else [])
+
+
+def next_ones(s, data, run=None, small=None):
+    """todo() for the known faults, and for the small remarks once no known fault is left."""
+    new, fix = todo(s.known(), data, run)
+    small = (run or {}).get("small") if small is None else small
+    return (new, fix) if new or fix or not small else todo(s.small(), data, run)
+
+
 def todo(faults, data, run=None, chosen=()):
     """(nobody has sorted them yet, still to repair). What this run found itself waits for the next one."""
     new, fix, mine = [], [], set((run or {}).get("added", ()))
@@ -164,27 +178,28 @@ def verdicts(rows, sorted_, checked, by, checker, now):
 
 def ending(run, left):
     """Why no more passes follow, or "". left: whether there is still something that it may do."""
+    most = MOST * 2 if run.get("small") else MOST
     whole = [p for p in run["passes"] if not p.get("cut")]
     if not left:
         return "empty"
     if whole and len(whole[-1]["gone"]) + len(whole[-1]["fixed"]) < max(1, len(whole[-1]["added"])):
         return "worse"
-    return "most" if len(whole) >= MOST else "cut" if len(run["passes"]) - len(whole) >= 2 else ""
+    return "most" if len(whole) >= most else "cut" if len(run["passes"]) - len(whole) >= 2 else ""
 
 
-ENDS = {"empty": "It went through the whole list.", "most": f"It ended after {MOST} passes.",
+ENDS = {"empty": "It went through the whole list.", "most": "It ended after as many passes as one clean-up may take.",
         "worse": "It ended because its last pass closed fewer faults than it added.",
         "cut": "It ended because an AI could not go on, twice.", "stop": "It was stopped.", "limits": "It ended because fewer than two AIs had enough left."}
 
 
-def report(run, faults):
+def report(run, faults, tried=None):
     """One line about a run, and the reasons for below the fold."""
     got = lambda k: [i for p in run["passes"] for i in p[k]]
     by, start = {f["id"]: f for f in faults}, run["start"]
     fixed, gone, person, added = got("fixed"), got("gone"), got("person"), got("added")
     left = max(0, start - len(fixed) - len(gone))
     n = lambda k, one, many: f"{k} {one if k == 1 else many}"
-    says = f"{n(start, 'fault', 'faults')}: {len(fixed)} fixed, {n(len(gone), 'no longer matters', 'no longer matter')}, {left} left"
+    says = f"{n(start, 'fault', 'faults') if not run.get('small') else n(start, 'fault or remark', 'faults and remarks')}: {len(fixed)} fixed, {n(len(gone), 'no longer matters', 'no longer matter')}, {left} left"
     if person:
         says += f" ({len(person)} for you to decide)"
     word = lambda i: (f := by.get(i)) and (f.get("plain") or f["text"] or f["full"][:200]) or i
@@ -195,6 +210,8 @@ def report(run, faults):
             "fixed": [word(i) for i in fixed], "added": [word(i) for i in added],
             "gone": [{"text": word(i), "why": by[i]["gone"]["why"] if i in by and by[i].get("gone") else ""} for i in gone],
             "person": [{"text": word(i), "ask": by[i].get("ask", "") if i in by else ""} for i in person],
+            "left": [{"text": word(i), "why": f"Only you can decide this: {by[i]['ask']}" if by[i].get("ask") else (tried or {}).get(i) or (
+                "It was not its turn before the clean-up ended.")} for i in run.get("ids") or [] if i in by and by[i]["state"] in ("open", "next")] if run.get("ended") else [],
             "back": [p["back"] for p in run["passes"] if p["back"]]}
 
 
@@ -257,21 +274,16 @@ def able(T, s, beside):
     return sorted((a for a in ais if a not in low and not (beside and T.tight([a], beside + 1))), key=lambda a: did.get(a, 0))
 
 
-def why_not(T, s, run=None, digest=None):
-    if s.paused():
-        return "This study is paused."
-    return why_none(T, s, run, digest)
-
-
-def why_none(T, s, run, digest):
-    """Why no clean-up of this study can start now, or ""."""
+def why_not(T, s, run=None, digest=None, small=None):
+    """Why no clean-up of this study can start now, or "". A pause stops new rounds: a clean-up that the person starts
+    themself may still run, and Trio starts none in a paused study by itself."""
     if (s.meta / "open.json").exists():
         return "Its round is not finished yet."
     if (rec := s.last_record()) and not T.kept(rec):
         return "Its last round was set aside. Choose first how it goes on."
     if s.changed_results(digest) if digest else s.changed_results():
         return "A finished result was changed by hand. Look at that first."
-    new, fix = todo(s.known(), read(s.meta), run)
+    new, fix = next_ones(s, read(s.meta), run, small)
     return "" if new or fix else "Nothing on its list can be cleaned up."
 
 
@@ -287,6 +299,71 @@ def ask(T, s, a, step, task, need, ref="HEAD", extra="", **files):
         raise Cut(f"{T.NAMES[a]} could not go on: {e}") from e
 
 
+STEPS = ("sort", "sortcheck", "repair", "recheck")
+
+
+def seconds(T, seed=False):
+    """How long each step of earlier clean-ups took, in all studies, the newest last. seed: read it once from what
+    the clean-ups wrote before these times were kept."""
+    f = T.home() / "clean-times.json"
+    if seed and not f.exists():
+        out = {k: [] for k in STEPS}
+        for x in T.studies():
+            at, last, cut = None, 0, False
+            try:
+                lines = (T.Path(x["path"]) / ".trio/feed.jsonl").read_text(errors="replace").splitlines()
+            except OSError:
+                continue
+            for line in lines + ['{"step": "end", "t": 0}']:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if e.get("step"):
+                    if at and not cut and 5 < last - at[1] < 7200:
+                        out[at[0]].append(round(last - at[1]))
+                    at, cut = ((e["step"], e["t"]), False) if e["step"] in STEPS and str(e.get("part", "")).startswith("Clean-up") else (None, False)
+                elif at and e.get("who") in T.AIS:
+                    last = max(e.get("t") or 0, at[1])
+                elif at and re.search("cut off|unavailable|stopped", str(e.get("text", ""))):
+                    cut = True
+        T.write_json(f, {k: v[-20:] for k, v in out.items()})
+    d = T.read_json(f, {})
+    return {k: [x for x in d.get(k) or [] if isinstance(x, (int, float))] for k in STEPS}
+
+
+def rest(T, step, since, tofix, new):
+    """(soonest, latest) end of a clean-up from what the steps took before, or None if one was never measured."""
+    took = seconds(T)
+    need = [k for k in STEPS if tofix or new or k == step][STEPS.index(step) if step in STEPS else 0 if new else 2:]
+    if any(not took[k] for k in need):
+        return None
+    mid, long = ({k: sorted(v)[int((len(v) - 1) * p)] for k, v in took.items() if v} for p in (0.5, 0.85))
+    now, gone = time.time(), max(0, time.time() - since) if step in STEPS else 0
+    batches = max(1, -(-tofix // BATCH))
+    later = [k for k in need if k != step]
+    low = max(0, mid.get(step, 0) - gone) + sum(mid[k] for k in later) + (batches - 1) * (mid["repair"] + mid["recheck"])
+    top = max(0, long.get(step, 0) - gone) + sum(long[k] for k in later) + (2 * batches - 1) * (long["repair"] + long["recheck"])
+    return [now + low, now + max(top, low + 60)]
+
+
+def note(T, s, step="", **more):
+    """What a clean-up does at this moment, for the pages. Nothing once it has ended. A step that led to the next one
+    also leaves its time, so that the next clean-up can say when it may end."""
+    f = s.meta / "clean-now.json"
+    old = T.read_json(f, None) if step else None
+    if old and old["step"] in STEPS and step != "wait":
+        took = seconds(T)
+        took[old["step"]] = (took[old["step"]] + [round(time.time() - old["t"])])[-20:]
+        T.write_json(T.home() / "clean-times.json", took)
+    if not step:
+        return f.unlink(missing_ok=True)
+    run = getattr(s, "cleaning", None) or {"start": 0, "passes": []}
+    more = {"run": {k: run.get(k) for k in ("id", "ids", "small", "t")}} | more
+    done = sum(len(p[k]) for p in run["passes"] for k in ("fixed", "gone", "person"))
+    T.write_json(f, {"step": step, "t": time.time(), "done": min(done, run["start"]), "of": run["start"]} | more)
+
+
 def words(rows, text):
     return [f"{r.get('id')}: {text(r)}" for r in rows if isinstance(r, dict)]
 
@@ -295,6 +372,7 @@ def sort(T, s, data, p, rows, ais):
     a, b = ais[0], ais[1]
     s.step("sort")
     T.say(f"clean-up: {a} leads the sorting of {len(rows)} known faults")
+    note(T, s, "sort", ids=[f["id"] for f in rows], lead=a)
     shown = [{"id": f["id"], "fault": f["text"] or f["full"], "place": f["place"], "when": f["when"], "round": f["round"],
               **({"note": "from a round that was set aside, so see first if it holds in the study as it is"} if f["aside"] else {})} for f in rows]
     one, _ = ask(T, s, a, "sort", SORT, "faults", faults__json=shown)
@@ -302,6 +380,7 @@ def sort(T, s, data, p, rows, ais):
     s.talk("sort", a, [b], one | {"lines": words(one["faults"], lambda r: f"{r.get('is')}, {r.get('weight')}. {r.get('why')}")})
     s.check_stop()
     s.step("sortcheck")
+    note(T, s, "sortcheck", ids=[f["id"] for f in rows], lead=a, check=[b])
     clean = [{k: x.get(k) for k in ("id", "is", "weight", "kind", "why", "check", "ask")} for x in one["faults"] if isinstance(x, dict)]
     two, _ = ask(T, s, b, "sortcheck", SORTCHECK, "faults", faults__json=shown, sorted__json=clean)
     two["faults"] = two["faults"] if isinstance(two["faults"], list) else []
@@ -382,6 +461,7 @@ def repair(T, s, data, run, p, batch, ais):
     audits = {}
     for last in (False, True):
         if not ref or audits:
+            note(T, s, "repair", ids=ids, lead=lead, again=bool(audits))
             if audits:
                 s.step("repair")
             more = {"audits__json": {f"auditor {i + 1}": v for i, v in enumerate(audits.values())}, "summary__json": out} if audits else {}
@@ -404,6 +484,7 @@ def repair(T, s, data, run, p, batch, ais):
             s.talk("recheck", a, [lead], r | {"lines": words(r["faults"], lambda x: f"{'fixed' if x.get('fixed') is True else 'not fixed'}. {x.get('why')}")})
             return r
         s.step("recheck")
+        note(T, s, "recheck", ids=ids, lead=lead, check=[a for a in s.awake() if a in ais and a != lead])
         audits = s.each([a for a in s.awake() if a in ais and a != lead], check)
         if not audits:  # nothing goes in without another company's AI, and the repair is kept for later
             raise Cut("No other AI could check the repairs.")
@@ -422,6 +503,7 @@ def repair(T, s, data, run, p, batch, ais):
         rest, less = s.capture(folder, "clean-up: known faults"), out | {"faults": [x for x in out["faults"] if x.get("id") in stay]}
         s.check_stop()
         s.step("recheck")
+        note(T, s, "recheck", ids=stay, lead=lead, check=[a for a in s.awake() if a in ais and a != lead])
         again = s.each([a for a in s.awake() if a in ais and a != lead], lambda a: check(a, rest, less, [x for x in shown if x["id"] in stay]))
         if not again:
             raise Cut("No other AI could check the repairs.")
@@ -445,11 +527,16 @@ def repair(T, s, data, run, p, batch, ais):
         p["back"] = (kept or "Repairs were taken back, because the check found a problem twice: ") + found[:300]
     for i in ids:
         if i in fixed:
-            data["fixed"][i] = {"t": time.time(), "by": lead}
+            how = next((x.get("how") for x in out["faults"] if x.get("id") == i), "")
+            data["fixed"][i] = {"t": time.time(), "by": lead, "how": " ".join(str(how or "").split())[:300]}
         else:
             data["tries"][i] = data["tries"].get(i, 0) + 1
+            mine = next((x for x in out["faults"] if x.get("id") == i), {})
+            no = next((x.get("why") for v in audits.values() for x in v["faults"] if x.get("id") == i and x.get("fixed") is not True and x.get("why")), "")
+            why = str(mine.get("how") or "") if mine.get("done") is not True else str(no or "") or "The check found a problem in the repairs that came with it, so they were taken back together."
+            data.setdefault("tried", {})[i] = " ".join(why.split())[:300]
     p["fixed"] = fixed
-    texts = {x["text"] for x in s.known()} | {x["text"] for x in data["new"]}
+    texts = {x["text"] for x in on_list(s, True)} | {x["text"] for x in data["new"]}
     for by, v in audits.items():  # also from repairs that were taken back: these are about the rest of the study
         for x in v.get("known") or [] if isinstance(v.get("known"), list) else []:
             x = x if isinstance(x, dict) else {"text": x}
@@ -481,7 +568,7 @@ def one_pass(T, s, run):
     data.setdefault("did", {})
     data["runs"] = [r for r in data["runs"] if r["id"] != run["id"]][-19:] + [run]
     run["passes"].append(p)
-    names, out = {f["id"]: f["text"] or f["full"][:300] for f in s.known()}, None
+    names, out = {f["id"]: f["text"] or f["full"][:300] for f in on_list(s, True)}, None
 
     def save():
         T.write_json(s.meta / "clean.json", data)
@@ -492,17 +579,18 @@ def one_pass(T, s, run):
         ais = able(T, s, others)
         if len(ais) < 2:
             raise Cut("Fewer than two AIs have enough left.")
-        new, fix = todo(s.known(), data, run)
+        new, fix = next_ones(s, data, run)
         if new:
             sort(T, s, data, p, new, ais)
             save()
             s.check_stop()
-        new, fix = todo(s.known(), data, run)
+        new, fix = next_ones(s, data, run)
         ais = able(T, s, others)
         if fix and len(ais) < 2:
             raise Cut("Fewer than two AIs have enough left.")
         if fix:
             out = repair(T, s, data, run, p, fix[:BATCH], ais)
+            note(T, s, "finish")
         p["cut"] = False
     except Cut as e:
         p["why"] = str(e)[:300]
@@ -516,21 +604,21 @@ def one_pass(T, s, run):
     if p["gone"] or p["fixed"] or p["person"] or p["back"]:
         write_log(T, s, p, names, out)
     s.save()
-    new, fix = todo(s.known(), data, run)
+    new, fix = next_ones(s, data, run)
     run["why"] = ending(run, bool(new or fix))
     if run["why"]:
         run["ended"] = time.time()
     save()
-    T.say(f"clean-up: finished. {report(run, s.known())['says']}")
+    T.say(f"clean-up: finished. {report(run, on_list(s, True))['says']}")
 
 
-def started(T, s, night=0):
+def started(T, s, night=0, small=False):
     """The run that goes on in this night, or a new one."""
     data = read(s.meta)
     last = data["runs"][-1] if data["runs"] else None
     if night and last and last.get("night") == night:
         return last
-    return {"id": (last["id"] if last else 0) + 1, "t": time.time(), "night": night, "start": len(open_(s.known())), "passes": [], "added": [], "why": ""}
+    return {"id": (last["id"] if last else 0) + 1, "t": time.time(), "night": night, "start": len(ids := [f["id"] for f in open_(on_list(s, small))]), "ids": ids, "small": bool(small), "passes": [], "added": [], "why": ""}
 
 
 def place(T, s, patient):
@@ -553,44 +641,52 @@ def place(T, s, patient):
                 line.leave()
         if why and why != told:
             T.say(f"clean-up: waiting. {why}")
+            note(T, s, "wait", why=why)
             told = why
         time.sleep(1)
 
 
-def go(T, s, night=0):
+def go(T, s, night=0, small=False):
     """By day up to three passes, one after another, and a round may go in between. At night one, and the
     night plan starts the next."""
     s.commit("edits by hand")
     s.settle()
     s.check_results()
-    s.part, s.deaf, run = f"Clean-up, {T.now()}", True, started(T, s, night)
-    while not run["why"]:
-        if why := why_not(T, s, run):
-            T.say(f"clean-up: nothing to do. {why}")
-            break
-        place(T, s, not night)
-        try:
-            before, began = T.readings(s.awake()), time.time()
-            others = len(T.at_work()) > 1
-            one_pass(T, s, run)
-            s.note_drops(before, began, others or len(T.at_work()) > 1, clean=True)
-        finally:
-            s.line.leave()
-        s.settle()
-        if night:
-            break
+    s.part, s.deaf, run = f"Clean-up, {T.now()}", True, started(T, s, night, small)
+    s.cleaning = run
+    try:
+        while not run["why"]:
+            if why := why_not(T, s, run):
+                T.say(f"clean-up: nothing to do. {why}")
+                break
+            seconds(T, seed=True)
+            place(T, s, not night)
+            try:
+                before, began = T.readings(s.awake()), time.time()
+                others = len(T.at_work()) > 1
+                one_pass(T, s, run)
+                s.note_drops(before, began, others or len(T.at_work()) > 1, clean=True)
+            finally:
+                s.line.leave()
+            s.settle()
+            if night:
+                break
+    finally:
+        note(T, s)
 
 
-def cost(T, s, story, faults, ais):
-    """What one click may take, from what was measured."""
+def cost(T, s, story, faults, ais, small=False):
+    """What one click may take, from what was measured. small: with the small remarks."""
     data = read(s.meta)
     new, fix = todo(faults, data)
+    if small:
+        new, fix = ([*a, *b] for a, b in zip((new, fix), todo(s.small(), data)))
     n = len(new) + len(fix)
     step = lambda k, other: story.took.get(k) if len(story.took.get(k) or []) > 1 else story.took.get(other)
     mid = lambda v: sorted(v)[len(v) // 2] / 60 if v else None
     one = [mid(step("sort", "critique")), mid(step("sortcheck", "critique"))] if new else []
     fixes = [mid(step("repair", "fix")), mid(step("recheck", "audit"))]
-    passes = min(MOST, max(1, -(-n // BATCH)))
+    passes = min(MOST * 2 if small else MOST, max(1, -(-n // BATCH)))
     time_ = ""
     if None not in one + fixes:
         low, top = sum(one) + sum(fixes), sum(one) + passes * 2 * sum(fixes)
@@ -602,3 +698,122 @@ def cost(T, s, story, faults, ais):
     else:
         text = "How much it uses has not been measured yet, but it should be less than a whole round." + (" Whole rounds took: " + x if (x := T.takes(ais)) else "")
     return {"n": n, "new": len(new), "passes": passes, "time": time_, "takes": text}
+
+
+def progress(T, s, data, now, faults):
+    """Each fault of the clean-up that runs, with one state, from what Trio really knows. What is worked on comes first, then what is next."""
+    of, by = now.get("run") or {}, {f["id"]: f for f in faults}
+    ids, step, at = [i for i in of.get("ids") or [] if i in by], now["step"], set(now.get("ids") or [])
+    name = lambda a: T.NAMES.get(a, a)
+    who, told = " and ".join(name(a) for a in now.get("check") or []) or "the others", set()
+    if step == "repair" and not now.get("again"):  # what the repairing AI has reported itself. Nobody has checked it
+        try:
+            told = {x.strip() for x in (s.meta / "copies" / f"{now['lead']}-repair" / "_trio/repaired.txt").read_text(errors="replace")[:20000].splitlines()}
+        except OSError:
+            pass
+    rows = []
+    for i in ids:
+        f, tries, tried = by[i], (data.get("tries") or {}).get(i, 0), (data.get("tried") or {}).get(i, "")
+        if f["state"] == "fixed":
+            state, says = "fixed", ((data.get("fixed") or {}).get(i) or {}).get("how") or ""
+        elif f["state"] == "gone":
+            state, says = "gone", f["gone"]["why"]
+        elif i in data["person"]:
+            state, says = "left", "Only you can decide this: " + data["person"][i]["ask"]
+        elif f["state"] == "left":
+            state, says = "left", "You left it as it is."
+        elif i in at and step == "repair":
+            state, says = ("repaired", "") if i in told else ("fixing", "The check refused the first repair, so it is repaired once more." if now.get("again") else "")
+        elif i in at and step in STEPS:
+            state = "checking"
+            says = {"sort": f"{name(now['lead'])} looks if it still matters.", "sortcheck": f"{who} checks if it still matters."}.get(step) or f"{who} checks the repair."
+        elif tries >= TRIES:
+            state, says = "left", tried or "Two repairs did not pass the check."
+        else:
+            state, says = "waiting", f"The first try did not succeed: {tried}" if tries and tried else ""
+        rows.append({"id": i, "state": state, "says": says})
+    new, fix = todo(faults, data, {"added": of.get("added") or []})
+    line = {f["id"]: n for n, f in enumerate([*fix, *new])}
+    order = {"fixing": 0, "repaired": 0, "checking": 0, "waiting": 1, "fixed": 2, "gone": 3, "left": 4}
+    rows.sort(key=lambda r: (order[r["state"]], line.get(r["id"], 999) if r["state"] == "waiting" else 0))
+    done = sum(order[r["state"]] > 1 for r in rows)
+    passes = next((r["passes"] for r in data["runs"] if r["id"] == of.get("id")), [])
+    many = len(at)
+    says = {"sort": f"{name(now.get('lead'))} looks which faults still matter", "sortcheck": f"{who} checks which faults still matter",
+            "repair": f"{name(now.get('lead'))} repairs {'this fault' if many == 1 else f'these {many} together'}" + (", for the second time" if now.get("again") else ""),
+            "recheck": f"{who} {'check' if len(now.get('check') or []) > 1 else 'checks'} the {'repair' if many == 1 else f'{many} repairs'}",
+            "wait": f"It waits. {now.get('why', '')}", "finish": "Trio puts the result into the study"}[step]
+    left = [r for r in rows if order[r["state"]] < 2]
+    fresh = sum(r["id"] not in data["sorted"] for r in left)
+    return {"rows": rows, "done": done, "of": len(rows), "pass": max(1, len(passes)), "most": MOST * 2 if of.get("small") else MOST, "says": says, "since": now["t"],
+            "small": bool(of.get("small")), "end": rest(T, step, now["t"], len(left), fresh) if left and step != "wait" else None, "waits": step == "wait"}
+
+
+def board(T, s, alive):
+    """Where every fault and remark of a study stands, for both pages: open, being fixed, fixed or closed, and in
+    one sentence what happens to it. `alive`: whether a program works in this study now."""
+    faults, small = s.known(), s.small()
+    data, last, c, o = read(s.meta), s.last_record(), s.choice_made(), T.read_json(s.meta / "open.json", None) or {}
+    rec, now = o.get("rec") or {}, (T.read_json(s.meta / "clean-now.json", None) or {}) if alive else {}
+    n, wished = o.get("n"), {k["id"] for k in rec.get("known") or [] if k.get("wish")}
+    root = lambda r: s.roots.get(r, r)
+    if rec:
+        line = root(rec["fix_of"]) if rec.get("fix_of") else n
+    else:
+        line = root(last["round"]) if last and not T.kept(last) and not (c and c["how"] not in ("fix", "pause")) else None
+    name = lambda a: T.NAMES.get(a, a)
+    who = lambda xs: " and ".join(name(a) for a in xs) or "the others"
+    does = {"sort": f"{name(now.get('lead'))} is sorting it", "sortcheck": f"{who(now.get('check') or [])} checks the sorting",
+            "repair": f"{name(now.get('lead'))} is repairing it" + (" again, because the check refused the first repair" if now.get("again") else ""),
+            "recheck": f"The repair is being checked by {who(now.get('check') or [])}"}.get(now.get("step"), "")
+    step = {"audit": "the check is running", "finish": "it is being finished"}.get(o.get("at"), f"{name(o.get('lead'))} is working on it")
+    rows, extra, fresh = {}, [], {f"r{line}-{p['id']}": p for p in rec.get("problems") or []}
+    have = {f["id"] for f in faults}
+    for k, p in fresh.items():
+        if k not in have and not p["fixed"]:
+            extra.append({"id": k, "text": "", "full": p["text"], "place": "", "when": "", "by": [p["by"]], "round": n, "root": line, "aside": False,
+                          "fixed": 0, "state": "open", "note": ""})
+    for f in faults + small + extra:
+        i, st, t, how = f["id"], f["state"], 0, ""
+        must = "-P" in i and (st == "fixed" or f["root"] == line)
+        kind = "small" if f.get("small") else "must" if must else "known"
+        if st == "fixed":
+            done = (data.get("fixed") or {}).get(i)
+            group = "fixed"
+            t = done["t"] if done else s.ended_at.get(f["fixed"], 0)
+            how = done.get("how") or "" if done else s.fixed_how.get((f["fixed"], i), "")
+            says = "Fixed in a clean-up" if done else f"Fixed in round {f['fixed']}"
+        elif st == "gone":
+            group, t, says = "closed", f["gone"]["t"], f"{f['gone']['why']} {name(f['gone']['by'])} said so, {name(f['gone']['checked'])} checked it."
+        elif st == "left":
+            group, says = "closed", "You left it as it is."
+        elif must and rec:
+            group = "doing"
+            says = f"Being fixed in round {n}: " + ("the last check calls it fixed. It counts once the round passes" if (fresh.get(i) or {}).get("fixed") else step) + ("" if alive else ". The round is stopped, and goes on when this study works again")
+        elif must:
+            group, says = ("doing", f"Chosen for one more fix of round {last['round']}, which " + ("starts when you go on with this study" if s.paused() else "waits for its turn")) if c and c["how"] == "fix" else (
+                "open", f"It stopped round {last['round']}. You choose how to go on.")
+        elif does and i in (now.get("ids") or []):
+            group, says = "doing", does
+        elif i in wished:
+            group, says = "doing", f"Chosen for round {n}, which " + ("runs now" if alive else "is stopped at the moment")
+        elif st == "next":
+            group, says = "doing", "Chosen for the next round"
+        else:
+            tries = (data.get("tries") or {}).get(i, 0)
+            group, says = "open", "" if not tries else "A repair did not succeed. The next clean-up tries it once more." if tries < TRIES else (
+                "Repairs did not succeed twice, so clean-ups leave it alone now.")
+        rows[i] = {"group": group, "kind": kind, "says": says, "t": t, "how": how}
+    counts = {k: {g: 0 for g in ("open", "doing", "fixed", "closed")} for k in ("must", "known", "small")}
+    for x in rows.values():
+        counts[x["kind"]][x["group"]] += 1
+    says = ""
+    if now.get("step") == "wait":
+        says = f"The clean-up waits. {now['why']}."
+    elif does:
+        says = {"sort": f"{name(now.get('lead'))} is sorting the list.", "sortcheck": "The sorting is being checked."}.get(now["step"]) or (
+            f"{name(now.get('lead'))} is repairing {len(now['ids'])} of them." if now["step"] == "repair" else f"The repairs of {len(now['ids'])} are being checked.")
+    run = progress(T, s, data, now, on_list(s, True)) if now and (now.get("run") or {}).get("ids") else None
+    return {"rows": rows, "extra": extra, "counts": counts, "run": run,
+            "now": {"says": says, "done": run["done"] if run else now.get("done", 0), "of": run["of"] if run else now.get("of", 0), "end": run and run["end"]} if says else None,
+            "fixed": [[x["t"], x["kind"] == "small"] for x in rows.values() if x["group"] == "fixed" and x["t"]]}

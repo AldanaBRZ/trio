@@ -671,7 +671,7 @@ def of_step(jobs):
     out = []
     for r, one in (("check", "check"), ("pilot", "pilot"), ("main", "main run"), ("", "experiment")):
         if mine := [j["state"] for j in jobs if j["role"] == r]:
-            count = [f"{mine.count(x)} {x}" for x in ("done", "running", "waiting", "failed", "not run") if x in mine]
+            count = [f"{mine.count(x)} {x}" for x in ("done", "running", "waiting", "no answer yet", "failed", "not run") if x in mine]
             out.append(f"{len(mine)} {one}{'s' if len(mine) > 1 else ''}: {', '.join(count)}" if len(mine) > 1
                        else f"1 {one}: {mine[0]}")
     return ". ".join(out)

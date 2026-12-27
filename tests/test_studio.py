@@ -149,6 +149,52 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(self.service.get({})["films"], [])
         self.assertEqual(len(list(Path(out["trash"]).glob(self.ident + "-*/film.json"))), 1)
 
+    def test_projects_hold_films(self):
+        s, do = self.service, lambda **q: self.service.do(q)
+        self.assertEqual([(p["id"], p["name"], p["films"]) for p in s.get({})["projects"]], [("", "Other films", 1)])
+        before = (s.root / self.ident / "film.json").read_text()
+        city, sea = do(**{"do": "project-new", "name": " City  clocks "})["id"], do(**{"do": "project-new", "name": "Sea"})["id"]
+        two, ten = (do(do="create", film=film(x), project=city)["film"]["id"] for x in ("2 EN Bells", "10 EN Tower"))
+        do(**{"do": "film-move", "id": self.ident, "project": sea})
+        self.assertEqual((s.root / self.ident / "film.json").read_text(), before)  # unsaved work elsewhere stays good
+        d = s.get({})
+        self.assertEqual({p["name"]: p["films"] for p in d["projects"]}, {"City clocks": 2, "Sea": 1})
+        self.assertLess(d["order"].index(two), d["order"].index(ten))
+        self.assertEqual({f["id"]: f["project"] for f in d["films"]}, {two: city, ten: city, self.ident: sea})
+        self.assertEqual((s.front()["says"], sorted(r["name"] for r in s.front()["rows"]), s.front()["film"]), ("3 films in 2 projects", ["City clocks", "Sea"], None))
+        for q in ({"do": "project-new", "name": "sea"}, {"do": "project-new", "name": " "}, {"do": "project-save", "id": "0" * 16, "name": "x"}, {"do": "film-move", "id": two, "project": "0" * 16},
+                  {"do": "project-save", "id": sea, "same": {"format": "4:3"}}, {"do": "project-save", "id": sea, "same": {"about": 5}}):
+            with self.assertRaises(ValueError):
+                do(**q)
+        with self.assertRaises(ValueError):
+            do(do="create", film=film(), project="0" * 16)
+        self.assertEqual(len(s.get({})["films"]), 3)  # a refused film leaves nothing behind
+        do(**{"do": "project-save", "id": sea, "name": "Deep sea"})
+        out = do(**{"do": "project-away", "id": city})
+        self.assertEqual(({f["id"]: f["project"] for f in s.get({})["films"]}, out), ({two: "", ten: "", self.ident: sea}, {"id": city}))
+        kept = json.loads(next((s.root.parent / "studio-trash").glob("project-*.json")).read_text())
+        self.assertEqual((kept["name"], sorted(kept["films"])), ("City clocks", sorted([two, ten])))
+        (s.root / "projects.json").write_text("{")
+        self.assertEqual(len(s.get({})["films"]), 3)
+        self.assertIn("Your films are safe", s.get({})["problem"])
+        with self.assertRaisesRegex(ValueError, "could not be read"):  # and it is not written over
+            do(**{"do": "project-new", "name": "New"})
+
+    def test_the_same_in_every_film_reaches_the_plan(self):
+        run = self.done(self.start())
+        self.assertEqual(run["status"], "reviewed")
+        self.assertFalse([c for c in self.calls if "the same in every film" in c[2]])
+        p = self.service.do({"do": "project-new", "name": "Clocks"})["id"]
+        self.service.do({"do": "film-move", "id": self.ident, "project": p})
+        self.service.do({"do": "project-save", "id": p, "same": {"about": "Paper cut-outs", "music": "One piano"}})
+        self.calls.clear()
+        self.done(self.start())
+        self.assertEqual(len(self.calls), 6)
+        for _, field, prompt, *_ in self.calls:
+            self.assertIn('"the same in every film of this project": {"about": "Paper cut-outs", "music": "One piano"}', prompt)
+            self.assertEqual("is fixed: keep its look" in prompt, field == "shots")
+        self.assertNotIn(p, "".join(c[2] for c in self.calls))
+
     def test_two_writers_can_continue(self):
         def partial(*args, **kwargs):
             if args[0] == "claude":

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Trio Studio</title>
+<html lang="en"><head><meta charset="utf-8"><title>Trio</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style nonce="{{NONCE}}">
 :root{color-scheme:light dark;--bg:#f1f3f9;--card:#fff;--ink:#1f2138;--dim:#5b5e78;--line:#dce0ec;--soft:#f3f4fa;--accent:#7a3b78;--fill:#7a3b78;--tint:#fbf0f9;--stop:#aa3035;--green:#107556}
@@ -20,7 +20,7 @@ main{display:grid;grid-template-columns:clamp(210px,21vw,285px) minmax(0,1fr);ga
 aside{display:grid;gap:12px;min-width:0}aside h2{font-size:16px}#films,.stack{display:grid;gap:14px;min-width:0}
 #films{gap:6px;max-height:58vh;overflow:auto;padding:3px}#films button{text-align:left;overflow-wrap:anywhere;border-color:transparent;padding:11px;width:100%;background:transparent}
 #films button[aria-current],#films button:hover{border-color:var(--line);background:var(--card)}#films button[aria-current]{box-shadow:inset 4px 0 var(--fill)}
-#films small{display:block;margin-top:3px}#desk{min-width:0}.tabs{gap:24px;border-bottom:1px solid var(--line);margin-top:7px}
+#films small{display:block;margin-top:3px}.way{justify-self:start;padding-left:0;color:var(--accent);font-weight:600}.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr));gap:14px}.cards>button{display:grid;gap:5px;align-content:start;text-align:left;padding:17px;border-radius:16px;font-weight:650;font-size:15px;overflow-wrap:anywhere;min-height:96px}#cards>button{font-size:18px}.cards small{display:block}.cards .on{color:var(--accent);font-weight:600}#samebox summary{cursor:pointer;font-weight:650}#samebox summary small{margin-left:9px}#samebox[open] summary{margin-bottom:12px}#up{text-align:left;overflow-wrap:anywhere}main[hidden],#shelf[hidden],#inside[hidden]{display:none}#desk{min-width:0}.tabs{gap:24px;border-bottom:1px solid var(--line);margin-top:7px}
 .tabs button{background:transparent;border:none;border-bottom:3px solid transparent;border-radius:0;color:var(--dim);padding:11px 1px}
 .tabs button[aria-current]{color:var(--accent);border-color:var(--accent);font-weight:650}
 .pane{display:grid;gap:18px;padding-top:21px}.pane>p{max-width:76ch}#label{font-size:12px;text-transform:uppercase;letter-spacing:.11em;font-weight:650;color:var(--accent);margin-bottom:5px}
@@ -61,18 +61,31 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 </header>
 <div id="active" class="bar spread" hidden><div class="grow"><span id="activity" role="status"></span><progress id="howfar" max="1" hidden aria-label="How much of it is done"></progress></div><button class="stop" id="stop">Stop round</button></div>
 <div id="message" class="bar" role="status" hidden></div>
-<main><aside>
-<div class="spread"><h2>Films</h2><button class="mini" id="import">Import project</button><input id="projectFile" type="file" accept=".json,application/json" hidden></div>
+<input id="projectFile" type="file" accept=".json,application/json" hidden>
+<section id="shelf" class="stack" hidden><div class="spread"><h1>Projects</h1><div class="actions"><button class="import">Import film</button><button id="loose">New film</button><button id="newProject" class="primary">New project</button></div></div>
+<div id="cards" class="cards"></div></section>
+<section id="inside" class="stack" hidden><button id="back" class="quiet way">← All projects</button>
+<div class="spread"><h1 id="pname"></h1><div class="actions"><button id="rename">Rename</button><button class="import">Import film</button><button id="newHere" class="primary">New film</button></div></div>
+<div id="pfilms" class="cards"></div>
+<details id="samebox" class="card"><summary>The same in every film<small id="sameshort"></small></summary><div class="stack"><p class="small">New films in this project start with this. The AIs get it when they plan a film here, and keep to it. Films that you have already stay as they are.</p>
+<label>Look, characters and voices<textarea id="same-about" rows="4" maxlength="6000" placeholder="For example: paper cut-outs, warm light. Mara, 40, a calm voice."></textarea></label>
+<label>Music<textarea id="same-music" rows="2" maxlength="4000"></textarea></label>
+<label>Audience<input id="same-audience" maxlength="400"></label>
+<div class="grid"><label>Format<select id="same-format"><option value="">Not fixed</option><option>9:16</option><option>16:9</option><option>1:1</option></select></label><label>Languages<input id="same-languages" maxlength="120"></label></div>
+<div class="row"><button id="sameSave" class="next" disabled>Save</button><span id="sameSaid" class="small" role="status"></span></div></div></details>
+<div class="row end"><button id="putAway" class="stop quiet">Remove project</button></div></section>
+<main hidden><aside>
+<button id="up" class="quiet way"></button>
 <div id="films"></div>
 <details id="google" class="small"><summary>Google, paid for each use</summary><div class="stack"><p id="googleNow"></p>
 <div id="googleKey" class="stack"><label>Key from Google AI Studio<input id="gkey" type="password" autocomplete="off" spellcheck="false" maxlength="300"></label><span>After a restart of the PC you paste it again.</span></div>
 <label>Most for one month, in dollars<input id="glimit" type="number" min="1" max="500" step="1" value="5"></label>
 <div class="row"><button id="gsave" class="mini next">Connect Google</button><button id="gremove" class="mini" hidden>Remove key</button></div></div></details>
-<div class="small" id="asidehint">Studio keeps projects on this computer, separate from your research studies. Switch workspaces without stopping a round.</div>
+<div class="small" id="asidehint">Studio keeps films on this computer, separate from your research studies. Switch workspaces without stopping a round.</div>
 </aside>
 <section class="card" id="desk">
 <div class="spread" id="head"><div><p id="label">Trio Studio</p><h1 id="heading">Your first film</h1></div><div class="actions">
-<span id="saved" role="status"></span><button id="export">Export project</button><button id="save" class="next">Save film</button>
+<span id="saved" role="status"></span><button id="export">Export film</button><button id="save" class="next">Save film</button>
 </div></div>
 <nav class="tabs" aria-label="Film workflow">
 <button data-step="brief" aria-current="step">Brief</button><button data-step="pitches">Pitches</button>
@@ -82,6 +95,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <div class="spread"><p class="muted">Give the team one clear idea to work on.</p><button id="example" class="mini">Try an example</button></div>
 <label>Film title<input maxlength="100" id="title" placeholder="A short working title"></label>
 <label>What should viewers understand or feel?<textarea rows="4" id="goal" maxlength="6000" placeholder="Describe the idea, key moments and anything that must stay accurate."></textarea></label>
+<label>Project<select id="inproject"></select></label>
 <label>Audience<input maxlength="400" id="audience" placeholder="Who is watching, and what do they already know?"></label>
 <div class="grid specs"><label>Length in seconds<input id="duration" type="number" min="1" max="3600" value="30"></label>
 <label>Format<select id="format"><option>9:16</option><option>16:9</option><option>1:1</option></select></label>
@@ -120,7 +134,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <p class="small">Nothing is sent when you open the app. Use its included allowance and stop if it requests payment, a billing account or a credit purchase.</p>
 </div>
 <div class="row"><button id="outHand">Export handoff</button><button id="inHand">Import handoff</button><input id="handFile" type="file" accept=".json,application/json" hidden><button id="toScreen" class="primary">Screen takes</button></div>
-<p class="small">A handoff carries the selected picture and effect, plus the film’s music and viewing question. Project export includes the complete cut.</p></div>
+<p class="small">A handoff carries the selected picture and effect, plus the film’s music and viewing question. Export film includes the complete cut.</p></div>
 </div>
 <div class="pane" id="screen" hidden>
 <h2>Screen two takes</h2><div class="pair"><div class="stack">
@@ -135,10 +149,11 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <p class="small">Switching takes keeps the playhead at the same second. The optional track plays over the original mix. Media stays in this tab until you change films or leave Studio.</p></div>
 <div class="stack"><div class="panel"><h3>First viewing</h3><p id="ask"></p></div>
 <label>Review notes<textarea maxlength="12000" rows="9" id="notes" placeholder="Where was the point unclear? What should change next?"></textarea></label>
-<p class="small">Saved notes stay with this film and are included in project exports. They are left out of AI prompts.</p>
+<p class="small">Saved notes stay with this film and are included when you export the film. They are left out of AI prompts.</p>
 <button class="next" id="backEdit">Refine the cut</button></div></div></div>
 </section>
 </main>
+<dialog id="nameit"><form method="dialog"><h2 id="nametitle"></h2><label>Name<input id="nametext" maxlength="80" required></label><div class="row"><button type="button" id="namekeep">Cancel</button><button value="yes" class="primary">Save</button></div></form></dialog>
 <dialog id="confirm"><form method="dialog"><h2 id="confirmTitle"></h2><p id="reason"></p>
 <label id="guard" class="check" hidden><input type="checkbox" id="included">I’ve checked the selected accounts use subscriptions with paid overages and automatic purchases off.</label>
 <div id="wish" class="stack" hidden><label id="langLabel">Language<select id="lang"><option value="en">English</option><option value="es">Spanish</option></select></label>
@@ -204,6 +219,7 @@ function confirmAction(title,detail,action,guard=false,stop=false,traffic=null,w
     dialog.showModal(); $("keep").focus();
   });
 }
+let view="", here="", lastShelf="", sameOf=null;
 let saved=null, dirty=false, busy=false, state={films:[],active:null}, current="brief";
 let shots=[], removed=null, navigation=0, requestNo=0, roundNo=0, lastActive="", lastMake=null, lastDraft="", lastDoing="", lastList="";
 const ident=()=>[...crypto.getRandomValues(new Uint8Array(8))].map(x=>x.toString(16).padStart(2,"0")).join("");
@@ -227,7 +243,7 @@ function controls(){
   const running=state.active, own=running && !running.make && !running.draft && saved && saved.id===running.id;
   document.querySelectorAll(".order").forEach(b=>{b.disabled=busy||!!running;});
   $("save").disabled=busy||!!own||(!dirty&&!!saved);
-  $("new").disabled=$("import").disabled=busy;
+  $("new").disabled=$("loose").disabled=$("newHere").disabled=busy;document.querySelectorAll(".import").forEach(b=>{b.disabled=busy;});
   $("pitch").disabled=$("another").disabled=busy||!!running;
   $("saved").textContent=dirty?"Unsaved changes":saved?"Saved locally":"";
   $("example").hidden=!!saved;$("delete").hidden=!saved;$("delete").disabled=busy||!!running&&running.id===saved?.id;
@@ -627,27 +643,82 @@ function setFilm(p, draft=false, files=[]){
   $("goal").value=p.brief;$("duration").value=p.seconds;$("heading").textContent=p.title||"New film";
   for(const k in names)$("use-"+k).checked=p.team.includes(k);
   loadCut(p.cut);updateDirection();$("rounds").replaceChildren();$("results").replaceChildren();
-  history.replaceState(null,"",p.id?"#"+p.id:"#new");lastList="";list();message();controls();tab("brief");
+  if(p.id)here=state.films.find(f=>f.id===p.id)?.project||"";
+  history.replaceState(null,"",p.id?"#"+p.id:"#new");lastList="";place("film");homes();list();message();controls();tab("brief");
 }
 for(const k of ["title","goal","audience","duration","format","languages","notes","hook","music","question"]){
   $(k).oninput=()=>{modified();if(k==="duration")total();if(k==="title")$("heading").textContent=$("title").value||"New film";};
 }
 function list(){
-  const mark=JSON.stringify([state.films,saved?.id]);
+  const mark=JSON.stringify([state.films,state.projects,saved?.id,here]);
   if(mark===lastList)return;lastList=mark;
   $("films").replaceChildren();
-  if(!state.films.length)$("films").append(make("p","Your saved films will appear here.","small"));
-  for(const f of state.films){
+  $("up").textContent="← "+(project(here)?.name||"All projects");
+  const mine=inProject(here);if(!mine.length)$("films").append(make("p","Your saved films will appear here.","small"));
+  for(const f of mine){
     const b=button(f.title,()=>openFilm(f.id).catch(fail),"");
     b.append(make("small",f.format+"  ·  "+f.seconds+" s"));
     if(saved?.id===f.id)b.setAttribute("aria-current","true");$("films").append(b);
   }
 }
+// The projects, one of them with its films, or one film. Only one of the three is shown.
+const project=id=>(state.projects||[]).find(p=>p.id===id), inProject=id=>(state.order||[]).map(i=>state.films.find(f=>f.id===i)).filter(f=>f&&f.project===id);
+const day=t=>new Date(t*1000).toDateString()===new Date().toDateString()?clock(t):new Date(t*1000).toLocaleDateString("en-GB",{day:"numeric",month:"short"})+", "+clock(t);
+const many2=(n,w)=>n+" "+w+(n===1?"":"s");
+function place(v){view=v;$("shelf").hidden=v!=="shelf";$("inside").hidden=v!=="project";document.querySelector("main").hidden=v!=="film";$("new").hidden=v!=="film";}
+function doingNow(films){const a=state.active;return a&&films.some(f=>f.id===a.id)?(a.waiting?"Waits: ":a.draft?"Making a draft film: ":a.make?"Making pictures or sounds: ":"Planning: ")+a.title+(a.bar&&!a.waiting?", ready at about "+clock(a.bar.end):""):"";}
+function card(name,lines,open,on){const b=button(name,open,"");for(const x of on.filter(Boolean))b.append(make("small",x,"on"));for(const x of lines)b.append(make("small",x));return b;}
+function homes(){
+  const s=$("inproject"),own=saved?state.films.find(f=>f.id===saved.id)?.project||"":here;
+  s.replaceChildren(...(state.projects||[]).filter(p=>p.id).map(p=>new Option(p.name,p.id)),new Option("None (Other films)",""));s.value=own;
+}
+function shelf(){
+  const p=project(here),mark=JSON.stringify([view,here,state.projects,state.films,state.active&&[state.active.id,state.active.waiting,state.active.bar?.end]]);if(mark===lastShelf)return;lastShelf=mark;
+  if(view==="film"){if(document.activeElement!==$("inproject"))homes();return;}
+  const box=$(view==="shelf"?"cards":"pfilms"),at=[...box.children].indexOf(document.activeElement);
+  if(view==="shelf"){
+    box.replaceChildren(...(state.projects||[]).map(x=>card(x.name,[many2(x.films,"film"),(x.films?"Last changed ":"Made ")+day(x.updated)],()=>openProject(x.id),[doingNow(inProject(x.id)),x.plans.length?"New plans: "+x.plans.join(", "):""])));
+    if(!box.children.length)box.append(make("p","Make a project for films that belong together, or start with a single film.","muted"));
+  }else{
+    const films=inProject(here);$("pname").textContent=p?.name||"Other films";$("rename").hidden=$("putAway").hidden=$("samebox").hidden=!here;
+    box.replaceChildren(...films.map(f=>card(f.title,[f.format+"  ·  "+f.seconds+" s","Changed "+day(f.updated)],()=>openFilm(f.id).catch(fail),[doingNow([f]),f.plans?"New plans to compare":""])));
+    if(!films.length)box.append(make("p","No film here yet.","muted"));
+    if(p&&here&&sameOf!==here){sameOf=here;for(const k of SAMES)$("same-"+k).value=p.same[k];$("sameSave").disabled=true;$("sameSaid").textContent="";$("samebox").open=false;}
+    if(p?.same)$("sameshort").textContent=Object.values(p.same).some(Boolean)?"":"Empty";
+  }
+  if(at>=0)box.children[at]?.focus({preventScroll:true});
+}
+const SAMES=["about","music","audience","format","languages"], sameDirty=()=>view==="project"&&!!here&&!$("sameSave").disabled;
+async function away(){  // from a film, or from the fields of a project, to another place
+  if(busy||view==="film"&&!await canLeave()||sameDirty()&&!await confirmAction("Leave unsaved edits?","“The same in every film” has changes that are not saved.","Leave without saving"))return false;
+  ++navigation;const h=here;sameOf=null;if(view==="film"){player.pause();setFilm(empty());dirty=false;here=h;}message();return true;
+}
+async function openProject(id){if(!await away())return;here=id;place("project");history.replaceState(null,"","#p-"+(id||"other"));lastShelf="";shelf();trioTitle("Studio, "+(project(id)?.name||"Other films"));scrollTo(0,0);}
+async function openShelf(){if(!await away())return;here="";place("shelf");history.replaceState(null,"",location.pathname);lastShelf="";shelf();trioTitle("Studio");}
+function askName(title,now=""){
+  const d=$("nameit");if(d.open)return Promise.resolve("");$("nametitle").textContent=title;$("nametext").value=now;d.returnValue="";$("namekeep").onclick=()=>d.close("");
+  return new Promise(r=>{d.onclose=()=>r(d.returnValue==="yes"?$("nametext").value.trim():"");d.showModal();$("nametext").select();});
+}
+$("newProject").onclick=async()=>{const name=await askName("New project");if(!name)return;try{const d=await request({do:"project-new",name});await refresh();await openProject(d.id);}catch(e){fail(e);}};
+$("rename").onclick=async()=>{const name=await askName("Rename this project",project(here).name);if(!name)return;try{await request({do:"project-save",id:here,name});await refresh();trioTitle("Studio, "+name);}catch(e){fail(e);}};
+for(const k of SAMES)$("same-"+k).oninput=()=>{$("sameSave").disabled=false;$("sameSaid").textContent="Not saved yet";};
+$("sameSave").onclick=async()=>{try{await request({do:"project-save",id:here,same:Object.fromEntries(SAMES.map(k=>[k,$("same-"+k).value]))});$("sameSave").disabled=true;$("sameSaid").textContent="Saved";await refresh();}catch(e){fail(e);}};
+$("putAway").onclick=async()=>{
+  const p=project(here);if(!await confirmAction("Remove the project “"+p.name+"”?",(p.films?"No film is deleted. "+(p.films===1?"Its film moves":"Its "+p.films+" films move")+" to “Other films”. ":"It has no films. ")+"What you wrote under “The same in every film” moves to the folder studio-trash.","Remove project",false,true))return;
+  try{await request({do:"project-away",id:p.id});$("sameSave").disabled=true;await refresh();await openShelf();}catch(e){fail(e);}
+};
+$("back").onclick=()=>openShelf();$("up").onclick=()=>openProject(here);
+$("inproject").onchange=async()=>{
+  const to=$("inproject").value;if(!saved){here=to;lastList="";list();return;}
+  try{await request({do:"film-move",id:saved.id,project:to});here=to;await refresh();message("Moved to “"+(project(to)?.name||"Other films")+"”.");}catch(e){fail(e);homes();}
+};
+$("newHere").onclick=$("loose").onclick=()=>{here=view==="project"?here:"";openFilm(null).catch(fail);};
+document.querySelectorAll(".import").forEach(b=>{b.onclick=()=>$("projectFile").click();});
 async function refresh(){
   const n=++requestNo,d=await request();if(n!==requestNo)return;
-  state=d;list();controls();
+  state=d;shelf();list();controls();if(view==="film")trioTitle(saved?"Studio, "+saved.title:"Studio");
   $("active").hidden=!d.active;
-  $("status").textContent=d.problem||(d.unreadable?d.unreadable+" unavailable project(s) · Check local files":"Your plans and this PC only");
+  $("status").textContent=d.problem||(d.unreadable?d.unreadable+" unavailable film(s) · Check local files":"Your plans and this PC only");
   if(d.active){const w=d.active.why?null:d.active.waiting&&d.active.step!=="Stopping";
     if(d.active.why&&d.active.step!=="Stopping"){$("activity").textContent=d.active.title+" · Waits. "+d.active.why.why+(d.active.why.end?", until about "+clock(d.active.why.end):"")+".";$("stop").textContent="Stop waiting";}
     else {const b=d.active.step==="Stopping"?null:d.active.bar;$("activity").textContent=d.active.title+" · "+(w?"Waiting for "+(rounds(d.active.for)||"the research round to end"):b?"Step "+b.step+" of "+b.of+": "+d.active.step[0].toLowerCase()+d.active.step.slice(1)+". Ready at about "+clock(b.end)+".":d.active.step);}
@@ -672,16 +743,17 @@ function canLeave(){
   return !dirty||confirmAction("Leave unsaved edits?","Save your changes first to keep them in this film.","Leave without saving");
 }
 async function openFilm(id){
-  if(busy||id===saved?.id)return;
+  if(busy||view==="film"&&id&&id===saved?.id)return;
+  if(view==="project"&&sameDirty()&&!await away())return;
   const n=++navigation;
-  if(!id){if(await canLeave())setFilm(empty());return;}
+  if(!id){if(view!=="film"||await canLeave()){const s=project(here)?.same,p=empty();if(s){for(const k of ["audience","languages","format"])if(s[k])p[k]=s[k];p.cut.music=s.music;}setFilm(p);}return;}
   const d=await request(null,{id});
   if(n===navigation && !busy && await canLeave())setFilm(d.film,false,d.media);
 }
 $("new").onclick=()=>openFilm(null).catch(fail);
 $("delete").onclick=async()=>{
   const p=saved;if(!p||busy||!await confirmAction("Delete “"+p.title+"”?","The film and its pitches leave the list. Their files are not erased: they move to the folder studio-trash.","Delete film",false,true))return;
-  try{const d=await request({do:"delete",id:p.id,version:p.version});dirty=false;setFilm(empty());await refresh();message("Deleted. The files are in "+d.trash+".");}catch(e){fail(e);}
+  try{const d=await request({do:"delete",id:p.id,version:p.version});const h=here;dirty=false;await refresh();await openProject(h);message("Deleted. The files are in "+d.trash+".");}catch(e){fail(e);}
 };
 $("example").onclick=async()=>{if(await canLeave())setFilm(example(),true);};
 async function save(){
@@ -690,7 +762,7 @@ async function save(){
   if(!$("title").value.trim()||!$("goal").value.trim()){tab("brief");message("Give the film a title and a brief.",true);return false;}
   busy=true;controls();
   try{
-    const film=collect(),data=await request(saved?{do:"save",id:saved.id,version:saved.version,film}:{do:"create",film});
+    const film=collect(),data=await request(saved?{do:"save",id:saved.id,version:saved.version,film}:{do:"create",film,...(here?{project:here}:{})});
     saved=data.film;dirty=JSON.stringify(film)!==JSON.stringify(collect());
     history.replaceState(null,"","#"+saved.id);message();await refresh();return !dirty;
   }catch(e){fail(e);return false;}finally{busy=false;controls();}
@@ -823,7 +895,7 @@ function download(name,data){
 $("export").onclick=()=>download("trio-film.json",{schema:"trio-film/1",film:collect()});
 $("outHand").onclick=()=>download("handoff.json",{shot:chosen().shot,fx:chosen().fx,music:$("music").value,question:$("question").value});
 function filePicker(button,input,fn){
-  $(button).onclick=()=>$(input).click();
+  if(button)$(button).onclick=()=>$(input).click();
   $(input).onchange=async e=>{
     const f=e.target.files[0];e.target.value="";if(!f)return;
     try{if(f.size>950000)throw Error("Choose a JSON file smaller than 950 KB.");
@@ -831,10 +903,10 @@ function filePicker(button,input,fn){
     }catch(err){fail(err);}
   };
 }
-filePicker("import","projectFile",async data=>{
-  if(data?.schema!=="trio-film/1"||!data.film)throw Error("Use a project exported from Trio Studio.");
+filePicker(null,"projectFile",async data=>{
+  if(data?.schema!=="trio-film/1"||!data.film)throw Error("Use a film exported from Trio Studio.");
   if(!busy && await canLeave()){
-    const d=await request({do:"create",film:data.film});setFilm(d.film);await refresh();
+    const h=view==="shelf"?"":here,d=await request({do:"create",film:data.film,...(h?{project:h}:{})});await refresh();setFilm(d.film);
   }
 });
 filePicker("inHand","handFile",async data=>{
@@ -927,8 +999,9 @@ async function start(){
     box.type="checkbox";box.id="use-"+k;box.onchange=modified;box.checked=true;
     const m=make("small",state.models[k]);m.id="model-"+k;title.append(m);label.append(box,title);$("models").append(label);
   }
-  const id=state.films.find(x=>x.id===hash)?.id || (hash==="new"?null:state.films[0]?.id);
-  if(id)await openFilm(id);else setFilm(empty());
+  const id=state.films.find(x=>x.id===hash)?.id,to=hash.startsWith("p-")?hash.slice(2):null;
+  if(id)await openFilm(id);else if(hash==="new")setFilm(empty());
+  else if(to==="other"&&inProject("").length)await openProject("");else if(to&&project(to))await openProject(to);else await openShelf();
   if(state.active?.id===saved?.id && saved)tab(state.active.make?"edit":"pitches");
   async function poll(){
     try{await refresh();}catch(e){fail(e);}

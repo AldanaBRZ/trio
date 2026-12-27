@@ -1,6 +1,6 @@
 """Tests with stand-ins for claude, codex and agy. Run: python3 tests/test_trio.py"""
 import contextlib, ast, fcntl, http.client, importlib.util, json, os, re, shutil, signal, socket, subprocess, sys, tempfile
-import threading, time, unittest
+import threading, time, types, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -102,7 +102,7 @@ elif "only for the wording of the sentences" in task:
     r = {"verdict": "pass" if ok else "block", "sentences": [{"id": x["id"], "ok": ok, "why": "read it"} for x in json.load(open("_trio/wording.json"))], "plain": []}
 elif "Try to break it" in task: r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []}
 else:
-    Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho in $(date +%s%N) $TRIO_OUT >> $FAKE/jobs; while [ -e $FAKE/slow ]; do sleep .1; done; echo out $(date +%s%N) $TRIO_OUT >> $FAKE/jobs\necho 42 > $TRIO_OUT/n\nif [ -e $FAKE/replies ]; then cp $FAKE/replies $TRIO_OUT/replies.jsonl; fi\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\necho '{\"answer\": \"It was 42.\"}' > $TRIO_OUT/answer.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
+    Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho in $(date +%s%N) $TRIO_OUT >> $FAKE/jobs; while [ -e $FAKE/slow ]; do sleep .1; done; echo out $(date +%s%N) $TRIO_OUT >> $FAKE/jobs\necho 42 > $TRIO_OUT/n\n[ -e $FAKE/unclear ] && . $FAKE/unclear\nif [ -e $FAKE/replies ]; then cp $FAKE/replies $TRIO_OUT/replies.jsonl; fi\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\necho '{\"answer\": \"It was 42.\"}' > $TRIO_OUT/answer.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
 if "verdict" in r and (ctl / "advice").exists(): r |= json.loads((ctl / "advice").read_text()).get(me, {})
 if "verdict" in r and (ctl / "earlier").exists() and Path("_trio/problems.json").exists():
     r["earlier"] = json.loads((ctl / "earlier").read_text()).get(me, [])
@@ -450,6 +450,17 @@ class Loop(Base):
         self.cli("run", "--rounds", "1"); self.assertEqual(len(self.asked("gpt")), 2)  # once only
         f = self.d / "results/r1-pilot-read-by-ais/reading.json"; f.write_text(f.read_text().replace("unclear", "yes")); self.assertIn("no longer what", self.cli("run", ok=False))
 
+    def test_a_test_without_an_answer_did_not_fail(self):
+        full = '{"unit": "replies", "failed": 0, "parts": [{"name": "All", "done": 4, "total": 4}]}'; f = self.ctl / "unclear"
+        f.write_text(f"echo '{full}' > $TRIO_OUT/progress.json; trap 'exit 3' EXIT\n"); self.to_read(n=3, gpt={}, gemini={}); f.unlink(); self.cli("run", "--rounds", "1")
+        self.assertEqual(self.read_result()["results"], {"yes": 0, "no": 3, "unclear": 0})  # its replies are read, as the person approved
+        s = trio.Study(self.d); P = trio.Page(self.d); r = P.research()["results"][0]; self.assertEqual((s.state["jobs"][0]["status"], r["status"], r["failed"], r["tail"]), ("failed", "unclear", "", "")); self.assertIn("It was 42.", r["answer"])
+        log = (self.d / "LOG.md").read_text(); self.assertIn("r1-pilot: ran to its end, no answer yet", log); self.assertIn("complete and valid, but it cannot answer", log); self.assertEqual((P.ended(s)[0]["ok"], P.roles(s)["r1-pilot"]["state"]), (True, "no answer yet"))
+        out = self.d / "results/r1-pilot"  # cut short, without a sentence, or another code: that is a failure
+        for name, text in (("progress.json", full.replace('"done": 4', '"done": 3')), ("answer.json", "{}"), ("run.json", '{"exit": 1}'), ("run.json", '{"exit": "stopped after 1 hour"}')):
+            was = (out / name).read_text(); (out / name).write_text(text); self.assertFalse(trio.no_answer(out), text); (out / name).write_text(was)
+        self.assertTrue(trio.no_answer(out))
+
     def test_reading_waits_for_both_and_never_goes_on_with_one(self):
         self.to_read(n=3, gpt={}, gemini={}); (self.d / ".trio/off-gemini").touch(); p = self.start("run", "--rounds", "1")
         try:
@@ -658,6 +669,43 @@ class Loop(Base):
         out = self.cli("clean"); s = trio.Study(self.d); self.assertIn("only the repair of r1-K2 is taken back", out); self.assertEqual([f["state"] for f in s.known()], ["fixed", "open"])
         self.assertEqual(((self.d / "src/a.py").read_text(), (self.d / "src/b.py").read_text(), (self.d / "src/new.py").exists()), ("good\n", "old\n", False)); r = trio.clean.report(trio.clean.read(s.meta)["runs"][-1], s.known()); self.assertIn("The repair of r1-K2 was taken back", r["back"][0]); self.assertIn("it breaks the port", r["back"][0]); self.assertIn("1 fixed", r["says"])
 
+    def test_clean_board_says_where_each_fault_stands(self):
+        s = self.faulty("one", "two", "three"); B = lambda live=False: trio.clean.board(trio, trio.Study(self.d), live); b = B()
+        self.assertEqual((b["counts"]["known"], b["now"], b["fixed"]), ({"open": 3, "doing": 0, "fixed": 0, "closed": 0}, None, []))
+        trio.clean.note(trio, s, "repair", ids=["r1-K1"], lead="claude", again=True); self.assertEqual(B()["counts"]["known"]["doing"], 0)  # left behind by a program that is gone
+        x = B(True); self.assertEqual((x["rows"]["r1-K1"]["group"], x["rows"]["r1-K2"]["group"]), ("doing", "open")); self.assertIn("Claude is repairing it again", x["rows"]["r1-K1"]["says"])
+        trio.clean.note(trio, s, "recheck", ids=["r1-K1"], lead="claude", check=["gpt", "gemini"]); self.assertIn("checked by GPT and Gemini", B(True)["rows"]["r1-K1"]["says"])
+        trio.clean.note(trio, s, "wait", why="another study works"); x = B(True); self.assertEqual((x["now"]["says"], x["counts"]["known"]["doing"]), ("The clean-up waits. another study works.", 0)); trio.clean.note(trio, s); self.assertFalse((s.meta / "clean-now.json").exists())
+        trio.write_json(s.meta / "clean.json", trio.clean.read(s.meta) | {"tries": {"r1-K1": 1, "r1-K2": 2}}); r = B()["rows"]; self.assertIn("tries it once more", r["r1-K1"]["says"]); self.assertIn("leave it alone", r["r1-K2"]["says"])
+        self.cli("clean"); s = trio.Study(self.d); b = B(); r = b["rows"]["r1-K1"]; self.assertFalse((s.meta / "clean-now.json").exists()); self.assertEqual((r["group"], r["says"], bool(r["how"]), r["t"] > 0), ("fixed", "Fixed in a clean-up", True, True)); self.assertEqual(len(b["fixed"]), b["counts"]["known"]["fixed"])
+
+    def test_clean_shows_one_state_for_each_fault(self):
+        s = self.faulty("one", "two", "three", "four"); ids = [f"r1-K{i}" for i in range(1, 5)]; run = {"id": 1, "ids": ids, "small": False, "t": 1.0, "start": 4, "passes": [], "added": []}; s.cleaning = run; T = trio.clean
+        old = mock.patch.dict(os.environ, {"TRIO_HOME": str(self.t / "home")}); old.start(); self.addCleanup(old.stop)
+        R = lambda: T.board(trio, trio.Study(self.d), True)["run"]; states = lambda: {r["id"][-1]: r["state"] for r in R()["rows"]}
+        T.note(trio, s, "repair", ids=ids[:3], lead="claude"); r = R(); self.assertEqual((r["done"], r["of"], r["end"], r["says"]), (0, 4, None, "Claude repairs these 3 together")); self.assertEqual(states(), {"1": "fixing", "2": "fixing", "3": "fixing", "4": "waiting"})
+        f = s.meta / "copies/claude-repair/_trio"; f.mkdir(parents=True, exist_ok=True); (f / "repaired.txt").write_text("r1-K2\nr9-K9\n"); self.assertEqual(states()["2"], "repaired"); self.assertEqual(R()["done"], 0)
+        T.note(trio, s, "recheck", ids=ids[:3], lead="claude", check=["gpt"]); self.assertEqual(states(), {"1": "checking", "2": "checking", "3": "checking", "4": "waiting"}); self.assertEqual(len(T.seconds(trio)["repair"]), 1); self.assertIsNone(R()["end"])
+        trio.write_json(self.t / "home/clean-times.json", {"sort": [60], "sortcheck": [60], "repair": [600], "recheck": [300]}); e = R()["end"]; self.assertTrue(time.time() < e[0] < e[1])
+        d = T.read(s.meta); trio.write_json(s.meta / "clean.json", d | {"fixed": {"r1-K1": {"t": 5, "by": "claude", "how": "It checks now."}}, "tries": {"r1-K2": 2, "r1-K3": 1}, "tried": {"r1-K2": "It needs a new design.", "r1-K3": "The seed was wrong."}, "runs": [run | {"passes": [{}]}]})
+        T.note(trio, s, "repair", ids=["r1-K4"], lead="gpt"); r = R(); self.assertEqual([(x["id"][-1], x["state"]) for x in r["rows"]], [("4", "fixing"), ("3", "waiting"), ("1", "fixed"), ("2", "left")]); self.assertEqual((r["done"], r["says"], r["rows"][3]["says"], r["rows"][1]["says"]), (2, "GPT repairs this fault", "It needs a new design.", "The first try did not succeed: The seed was wrong."))
+        T.note(trio, s, "wait", why="A round waits for its turn"); self.assertTrue(R()["waits"]); self.assertIsNone(T.board(trio, trio.Study(self.d), False)["run"])
+
+    def test_clean_says_why_a_fault_is_left(self):
+        s = self.faulty("one", "two"); self.say_(repairs={"open": ["r1-K2"]}); self.cli("clean"); s = trio.Study(self.d); d = trio.clean.read(s.meta); r = trio.clean.report(d["runs"][-1], s.known(), d["tried"]); self.assertEqual([(x["text"], x["why"]) for x in r["left"]], [("two", "It checks now.")]); self.assertIn("1 fixed", r["says"])
+
+    def test_clean_board_shows_what_a_round_must_fix(self):
+        self.audits(gpt={"verdict": "block", "blocking": ["the seed is missing"]}); self.cli("run", "--rounds", "1"); s = trio.Study(self.d); self.assertFalse(trio.kept(s.last_record())); B = lambda live=False: trio.clean.board(trio, trio.Study(self.d), live)
+        must = lambda b: [x for x in b["rows"].values() if x["kind"] == "must"]; b = B(); self.assertTrue(must(b)); self.assertEqual({x["group"] for x in must(b)}, {"open"}); self.assertIn("You choose how to go on", must(b)[0]["says"])
+        s.go_on("fix"); self.assertEqual({x["group"] for x in must(B())}, {"doing"}); self.assertIn("waits for its turn", must(B())[0]["says"])
+        self.audits(); (self.ctl / "earlier").write_text(json.dumps({x: [{"id": f"P{i}", "fixed": True, "why": "ran it with a seed"} for i in range(1, 9)] for x in trio.AIS})); self.cli("run", "--rounds", "1"); b = B(); self.assertEqual({x["group"] for x in must(b)}, {"fixed"}); self.assertIn("Fixed in round 2", must(b)[0]["says"]); self.assertTrue(must(b)[0]["t"]); self.assertEqual(must(b)[0]["how"], "ran it with a seed")
+
+    def test_clean_takes_small_remarks_only_when_asked_and_last(self):
+        self.audits(gpt={"known": [{"text": "one", "place": "src/tool.py:1", "when": "always"}], "minor": ["a stray comma"]}); self.cli("run", "--rounds", "1"); s = trio.Study(self.d); self.assertEqual(len(s.small()), 1); data = trio.clean.read(s.meta)
+        self.assertEqual([[f["text"] for f in x] for x in trio.clean.next_ones(s, data)], [["one"], []]); self.cli("clean"); s = trio.Study(self.d); self.assertEqual(([f["state"] for f in s.known()], [f["state"] for f in s.small()]), (["fixed"], ["open"]))
+        self.assertTrue(trio.clean.why_not(trio, s)); self.assertEqual(trio.clean.why_not(trio, s, small=True), ""); self.say_(repairs={"write": {"src/tool.py": "print(4)\n"}}); out = self.cli("clean", "--small"); s = trio.Study(self.d); self.assertEqual([f["state"] for f in s.small()], ["fixed"], out)
+        b = trio.clean.board(trio, s, False); self.assertEqual(b["counts"]["small"]["fixed"], 1); self.assertEqual(sorted(x[1] for x in b["fixed"]), [False, True])
+
     def test_clean_takes_back_all_if_the_rest_fails_too(self):
         s = self.faulty("one", "two"); head = s.head(); bad = {"verdict": "block", "blocking": ["it breaks the port"], "from": ["r1-K2"]}
         self.say_(repairs={"write": {"src/a.py": "good\n", "src/b.py": "bad\n"}, "files": {"r1-K1": ["src/a.py"], "r1-K2": ["src/b.py"]}}, rechecks={str(i): bad | ({"from": []} if i > 1 else {}) for i in range(9)})
@@ -692,6 +740,10 @@ class Loop(Base):
         P = lambda gone=0, fixed=0, added=0, cut=False: {"gone": ["x"] * gone, "fixed": ["x"] * fixed, "added": ["x"] * added, "person": [], "recounts": [], "back": "", "cut": cut}
         for passes, left, why in (([P(1)], False, "empty"), ([P(1)], True, ""), ([P(1, 1, 3)], True, "worse"), ([P()], True, "worse"), ([P(1)] * 3, True, "most"), ([P(cut=True)], True, ""), ([P(cut=True)] * 2, True, "cut")): self.assertEqual(c.ending({"passes": passes}, left), why)
         rows = [{"id": "a", "state": "open"}, {"id": "b", "state": "open"}]; g, p, m = c.verdicts(rows, [{"id": "a", "is": "gone", "kind": "because", "why": "x", "check": "y"}], [{"id": "a", "right": True, "weight": "harm"}, 5], "claude", "gpt", 1); self.assertEqual((g, p, m["a"]["weight"], "b" in m), ({}, {}, "harm", False))  # no real reason, and one that was forgotten
+
+    def test_clean_runs_in_a_paused_study_when_you_start_it(self):
+        s = self.faulty("one"); s.pause(); n = s.state["round"]; self.assertEqual(trio.clean.why_not(trio, s), ""); self.say_(repairs={"write": {"src/tool.py": "print(4)\n"}}); out = self.cli("clean")
+        s = trio.Study(self.d); self.assertEqual([f["state"] for f in s.known()], ["fixed"], out); self.assertEqual((s.paused(), s.state["round"]), (True, n))
 
     def test_clean_waits_for_your_choice(self):
         s = self.faulty("one"); (self.ctl / "audit.json").unlink(); (self.ctl / "block").touch(); (self.ctl / "always").touch(); (self.d / ".trio/config.toml").write_text((self.d / ".trio/config.toml").read_text().replace("max_fixes = 2", "max_fixes = 0")); self.cli("run", "--rounds", "1")
@@ -965,6 +1017,35 @@ class Web(Base):
         p.send_signal(signal.SIGHUP); p.wait(40); self.until(lambda: not alive(kid))  # closing the window still stops them
         self.assertNotIn(secret, p.stdout.read()); self.assertFalse([f for f in self.t.rglob("*") if f.is_file() and not f.is_symlink() and secret.encode() in f.read_bytes()])
 
+    def test_trio_looks_like_an_app(self):
+        import app
+        get = lambda path, **k: self.req("GET", path, key=None, **k)
+        code, body = get("/trio.webmanifest")[:2]; x = json.loads(body); self.assertEqual((code, x["name"], x["display"], x["start_url"]), (200, "Trio", "standalone", "/")); self.assertIn("maskable", {i["purpose"] for i in x["icons"]})
+        for i in x["icons"]:  # the pictures are there and as large as they say
+            raw = app.public(i["src"], {})[0]; self.assertEqual("x".join(str(int.from_bytes(raw[k:k + 4], "big")) for k in (16, 20)), i["sizes"])
+        self.assertEqual(app.public("/favicon.ico", {})[0][:4], b"\0\0\1\0"); self.assertIn(">3</text>", get("/icon.svg?n=3")[1]); self.assertIn("9+", get("/icon.svg?n=44")[1])
+        for n in ("", "?n=0", "?n=<script>", "?n=-1"): self.assertNotIn("<text", app.public("/icon.svg", dict([n[1:].split("=")]) if n else {})[0])
+        for path in ("/icons/../trio.py", "/icons/trio.ico", "/icons/", "/look", "/"): self.assertIsNone(app.public(path, {}))
+        code, body = get("/")[:2]; self.assertEqual(code, 403); self.assertIn("This page has been closed", body); self.assertNotIn(self.key, body); self.assertNotIn("{{", body)
+        import workspaces
+        for page in workspaces.pages(HERE.parent).values():  # icon, name and start picture on every page, and one way to set the title
+            for one in ('rel="manifest"', 'id="tabicon"', 'id="start"', "const trioTitle"): self.assertEqual(page.count(one), 1)
+            self.assertIn("<title>Trio</title>", page); self.assertNotIn("document.title =", page.replace(app.START, ""))
+        with self.assertRaises(ValueError): app.dress("<p>no head</p>")
+
+    def test_one_window_of_its_own(self):
+        import app
+        m, ran, front = self.m, [], [True]; server = types.SimpleNamespace(seen=time.time())
+        with mock.patch.object(app, "to_front", lambda: front[0]), mock.patch.object(m.subprocess, "Popen", lambda cmd, **k: ran.append(cmd)):
+            m.show_page(server, "chrome", lambda: "http://x/open?link=1"); self.assertEqual(ran, [])  # it is open already
+            front[0] = False; m.show_page(server, "chrome", lambda: "http://x/open?link=1"); self.assertEqual(ran.pop(), ["chrome", "--app=http://x/open?link=1"])
+            front[0] = True; server.seen = 0; m.show_page(server, "chrome", lambda: "http://x/open?link=2", True); self.assertEqual(ran.pop(), ["chrome", "http://x/open?link=2"])
+        asked = []; old = signal.signal(signal.SIGUSR1, lambda *_: asked.append(1)); self.addCleanup(signal.signal, signal.SIGUSR1, old)
+        mine = m.running_page(); self.assertTrue(mine); self.assertIsNone(m.running_page()); self.until(lambda: asked); mine.close()  # a second start asks the first to show itself
+        again = m.running_page(); self.assertTrue(again); again.close()
+        with mock.patch.object(app, "powershell", lambda s: ran.append(s) or "wrote"): app.shortcuts("C:\\wsl.exe", "-e bash -lc \"a || read -p 'x'\"", "C:\\i.ico")
+        self.assertIn("'-e bash -lc \"a || read -p ''x''\"'", ran[0]); self.assertIn("Copy-Item $p $o", ran[0])  # quotes stay whole, and an older shortcut is kept
+
     def test_run_approve_stop_now(self):
         look = lambda: json.loads(self.req("GET", "/look?from=-1")[1])
         self.assertEqual(self.req("POST", "/do", {"do": "run", "rounds": 1})[0], 200)
@@ -1120,7 +1201,7 @@ class Many(Web):
 
     def test_many_pause_and_go_on_with_any_study(self):
         self.fast(); d = self.d; self.at(d, "run", "--rounds", "1"); m = self.m; s = m.Study(d); self.assertTrue(m.kept(s.last_record())); i = self.ids["study"]; hold = lambda on: self.req("POST", "/do", {"do": "pause", "on": on, "study": i})[0]
-        self.assertEqual(hold("yes"), 400); self.assertEqual(hold(True), 200); self.assertEqual((self.one("study")["paused"], self.one("study")["busy"]), (True, False)); self.assertIn("You paused", s.held_up()); self.assertEqual(self.req("POST", "/do", {"do": "run", "study": i})[0], 400); self.assertIn("paused", m.clean.why_not(m, s))
+        self.assertEqual(hold("yes"), 400); self.assertEqual(hold(True), 200); self.assertEqual((self.one("study")["paused"], self.one("study")["busy"]), (True, False)); self.assertIn("You paused", s.held_up()); self.assertEqual(self.req("POST", "/do", {"do": "run", "study": i})[0], 400); self.assertNotIn("paused", m.clean.why_not(m, s))
         N = m.Night(); self.assertIn("You paused", N.pick({"studies": [str(d)], "until": time.time() + 86400})[1][str(d)]); self.at(d, "run", "--rounds", "1"); self.assertEqual(m.Study(d).state["round"], 1)
         self.assertEqual(hold(False), 200); self.assertEqual(s.held_up(), ""); self.assertFalse(self.one("study")["paused"]); self.at(d, "run", "--rounds", "1"); self.assertEqual(m.Study(d).state["round"], 2)
 
@@ -1262,9 +1343,9 @@ class Many(Web):
 
     def test_many_night_cleans_up(self):
         m, far = self.m, time.time() + 86400; self.fast(); (self.ctl / "audit.json").write_text(json.dumps({"gpt": {"known": [{"text": "a fault", "place": "p", "when": "w"}]}}))
-        self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0); (self.ctl / "audit.json").unlink(); s = m.Study(self.d); x = next(x for x in self.home()["studies"] if x["name"] == "study"); self.assertEqual(x["faults"], {"n": 1, "no": ""})
+        self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0); (self.ctl / "audit.json").unlink(); s = m.Study(self.d); x = next(x for x in self.home()["studies"] if x["name"] == "study"); self.assertEqual((x["faults"]["n"], x["faults"]["no"]), (1, ""))
         self.assertEqual(self.req("POST", "/do", {"do": "night-start", "until": time.time() + 7200, "studies": [x["id"]], "clean": [x["id"], "no"], "low": "wait", "keep": dict.fromkeys(m.AIS, 0)})[0], 200); n = json.loads((m.home() / "night.json").read_text()); self.assertEqual(n["clean"], [str(self.d)]); self.addCleanup(self.end)
-        self.req("POST", "/do", {"do": "night-end"}); self.until(lambda: not m.locked(m.home() / "night.lock"), 30); n = {"since": time.time(), "until": far, "clean": [str(self.d)]}; N = m.Night()
+        self.req("POST", "/do", {"do": "night-end"}); self.until(lambda: not m.locked(m.home() / "night.lock"), 30); n = {"since": time.time(), "until": far, "clean": [str(self.d)]}; N = m.Night(); m.Study(self.d).pause(); self.assertFalse(N.tidy(n, [])); self.assertEqual(N.kids, {}); m.Study(self.d).pause(False)
         line = m.Line("turn", "b", str(self.ds[1])); line.join(); self.assertFalse(N.tidy(n, set())); line.leave()  # a round that waits goes first
         self.assertFalse(N.tidy(n | {"until": time.time() + 60}, set())); self.assertTrue(N.tidy(n, set())); self.assertFalse(N.tidy(n, set())); self.assertIn(str(self.d), N.kids)
         N.kids[str(self.d)][0].wait(50); N.reap(); self.assertEqual((N.kids, N.dry), ({}, {})); e = m.night_log({"since": n["since"]})[-1]; self.assertEqual((e["name"], e["clean"], "round" in e), ("study", 1, False))

@@ -48,6 +48,10 @@ For every letter return one review. Use whole scores from 0 to 10. Return
 Include exactly the given letters. Keep explanations under 1000 characters each.\n"""
 
 
+KEEP_SAME = "What is the same in every film of this project is fixed: keep its look, characters, voices and music.\n"
+ARRANGE = ("project-new", "project-save", "project-away", "film-move")
+
+
 def text(obj, key, size=4000, required=False):
     value = obj.get(key, "") if isinstance(obj, dict) else None
     if not isinstance(value, str) or len(value) > size or "\x00" in value or (required and not value.strip()):
@@ -89,6 +93,21 @@ def project(data):
             "audience": text(data, "audience", 400), "languages": text(data, "languages", 120),
             "format": data["format"], "seconds": seconds(data), "team": team,
             "cut": cut(data.get("cut")), "notes": text(data, "notes", 12000)}
+
+
+SAME = {"about": 6000, "audience": 400, "languages": 120, "format": 5, "music": 4000}
+
+
+def alike(data):
+    """What is the same in every film of a project. The person writes it, and all of it may stay empty."""
+    if not isinstance(data, dict) or data.get("format", "") not in ("", "9:16", "16:9", "1:1"):
+        raise ValueError("Choose a supported aspect ratio.")
+    return {k: text(data, k, n) for k, n in SAME.items()}
+
+
+def in_order(title):
+    """Films by their number, then by name: 2 before 10."""
+    return [(0, int(x), "") if x.isdigit() else (1, 0, x) for x in re.split(r"(\d+)", title.casefold()) if x.strip()]
 
 
 def review(answer, letters):
@@ -173,6 +192,76 @@ class Studio:
         self.problem = ""
         self.google = google.Account(root.with_name("google.json"))  # what was spent; the key itself is only in memory
         self.wait = None  # what the person makes by hand on another website now
+
+    def projects(self):
+        """The person's projects, and which film is in which. In a file of its own: a film that moves is not changed."""
+        if not (self.root / "projects.json").exists():
+            return {"projects": {}, "films": {}}
+        try:
+            x = read(self.root / "projects.json")
+            names = {key(p["id"]): {"id": p["id"], "name": str(p["name"]), "same": alike(p["same"]), "time": p["time"]} for p in x["projects"]}
+            return {"projects": names, "films": {f: p for f, p in x["films"].items() if p in names}}
+        except (AttributeError, KeyError, OSError, TypeError, ValueError):
+            raise ValueError("The list of projects could not be read. Your films are safe. Look at projects.json in Studio's folder.") from None
+
+    def arrange(self, q):
+        """A new project, its name and what is the same in its films, a film into another project, or a project away."""
+        x, what, ident = self.projects(), q["do"], ""
+        if what == "film-move":
+            self.folder(q.get("id"))
+            self.into(x, q["id"], q.get("project"))
+        else:
+            ident = secrets.token_hex(8) if what == "project-new" else key(q.get("id"))
+            if what != "project-new" and ident not in x["projects"]:
+                raise ValueError("This project could not be found.")
+            if what == "project-away":  # its films stay, under "Other films"
+                trash = self.root.with_name(self.root.name + "-trash")
+                trash.mkdir(exist_ok=True)
+                write(trash / f"project-{ident}-{time.time_ns()}.json", x["projects"].pop(ident) | {"films": [f for f, p in x["films"].items() if p == ident]})
+                x["films"] = {f: p for f, p in x["films"].items() if p != ident}
+            else:
+                was = x["projects"].get(ident, {"id": ident, "same": alike({}), "time": time.time()})
+                name = " ".join(text(q, "name", 80, True).split()) if "name" in q or what == "project-new" else was["name"]
+                if any(p["name"].casefold() == name.casefold() for i, p in x["projects"].items() if i != ident):
+                    raise ValueError("Another project has this name.")
+                x["projects"][ident] = was | {"name": name} | ({"same": alike(q["same"])} if "same" in q else {})
+        self.arranged(x)
+        return {"id": ident}
+
+    def into(self, x, film, project):
+        if project and project not in x["projects"]:
+            raise ValueError("This project could not be found.")
+        x["films"].pop(film, None)
+        if project:
+            x["films"][film] = project
+
+    def arranged(self, x):
+        write(self.root / "projects.json", {"projects": list(x["projects"].values()), "films": x["films"]})
+
+    def shelf(self, films):
+        """The projects as the page shows them, the one that changed last first. Then the films without one."""
+        try:
+            x = self.projects()
+        except ValueError as e:
+            return [], str(e)
+        out = []
+        for p in [*x["projects"].values(), {"id": "", "name": "Other films", "same": None, "time": 0}]:
+            mine = [f for f in films if x["films"].get(f["id"], "") == p["id"]]
+            for f in mine:
+                f["project"] = p["id"]
+            if p["id"] or mine:
+                out.append({k: p[k] for k in ("id", "name", "same")} | {"films": len(mine), "updated": max([f["updated"] for f in mine], default=p["time"]),
+                           "plans": [f["title"] for f in mine if f["plans"]]})
+        return sorted(out, key=lambda p: (bool(p["id"]), p["updated"]), reverse=True), ""
+
+    def same(self, ident):
+        """What the person wrote for all films of this film's project, for the AIs that plan it."""
+        with contextlib.suppress(ValueError):
+            x = self.projects()
+            if p := x["films"].get(ident):
+                if same := {k: v for k, v in x["projects"][p]["same"].items() if v}:
+                    return {"the same in every film of this project": same}
+        return {}
 
     def folder(self, ident):
         path = self.root / key(ident)
@@ -275,12 +364,16 @@ class Studio:
                 try:
                     path = self.folder(f.parent.name)
                     film = read(path / "film.json")
-                    items.append({"id": path.name, **{k: film[k] for k in ("title", "format", "seconds", "updated")}})
+                    plans = [r.stat().st_mtime for r in path.glob("round-*.json") if not r.is_symlink()]
+                    items.append({"id": path.name, **{k: film[k] for k in ("title", "format", "seconds", "updated")}, "project": "",
+                                  "plans": bool(plans) and max(plans) > film["updated"]})
                 except (KeyError, OSError, TypeError, ValueError):
                     broken += 1
-            return {"films": sorted(items, key=lambda x: x["updated"], reverse=True),
+            shelf, lost = self.shelf(items)
+            return {"films": sorted(items, key=lambda x: x["updated"], reverse=True), "projects": shelf,
+                    "order": [f["id"] for f in sorted(items, key=lambda f: in_order(f["title"]))],
                     "active": self.active | self.bar() | {"for": self.seen[1].get("working", []) if self.active["waiting"] else []} if self.active else None, "unreadable": broken,
-                    "problem": self.problem,
+                    "problem": self.problem or lost,
                     "models": {a: m["model"] for a, m in self.models().items()},
                     "google": self.google.state(),
                     "makers": [{"key": m.KEY, "name": m.NAME, "makes": m.MAKES, "from": m.FROM, "runs": m.RUNS, "ai": m.AI, "of": getattr(m, "OF", ""), "tool": getattr(m, "NEEDS", "") or getattr(m, "TOOL", "")}
@@ -316,10 +409,17 @@ class Studio:
         kind = "A film waits" if busy and busy["waiting"] else "Making a draft film" if busy and "draft" in busy else \
             "Making pictures or sounds" if busy and "make" in busy else "Planning a film" if busy else ""
         n = len(now["films"])
-        return {"says": kind or (f"{n} {'film' if n == 1 else 'films'}" if n else "No film yet"), "rows": [], "film": film,
+        shelf, whose, rows = sum(bool(p["id"]) for p in now["projects"]), {f["id"]: f["project"] for f in now["films"]}, []
+        for p in now["projects"] if shelf else []:  # each project, and what goes on in it
+            mine = bool(busy) and whose.get(busy["id"]) == p["id"]
+            rows.append({"at": "p-" + (p["id"] or "other"), "name": p["name"], "color": "", "star": False, "until": busy.get("bar", {}).get("end") if mine else None,
+                         "now": f"{kind}: {busy['title']}" if mine else "New plans: " + ", ".join(p["plans"]) if p["plans"] else f"{p['films']} {'film' if p['films'] == 1 else 'films'}"})
+        if rows and not busy:
+            film = None  # the projects say it
+        return {"says": kind or (f"{n} {'film' if n == 1 else 'films'}" if n else "No film yet") + (f" in {shelf} {'project' if shelf == 1 else 'projects'}" if shelf else ""), "rows": rows, "film": film,
                 "bar": busy and {"at": busy["id"], "round": busy["round"], "step": busy["step"]} | {k: v for k, v in busy.get("bar", {}).items() if k != "step"} | (
                     {"number": busy["bar"]["step"]} if "bar" in busy else {}),
-                "idle": "" if film else "Start with an idea for a short film.", "at": film["at"] if film else "", "new": {"text": "New film", "at": "new", "go": ""},
+                "idle": "" if film or rows else "Start with an idea for a short film.", "at": film["at"] if film and not rows else "", "new": {"text": "New film", "at": "new", "go": ""},
                 "needs": [{"who": "Studio", "text": now["problem"], "at": "", "go": "", "button": "Open"}] if now["problem"] else [], "latest": latest,
                 "tools": [{"name": name, "ready": self.has(t)} for t, name in pc.TOOLS.items()] + [{"name": "FFmpeg", "ready": bool(shutil.which("ffmpeg") or shutil.which("ffmpeg.exe"))}]
                 + [{"name": f"{m.NAME} {m.MAKES}s", "ready": True, "plan": m.AI} for m in MAKERS.values() if m.AI and m.MAKES != "scene"]}
@@ -421,7 +521,7 @@ class Studio:
         return path.read_bytes(), media.TYPES[kind]
 
     def do(self, q):
-        if not isinstance(q, dict) or q.get("do") not in ("create", "save", "pitch", "stop", "delete", "make", "draft", "google", *HAND):
+        if not isinstance(q, dict) or q.get("do") not in (*ARRANGE, "create", "save", "pitch", "stop", "delete", "make", "draft", "google", *HAND):
             raise ValueError("Unknown Studio action.")
         with self.guard:
             if self.closed:
@@ -438,12 +538,19 @@ class Studio:
             if q["do"] in HAND:
                 return self.by_hand(q)
             with self.lock(self.root / ".edit"):
+                if q["do"] in ARRANGE:
+                    return self.arrange(q)
                 if q["do"] == "create":
-                    p = project(q.get("film"))
+                    p, x = project(q.get("film")), self.projects() if q.get("project") else None
+                    if x and q["project"] not in x["projects"]:
+                        raise ValueError("This project could not be found.")
                     ident = secrets.token_hex(8)
                     folder = self.root / ident
                     folder.mkdir()
                     version = 0
+                    if x:
+                        self.into(x, ident, q["project"])
+                        self.arranged(x)
                 else:
                     ident = q.get("id")
                     folder = self.folder(ident)
@@ -1046,7 +1153,8 @@ class Studio:
                     out["errors"].append("Two AIs are needed for a plan, so nothing was started.")
                     return
                 self.stage("Writing independent pitches")
-                prompt = PITCH + json.dumps(dict(brief, reference=film["cut"]), ensure_ascii=False)
+                same = self.same(film["id"])
+                prompt = PITCH + (KEEP_SAME if same else "") + json.dumps(dict(brief, **same, reference=film["cut"]), ensure_ascii=False)
                 plans = self.collect(team, lambda a: cut(self.generate(a, prompt, "shots"), brief["seconds"]),
                                      out["errors"])
                 for ai, plan in plans.items():
@@ -1068,7 +1176,7 @@ class Studio:
                     secrets.SystemRandom().shuffle(others)
                     labels = dict(zip("ABC", others))
                     choices = {letter: plans[author] for letter, author in labels.items()}
-                    prompt = REVIEW + json.dumps({"brief": brief, "alternatives": choices}, ensure_ascii=False)
+                    prompt = REVIEW + json.dumps({"brief": brief | same, "alternatives": choices}, ensure_ascii=False)
                     rows = review(self.generate(ai, prompt, "reviews"), labels)
                     return {labels[k]: v for k, v in rows.items()}
 

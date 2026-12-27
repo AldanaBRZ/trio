@@ -9,6 +9,7 @@ studies/
 **/studio/*/round-*.json
 **/studio/.edit
 **/studio/plan.json
+**/studio/projects.json
 **/studio-trash/
 **/studio/*/media*
 **/studio/times.json

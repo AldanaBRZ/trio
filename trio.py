@@ -24,9 +24,10 @@ import ctypes, sys
 if __name__ == "__main__" and sys.argv[1:2] == ["ui"] and "--handed" in sys.argv:
     ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # what the earlier page hands over is closed to other programs at once
 import argparse, concurrent.futures as cf, contextlib, datetime as dt, difflib, fcntl, hashlib, hmac
-import http.server, json, math, os, re, secrets, shutil, signal, socket, subprocess, sys
+import getpass, http.server, json, math, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys
 import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
+import app as trio_app
 import clean
 import front
 import readers
@@ -126,7 +127,8 @@ passes work between you. The folder you are in is your own copy of the study.
   A longer one is not sent and stays unclear. The question cannot be changed once the person has approved.
 - The script also writes $TRIO_OUT/answer.json, from its own output: {"answer": "what came out, in
   one plain sentence of at most 30 words"}. The person reads it first, so it must also be right
-  when the result is unclear or a part failed.
+  when the result is unclear or a part failed. If the run is complete but cannot answer its question, the script
+  ends with exit code 3. Trio then says "no answer yet" and not "failed".
 - The script keeps $TRIO_OUT/progress.json up to date, before the first item and after each one, so
   that the person sees how far it is: {"unit": "replies", "failed": 0, "parts": [{"name":
   "3 passes", "done": 0, "total": 300, "cost": 1}]}. Write it under another name and rename it.
@@ -2334,15 +2336,15 @@ class Night:
                 continue
             with contextlib.suppress(SystemExit, OSError, ValueError):
                 s = Study(path)
-                run = clean.started(T, s, n["since"])
-                if not s.busy() and not run["why"] and not clean.why_not(T, s, run) and len(clean.able(T, s, len(used))) > 1 \
+                run = clean.started(T, s, n["since"], n.get("clean_small") is True)
+                if not s.busy() and not s.paused() and not run["why"] and not clean.why_not(T, s, run) and len(clean.able(T, s, len(used))) > 1 \
                         and time.time() + lengths(s)[1] - lengths(s)[0] < n["until"]:
                     by.append((len(run["passes"]), len(by), path))
         if not by or studio_goes_first() or queue() or crowded(len(used)):
             return False
         path = min(by)[2]
         with open(Path(path) / ".trio" / "run.log", "w") as log:
-            p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "clean", path, "--night", str(n["since"])],
+            p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "clean", path, "--night", str(n["since"]), *(["--small"] if n.get("clean_small") is True else [])],
                                  stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         self.kids[path], self.lanes[path] = (p, time.time()), next(x for x in LANES if x not in used)
         self.tidying.add(path)
@@ -3091,8 +3093,27 @@ class Study:
         mark = [(str(f), f.stat().st_mtime_ns) for f in files if f.exists()]
         if mark != getattr(self, "known_mark", None):
             hand, chosen = (x if isinstance(x, dict) else {} for x in (read_json(f, {}) for f in files[-3:-1]))
-            records = [r for f in files[:-3] if (r := read_json(f))]
-            self.known_list, self.small_list = known_faults(records, hand, chosen, clean.read(self.meta)), small_remarks(records, hand, chosen)
+            files = [f for f in files if f in files[-3:] or read_json(f)]
+            records = [read_json(f) for f in files[:-3]]
+            data = clean.read(self.meta)
+            self.known_list, self.small_list = known_faults(records, hand, chosen, data), small_remarks(records, hand, chosen)
+            for f in self.small_list:  # a clean-up may have closed or repaired it, if the person asked for that
+                if any(f["id"] in data[k] for k in ("fixed", "gone", "person", "sorted")):
+                    clean.mark(f, data, chosen.get(f["id"]))
+            self.roots, self.ended_at, self.fixed_how = {}, {}, {}
+            log = (self.dir / "LOG.md").read_text() if (self.dir / "LOG.md").exists() else ""
+            times = {}
+            for n, when in re.findall(r"(?m)^## Round (\d+): .*\((\d{4}-\d\d-\d\d \d\d:\d\d)\)$", log):
+                times.setdefault(int(n), time.mktime(time.strptime(when, "%Y-%m-%d %H:%M")))  # the first line about a round is its end
+            for r, f in zip(records, files):
+                n, last = r["round"], r["audits"][-1] if r["audits"] else {}
+                self.roots[n] = top = self.roots.get(r.get("fix_of"), r.get("fix_of") or n)
+                self.ended_at[n] = times.get(n) or f.stat().st_mtime
+                for a in last.values():  # what the check said about each one that it calls fixed
+                    for k, own in (("earlier", f"r{top}-"), ("known_now", "")):
+                        for x in a.get(k) if isinstance(a.get(k), list) else []:
+                            if isinstance(x, dict) and x.get("fixed") is True and x.get("why"):
+                                self.fixed_how.setdefault((n, f"{own}{x.get('id')}"), " ".join(str(x["why"]).split())[:300])
             self.known_mark = mark
         return self.known_list
 
@@ -3845,7 +3866,7 @@ class Study:
                 for p in sorted(out.rglob("*")) if p.is_file()},
                 status="finished" if code == 0 else "failed")
             done = True
-            say(f"experiment {id}: {info['status']}")
+            say(f"experiment {id}: " + ("ran to its end, no answer yet" if code and no_answer(out) else info["status"]))
         finally:
             line.leave()
             if not done:  # it can be started again, from the beginning
@@ -3871,10 +3892,14 @@ class Study:
         found = (rec.get("summary") or {}).get("experiments")
         return next((x for x in found if isinstance(x, dict) and x.get("script") == job["script"]), {}) if isinstance(found, list) else {}
 
+    def no_answer(self, j):
+        """Whether an experiment ran to its end and wrote its result, but cannot answer its question."""
+        return j["status"] == "failed" and f"results/{j['id']}/answer.json" in j.get("files", {}) and no_answer(self.dir / "results" / j["id"])
+
     def read_replies(self):
         """What two AIs have to read of the experiments that have ended, before the AIs plan with it."""
         for j in self.state["jobs"]:
-            if j["status"] == "finished" and not j.get("reading") and (p := readers.plan(self.handed_in(j).get("reading"))[0]):
+            if (j["status"] == "finished" or self.no_answer(j)) and not j.get("reading") and (p := readers.plan(self.handed_in(j).get("reading"))[0]):
                 self.read_job(j, p)
 
     def cannot_read(self):
@@ -4013,8 +4038,9 @@ class Study:
             to.parent.mkdir(exist_ok=True)
             shutil.move(out, to)
         j["status"], j["files"] = info["status"], info["files"]
-        self.log(f"## Experiment {j['id']}: {j['status']} ({now()})\n"
-                 f"Exit {info['exit']}. Output is in results/{j['id']}/."
+        none = self.no_answer(j)
+        self.log(f"## Experiment {j['id']}: {'ran to its end, no answer yet' if none else j['status']} ({now()})\n"
+                 f"Exit {info['exit']}. " + ("It is complete and valid, but it cannot answer its question. " if none else "") + f"Output is in results/{j['id']}/."
                  + (" It was a small first check, so its numbers are not a result of the study." if self.is_small(j) else ""))
         # -f: a repo's .gitignore must not hide results from the auditors
         self.git("add", "-f", "--", f"results/{j['id']}")
@@ -4473,8 +4499,9 @@ class Page:
 
     def mark(self, s):
         """Changes when the page has to read the rounds and results again."""
-        files = [s.dir / "CLAIMS.md", s.dir / "BRIEF.md", s.meta / "told.json", s.meta / "roles.json", s.meta / "faults.json", s.meta / "clean.json", s.meta / "rounds"]
-        got = [f.stat().st_mtime_ns if f.exists() else 0 for f in [*files, *sorted((s.meta / "rounds").glob("*.json"))[-50:]]]
+        files = [s.dir / "CLAIMS.md", s.dir / "BRIEF.md", s.meta / "told.json", s.meta / "roles.json", s.meta / "faults.json", s.meta / "clean.json", s.meta / "clean-now.json",
+                 s.meta / "open.json", s.meta / "next.json", s.meta / "rounds"]
+        got = [f.stat().st_mtime_ns if f.exists() else 0 for f in [*files, *sorted((s.meta / "rounds").glob("*.json"))[-50:], *sorted((s.meta / "copies").glob("*-repair/_trio/repaired.txt"))]]
         jobs = [(j["id"], j["status"], s.declined(j["id"]), (s.job_now(j["id"]) or {}).get("status")) for j in s.state["jobs"]]
         return hashlib.sha256(repr((got, jobs, s.busy(), sorted(k for k, _ in s.changed_results(self.digest)))).encode()).hexdigest()[:16]
 
@@ -4551,7 +4578,9 @@ class Page:
                 "working": bool(busy and st["who"]) or any(i["status"] == "running" for i in runs),
                 "paused": s.paused(), "waits": bool(runs) or busy and st["now"].startswith("This study waits"),
                 "needs": self.needs(s, busy, on, asked, story), "live": self.live(s), "ended": ended,
-                "faults": {"n": len(clean.open_(s.known())), "no": clean.why_not(ME, s, digest=self.digest)}}
+                "faults": {"n": len(clean.open_(s.known())), "small": len(clean.open_(s.small())), "no": clean.why_not(ME, s, digest=self.digest),
+                           "no_small": clean.why_not(ME, s, digest=self.digest, small=True)},
+                "board": {k: v for k, v in clean.board(ME, s, busy).items() if k in ("counts", "now", "fixed")}}
 
     def go_on(self, s, story, busy, on):
         """How to go on after the newest round, if that was set aside. None if it was not."""
@@ -4709,7 +4738,7 @@ class Page:
         f, j = s.dir / "results" / id / "run.json", next((j for j in s.state["jobs"] if j["id"] == id), {})
         run = read_json(f, {})
         out = {"at": f.stat().st_mtime if f.exists() else 0, "why": ""}
-        if j.get("status") == "failed":
+        if j.get("status") == "failed" and not s.no_answer(j):
             long = isinstance(run.get("exit"), str) and run["exit"].startswith("stopped")
             out["why"] = ("Its approved time was over, so Trio ended it." if long else "It stopped with an error" + (
                 f" (exit code {run['exit']})." if isinstance(run.get("exit"), int) else ".")) + (
@@ -4722,7 +4751,7 @@ class Page:
         for j in s.state["jobs"]:
             if j["status"] in ("finished", "failed"):
                 f = f"results/{j['id']}/answer.json"
-                out.append({"id": j["id"], "ok": j["status"] == "finished", **self.ran(s, j["id"]), "answer": self.view.answer(read_json(s.dir / f, None)) + s.read_out(j)
+                out.append({"id": j["id"], "ok": j["status"] == "finished" or s.no_answer(j), **self.ran(s, j["id"]), "answer": self.view.answer(read_json(s.dir / f, None)) + s.read_out(j)
                             if j["id"] not in changed and f in j.get("files", {}) else ""})
         return out
 
@@ -4733,7 +4762,7 @@ class Page:
         for j in s.state["jobs"]:
             r, i = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None), s.job_now(j["id"])
             x = self.view.role(self.view.entry(r and r["experiments"], j["script"]) | hand.get("jobs", {}).get(j["id"], {}))
-            state = ("done" if j["status"] == "finished" else "failed" if j["status"] == "failed" else
+            state = ("done" if j["status"] == "finished" else "no answer yet" if s.no_answer(j) else "failed" if j["status"] == "failed" else
                      "not run" if s.declined(j["id"]) is not None else
                      {"finished": "done", "failed": "failed"}.get(i["status"], "running" if i["live"] and i["status"] == "running"
                                                                  else "waiting") if i else "waiting")
@@ -4754,7 +4783,7 @@ class Page:
         for n, x in enumerate(stages, 1):
             x["plain"] = x["plain"] or names.get(str(n), "")
             x["work"] = self.view.of_step([r for r in roles.values() if r["step"] == n])
-        ran = sum(j["status"] == "finished" for j in jobs)
+        ran = sum(j["status"] == "finished" or s.no_answer(j) for j in jobs)
         ended = [self.ran(s, j["id"]).get("at", 0) for j in jobs if j["status"] == "finished" and j["id"] not in {k for k, _ in changed}
                  and roles[j["id"]]["role"] == "main"]
         known = self.view.known(self.rounds(s), ended, read_json(s.meta / "told.json", {}))
@@ -4894,17 +4923,19 @@ class Page:
             told = ""  # what it wrote for people, when it has no answer in one sentence
             if j["id"] not in changed and f"results/{j['id']}/summary.md" in j.get("files", {}):
                 told = (out / "summary.md").read_text(errors="replace")[:30_000]
-            results.append({"id": j["id"], "status": j["status"], "ok": j["id"] not in changed,
+            none = s.no_answer(j)
+            results.append({"id": j["id"], "status": "unclear" if none else j["status"], "ok": j["id"] not in changed,
                             "answer": answer, "told": told, "verdict": "" if answer else self.view.verdict(told),
                             "charts": charts, "odd": odd, "files": list(j.get("files", {})),
                             "kind": kinds[j["id"]]["kind"], "small": kinds[j["id"]]["small"], "failed": self.ran(s, j["id"])["why"], "seconds": run.get("seconds"), "exit": run.get("exit"),
-                            "tail": tail if j["status"] == "failed" else ""})
+                            "tail": tail if j["status"] == "failed" and not none else ""})
         no = [{"id": j["id"], "kind": kinds[j["id"]]["kind"], "reason": why, "undo": j["status"] == "waiting"} for j in reversed(s.state["jobs"])
               if (why := s.declined(j["id"])) is not None]
-        return {"question": self.view.question((s.dir / "BRIEF.md").read_text()),
+        board = clean.board(ME, s, s.busy())
+        return {"question": self.view.question((s.dir / "BRIEF.md").read_text()), "board": {k: board[k] for k in ("rows", "counts", "now", "run")},
                 "cleaning": self.cleaning(s), "declined": no, "running": [j["id"] for j in s.state["jobs"] if j["status"] == "waiting" and (
                     i := s.job_now(j["id"])) and i["status"] in ("finished", "failed")],
-                "claims": found, "loose": loose, "results": results, "rounds": self.rounds(s), **{k: [f | {"place": f["place"] or fault_place(f["full"])} for f in xs] for k, xs in (("known", s.known()), ("small", s.small()))}}
+                "claims": found, "loose": loose, "results": results, "rounds": self.rounds(s), **{k: [f | {"place": f["place"] or fault_place(f["full"])} for f in xs] for k, xs in (("known", s.known() + board["extra"]), ("small", s.small()))}}
 
     def cleaning(self, s):
         """What the button for the known faults needs: if it can be used now, what it may take, and what came of the last time."""
@@ -4912,7 +4943,8 @@ class Page:
         last = next((r for r in reversed(runs) if r.get("ended") or r["passes"]), None)
         on = [a for a in AIS if not s.is_off(a)]
         return {"on": s.busy() and story.part.startswith("Clean-up"), "busy": s.busy(), "no": clean.why_not(T, s, digest=self.digest),
-                "cost": clean.cost(T, s, story, s.known(), on), "last": clean.report(last, s.known()) if last else None}
+                "no_small": clean.why_not(T, s, digest=self.digest, small=True), "cost_small": clean.cost(T, s, story, s.known(), on, small=True),
+                "cost": clean.cost(T, s, story, s.known(), on), "last": clean.report(last, clean.on_list(s, True), clean.read(s.meta).get("tried")) if last else None}
 
     def start(self, s, *args):
         with self.guard:
@@ -5010,9 +5042,10 @@ class Page:
         elif what == "decline":
             s.decline(str(q.get("id")), str(q.get("reason") or ""))
         elif what == "clean":
-            if why := clean.why_not(ME, s, digest=self.digest):
+            small = q.get("small") is True
+            if why := clean.why_not(ME, s, digest=self.digest, small=small):
                 raise ValueError(why)
-            self.start(s, "clean")
+            self.start(s, "clean", *(["--small"] if small else []))
         elif what == "faults":
             s.want(q.get("ids"), q.get("to"))
         elif what == "undecline":
@@ -5148,7 +5181,7 @@ class Home:
             with contextlib.suppress(SystemExit, OSError, ValueError):
                 s = Study(p)
                 runs = [r for r in clean.read(s.meta)["runs"] if r.get("night") == n["since"]]
-                tidied[ids.get(p, "")] = clean.report(runs[-1], s.known()) if runs else {"none": clean.why_not(ME, s) or "No place was free for it."}
+                tidied[ids.get(p, "")] = clean.report(runs[-1], clean.on_list(s, True)) if runs else {"none": s.paused() and "This study is paused." or clean.why_not(ME, s, small=n.get("clean_small") is True) or "No place was free for it."}
         return out | {"plan": n | {"studies": [ids[p] for p in n["studies"] if p in ids], "clean": [ids[p] for p in n.get("clean", []) if p in ids]}, "tidied": tidied,
                       "works": works, "log": log,
                       "why": {ids[p]: w for p, w in now_.get("why", {}).items() if p in ids} if on else {}}
@@ -5178,7 +5211,7 @@ class Home:
         left = {a: [{k: r[k] for k in ("name", "left")} for r in rows] for a, rows in self.rows().items()}
         (home() / "night-now.json").unlink(missing_ok=True)
         tidy = [paths[i] for i in dict.fromkeys(q.get("clean") or []) if i in paths]
-        write_json(f, {"on": True, "since": time.time(), "until": end, "studies": chosen, "clean": tidy, "fix": q.get("fix") is True, "keeps_one": bool(tidy) and q.get("keepsOne") is True, "low": q["low"], "keep": {a: keep[a] for a in AIS}, "left": left})
+        write_json(f, {"on": True, "since": time.time(), "until": end, "studies": chosen, "clean": tidy, "clean_small": bool(tidy) and q.get("cleanSmall") is True, "fix": q.get("fix") is True, "keeps_one": bool(tidy) and q.get("keepsOne") is True, "low": q["low"], "keep": {a: keep[a] for a in AIS}, "left": left})
         if not locked(home() / "night.lock"):
             self.begin_night()
 
@@ -5552,6 +5585,7 @@ PORTS = (8746, 8747, 8748, 8749, 0)  # a fixed one first: Chrome remembers permi
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
+    seen = 0  # when an open page last asked for something
 
     def server_bind(self):
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -5713,6 +5747,16 @@ def studio_budget(team):
     return out
 
 
+def no_answer(folder):
+    """A script says with exit code 3 that its run is complete but cannot answer its question. Trio believes it only
+    with an answer in words, and if the script's own count says that every item was done."""
+    import view
+    run, said = (read_json(folder / f, {}) for f in ("run.json", "answer.json"))
+    p = view.progress(read_json(folder / "progress.json", None))
+    code = run.get("exit") if isinstance(run, dict) else None
+    return type(code) is int and code == 3 and bool(view.answer(said)) and bool(p) and all(x["done"] >= x["total"] for x in p["parts"])
+
+
 def make_server(path, handed=None, ports=PORTS, options=()):
     """The page's server, on this computer only. Returns it and a function that makes a
     link. A link works once. It gives the browser a cookie that scripts cannot read, so the
@@ -5748,8 +5792,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                          ("Content-Length", str(len(data))), ("Cache-Control", "no-store"),
                          ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
                          ("Content-Security-Policy", "default-src 'none'; connect-src 'self'; "
-                          f"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
-                          + ("media-src blob:; img-src blob:; " if self.path.split("?")[0] in ("/", "/studio") else "") +
+                          f"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; manifest-src 'self'; "
+                          + ("media-src blob:; img-src 'self' blob:; " if self.path.split("?")[0] in ("/", "/studio") else "img-src 'self'; ") +
                           "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"), *headers):
                 self.send_header(k, v)
             self.end_headers()
@@ -5760,6 +5804,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
 
         def allowed(self):
             if self.right_host() and same(self.headers.get("X-Trio-Key"), key):
+                self.server.seen = time.time()
                 return True
             self.send(403, {"error": "not allowed"})
             return False
@@ -5768,6 +5813,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
             url = urllib.parse.urlsplit(self.path)
             q = dict(urllib.parse.parse_qsl(url.query))
             name = f"trio_{self.server.server_port}"
+            if self.right_host() and (got := trio_app.public(url.path, q)):
+                return self.send(200, *got)
             if url.path == "/open" and self.right_host() and q.get("link") in links:
                 links.discard(q["link"])
                 return self.send(303, "", "text/plain", headers=(("Location", "/"), (
@@ -5776,8 +5823,9 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                 cookies = dict(c.strip().partition("=")[::2]
                                for c in self.headers.get("Cookie", "").split(";"))
                 if not self.right_host() or not same(cookies.get(name), ticket):
-                    return self.send(403, "This page has been closed. Press Enter in the Trio "
-                                     "window, or double-click Trio again.", "text/plain")
+                    nonce = secrets.token_urlsafe(16)
+                    return self.send(403, trio_app.message("This page has been closed", "Double-click Trio on the desktop, or press "
+                                                      "Enter in the Trio window. Your studies are not affected.").replace("{{NONCE}}", nonce), "text/html", nonce)
                 nonce = secrets.token_urlsafe(16)
                 html = pages.get(url.path, pages["/"])
                 return self.send(200, html.replace("{{NONCE}}", nonce).replace("{{KEY}}", key),
@@ -5913,24 +5961,67 @@ def find_chrome():
     return None
 
 
-def ui(path, handed=None, no_open=False):
+def show_page(server, chrome, link, tab=False):
+    """Trio in a window of its own in Chrome. If its page is open already, that window comes to the front instead."""
+    if time.time() - server.seen < 90 and trio_app.to_front():  # a page in the background asks about once a minute
+        return "Trio is open already, so its window came to the front."
+    code = link()
+    subprocess.Popen([chrome, code if tab else "--app=" + code], cwd="/mnt/c", stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return "Trio is open in Chrome."
+
+
+def running_page():
+    """The lock of the one Trio that shows its page here, or None if there is one already. That one is then asked to show it."""
+    f = open(home() / "page.lock", "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.seek(0)
+        with contextlib.suppress(ValueError, ProcessLookupError):
+            os.kill(int(f.read()), signal.SIGUSR1)
+        f.close()
+        return None
+    f.truncate(0)
+    f.write(str(os.getpid()))
+    f.flush()
+    return f
+
+
+def make_shortcuts():
+    """Trio with its icon on the desktop and in the Start menu of Windows."""
+    distro, user = os.environ.get("WSL_DISTRO_NAME", ""), getpass.getuser()
+    study = next((x["path"] for x in studies() if Path(x["path"]).is_dir()), "")
+    windows = subprocess.run(["wslpath", "-w", str(HERE / "icons/trio.ico")], capture_output=True, text=True).stdout.strip()
+    if not distro or not windows:
+        sys.exit("This works only on Windows with WSL.")
+    start = f"python3 {shlex.quote(str(HERE / 'trio.py'))} ui {shlex.quote(study) if study else ''}".strip()
+    said = trio_app.shortcuts(r"C:\Windows\System32\wsl.exe", f'-d {distro} -u {user} --cd ~ -e bash -lc "{start} || read -p \'Trio stopped. Press Enter to close.\'"', windows)
+    print(said or "Windows did not allow it, so nothing was written.")
+
+
+def ui(path, handed=None, no_open=False, tab=False):
     if path:
         Study(path)  # stops here with a clear message if it is not a study
+    mine = None if no_open else running_page()
+    if not no_open and not mine:
+        print("Trio is running already. Its window comes to the front.")
+        return
     if handed is not None:
         with os.fdopen(handed) as f:
             handed = json.load(f)
-    server, link, page = make_server(path, handed, options=["--no-open"] if no_open else [])
+    server, link, page = make_server(path, handed, options=["--no-open"] * no_open + ["--tab"] * tab)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     threading.Thread(target=server.house.watch, daemon=True).start()
     chrome, first = None if no_open else find_chrome(), handed is None
+    if chrome:
+        signal.signal(signal.SIGUSR1, lambda *_: threading.Thread(target=show_page, args=(server, chrome, link, tab), daemon=True).start())
     try:
         while True:
             if not first:
                 print("Trio loaded a new version of itself.")
             elif chrome:
-                subprocess.Popen([chrome, link()], cwd="/mnt/c", stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                print("Trio is open in Chrome.")
+                print(show_page(server, chrome, link, tab))
             else:
                 print(f"Open this link in Chrome, it works once:\n{link()}")
             first = True
@@ -6011,6 +6102,7 @@ def main():
     sub.add_parser("doctor")
     sub.add_parser("scout")
     sub.add_parser("shorten")
+    sub.add_parser("shortcut", help="put Trio with its icon on the Windows desktop and in the Start menu")
     sub.add_parser("night").add_argument("--handed", help=argparse.SUPPRESS)
     for c in ("name", "init", "pitch", "run", "clean", "jobs", "approve", "accept", "decline", "say", "status", "ui",
               "on", "off"):
@@ -6023,12 +6115,14 @@ def main():
             p.add_argument("--lane", choices=LANES, default="turn", help=argparse.SUPPRESS)  # beside other studies
         if c == "clean":
             p.add_argument("--night", type=float, default=0, help=argparse.SUPPRESS)
+            p.add_argument("--small", action="store_true", help="also the small remarks")
         if c in ("approve", "accept", "decline", "say"):
             p.add_argument("arg")
         if c == "decline":
             p.add_argument("--reason", default="", help="the AIs read it in the next round")
         if c == "ui":
             p.add_argument("--no-open", action="store_true", help="only print the link")
+            p.add_argument("--tab", action="store_true", help="open it in a normal tab of Chrome, not in a window of its own")
             p.add_argument("--handed", type=int, help=argparse.SUPPRESS)
         if c in ("on", "off"):
             p.add_argument("arg", choices=AIS)
@@ -6041,6 +6135,8 @@ def main():
         return init(a.dir, a.source)
     if a.cmd == "shorten":
         return shorten()
+    if a.cmd == "shortcut":
+        return make_shortcuts()
     if a.cmd == "night":
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.default_int_handler)
@@ -6074,7 +6170,7 @@ def main():
                 rename(str(s.dir), got["name"], auto=True)
                 set_look(str(s.dir), got["ask"], got["icon"])
     elif a.cmd == "ui":
-        ui(a.dir, a.handed, a.no_open)
+        ui(a.dir, a.handed, a.no_open, a.tab)
     elif a.cmd == "pitch":
         s.commit("edits by hand")
         with s.turn():
@@ -6129,7 +6225,7 @@ def main():
         for j in s.waiting():
             say(f"experiment {j['id']} waits for your approval")
     elif a.cmd == "clean":
-        clean.go(ME, s, a.night)
+        clean.go(ME, s, a.night, a.small)
     elif a.cmd == "accept":
         try:
             s.accept(int(a.arg) if a.arg.isdigit() else 0)

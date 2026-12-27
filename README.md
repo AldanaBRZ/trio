@@ -60,7 +60,10 @@ The others from its batch stay if they share no file with it and pass one more c
 Otherwise the whole batch goes back. It adds no features and leaves the question, the design and the files of a running or waiting experiment
 alone. If a repair changes how replies are counted, the saved replies are counted again beside the old
 count, and the page says whether a result changes. It ends when the list is empty, after three passes, or
-after a pass that closes less than it adds. By day it only takes a place that no round needs. You can also switch
+after a pass that closes less than it adds. While it runs, the list shows one state for each fault: waiting, being
+fixed, repaired but not checked yet, being checked, fixed, no longer matters, or couldn't be fixed and why. On top
+are how many are done, who works on them, and when it may end, from the steps of earlier clean-ups. **Also the small
+remarks** lets it go on with what the auditors called minor, after the known faults, in up to six passes. By day it only takes a place that no round needs. You can also switch
 it on for the studies you choose under "While I'm away". There, one place is kept for it if two or more
 studies work at the same time, so that rounds do not crowd it out. The code is in `clean.py`.
 
@@ -69,6 +72,11 @@ up to two extra fixes, one after another, until the time that you set. The same 
 named and the others check it again. Trio stops with that when an auditor says that harm or lost data is
 possible, or does not say, and when an extra fix leaves an earlier fault unrepaired. Then the choice is yours,
 and the report says why. It never accepts a round and never approves an experiment.
+
+**An app of its own.** On Windows, `python3 trio.py shortcut` puts "Trio" with its picture on the desktop and into
+the Start menu. It opens the page in a Chrome window without tabs, and brings that window to the front if it is open
+already. `python3 trio.py ui --tab` opens it as a normal tab. To pin it, right-click "Trio" in the Start menu and
+choose "Pin to taskbar". Don't pin the open window, because its address works only once.
 
 ## What you need
 
@@ -115,9 +123,15 @@ plans offered in December 2026, so you may have to change them, there or under S
    The four text fields of `handoff.json` are `shot`, `fx`, `music` and `question`.
 4. **Screening.** Load two local takes, switch at the same timestamp and audition
    another audio layer. Mark the current time in your notes. The browser releases
-   the media when you leave. Save your notes before switching. Project export saves
-   a portable JSON copy of the brief, team, current cut and notes. Import creates
-   a separate project. Keep the actual media and past rounds separately.
+   the media when you leave. Save your notes before switching. Export film saves
+   a portable JSON copy of the brief, team, current cut and notes. Import film
+   makes a separate film. Keep the actual media and past rounds separately.
+
+**Projects.** Studio opens with your projects. Each holds films that belong together, in the order of their numbers.
+A film can move to another project at any time, and films without one are under "Other films". "The same in every film"
+is for the look, the characters, the voices, the music, the audience, the format and the languages: new films in the
+project start with it, and the AIs get it when they plan one. Films that you have already stay as they are. Removing a
+project deletes no film. The projects are in `studio/projects.json` in Trio's home folder.
 
 Studio uses the models that you last chose under Settings, or those in `CONFIG` in `trio.py`.
 Claude planning needs Claude Code 2.1.248 or later for restricted mode. The two workspaces share a

@@ -1,6 +1,7 @@
 """Pages behind the same local Trio login. Only code in this registry can add a mode."""
 from html import escape
 from typing import NamedTuple
+import app
 from makers.pc import TOOLS
 from studio import Studio
 
@@ -22,7 +23,7 @@ MODES = (
     Workspace("research", "Research", "page.html"),
     Workspace("studio", "Studio", "studio.html", Studio),
 )
-FILES = ("trio.py", "view.py", "front.py", "clean.py", "readers.py", "workspaces.py", "studio.py", "media.py", "draft.py", "hand.py", "switcher.html", "makers/__init__.py", "makers/google.py", "makers/scenes.py", "pc/run_remotion.mjs",
+FILES = ("trio.py", "app.py", "view.py", "front.py", "clean.py", "readers.py", "workspaces.py", "studio.py", "media.py", "draft.py", "hand.py", "switcher.html", "makers/__init__.py", "makers/google.py", "makers/scenes.py", "pc/run_remotion.mjs",
          "makers/chatgpt_picture.py", "makers/chatgpt_sound.py", "makers/gemini_picture.py", "makers/pc.py", "pc/base.py",
          *(f"pc/run_{tool}.py" for tool in TOOLS if tool != "remotion"),
          *(mode.filename for mode in MODES))
@@ -41,5 +42,5 @@ def pages(root):
         page = (root / here.filename).read_text(encoding="utf-8")
         if "{{SWITCHER}}" not in page:
             raise ValueError(f"{here.filename} needs a workspace switcher.")
-        result[here.path] = page.replace("{{SWITCHER}}", nav)
+        result[here.path] = app.dress(page).replace("{{SWITCHER}}", nav)
     return result

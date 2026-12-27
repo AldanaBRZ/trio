@@ -86,7 +86,7 @@ function plan(x) {
 }
 function draw1() {
   const d = last, n = d.needs, shown = more ? n : n.slice(0, 3);
-  $("needs").hidden = !n.length; document.title = (n.length ? `(${n.length}) ` : "") + "Trio";
+  $("needs").hidden = !n.length; trioTitle("", n.length);
   draw("needs", [n, more], () => [el("h2", "Needs you"), ...shown.map((x, k) => el("div", null, "need", el("span", null, "", el("small", x.mode + ": "), el("b", x.who), ", " + x.text), named(link(x.button, "b main", x.path, x), "need" + k))), n.length > 3 && (() => { const b = named(el("button", more ? "Show three" : `${n.length - 3} more`, "quiet"), "more"); b.onclick = () => { more = !more; draw1(); }; return b; })()]);
   draw("modes", d.modes.map(c => ({...c, bar: c.bar && [c.bar.at, c.bar.round]})), () => d.modes.map(mode)); progress(d);
   if (!(editing && $("left").contains(document.activeElement))) draw("left", [d.left.map(x => ({...x, read: 0})), editing], () => d.left.map(plan));
