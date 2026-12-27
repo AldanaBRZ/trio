@@ -151,6 +151,21 @@ runpy.run_path(file, run_name='__main__')
 """
 
 
+def calls(text, script, there, named):
+    """Whether a job names another one, by its path or only by its file name, as after `cd jobs`. Comments do not count."""
+    name = script.rsplit("/", 1)[1]
+    same = any(x.rsplit("/", 1)[-1] == name for x in named)  # then only the whole path tells the two apart
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for m in re.finditer(r"(?<![\w.-])" + re.escape(name) + r"(?!\.?\w|-)", line):
+            path = re.search(r"[\w./-]*$", line[:m.start()])[0] + name
+            path = path.removeprefix("./")
+            if path == script or not same and (path.startswith("jobs/") or path not in there):
+                return True
+    return False
+
+
 def run_tests(T, s, ref, seconds=ALL, strict=True):
     """The study's own tests at a commit, each file on its own: [{"file", "ok": True, False or None, "says", "s"}].
     None: it took too long here, which says nothing about the work."""
@@ -360,9 +375,8 @@ def review(T, s, base, ref, summary, strict=True, rules=None):
         alone = [f"{f} is new or changed but has no entry in experiments. Add one if it should run. If only a comment or a shared part changed, leave it." for f in scripts if f not in named]
         block += [f"The script {f} is missing from jobs/." for f in sorted(named) if f and (f not in there or not re.fullmatch(r"jobs/.+\.sh", f))]
         for f in sorted(named & there):  # what the person approves must not start something that nobody described to them
-            code = "\n".join(x for x in (read(f) or "").splitlines() if not x.lstrip().startswith("#"))
             block += [f"{f} uses {x}, which has no entry in experiments. Put shared code in src/ or give that script its own entry."
-                      for x in sorted(there - named) if re.fullmatch(r"jobs/.+\.sh", x) and re.search(r"(?<![\w-])" + re.escape(x) + r"(?![\w-])", code)]
+                      for x in sorted(there - named) if re.fullmatch(r"jobs/.+\.sh", x) and calls(read(f) or "", x, there, named)]
         scripts = sorted(set(scripts) | (named & there))
         for x in entries:
             rule = x.get("rule")

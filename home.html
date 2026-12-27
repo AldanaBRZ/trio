@@ -222,6 +222,7 @@ function credit(c) {
     const items = Object.entries(x.by).map(([k, v]) => what[k] + " " + dollars(v));
     status.textContent = [dollars(x.used) + " used", x.held && dollars(x.held) + " set aside", dollars(x.left) + " left of your limit", ...items].filter(Boolean).join(" · ");
     if (x.expired && x.expires) status.textContent += ". Expired. Set the next date when the credit arrives.";
+    if (x.on && x.unlinked) status.textContent += ". Your rounds can't use the credit now, because their connection failed five times. Press Pause, wait until no round runs, then press Start.";
   }
   async function send(action) {
     const body = {do: action};

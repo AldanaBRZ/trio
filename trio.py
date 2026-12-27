@@ -6322,6 +6322,9 @@ HOUSE = ("plan-name", "tidy", "work", "work-pause", "anyway", "stop-all", "switc
          "scout-now", "scout-stop", "pc", "library-out", "library-in")
 
 
+RELINKS = 5  # after 15, 30, 60 and 120 seconds more, so within about eight minutes
+
+
 class Home:
     """All studies on this page. `path` is the one it was opened for, if any."""
 
@@ -6331,6 +6334,7 @@ class Home:
         self.path, self.limits, self.pages, self.guard = path, Limits(), {}, threading.Lock()
         self.version, self.looker, self.trouble, self.namers = version(), None, "", {}
         self.keeper = None  # the program that runs the night plan
+        self.relinks, self.relink_at = 0, 0  # tries to give that program a working link to the Claude credit, and when the next one may be
         self.card_seen = (0, None)
         self.off_list = {}  # studies taken off the list, for Undo: id -> (place, entry)
         import view
@@ -6493,8 +6497,23 @@ class Home:
         if not locked(home() / "night.lock"):
             self.begin_night()
 
+    def relink(self, works):
+        """Replace a scheduler that lost its link to the credit. Wait longer after each try, and give up after a few."""
+        if works:
+            self.relinks = self.relink_at = 0
+        if works is not False or not self.credit or self.relinks >= RELINKS or time.time() < self.relink_at or locked(home() / "night-next.lock"):
+            return
+        self.relinks, self.relink_at = self.relinks + 1, time.time() + 15 * 2 ** self.relinks
+        self.begin_night(replace=True)
+
+    def credit_state(self):
+        """What the settings show. "unlinked": the rounds cannot use the credit, and trying again did not help."""
+        return self.credit.state() | {"unlinked": self.relinks >= RELINKS and time.time() > self.relink_at}
+
     def begin_night(self, replace=False):
         with open(home() / "night.txt", "a" if replace else "w") as log:
+            if self.credit:
+                self.credit.reconnect()  # only if the link does not answer
             link = self.credit.link if self.credit else None
             self.keeper = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "night",
                                             *(["--replace"] if replace else []), *credit_link.args(link)],
@@ -6601,9 +6620,7 @@ class Home:
                 self.name_studies()
             with contextlib.suppress(Exception):  # after a restart the plan goes on
                 if locked(home() / "night.lock"):
-                    if self.credit and not locked(home() / "night-next.lock") and read_json(home() / "night-now.json", {}).get("credit") is False:
-                        self.credit.reconnect()
-                        self.begin_night(replace=True)
+                    self.relink(read_json(home() / "night-now.json", {}).get("credit"))
                 elif in_force() and (not self.keeper or self.keeper.poll() is not None):
                     self.begin_night()
             with contextlib.suppress(Exception):
@@ -7160,7 +7177,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                 if url.path == "/front":
                     return self.send(200, house.choices() if "settings" in q else house.front(apps))
                 if url.path == "/credit":
-                    return self.send(200, house.credit.state())
+                    return self.send(200, house.credit_state())
                 if url.path == "/brief":
                     return self.send(200, {"text": house.brief(q.get("idea"))})
                 page = house.page(q.get("study"))
@@ -7199,7 +7216,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                         result["cost"] = house.credit.tiny()
                     else:
                         raise ValueError
-                    return self.send(200, house.credit.state() | result)
+                    return self.send(200, house.credit_state() | result)
                 except Exception as e:
                     return self.send(400, {"error": str(e) if isinstance(e, credit.Refused)
                                            else "Trio could not use these credit settings."})

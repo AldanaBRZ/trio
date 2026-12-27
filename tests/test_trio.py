@@ -515,6 +515,31 @@ class Credit(unittest.TestCase):
             self.up.assert_called_once()
 
 
+class Relink(Base):
+    def test_broken_credit_link_waits_longer_and_gives_up(self):
+        with mock.patch.dict(os.environ, self.env):
+            h = trio.Home(str(self.d))
+            h.credit, clock, at = mock.Mock(state=lambda: {"on": True}), [1000.0], []
+            with mock.patch.object(h, "begin_night", side_effect=lambda replace: at.append(clock[0])), \
+                    mock.patch.object(trio.time, "time", lambda: clock[0]):
+                def an_hour(works):
+                    for _ in range(1200):  # the page looks every three seconds
+                        h.relink(works)
+                        clock[0] += 3
+                an_hour(None)  # nothing is known yet
+                self.assertEqual(at, [])
+                an_hour(False)
+                self.assertEqual(len(at), trio.RELINKS)
+                gaps = [b - a for a, b in zip(at, at[1:])]
+                self.assertEqual(gaps, sorted(gaps))
+                self.assertGreaterEqual(gaps[-1], 8 * gaps[0] - 3)
+                self.assertTrue(h.credit_state()["unlinked"])
+                h.relink(True)
+                self.assertFalse(h.credit_state()["unlinked"])
+                h.relink(False)
+                self.assertEqual(len(at), trio.RELINKS + 1)
+
+
 class CreditSteps(Base):
     def setUp(self):
         super().setUp()
@@ -1493,6 +1518,16 @@ class Evidence(Base):
                     mock.patch.object(trio, "surroundings", return_value=(self.env, True)):
                 report = trio.precheck.look(trio, trio.Study(self.d), rec["commit"] + "^", rec["commit"], rec["summary"])
             self.assertEqual((report["block"], [x["result"] for x in report["tests"]]), ([], ["passed"]))
+
+    def test_script_that_starts_an_undescribed_one_in_any_form(self):
+        there = {"jobs/dots.sh", "jobs/check.sh", "src/dots.sh", "jobs/sub/run.sh", "jobs/run.sh"}
+        calls = lambda line, x="jobs/dots.sh", named=("jobs/check.sh",): trio.precheck.calls(line, x, there, set(named))
+        for line in ("bash jobs/dots.sh", "cd jobs\nbash dots.sh", "cd jobs && ./dots.sh", 'bash "$(dirname "$0")/dots.sh"', 'source "$HERE/jobs/dots.sh"'):
+            self.assertTrue(calls(line), line)
+        for line in ("bash my-dots.sh", "cat dots.sh.txt", "bash redots.sh", "# as in dots.sh", "bash src/dots.sh"):
+            self.assertFalse(calls(line), line)
+        self.assertFalse(calls("echo usage: run.sh", "jobs/sub/run.sh", ("jobs/run.sh",)))
+        self.assertTrue(calls("bash jobs/sub/run.sh", "jobs/sub/run.sh", ("jobs/run.sh",)))
 
     def test_script_clean_and_later(self):
         named, extra = "jobs/dots.sh", "jobs/unlisted.sh"
