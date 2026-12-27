@@ -183,6 +183,12 @@ class Apart(Base):
         for x in ("theirs", "somewhere"): self.assertNotIn(x, (a / "seen").read_text())
         self.assertNotIn("other", (a / "others").read_text()); self.assertEqual((mark.read_text(), (self.t / "home/scratch/other/tmp/x").read_text()), ("theirs", "keep")); self.assertEqual([p.name for p in (self.t / "home/scratch").iterdir()], ["other"])
 
+    def test_scratch_is_also_at_its_real_place(self):
+        """Codex looks up in mountinfo where /tmp comes from, and its own sandbox makes folders there. Without that place, GPT could not run a command."""
+        sh = """real=$(awk '$5 == "/tmp" {print $4}' /proc/self/mountinfo | tail -1); b=$(cd $FAKE/../home/scratch && pwd); own=$b/$(basename $(dirname $real))/tmp
+echo hi > /tmp/x; cat $own/x > seen; bwrap --dev-bind / / --ro-bind / / --bind /tmp /tmp --bind $own $own --dir $own/codex-daemon -- touch $own/codex-daemon/y && ls /tmp/codex-daemon >> seen; ls $b | wc -l >> seen; exit 3"""
+        (self.t / "home/scratch/other/tmp").mkdir(parents=True); self.assertTrue(trio.nests()); d = self.step("one", sh, ai="gpt"); self.assertEqual((d / "seen").read_text().split(), ["hi", "y", "1"])
+
     def test_scratch_of_steps_that_run_together(self):
         sh = "d=${TMPDIR:-/tmp}; mkdir $d/old || echo clash > clash; echo $PWD > $d/old/x; sleep 1; cat $d/old/x > seen; rm -r $d/old; exit 3"; ts = [threading.Thread(target=self.step, args=(n, sh)) for n in ("p", "q", "r")]
         with mock.patch.dict(os.environ, self.env):

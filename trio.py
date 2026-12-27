@@ -622,7 +622,8 @@ def scratch_space(tmp, folder, last):
     for p in dict.fromkeys(Path(x).resolve() for x in (home().parent, folder)):
         if p.is_relative_to("/tmp") or p.is_relative_to("/var/tmp"):  # Trio itself can stand in there
             cmd += ["--bind", str(p), str(p)]
-    return cmd + ["--tmpfs", str(base), "--bind", str(last), str(last), "--chdir", str(folder), "--"]
+    # its /tmp also stays at its real place: Codex looks up where /tmp comes from, and makes its own sandbox's folders there
+    return cmd + ["--tmpfs", str(base), "--bind", str(tmp), str(tmp), "--bind", str(last), str(last), "--chdir", str(folder), "--"]
 
 
 NESTS = []  # whether a sandbox works inside another one here. Asked once
