@@ -337,7 +337,7 @@ def review(T, s, base, ref, summary, strict=True, rules=None):
     there = set(s.git("ls-tree", "-r", "--name-only", ref).splitlines())
     changed = s.git("diff", "--name-only", "--diff-filter=AM", base, ref).splitlines()
     scripts = [f for f in changed if re.fullmatch(r"jobs/.+\.sh" if strict else r"jobs/[^/]+\.sh", f)]
-    block = []
+    block, alone = [], []
 
     def read(f):
         if f in there:
@@ -354,7 +354,8 @@ def review(T, s, base, ref, summary, strict=True, rules=None):
     if strict:
         if paper.read(text) is None:
             block.append(f"{paper.PAPER} is missing or unreadable as a JSON object.")
-        block += [f"{f} needs its own entry in experiments." for f in scripts if f not in named]
+        # Without an entry a script cannot run, so this blocks nothing. A later round can hand it in.
+        alone = [f"{f} is new or changed but has no entry in experiments. Add one if it should run. If only a comment or a shared part changed, leave it." for f in scripts if f not in named]
         block += [f"The script {f} is missing from jobs/." for f in sorted(named) if f and (f not in there or not re.fullmatch(r"jobs/.+\.sh", f))]
         scripts = sorted(set(scripts) | (named & there))
         for x in entries:
@@ -365,7 +366,7 @@ def review(T, s, base, ref, summary, strict=True, rules=None):
             if f not in files and (source := read(f)) is not None:
                 files[f] = source
     faults = parses(files, changed, strict) + missing(files, there, scripts, strict)
-    advice = form(summary, there, read) + numbers(summary, files) + paper.wrong(T, s, text, rules)
+    advice = alone + form(summary, there, read) + numbers(summary, files) + paper.wrong(T, s, text, rules)
     if strict and isinstance(summary, dict) and summary.get("answer") and not summary.get("answer_test"):
         advice.append('Name the finished main test in "answer_test" or leave "answer" empty.')
     return {"wrong": list(dict.fromkeys(block + faults + advice)), "block": list(dict.fromkeys(block + faults)) if strict else []}

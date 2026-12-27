@@ -1278,11 +1278,11 @@ class Evidence(Base):
     def test_objective_errors_exhaust_fixes(self):
         cfg = self.s.meta / "config.toml"
         cfg.write_text(re.sub(r"max_fixes = \d+", "max_fixes = 1", cfg.read_text()))
-        (self.ctl / "short").write_text(json.dumps({"experiments": []}))
+        (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh"}, {"script": "jobs/gone.sh"}]}))
         self.cli("run", "--rounds", "1")
         r = trio.Study(self.d).last_record()
         self.assertFalse(r["passed"])
-        self.assertIn("jobs/pilot.sh", r["stopped"])
+        self.assertIn("jobs/gone.sh is missing", r["stopped"])
         self.assertEqual(r["precheck"][-1]["ref"], r["commit"])
         self.assertEqual(len([s for s in r["steps"] if s["step"] == "fix"]), 1)
 
@@ -1826,7 +1826,7 @@ class Loop(Base):
 
     def test_a_script_without_a_description_never_asks_for_approval(self):
         say = lambda *names: (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": f"jobs/{x}.sh", "role": "check"} for x in names]})); jobs = lambda: [j["id"] for j in self.state()["jobs"]]
-        say(); self.cli("run", "--rounds", "1"); self.assertEqual((self.state()["round"], jobs()), (1, [])); self.assertIn("jobs/pilot.sh", trio.Study(self.d).last_record()["stopped"])
+        say(); self.cli("run", "--rounds", "1"); self.assertEqual((self.state()["round"], jobs()), (1, [])); r = trio.Study(self.d).last_record(); self.assertTrue(r["passed"]); self.assertIn("jobs/pilot.sh is new or changed", str(r["precheck"][0]["wrong"])); self.assertIn("not handed in: jobs/pilot.sh", (self.d / ".trio/feed.jsonl").read_text())
         say("pilot"); self.cli("run", "--rounds", "1"); self.assertEqual(jobs(), ["r2-pilot"])
         s = trio.Study(self.d)
         with mock.patch.object(trio, "say") as said:

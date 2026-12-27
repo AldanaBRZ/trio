@@ -315,7 +315,7 @@ End with only this JSON:
 "did", "findings", "answer" and "missing" are the top of the person's page. "first_look" is null, or {"gap": "G1"} as your task explains if first looks are possible. "findings" is for the
 whole study so far: at most three, the ones that matter most for the question, newest first, each
 backed by CLAIMS.md. "answer" stays empty until the main run has ended.
-Give every new or changed jobs/ script its own "experiments" entry for approval. A field that is too long is not shown. Trio compares "rule" with the file and shows it only if it is an exact copy.
+Give every jobs/ script that should run its own "experiments" entry for approval. One without an entry cannot run; a later round can hand it in. A field that is too long is not shown. Trio compares "rule" with the file and shows it only if it is an exact copy.
 "asks", "why" and "outcomes" stand at the top of what the person reads: no technical terms and no abbreviations there. "role":
 a check settles a question of the design or shows that something works, a pilot is a small trial
 of the study itself, and the main run is the one that answers the question.
@@ -2973,6 +2973,7 @@ def shorten():
     print(f"{len(found)} of {len(texts)} ideas now have a short form")
 
 
+NEEDS_CARD = re.compile(r"graphics|\bgpu|\brtx|geforce|nvidia|cuda|vram", re.I)  # in what an experiment says that it uses
 CARD_TOOLS = "/usr/lib/wsl/lib"  # under WSL the tool for the graphics card is here, not always on the search path
 
 
@@ -5762,12 +5763,13 @@ class Page:
             happened += " You accepted the round with open notes."
         older = [] if r["weak"] else self.older_notes(read_json(s.meta / "told.json", {}), r["round"])
         duration = (card["time"] or "No estimate") + f". Trio ends it after {most}."
+        place = "graphics card" if NEEDS_CARD.search(card["uses"] or "") else "PC"
         return {"about": card["asks"] or card["what"] or "This test", "happened": happened,
                 "weak": r["weak"] or older, "hand": bool(older),
                 "advice": self.view.advice(r["said"], {"run": "Run it", "skip": "Do not run it"}),
                 "meanwhile": "it keeps waiting. " + (
                     "This study gets no new round until you decide." if s.stuck() else "This study can go on with other steps."),
-                "ways": [{"how": "run", "name": "Approve and run", "time": duration, "takes": "It uses your PC." if not card["reading"] else "It uses your PC. The reading after it uses a little of your AIs' limits.",
+                "ways": [{"how": "run", "name": "Approve and run", "time": duration, "takes": f"It uses your {place}, not your AIs' limits." if not card["reading"] else f"It uses your {place}. The reading after it uses a little of your AIs' limits.",
                           "what": "Your PC runs it now. If you stop it, what it has computed so far is lost."},
                          {"how": "skip", "name": "Don't run it", "time": "", "takes": "", "what": "The study goes on without this answer, and the AIs read your reason."}]}
 
@@ -5827,7 +5829,7 @@ class Page:
             if i["status"] == "running":
                 e = s.handed_in(j)
                 uses = str(e.get("uses") or "")
-                card = bool(re.search(r"graphics|\bgpu|\brtx|geforce|nvidia|cuda|vram", uses, re.I))
+                card = bool(NEEDS_CARD.search(uses))
                 out.append((i.get("progress") or {}) | {"id": j["id"], "at": i["at"], "about": self.view.test_name(e),
                                                        "memory": i.get("memory"), "uses_card": card if uses else None})
         return out
