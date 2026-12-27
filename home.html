@@ -182,7 +182,7 @@ function plan(x) {
 }
 function needButton(x) {
   if (!x.retry) return link(x.button, "b main", x.path, x);
-  const b = el("button", "Run it again", "main");
+  const b = el("button", "Ask to retry", "main");
   b.onclick = async () => { b.disabled = true; if (await act("/do", {do: "retry", id: x.retry, study: x.at})) link("", "", x.path, x).click(); b.disabled = false; };
   return b;
 }

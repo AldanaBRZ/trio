@@ -1227,6 +1227,17 @@ GO_ON = {
             "round-{n}."}
 
 
+NO_RECORD = "The round record is missing or unreadable. Trio cannot run this test."
+
+
+def read_round(f):
+    r = read_json(f)
+    if (isinstance(r, dict) and isinstance(r.get("round"), int) and "passed" in r
+            and isinstance(r.get("audits"), list) and all(isinstance(a, dict)
+            and all(isinstance(v, dict) for v in a.values()) for a in r["audits"])):
+        return r
+
+
 def kept(rec):
     """Whether the work of a round is part of the study: it passed, or the person accepted it with open notes."""
     return bool(rec["passed"] or rec.get("accepted"))
@@ -1412,7 +1423,7 @@ def shielded(script, folder, out, reads=(), internet=False):
             cmd += ["--ro-bind", real(p), str(p)]
     if internet and os.path.islink("/etc/resolv.conf"):  # it may point into a folder that is hidden now
         cmd += ["--ro-bind-try", real("/etc/resolv.conf"), real("/etc/resolv.conf")]
-    return cmd + ["--bind", str(folder), str(folder), "--bind", str(out), str(out), "--unshare-pid", "--unshare-ipc",
+    return cmd + ["--bind", str(folder), str(folder), "--bind", str(out), str(out), "--unshare-pid", "--die-with-parent", "--unshare-ipc",
                   *([] if internet else ["--unshare-net"]), "--chdir", str(folder), "--", "bash", script]
 
 
@@ -1547,10 +1558,14 @@ def home():
     return d
 
 
-def write_json(f, data):
-    tmp = f.with_name(f"{f.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(data, indent=1))
+def write_text(f, text, folder=None):
+    tmp = (folder or f.parent) / f"{f.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    tmp.write_text(text)
     tmp.replace(f)
+
+
+def write_json(f, data):
+    write_text(f, json.dumps(data, indent=1))
 
 
 def read_json(f, other=None):
@@ -1903,12 +1918,15 @@ def used_by():
     return out
 
 
-def change_plan(**new):
+def change_plan(edit=None, **new):
     """Save a part of plan.json and leave the rest as it is."""
     f = home() / "plan.json"
     with open(home() / "plan.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if edit:
+            new["work"] = edit(work())
         write_json(f, read_json(f, {}) | new)
+        return new.get("work")
 
 
 def work():
@@ -2425,7 +2443,7 @@ def time_allowed(said, hours):
 
 def in_words(m):
     """Minutes, as a person says them."""
-    if m < 120:
+    if m < 120 or m % 1:
         return "1 minute" if m == 1 else f"{m:g} minutes"
     h, rest = divmod(round(m), 60)
     return f"{h} hours" + (f" and {rest} minutes" if rest else "")
@@ -2492,6 +2510,8 @@ ME = Me()
 
 class Night:
     def __init__(self):
+        self.connected, self.away = False, None
+        self.started = time.time_ns()
         self.kids, self.dry, self.told, self.at, self.lanes, self.kinds = {}, {}, None, 0, {}, {}
         self.since = {}  # when the work on each study in `kids` began
         self.tidying, self.kept_out = set(), {}  # studies whose known faults are cleaned up now
@@ -2563,7 +2583,7 @@ class Night:
         with open(s.meta / "run.log", "w") as log:
             link = credit_link.channel
             p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "run", path, "--rounds", "1"]
-                                 + ["--lane", lane, *more, *credit_link.args(link)], stdin=subprocess.DEVNULL,
+                                 + ["--lane", lane, "--started", str(self.started), *more, *credit_link.args(link)], stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT, start_new_session=True, **credit_link.child(link))
         self.kids[path], self.since[path] = (p, s.state["round"]), time.time()
         self.lanes[path] = lane
@@ -2612,7 +2632,7 @@ class Night:
         link = credit_link.channel
         with open(s.meta / "run.log", "w") as log:
             return subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "clean", str(s.dir),
-                                     *args, *credit_link.args(link)], stdin=subprocess.DEVNULL, stdout=log,
+                                     "--started", str(self.started), *args, *credit_link.args(link)], stdin=subprocess.DEVNULL, stdout=log,
                                     stderr=subprocess.STDOUT, start_new_session=True, **credit_link.child(link))
 
     def tidy(self, n, used):
@@ -2717,7 +2737,7 @@ class Night:
             self.start(path, next(x for x in LANES if x not in used))
 
     def tell(self, why, offer=None):
-        now_ = {"why": why, "work": list(self.kids), "since": dict(self.since), "kinds": self.kinds, "offer": offer, "idle": self.idle and {k: self.idle[k] for k in ("path", "do", "why", "asks", "done")}}
+        now_ = {"credit": self.connected, "why": why, "work": list(self.kids), "since": dict(self.since), "kinds": self.kinds, "offer": offer, "idle": self.idle and {k: self.idle[k] for k in ("path", "do", "why", "asks", "done")}}
         if now_ != self.told or time.time() > self.at + 30:
             self.at = time.time()
             write_json(home() / "night-now.json", now_ | {"at": self.at, "boot": boot()})
@@ -2739,44 +2759,87 @@ class Night:
                     cost.append(f"{s.name}: its round had no finished work yet and starts again")
         self.note(back=True, restart=was.get("boot") != boot(), gone=was["at"], cost=cost)
 
+    def handover(self):
+        return {"kids": {p: [k.pid, had] for p, (k, had) in self.kids.items()}, "lanes": self.lanes,
+                "dry": self.dry, "since": self.since, "tidying": list(self.tidying),
+                "kept_out": self.kept_out, "idle": self.idle, "away": self.away}
+
     def renew(self, lock):
         """A new version is installed: go on with that. This stays the same process, so it keeps the lock and its
         rounds, which know nothing of it. No round is lost and none is started twice."""
-        kids = {p: [k.pid, had] for p, (k, had) in self.kids.items()}
         os.set_inheritable(lock.fileno(), True)
         if link := credit_link.channel:
             link.set_inheritable(True)
         sys.stdout.flush()
         os.execv(sys.executable, [sys.executable, "-u", os.path.abspath(__file__), "night", *credit_link.args(link), "--handed", json.dumps(
-            {"lock": lock.fileno(), "kids": kids, "lanes": self.lanes, "dry": self.dry, "since": self.since, "tidying": list(self.tidying), "kept_out": self.kept_out, "idle": self.idle})])
+            self.handover() | {"lock": lock.fileno()})])
 
     def take_over(self, handed):
         """What the older version of this program worked on."""
-        lock = os.fdopen(handed["lock"], "a")
-        os.set_inheritable(lock.fileno(), False)
-        self.kids = {p: (Child(pid), had) for p, (pid, had) in handed["kids"].items()}
+        self.kids = {p: (Child(pid, p), had) for p, (pid, had) in handed["kids"].items()}
         self.lanes, self.dry, self.tidying, self.kept_out = handed["lanes"], handed["dry"], set(handed["tidying"]), handed["kept_out"]
-        self.idle = handed.get("idle")
+        self.idle, self.away = handed.get("idle"), handed.get("away")
         self.since = handed.get("since") or {}  # an older version did not hand it over
+        if "lock" in handed:  # an exec keeps the same lock
+            lock = os.fdopen(handed["lock"], "a")
+            os.set_inheritable(lock.fileno(), False)
+            return lock
+
+    def acquire(self, replace):
+        """One successor at most. It must already have a working link before the
+        old scheduler yields. Keep the second lock across the change of owner."""
+        lock = open(home() / "night.lock", "a")
+        with open(home() / "night-next.lock", "a") as gate:
+            if replace and not credit_link.connected(credit_link.channel):
+                sys.exit("the page did not answer")
+            if (not replace and locked(home() / "night.lock")) or not hold(gate):
+                sys.exit("the plan runs already")
+            end = time.monotonic() + 15
+            while not hold(lock):
+                if not replace or time.monotonic() >= end:
+                    sys.exit("the plan runs already")
+                time.sleep(.05)
+            f = home() / "night-pass.json"
+            if (passed := read_json(f)) and passed["boot"] == boot():
+                passed.pop("lock", None)  # only exec can pass an open file
+                self.take_over(passed)
+            else:
+                self.came_back()
+                if not night():
+                    self.unmend(read_json(home() / "night.json", {}).get("studies", []))
+            f.unlink(missing_ok=True)
         return lock
 
-    def run(self, handed=None):
-        if handed:
-            lock = self.take_over(json.loads(handed))
-        else:
-            lock = open(home() / "night.lock", "a")
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                sys.exit("the plan runs already")
-            self.came_back()
-            if not night():
-                self.unmend(read_json(home() / "night.json", {}).get("studies", []))
+    def run(self, handed=None, replace=False):
+        lock = self.take_over(json.loads(handed)) if handed else self.acquire(replace)
         mine = version()
-        away = guard = None  # the time away that this program knows of, and what keeps the PC awake
+        passed = False
+        away, guard = self.away, None
+        if away and night():
+            guard = stay_awake(away["until"])
         try:
-            while (n := in_force()) or self.kids:
+            while True:
+                # A start belongs wholly before or after a pause or stop.
+                with open(home() / "plan.lock", "a") as plan:
+                    fcntl.flock(plan, fcntl.LOCK_SH)
+                    self.started = time.time_ns()
+                    n = in_force()
+                if not n and not self.kids:
+                    break
                 self.reap()
+                self.away = away
+                self.connected = credit_link.connected(credit_link.channel)
+                if not self.connected and locked(home() / "night-next.lock"):
+                    # The next scheduler has to see each child by its study lock.
+                    # A clean-up may still be starting. Let it take the lock or exit.
+                    if not all(owns_study(path, p.pid) for path, (p, _) in self.kids.items()):
+                        time.sleep(.05)
+                        continue
+                    write_json(home() / "night-pass.json", self.handover() | {"boot": boot()})
+                    passed = True
+                    if guard:
+                        guard.stdin.close()
+                    return
                 if installed(mine):
                     if guard:
                         guard.stdin.close()
@@ -2831,15 +2894,17 @@ class Night:
                         away = guard = None
                     elif not away and (stops.get(work()["main"]) == "done" and work()["how"] == "one"
                                        or stops and all(x == "done" for x in stops.values())):
-                        change_plan(work=work() | {"on": False, "ended": time.time()})
+                        change_plan(lambda current: current | {"on": False, "ended": time.time()} if current == w else current)
                 time.sleep(2)
         finally:
-            if away:
-                self.end_night(guard)
-            for path, (p, _) in self.kids.items():
-                p.wait()
-            self.reap()
-            (home() / "night-now.json").unlink(missing_ok=True)
+            if not passed:
+                if away:
+                    self.end_night(guard)
+                for path, (p, _) in self.kids.items():
+                    p.wait()
+                self.reap()
+                (home() / "night-now.json").unlink(missing_ok=True)
+            lock.close()
 
     def end_night(self, guard):
         """The time away is over. If the studies work on as set on the home page, no round is stopped."""
@@ -2847,7 +2912,7 @@ class Night:
         self.unmend(old.get("studies", []))
         if old.get("stop") and not goes_on:
             for path in self.kids:
-                (Study(path).meta / "STOP").touch()
+                write_text(Study(path).meta / "STOP", "")
         for path in old.get("studies", []):  # an AI that was left out until the end is back
             with contextlib.suppress(SystemExit, OSError, ValueError):
                 s = Study(path)
@@ -2973,10 +3038,15 @@ def card_in_use(limit):
 
 class Study:
     def __init__(self, path):
+        self.started = time.time_ns()
         self.dir = Path(path).expanduser().resolve()
         self.meta = self.dir / ".trio"
         if not self.meta.is_dir():
             sys.exit(f"{self.dir} is not a study. Create it with: trio.py init {path}")
+        self.old_marks = {}
+        for f in (self.meta / "STOP", self.meta / "last"):
+            with contextlib.suppress(FileNotFoundError):
+                self.old_marks[f] = f.stat()
         self.used, self.steps, self.phase, self.guard = {}, [], "", threading.Lock()
         self.guides = {}
         self.credit_notice, self.wait_for_plan = "", False
@@ -3010,7 +3080,16 @@ class Study:
         self._lock.truncate(0)
         self._lock.write(str(os.getpid()))
         self._lock.flush()
-        (self.meta / "STOP").unlink(missing_ok=True)  # left over from an earlier run
+        # Move first, then compare. A stop arriving during the comparison stays in place.
+        for f, before in self.old_marks.items():
+            with contextlib.suppress(FileNotFoundError):
+                old = f.replace(f.with_suffix(".old"))
+                after = old.stat()
+                if not os.path.samestat(before, after) or before.st_mtime_ns != after.st_mtime_ns:
+                    f.touch()
+                old.unlink()
+        if work().get("stop_all", 0) >= self.started:  # even before the child could take the lock
+            (self.meta / "STOP").touch()
         FEED = self.meta / "feed.jsonl"
         self.state = json.loads(self.state_file.read_text())
         for j in self.state["jobs"]:  # one that was cut off by closing the program
@@ -3122,9 +3201,7 @@ class Study:
             (self.meta / f"off-{ai}").touch()
 
     def save(self):
-        tmp = self.state_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.state, indent=1))
-        tmp.replace(self.state_file)
+        write_json(self.state_file, self.state)
 
     def git(self, *args, tree=None, index=None):
         """Runs git on the study's own repository only, never on one an AI could edit."""
@@ -3307,9 +3384,7 @@ class Study:
         except (OSError, ValueError):
             all_ = {}
         all_[ai] = new | {"at": time.time()}
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text(json.dumps(all_, indent=1))
-        tmp.replace(f)
+        write_json(f, all_)
 
     def exhausted(self, rows):
         """Only an empty five-hour window, never a small remainder or a weekly limit."""
@@ -3635,7 +3710,7 @@ class Study:
         mark = [(str(f), f.stat().st_mtime_ns) for f in files if f.exists()]
         if mark != getattr(self, "known_mark", None):
             hand, chosen = (x if isinstance(x, dict) else {} for x in (read_json(f, {}) for f in files[-3:-1]))
-            by_file = {f: r for f in files[:-3] if (r := read_json(f))}
+            by_file = {f: r for f in files[:-3] if (r := read_round(f))}
             records = list(by_file.values())
             data = clean.read(self.meta)
             self.known_list, self.small_list = known_faults(records, hand, chosen, data), small_remarks(records, hand, chosen)
@@ -3772,10 +3847,8 @@ class Study:
         rec = self.last_record()
         if how not in GO_ON or not rec or kept(rec):
             raise ValueError("There is no round that was set aside to go on from.")
-        old, tmp = self.choice_made(), self.meta / "next.tmp"
-        tmp.write_text(json.dumps({"after": rec["round"], "how": how, "sent": False, "by": by,
-                                   "text": go_on_text(how, rec["round"], words, old)}))
-        tmp.replace(self.meta / "next.json")
+        write_json(self.meta / "next.json", {"after": rec["round"], "how": how, "sent": False, "by": by,
+                                             "text": go_on_text(how, rec["round"], words, self.choice_made())})
         if by == "person":
             (self.meta / "paused.json").unlink(missing_ok=True)
 
@@ -3793,10 +3866,8 @@ class Study:
         if self.git("diff", "--name-only", "HEAD", new).strip():
             self.git("merge", "-q", "--ff-only", new)
         new = self.head()
-        have = {j["id"] for j in self.state["jobs"]}
-        self.state["jobs"] += [{"id": i, "script": f, "commit": new, "status": "waiting"} for f in self.git(
-            "diff", "--name-only", "--diff-filter=AM", base, rec["commit"], "--", "jobs").splitlines()
-            if f.endswith(".sh") and (i := f"r{n}-{Path(f).stem}") not in have]
+        scripts = self.git("diff", "--name-only", "--diff-filter=AM", base, rec["commit"], "--", "jobs").splitlines()
+        self.add_jobs(n, new, [f for f in scripts if f.endswith(".sh")])
         left = notes_left(rec)
         some, by = f"{len(left)} open note{'' if len(left) == 1 else 's'}", " and ".join(
             NAMES[a] for a, v in rec["audits"][-1].items() if v.get("verdict") != "pass" or v.get("blocking"))
@@ -3815,9 +3886,7 @@ class Study:
         if c and not c["sent"]:
             self.tell(c["text"])
             self.arrived = len(self.messages())  # it is about this round only, not the next
-            tmp = self.meta / "next.tmp"
-            tmp.write_text(json.dumps(c | {"sent": True}))
-            tmp.replace(self.meta / "next.json")
+            write_json(self.meta / "next.json", c | {"sent": True})
         return c
 
     def fixer(self, lead):
@@ -3925,9 +3994,7 @@ class Study:
         if not n:
             text = re.sub(r"(?m)^\[loop\].*$", lambda m: f"{m[0]}\n{name} = {value}", text, count=1)
         tomllib.loads(text)  # never leave a broken file behind
-        tmp = f.with_suffix(".tmp")
-        tmp.write_text(text)
-        tmp.replace(f)
+        write_text(f, text)
 
     def discuss(self, result):
         """Authors answer their critics, who then give a final score. An AI that is missing
@@ -4381,6 +4448,21 @@ class Study:
             say(f"without a description, so not handed in: {', '.join(left)}")
         return [f for f in named if f.endswith(".sh") and f in there and (f in new or f not in waits)]
 
+    def add_jobs(self, n, commit, scripts):
+        """Keep the usual names free, even if a script is named like a numbered copy."""
+        names = {f: f"r{n}-{Path(f).stem}" for f in scripts}
+        taken = {j["id"] for j in self.state["jobs"]}
+        reserved = set(names.values())
+        for script, name in names.items():
+            if any(j["script"] == script and j["id"].startswith(f"r{n}-") for j in self.state["jobs"]):
+                continue  # accepting a round again after a cut
+            key, i = name, 0
+            while key in taken or i and key in reserved:
+                i += 1
+                key = f"{name}-{i}"
+            taken.add(key)
+            self.state["jobs"].append({"id": key, "script": script, "commit": commit, "status": "waiting"})
+
     def finish(self, n, rec, best, base):
         """Write down the result of a round that built on `base`. Doing it twice changes nothing."""
         self.git("update-ref", f"refs/heads/round-{n}", rec["commit"])
@@ -4390,8 +4472,7 @@ class Study:
                    if f.endswith(".sh")]
             if self.git("rev-list", "-1", rec["commit"], "^HEAD"):
                 self.git("merge", "-q", "--ff-only", rec["commit"])
-            self.state["jobs"] += [{"id": f"r{n}-{Path(f).stem}", "script": f,
-                                    "commit": rec["commit"], "status": "waiting"} for f in self.handing_in(rec, new)]
+            self.add_jobs(n, rec["commit"], self.handing_in(rec, new))
         last = rec["audits"][-1]
         lines = [f"## Round {n}: " + (f"one more fix of round {rec['fix_of']}: " if "fix_of" in rec
                                       else "") + f"{best['proposal']['title']} ({now()})",
@@ -4453,35 +4534,59 @@ class Study:
     # An experiment runs in a program of its own, so that the AIs can go on with another study.
     # That program writes only below .trio/. What came out goes into the study between rounds.
 
+    def job_output(self, id, info):
+        root = self.meta / "running"
+        return root / info["attempt"] / id if info.get("attempt") else root / id
+
     def job_now(self, id):
         """What is known about an experiment that was started and is not in the record yet."""
         info = read_json(self.meta / "jobs" / f"{id}.json")
-        if info and info.get("status") == "failed" and info.get("exit") == 3 and no_answer(self.meta / "running" / id):
+        if info and info.get("status") == "failed" and info.get("exit") == 3 and no_answer(self.job_output(id, info)):
             info["status"] = "unclear"
-        return info and info | {"live": locked(self.meta / "jobs" / f"{id}.lock")}
+        if info:
+            live = locked(self.meta / "jobs" / f"{id}.lock")
+            # Older supervisors passed only the card lock to their script.
+            orphan = not live and info["status"] == "running" and locked(home() / "card/lock")
+            return info | {"live": live or orphan, "orphan": orphan}
 
     def running(self):
         """Experiments that run now, or wait for the graphics card."""
         return [(j, i) for j in self.state["jobs"] if j["status"] == "waiting"
                 and (i := self.job_now(j["id"])) and i["live"]]
 
-    def run_job(self, job):
+    def run_job(self, job, request=None):
         """Run an audited script from the exact commit the auditors passed."""
         global FEED
-        id, d, out = job["id"], self.meta / "jobs", self.meta / "running" / job["id"]
+        try:
+            approval = self.approval(job, request)
+            rec, asked, most = approval["record"], approval["asked"], approval["most"]
+        except ValueError as e:
+            sys.exit(str(e))
+        id, d = job["id"], self.meta / "jobs"
         FEED = self.meta / "feed.jsonl"
         d.mkdir(exist_ok=True)
         lock = open(d / f"{id}.lock", "a")
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            lock.close()
             sys.exit(f"{id} has already started")
-        if (self.job_now(id) or {}).get("status") in ENDED:
-            sys.exit(f"{id} has already run")
+        # A previous supervisor may have finished and handed in its results since
+        # the caller read the study. Recheck under the job lock, before writing.
+        previous = self.job_now(id) or {}
+        current = next((j for j in read_json(self.state_file, {}).get("jobs", []) if j["id"] == id), None)
+        if (current != job or previous.get("status") in ENDED
+                or previous.get("status") == "running" and locked(home() / "card/lock")):
+            lock.close()
+            sys.exit(f"{id} has already started")
+        attempt = secrets.token_hex(16)
+        info = {"status": "waiting", "attempt": attempt}
+        out, go = self.job_output(id, info), d / f"{id}.go"
+        go.unlink(missing_ok=True)
         lock.truncate(0)
         lock.write(str(os.getpid()))
         lock.flush()
-        line, said, info = Line("card", self.name), None, {"status": "waiting"}
+        line, said = Line("card", self.name), None
 
         def note(**more):
             info.update(more)
@@ -4500,8 +4605,10 @@ class Study:
                            else f"an experiment of {who} comes first")
                 else:
                     until = None
-                    why = other = "" if (d / f"{id}.go").exists() else card_in_use(
-                        self.cfg["jobs"].get("card_mb", 5000))
+                    if read_json(go) == attempt:
+                        go.unlink(missing_ok=True)
+                        break
+                    why = other = card_in_use(self.cfg["jobs"].get("card_mb", 5000))
                     if not why:
                         break
                 note(why=why, other=bool(other), until=until)
@@ -4515,24 +4622,22 @@ class Study:
             note(status="running", why="", at=time.time(), unseen=unseen)
             if self.declined(id) is not None:  # the person said no at the last moment
                 return
-            shutil.rmtree(out, ignore_errors=True)
             out.mkdir(parents=True)
-            folder = self.copy(f"job-{id}", job["commit"])
+            folder = self.copy(f"job-{attempt}", job["commit"])
             say(f"experiment {id}: running")
             env, same = surroundings(out)
             if not same:
                 say(f"experiment {id}: the settings of your terminal could not be read, so it gets those that Trio has")
-            asked = self.handed_in(job)
-            cmd = shielded(job["script"], folder, out, more_reads(asked.get("reads"))[0], bool(asked.get("internet")))
+            cmd = shielded(job["script"], folder, out, approval["can"], bool(asked.get("internet")))
             with open(out / "output.log", "w") as f, memory.experiment(ME, self.meta, folder, asked) as cache:
                 start = time.time()
                 p = subprocess.Popen(cmd, cwd=folder, env=env, stdout=f,
                                      stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      start_new_session=True,
-                                     # so the card stays taken even if this program is killed
-                                     pass_fds=(line.held.fileno(),))
+                                     # Hold both until the protected area is gone, even after a kill.
+                                     pass_fds=(lock.fileno(), line.held.fileno()))
                 try:
-                    code = self.follow_job(p, out, start, note, self.allowed(job), job["script"], cache)
+                    code = self.follow_job(p, out, start, note, most, asked, cache, rec.get("rule") == "first")
                 finally:
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(p.pid, 9)  # also what the script left behind
@@ -4555,28 +4660,61 @@ class Study:
             say(f"experiment {id}: " + (UNCLEAR if info["status"] == "unclear" else info["status"]))
         finally:
             line.leave()
+            shutil.rmtree(self.meta / "copies" / f"job-{attempt}", ignore_errors=True)
             if not done:  # it can be started again, from the beginning
                 (d / f"{id}.json").unlink(missing_ok=True)
                 shutil.rmtree(out, ignore_errors=True)
                 if self.declined(id) is None:
                     say(f"experiment {id}: stopped before it was finished, nothing was kept")
-            (d / f"{id}.go").unlink(missing_ok=True)
+            go.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                out.parent.rmdir()
             lock.close()
         if not self.busy():  # otherwise the working program takes the results in, between rounds
             with contextlib.suppress(SystemExit):
                 self.lock()  # takes them in
                 self._lock.close()
 
-    def allowed(self, job):
-        """After how many minutes this experiment is ended. The approval shows the same number."""
-        return time_allowed(self.handed_in(job).get("time"), self.cfg["jobs"]["hours"])
+    def job_record(self, job):
+        """Read the handing-in round, even when it is outside the recent history."""
+        if n := re.match(r"r(\d+)-", job["id"]):
+            rec = read_round(self.meta / "rounds" / f"{int(n[1]):03}.json")
+            if rec and rec["round"] == int(n[1]) and isinstance(rec.get("summary"), dict):
+                return rec
+        return {}
 
-    def handed_in(self, job):
+    def handed_in(self, job, rec=None):
         """What the AIs wrote for the approval of this experiment."""
-        n = re.match(r"r(\d+)-", job["id"])
-        rec = read_json(self.meta / "rounds" / f"{int(n[1]):03}.json", {}) if n else {}
-        found = (rec.get("summary") or {}).get("experiments")
-        return next((x for x in found if isinstance(x, dict) and x.get("script") == job["script"]), {}) if isinstance(found, list) else {}
+        import view
+        if rec is None:
+            rec = self.job_record(job)
+        return view.entry(rec.get("summary", {}).get("experiments"), job["script"])
+
+    def request_for(self, job):
+        rec = self.job_record(job)
+        asked = self.handed_in(job, rec)
+        # Before the list of experiments existed, the description was in the script.
+        if not rec or not asked and "experiments" in rec["summary"]:
+            raise ValueError(NO_RECORD)
+        return rec, asked
+
+    def approval(self, job, request=None):
+        rec, asked = self.request_for(job)
+        most = self.allowed(job, rec)
+        can, cannot = more_reads(asked.get("reads"))
+        # A click covers only what was on the page, including the resolved read permissions.
+        shown = [job["script"], job["commit"], rec, most, can]
+        stamp = hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
+        if request is not None and request != stamp:
+            raise ValueError("This request changed. Read it again before approving it.")
+        return {"record": rec, "asked": asked, "most": most, "can": can, "cannot": cannot, "request": stamp}
+
+    def allowed(self, job, rec=None):
+        """After how many minutes this experiment is ended. The approval shows the same number."""
+        if rec is None:
+            rec = self.job_record(job)
+        most = time_allowed(self.handed_in(job, rec).get("time"), self.cfg["jobs"]["hours"])
+        return min(most, paper.MINUTES + 2) if rec.get("rule") == "first" else most
 
     def no_answer(self, j):
         """Whether an experiment ran to its end and wrote its result, but cannot answer its question."""
@@ -4703,21 +4841,23 @@ class Study:
         r = read_json(self.dir / "results" / (j["id"] + BY_AIS) / "reading.json", None) if j.get("reading") else None
         return " " + readers.sentence(r) if r else ""
 
-    def follow_job(self, p, out, start, note, most, script="", cache=None):
+    def follow_job(self, p, out, start, note, most, asked=None, cache=None, first=False):
         """Wait for a script and note how far it is. Nothing that goes wrong here may stop it."""
         import view
         known, shown, looked, card, loads = None, None, 0, None, self.meta / "loads.json"
-        asked = self.handed_in({"id": out.name, "script": script}) if script else {}
+        asked = asked or {}
         plan, usual = view.planned(asked.get("time")), view.usual_load(read_json(loads, []))
         named = re.search(r"(\d+(?:\.\d+)?) ?GB", str(asked.get("uses") or ""))
         about = {"plan": plan and [start + 60 * x for x in plan], "usual": usual, "gb": usual["gb"] if usual else float(named[1]) if named else None}
         memory_said = ""
         while True:
+            left = start + most * 60 - time.time()
             with contextlib.suppress(subprocess.TimeoutExpired):
-                return p.wait(timeout=2)
-            if time.time() - start > most * 60:
+                return p.wait(timeout=max(0, min(left, 2)))
+            if time.time() >= start + most * 60:
                 say(f"experiment {out.name}: the approved time of {in_words(most)} is over, so it is ended now")
-                end_group(p, signal.SIGTERM, 20)  # time to save what it has
+                grace = min(20, max(0, start + (paper.MINUTES + 2) * 60 - time.time())) if first else 20
+                end_group(p, signal.SIGTERM, grace)  # time to save what it has
                 return f"stopped by Trio: the approved time of {in_words(most)} was over"
             if cache:
                 with memory.careful():
@@ -4750,12 +4890,15 @@ class Study:
 
     def take_in(self, j, info):
         """Put the results of an experiment into the study and its record."""
-        out, to = self.meta / "running" / j["id"], self.dir / "results" / j["id"]
+        out, to = self.job_output(j["id"], info), self.dir / "results" / j["id"]
         if out.exists():
             if to.exists():  # left by an experiment that was cut off in an older version
                 to.rename(to.with_name(f"{j['id']}-unfinished-{int(time.time())}"))
             to.parent.mkdir(exist_ok=True)
             shutil.move(out, to)
+            if info.get("attempt"):
+                with contextlib.suppress(OSError):
+                    out.parent.rmdir()
         j["status"], j["files"] = info["status"], info["files"]
         none = self.no_answer(j)
         if none:
@@ -4794,7 +4937,7 @@ class Study:
     def waiting(self):
         """Experiments that nobody has decided on."""
         return [j for j in self.state["jobs"] if j["status"] in ("waiting", "running")
-                and self.declined(j["id"]) is None and not (
+                and self.declined(j["id"]) is None and not locked(self.meta / "jobs" / f"{j['id']}.lock") and not (
                     (i := self.job_now(j["id"])) and (i["live"] or i["status"] in ENDED))]
 
     def declined(self, job):
@@ -4807,9 +4950,8 @@ class Study:
         i = self.job_now(job)
         if not any(j["id"] == job for j in self.waiting()) and not (i and i["live"] and i["status"] == "waiting"):
             raise ValueError("That experiment is no longer waiting.")
-        tmp, f = self.meta / "declined.tmp", self.meta / f"declined-{job}"
-        tmp.write_text(" ".join(reason.split())[:2000])
-        tmp.replace(f)
+        f = self.meta / f"declined-{job}"
+        write_text(f, " ".join(reason.split())[:2000])
         if (i := self.job_now(job)) and i["live"] and i["status"] == "running":
             f.unlink()
             raise ValueError("That experiment has already started. You can still stop it.")
@@ -4836,7 +4978,7 @@ class Study:
                 if info["status"] in ENDED:
                     self.take_in(j, info)
                     continue
-                (self.meta / "jobs" / f"{j['id']}.json").unlink(missing_ok=True)  # it was cut off
+                # An interrupted try has no result. Only the next supervisor replaces its file.
             if (why := self.declined(j["id"])) is not None:
                 j["status"], j["reason"] = "declined", why
                 self.log(f"## Experiment {j['id']}: declined by the person ({now()})\n"
@@ -5107,11 +5249,16 @@ def installed(mine):
         return False
 
 
+def owns_study(path, pid):
+    f = Path(path) / ".trio/lock"
+    return locked(f) and f.read_text().strip() == str(pid)
+
+
 class Child:
     """A run that was started before this program loaded a new version of itself."""
 
-    def __init__(self, pid):
-        self.pid, self.returncode = pid, None
+    def __init__(self, pid, study=None):
+        self.pid, self.returncode, self.study = pid, None, study
 
     def poll(self):
         if self.returncode is None:
@@ -5120,6 +5267,9 @@ class Child:
                 if pid:
                     self.returncode = os.waitstatus_to_exitcode(code)
             except ChildProcessError:
+                # After a change of scheduler the round is no longer our child.
+                if self.study and owns_study(self.study, self.pid):
+                    return None
                 self.returncode = 0
         return self.returncode
 
@@ -5134,6 +5284,9 @@ class Child:
 
 class CardStudy(Study):
     """One read of the faults and results for a single card. Never used for an action."""
+    def last_record(self):
+        return read_round(self.meta / "rounds" / f"{self.state['round']:03}.json")
+
     def known(self):
         if not hasattr(self, "known_list"):
             super().known()
@@ -5243,20 +5396,36 @@ class Page:
             self.limits.refresh(a, 20 if ended else 300)
         runs, roles = s.running(), self.roles(s)
         jobs, waiting = [], [(j, i) for j, i in runs] + [(j, None) for j in s.waiting()]
-        said = {r["round"]: r for r in self.rounds(s)} if waiting else {}
         for j, i in waiting:
-            r = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None)
+            shown = {"id": j["id"], "name": roles[j["id"]]["name"], "script": j["script"],
+                     "run": i and {"status": i["status"], "why": i["why"], "other": i.get("other"),
+                                   "attempt": i.get("attempt"), "orphan": i.get("orphan"),
+                                   "unseen": i.get("unseen") or "", "at": i["at"]}}
+            try:
+                approval = s.approval(j)
+            except ValueError as e:
+                text = ""
+                with contextlib.suppress(subprocess.CalledProcessError):
+                    text = s.git("show", f"{j['commit']}:{j['script']}")
+                jobs.append(shown | {"error": str(e), "card": None, "decision": None, "text": text})
+                continue
+            rec, asked, most = approval["record"], approval["asked"], approval["most"]
+            shown["request"] = approval["request"]
             text = s.git("show", f"{j['commit']}:{j['script']}")
             about = re.match(r"(?:#!.*\n)?\s*((?:#.*\n?)+)", text)
-            jobs.append({"id": j["id"], "name": roles[j["id"]]["name"], "script": j["script"], "known": in_script(s.known(), j["script"], text), "small": roles[j["id"]]["small"], "first": roles[j["id"]]["first"],
-                         "run": i and {"status": i["status"], "why": i["why"], "other": i.get("other"), "unseen": i.get("unseen") or "",
-                                       "at": i["at"]}, "text": text,
-                         "about": (words := re.sub(r"(?m)^#+ ?", "", about[1]).strip() if about else ""),
-                         "card": self.shielded_card(self.view.experiment(r and r["experiments"], j["script"], words)), "kind": roles[j["id"]]["kind"],
-                         "rule": precheck.copied(self.view.entry(r and r["experiments"], j["script"]), lambda f: s.git("show", f"{j['commit']}:{f}") if s.git("ls-tree", j["commit"], "--", f) else ""),
-                         "most": in_words(s.allowed(j)), "decision": None if i else self.about_job(s, j, r),
-                         "audits": r["audits"] if r else [],
-                         "files": s.git("show", "--stat", "--format=", j["commit"])})
+            words = re.sub(r"(?m)^#+ ?", "", about[1]).strip() if about else ""
+            card = self.view.experiment([asked], j["script"], words)
+            card.pop("reads")
+            card["can"], card["cannot"] = approval["can"], approval["cannot"]
+            card["time"] = str(asked.get("time") or "")
+            card["uses"] = str(asked.get("uses") or "")
+            r = self.checks(rec["audits"][-1] if rec["audits"] else {}) | {"round": rec["round"], "accepted": rec.get("accepted")}
+            jobs.append(shown | {"known": in_script(s.known(), j["script"], text), "small": roles[j["id"]]["small"],
+                         "first": roles[j["id"]]["first"], "text": text, "about": words, "card": card,
+                         "kind": roles[j["id"]]["kind"],
+                         "rule": precheck.copied(asked, lambda f: s.git("show", f"{j['commit']}:{f}") if s.git("ls-tree", j["commit"], "--", f) else ""),
+                         "most": in_words(most), "decision": None if i else self.about_job(s, card, r, in_words(most)),
+                         "audits": r["audits"], "files": s.git("show", "--stat", "--format=", j["commit"])})
         on = [a for a in AIS if not s.is_off(a)]
         rest = {a: max(0, round((s.state["rest"].get(a, 0) - time.time()) / 60))
                 if not (s.meta / f"wake-{a}").exists() else 0 for a in AIS}
@@ -5468,25 +5637,35 @@ class Page:
             "meanwhile": "the next round starts anyway, and the AIs choose themselves what to do." if goes else
                          "nothing starts in this study. Your other studies go on."}}
 
-    @staticmethod
-    def shielded_card(card):
-        """With the other places that it may read, as Trio would allow them now."""
-        card["can"], card["cannot"] = more_reads(card.pop("reads"))
-        return card
+    def older_notes(self, hand, n):
+        notes = hand.get("weak") if isinstance(hand.get("weak"), dict) else {}
+        return [{"text": t, "by": [], "big": bool(x.get("big"))} for x in notes.get(str(n)) or []
+                if (t := self.view.few(x.get("text"), 32))]
 
-    def about_job(self, s, j, r):
+    def checks(self, last):
+        return {"weak": self.view.weak(last), "said": {a: {"way": v.get("way"), "way_why": v.get("way_why")} for a, v in last.items()},
+                "audits": [{"by": a, "verdict": str(v.get("verdict")),
+                            "blocking": [str(x) for x in v.get("blocking") or []],
+                            "minor": [str(x) for x in v.get("minor") or []]} for a, v in last.items()]}
+
+    def about_job(self, s, card, r, most):
         """The block above an experiment that waits for a yes or no."""
-        card = self.view.experiment(r and r["experiments"], j["script"], "")
-        notes = {a["by"]: len(a["minor"]) for a in r["audits"]} if r else {}
-        return {"about": card["asks"] or card["what"] or "This test",
-                "happened": f"Round {r['round']} handed it in. " + ", ".join(
-                    f"{NAMES[a]} passed it with {k or 'no'} smaller remark{'' if k == 1 else 's'}" for a, k in notes.items()) + "."
-                if r else "There is no record of the round that handed it in.",
-                "weak": r["weak"] if r else [], "hand": bool(r and r["weak_by_hand"]),
-                "advice": self.view.advice(r["said"] if r else {}, {"run": "Run it", "skip": "Do not run it"}),
+        notes = []
+        for a in r["audits"]:
+            k = len(a["minor"])
+            did = "blocked it" if a["verdict"] != "pass" or a["blocking"] else "passed it"
+            notes.append(f"{NAMES[a['by']]} {did}" + (f" with {k} smaller remark{'' if k == 1 else 's'}" if k else ""))
+        happened = f"Round {r['round']} handed it in. " + ". ".join(notes) + "."
+        if r["accepted"]:
+            happened += " You accepted the round with open notes."
+        older = [] if r["weak"] else self.older_notes(read_json(s.meta / "told.json", {}), r["round"])
+        duration = (card["time"] or "No estimate") + f". Trio ends it after {most}."
+        return {"about": card["asks"] or card["what"] or "This test", "happened": happened,
+                "weak": r["weak"] or older, "hand": bool(older),
+                "advice": self.view.advice(r["said"], {"run": "Run it", "skip": "Do not run it"}),
                 "meanwhile": "it keeps waiting. " + (
                     "This study gets no new round until you decide." if s.stuck() else "This study can go on with other steps."),
-                "ways": [{"how": "run", "name": "Approve and run", "time": card["time"], "takes": "It uses your graphics card, not your AIs' limits." if not card["reading"] else "It uses your graphics card. The reading after it uses a little of your AIs' limits.",
+                "ways": [{"how": "run", "name": "Approve and run", "time": duration, "takes": "It uses your PC." if not card["reading"] else "It uses your PC. The reading after it uses a little of your AIs' limits.",
                           "what": "Your PC runs it now. If you stop it, what it has computed so far is lost."},
                          {"how": "skip", "name": "Don't run it", "time": "", "takes": "", "what": "The study goes on without this answer, and the AIs read your reason."}]}
 
@@ -5541,25 +5720,15 @@ class Page:
 
     def live(self, s):
         """How far each running experiment is. Nothing here says what comes out."""
-        out, said = [], None
+        out = []
         for j, i in s.running():
             if i["status"] == "running":
-                said = said if said is not None else {r["round"]: r for r in self.rounds(s)}
-                out.append((i.get("progress") or {}) | {"id": j["id"], "at": i["at"], "about": self.about(said, j), "memory": i.get("memory"),
-                                                             "uses_card": self.uses_card(said, j)})
+                e = s.handed_in(j)
+                uses = str(e.get("uses") or "")
+                card = bool(re.search(r"graphics|\bgpu|\brtx|geforce|nvidia|cuda|vram", uses, re.I))
+                out.append((i.get("progress") or {}) | {"id": j["id"], "at": i["at"], "about": self.view.test_name(e),
+                                                       "memory": i.get("memory"), "uses_card": card if uses else None})
         return out
-
-    def uses_card(self, said, j):
-        """Whether an experiment works on the graphics card, as the approval said."""
-        r = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None)
-        uses = self.view.entry(r and r["experiments"], j["script"]).get("uses")
-        return bool(re.search(r"graphics|\bgpu|\brtx|geforce|nvidia|cuda|vram", str(uses or ""), re.I))
-
-    def about(self, said, j):
-        """In one sentence, what an experiment is for. `said`: the records of the rounds."""
-        r = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None)
-        e = self.view.entry(r and r["experiments"], j["script"])
-        return self.view.test_name(e)
 
     def ran(self, s, id):
         """When an experiment ended, and in one sentence why it failed, if it did."""
@@ -5615,6 +5784,8 @@ class Page:
         said, hand, out = {r["round"]: r for r in self.rounds(s)}, read_json(s.meta / "roles.json", {}), {}
         for j in s.state["jobs"]:
             r, i = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None), s.job_now(j["id"])
+            if not r and (rec := s.job_record(j)):
+                r = {"experiments": rec["summary"].get("experiments"), "rule": rec.get("rule")}
             e = self.view.entry(r and r["experiments"], j["script"]) | hand.get("jobs", {}).get(j["id"], {})
             x = self.view.role(e) | {"name": self.view.test_name(e)}
             state = ("done" if j["status"] == "finished" else "no answer yet" if s.no_answer(j) else "failed" if j["status"] == "failed" else
@@ -5666,7 +5837,11 @@ class Page:
         said = {r["round"]: r for r in self.rounds(s)}
         out = []
         for j in asked:
-            name = self.about(said, j)
+            try:
+                name = self.view.test_name(s.request_for(j)[1])
+            except ValueError as e:
+                out.append({"short": str(e), "text": str(e), "go": "Experiments", "approval": True})
+                continue
             title = name + " " if name != "This test" else ""
             out.append({"short": title + "It waits for your yes." if title else "an experiment is ready and waits for your yes.",
                         "text": title + "An experiment waits for your approval.",
@@ -5674,7 +5849,7 @@ class Page:
         changed = s.changed_results(self.digest)
         for j in s.broken() if not changed else []:
             why = self.ran(s, j["id"])["why"]
-            name = self.about(said, j)
+            name = self.view.test_name(s.handed_in(j))
             text = (name + " " if name != "This test" else "A test stopped early. ") + why
             if busy:
                 text += " Wait for the round to end to try again."
@@ -5744,7 +5919,9 @@ class Page:
         for p in sorted((s.meta / "rounds").glob("*.json"), reverse=True)[:50]:
             mark = p.stat().st_mtime_ns
             if self.records.get(p, (None,))[0] != mark:
-                rec = json.loads(p.read_text())
+                rec = read_round(p)
+                if not rec or not isinstance(rec.get("summary"), dict) or not rec["audits"] or not rec.get("proposals") or "lead" not in rec:
+                    continue
                 did, last = rec["summary"], rec["audits"][-1]
                 self.records[p] = (mark, {
                     "round": rec["round"], "rule": rec.get("rule") or "full", "why_lead": rec.get("why_lead") or "", "fix_of": rec.get("fix_of"), "lead": rec["lead"], "passed": rec["passed"], "accepted": rec.get("accepted"),
@@ -5766,17 +5943,11 @@ class Page:
                     "steps": rec.get("steps", []),
                     "blocked": any(v.get("verdict") != "pass" or v.get("blocking")
                                    for v in rec["audits"][0].values()),
-                    "weak": self.view.weak(last), "said": {a: {"way": v.get("way"), "way_why": v.get("way_why")} for a, v in last.items()},
-                    "audits": [{"by": a, "verdict": str(v.get("verdict")),
-                                "blocking": [str(x) for x in v.get("blocking") or []],
-                                "minor": [str(x) for x in v.get("minor") or []]}
-                               for a, v in last.items()]})
+                    **self.checks(last)})
             out.append(self.records[p][1])
         hand = read_json(s.meta / "told.json", {})  # for rounds of an older version, written afterwards
         said, went = hand.get("rounds") if isinstance(hand.get("rounds"), dict) else {}, self.view.faults(out, hand)
-        old = hand.get("weak") if isinstance(hand.get("weak"), dict) else {}
-        old = {r["round"]: [{"text": t, "by": [], "big": bool(x.get("big"))} for x in old.get(str(r["round"])) or [] if (t := self.view.few(x.get("text"), 32))]
-               for r in out if not r["weak"]}
+        old = {r["round"]: self.older_notes(hand, r["round"]) for r in out if not r["weak"]}
         return [r | {"did": self.view.round_line(r["did"] or self.view.few(said.get(str(r["round"])), 20)),
                      "short": self.view.round_line(r["short"]), "after": self.view.round_line(went.get(r["round"], "")),
                      "headline": self.view.round_line(r["title"]),
@@ -5890,7 +6061,7 @@ class Page:
                 link = self.credit.link if self.credit and args[0] in ("run", "clean") else None
                 self.child = subprocess.Popen(
                     [sys.executable, "-u", os.path.abspath(__file__), args[0], str(s.dir),
-                     *args[1:], *credit_link.args(link)], stdin=subprocess.DEVNULL, stdout=log,
+                     *args[1:], "--started", str(s.started), *credit_link.args(link)], stdin=subprocess.DEVNULL, stdout=log,
                     stderr=subprocess.STDOUT, start_new_session=True, **credit_link.child(link))
 
     def do(self, q):
@@ -5940,7 +6111,7 @@ class Page:
                 raise ValueError(why)
             self.start(s, "run", "--rounds", str(min(50, max(1, int(q.get("rounds", 1))))))
         elif what == "stop" and s.busy():
-            (s.meta / "STOP").touch()
+            write_text(s.meta / "STOP", "")
         elif what == "stop-now" and s.busy():
             os.kill(int((s.meta / "lock").read_text()), signal.SIGTERM)
         elif what == "retry":
@@ -5949,17 +6120,21 @@ class Page:
             job = next((j for j in s.waiting() if j["id"] == q.get("id")), None)
             if not job:
                 raise ValueError("That experiment is no longer waiting.")
+            request = s.approval(job, q.get("request"))["request"]
             (s.meta / "jobs").mkdir(exist_ok=True)
             with self.guard, open(s.meta / "jobs" / f"{job['id']}.log", "w") as log:
                 self.kids[job["id"]] = subprocess.Popen(
-                    [sys.executable, "-u", os.path.abspath(__file__), "approve", str(s.dir), job["id"]],
+                    [sys.executable, "-u", os.path.abspath(__file__), "approve", str(s.dir), job["id"], "--request", request],
                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         elif what in ("stop-job", "go-job"):
-            j = next((j for j, _ in s.running() if j["id"] == q.get("id")), None)
-            if not j:
+            run = next(((j, i) for j, i in s.running() if j["id"] == q.get("id")), None)
+            if not run or run[1].get("orphan"):
                 raise ValueError("That experiment is not running.")
+            j, i = run
             if what == "go-job":
-                (s.meta / "jobs" / f"{j['id']}.go").touch()
+                if not i.get("attempt") or i["status"] != "waiting" or not i.get("other") or q.get("attempt") != i["attempt"]:
+                    raise ValueError("That test is no longer waiting for the card.")
+                write_json(s.meta / "jobs" / f"{j['id']}.go", i["attempt"])
             else:
                 os.kill(int((s.meta / "jobs" / f"{j['id']}.lock").read_text()), signal.SIGTERM)
         elif what == "go-on":
@@ -6004,9 +6179,7 @@ class Page:
         elif what == "undecline":
             s.undecline(str(q.get("id")))
         elif what == "brief":
-            tmp = s.meta / "brief.tmp"
-            tmp.write_text(str(q["text"]))
-            tmp.replace(s.dir / "BRIEF.md")
+            write_text(s.dir / "BRIEF.md", str(q["text"]), s.meta)
         else:
             raise ValueError("That cannot be done right now.")
 
@@ -6189,10 +6362,11 @@ class Home:
         if not locked(home() / "night.lock"):
             self.begin_night()
 
-    def begin_night(self):
-        with open(home() / "night.txt", "w") as log:
+    def begin_night(self, replace=False):
+        with open(home() / "night.txt", "a" if replace else "w") as log:
             link = self.credit.link if self.credit else None
-            self.keeper = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "night", *credit_link.args(link)],
+            self.keeper = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "night",
+                                            *(["--replace"] if replace else []), *credit_link.args(link)],
                                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                            start_new_session=True, **credit_link.child(link))
 
@@ -6295,7 +6469,11 @@ class Home:
             with contextlib.suppress(Exception):
                 self.name_studies()
             with contextlib.suppress(Exception):  # after a restart the plan goes on
-                if in_force() and not locked(home() / "night.lock") and (not self.keeper or self.keeper.poll() is not None):
+                if locked(home() / "night.lock"):
+                    if self.credit and not locked(home() / "night-next.lock") and read_json(home() / "night-now.json", {}).get("credit") is False:
+                        self.credit.reconnect()
+                        self.begin_night(replace=True)
+                elif in_force() and (not self.keeper or self.keeper.poll() is not None):
                     self.begin_night()
             with contextlib.suppress(Exception):
                 if time.time() > again and scout_due():
@@ -6391,17 +6569,29 @@ class Home:
                 "asks": [ids[p] for p in now_.get("asks") or [] if p in ids] if works else []}
 
     def set_tidy(self, q):
-        w, least = work(), q.get("least", idle.wanted(work())[1])
+        change_plan(lambda w: self.tidy_settings(q, w))
+
+    def tidy_settings(self, q, w):
+        least = q.get("least", idle.wanted(w)[1])
         if not isinstance(q.get("on"), bool):
             raise ValueError("That is not one of the answers.")
         if isinstance(least, bool) or not isinstance(least, int) or not 0 <= least <= 100:
             raise ValueError("Give a number from 0 to 100.")
-        change_plan(work=w | {"tidy": q["on"], "tidy_least": least} | ({"tidy_since": time.time()} if q["on"] and not w.get("tidy") else {}))
+        return w | {"tidy": q["on"], "tidy_least": least} | ({"tidy_since": time.time()} if q["on"] and not w.get("tidy") else {})
 
     def set_work(self, q):
-        if q["do"] == "work-pause":
-            return change_plan(work=work() | {"on": False, "ended": 0, "paused_at": time.time()})
-        paths, w = {x["id"]: x["path"] for x in self.listed()}, work()
+        began = time.time()
+        new = change_plan(lambda w: self.work_settings(q, w, began))
+        if new["on"] and not locked(home() / "night.lock"):
+            self.begin_night()
+
+    def work_settings(self, q, w, began):
+        if q["do"] in ("work-pause", "stop-all"):
+            if q["do"] == "stop-all":
+                self.set_night({"do": "night-end"})
+                w["stop_all"] = time.time_ns()  # includes the last possible start under the away plan
+            return w | {"on": False, "ended": 0, "paused_at": time.time()}
+        paths = {x["id"]: x["path"] for x in self.listed()}
         how, size, main = q.get("how", w["how"]), q.get("size", w["size"]), paths.get(q["main"]) if "main" in q else w["main"]
         order = [paths[i] for i in q["order"] if i in paths] if isinstance(q.get("order"), list) else w["order"]
         if how not in ("one", "turns", "batches"):
@@ -6417,16 +6607,14 @@ class Home:
             raise ValueError("That is not one of the answers.")
         new = {k: v for k, v in w.items() if k != "ended"} | {"how": how, "size": size, "main": main, "many": many, "order": list(dict.fromkeys(order))} | {
             k: q[k] for k in ("others", "shares") if k in q}
-        if q.get("on") and not w["on"]:
+        if q.get("on") and not w["on"] and began > w.get("paused_at", 0):
             new |= {"on": True, "since": time.time()}
             for path in paths.values():  # runs with a fixed number of rounds go into the plan
                 with contextlib.suppress(SystemExit, OSError, ValueError):
                     s = Study(path)
                     if s.busy():
-                        (s.meta / ("last" if s.name in at_work().values() else "STOP")).touch()
-        change_plan(work=new)
-        if new["on"] and not locked(home() / "night.lock"):
-            self.begin_night()
+                        write_text(s.meta / ("last" if s.name in at_work().values() else "STOP"), "")
+        return new
 
     def do(self, q):
         if q["do"] == "plan":
@@ -6454,13 +6642,12 @@ class Home:
                 raise ValueError("This study does not wait for that any more.")
             write_json(home() / "anyway.json", {"path": path, "t": time.time()})
         elif q["do"] == "stop-all":  # not the experiments: they lose their work, so the person says that apart
-            self.set_work({"do": "work-pause"})
-            self.set_night({"do": "night-end"})
+            self.set_work(q)
             for x in self.listed():
                 with contextlib.suppress(SystemExit, OSError, ValueError):
                     s = Study(x["path"])
                     if s.busy():
-                        (s.meta / "STOP").touch()
+                        write_text(s.meta / "STOP", "")
         elif q["do"] == "icon":
             x = next((x for x in self.listed() if x["id"] == q.get("id")), None)
             if not x or q.get("icon") not in ICONS:
@@ -7141,6 +7328,7 @@ def main():
     sub.add_parser("shortcut", help="put Trio with its icon on the Windows desktop and in the Start menu")
     nightly = sub.add_parser("night")
     nightly.add_argument("--handed", help=argparse.SUPPRESS)
+    nightly.add_argument("--replace", action="store_true", help=argparse.SUPPRESS)
     nightly.add_argument("--credit-fd", type=int, help=argparse.SUPPRESS)
     for c in ("name", "init", "pitch", "run", "clean", "jobs", "approve", "accept", "decline", "say", "status", "ui",
               "on", "off"):
@@ -7148,6 +7336,8 @@ def main():
         p.add_argument("dir", **({"nargs": "?"} if c == "ui" else {}))
         if c == "init":
             p.add_argument("--from", dest="source")
+        if c in ("run", "pitch", "clean", "accept"):
+            p.add_argument("--started", type=int, help=argparse.SUPPRESS)
         if c in ("run", "clean"):
             p.add_argument("--credit-fd", type=int, help=argparse.SUPPRESS)
         if c == "run":
@@ -7161,6 +7351,8 @@ def main():
             p.add_argument("--kept", type=float, default=0, help=argparse.SUPPRESS)  # the paused study that is always cleaned up
         if c in ("approve", "accept", "decline", "say"):
             p.add_argument("arg")
+        if c == "approve":
+            p.add_argument("--request", help=argparse.SUPPRESS)
         if c == "decline":
             p.add_argument("--reason", default="", help="the AIs read it in the next round")
         if c == "ui":
@@ -7187,13 +7379,14 @@ def main():
     if a.cmd == "night":
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.default_int_handler)
-        return Night().run(a.handed)
+        return Night().run(a.handed, a.replace)
     if a.cmd == "scout":
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.default_int_handler)
         return scout()
     s = Study(a.dir) if a.dir else None  # only the page works without one
     if a.cmd in ("run", "accept", "pitch", "clean"):
+        s.started = a.started or s.started
         s.lock(settle=a.cmd != "clean")
     if a.cmd in ("run", "pitch", "clean", "approve", "ui"):
         for sig in (signal.SIGTERM, signal.SIGHUP):  # closing the terminal counts as Ctrl-C
@@ -7241,7 +7434,6 @@ def main():
         s.lane = a.lane
         target = s.state["round"] + (a.rounds or s.cfg["loop"]["rounds"])
         try:
-            (s.meta / "last").unlink(missing_ok=True)
             while s.state["round"] < target:
                 s.check_stop()
                 if (s.meta / "last").exists():  # its other rounds belong to the plan on the home page now
@@ -7282,7 +7474,7 @@ def main():
         job = next((j for j in s.waiting() if j["id"] == a.arg), None)
         if not job:
             sys.exit(f"no waiting experiment called {a.arg}")
-        s.run_job(job)
+        s.run_job(job, a.request)
     elif a.cmd == "jobs":
         for j in s.state["jobs"]:
             i = s.job_now(j["id"]) or {}

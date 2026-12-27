@@ -27,6 +27,20 @@ def args(link):
     return ["--credit-fd", str(link.fileno())] if link else []
 
 
+def connected(link):
+    """Ask the page to echo a ping. No key, credit decision or API request."""
+    if link is None:
+        return False
+    try:
+        mine, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        with mine, theirs:
+            mine.settimeout(1)
+            socket.send_fds(link, [b"ping"], [theirs.fileno()], socket.MSG_DONTWAIT)
+            return mine.recvmsg(4)[0] == b"pong"
+    except (OSError, ValueError):
+        return False
+
+
 @contextlib.contextmanager
 def ask(kind, model, probe=False):
     mine, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -64,7 +78,15 @@ class Page(Account):
             self.inbox, self.link = map(private, pair)
         else:
             self.inbox, self.link = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        threading.Thread(target=self.listen, daemon=True).start()
+        threading.Thread(target=self.listen, args=(self.inbox,), daemon=True).start()
+
+    def reconnect(self):
+        """Keep the account and any steps already in progress."""
+        with self.guard:
+            if not connected(self.link):
+                self.disconnect()
+                self.inbox, self.link = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+                threading.Thread(target=self.listen, args=(self.inbox,), daemon=True).start()
 
     def handover(self):
         with self.guard:
@@ -78,18 +100,24 @@ class Page(Account):
 
     def close(self):
         self.forget()
+        self.disconnect()
+
+    def disconnect(self):
         self.link.close()
         with contextlib.suppress(OSError):
             self.inbox.shutdown(socket.SHUT_RDWR)
         self.inbox.close()
 
-    def listen(self):
+    def listen(self, inbox):
         with contextlib.suppress(OSError):
             while True:
-                data, fds, *_ = socket.recv_fds(self.inbox, 1024, 1)
+                data, fds, *_ = socket.recv_fds(inbox, 1024, 1)
                 if not data:
                     return
-                if fds:
+                if fds and data == b"ping":
+                    with private(fds[0]) as client, contextlib.suppress(OSError):
+                        client.sendmsg([b"pong"])
+                elif fds:
                     threading.Thread(target=self.serve, args=(data, private(fds[0])), daemon=True).start()
 
     def serve(self, data, client):

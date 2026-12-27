@@ -50,8 +50,11 @@ groups more than 12 files with the same extension in one folder. It lists up to 
 and goes three folders deep under `results/`. The last line counts any files left out.
 
 If a step needs an experiment, the AIs write a script for it. You read it and approve
-or decline it. Trio runs only the version that passed the audit, and keeps its log. If you decline,
-the AIs read your reason in the next round.
+or decline it. Trio runs the exact version the auditors checked and keeps its log.
+The page says who passed it, who blocked it and whether you accepted the round with open notes.
+It reads the original request even for an old round. If the record is missing or unreadable,
+Trio refuses approval. If the request changes while you read it, Trio asks you to read it again.
+If you decline, the AIs read your reason in the next round.
 
 **Known faults** on a study's page lists what is not fixed: unlikely faults that did not stop the work,
 and faults that were left when a round was set aside. "Fix it in the next round" hands one to the AIs as
@@ -328,7 +331,9 @@ Saving makes no request. **Try it with one tiny question** sends one Haiku API r
 (up to 50 output tokens). Check **Promotional credits** in the Console afterwards.
 
 Both switches start off. They work with the [Python Agent SDK](https://code.claude.com/docs/en/agent-sdk/python)
-for work started from the page, including scheduled work.
+for work started from the page, including scheduled work. If the scheduler has lost its private
+link to the page or started without one, the page starts a new scheduler to take over.
+Running rounds keep going. The key stays with the page.
 
 - **Check GPT's repairs** uses Claude credit first when another AI checks the work GPT prepared
   alone, including a claim that a fault is gone. These checks need no part of Claude's five hours
@@ -375,6 +380,8 @@ stops other programs. An experiment's results go into its study before its next 
   Rounds then start by themselves until you pause. With one main study, the others may work while it waits
   for an experiment or for you. Changing this never breaks a round that is running. It stops by itself
   when the main study has done its last stage, and asks you which study is next.
+  **Pause automatic starts** leaves current rounds to finish. **Stop all** also asks rounds to
+  stop after their current step. You decide separately whether to stop a running experiment.
 - **Shares.** If you choose shares instead of equal turns, the study that is furthest below its share works next, counted by the time the AIs worked in the last seven days.
 - **An AI that cannot open its files** is shown under "Needs you". A round that needs its audit waits and tries
   it again after an hour, so that a missing check never looks like a passed one. Switch that AI off to go on without it.
@@ -385,6 +392,8 @@ stops other programs. An experiment's results go into its study before its next 
   why each study waits, and ends with a short report. You can close the window at any time: a running plan goes on, a line on the page
   opens it again, and a report that you closed stays there under "Last report". It keeps the PC awake while it runs, never approves an
   experiment and never uses a free reset. A study that needs an experiment's result first stops there.
+  If you end time away early, rounds keep going when automatic starts are on for the day.
+  Otherwise the rounds from this plan stop after their current step.
   If you allow it, two to six studies work at the same time while every AI has clearly enough left for all of them.
   More than four only work while the PC has 3 GB of memory free and no experiment uses the graphics card.
   If one has a little less, the study's card says so with the numbers and offers **Start it anyway**, as long
@@ -488,11 +497,14 @@ what it opens and does not count a reading that looked at the study.
 - **Each step of an AI has a /tmp of its own**, also /var/tmp and /dev/shm. It is empty at first and gone
   afterwards, so studies that work beside each other cannot change each other's scratch files. If a sandbox
   does not work inside another one on your system, only the usual scratch folder is a separate one.
-- **An experiment gets the surroundings of your terminal**, however Trio was started: the search paths and
-  settings that your shell loads, without keys and tokens. Its `run.json` holds the paths. If Trio cannot
+- **An experiment gets the surroundings of your terminal**, including the search paths and
+  settings that your shell loads. Trio filters keys and tokens by variable name, so it can miss
+  secrets under other names. Its `run.json` holds the paths. If Trio cannot
   check whether the graphics card is free, it says so.
-- **An experiment ends when its approved time is over**: 2 minutes after the most that the approval names, or
-  after twice the time if that is only a guess. The approval shows the number. What it saved is kept.
+- **The approval shows the estimate and when Trio ends the test.** Trio allows 2 minutes
+  beyond a stated maximum. For an estimate it allows twice that long, at least 10 minutes.
+  The limit in the study settings still applies. A first look always ends within 62 minutes,
+  including the 2 minutes to finish. What it saved is kept.
 - **The AIs' shell commands run in each tool's own sandbox**, set to write only to their copy of
   the study. The sandboxes come from the tools; Trio only switches them on. The AIs **can read
   other files on your computer**, and they can use the web. Do not run Trio where there is
@@ -500,8 +512,10 @@ what it opens and does not count a reading that looked at the study.
 - **Experiments run in a protected area**, once you approve them. They can use the graphics card,
   write only to their own folders, and have no internet unless the text you approve asks for it. Of
   your home folder they see only models, tools, Python environments and `reference/`. This keeps out
-  mistakes, but it is not a wall against a determined attacker. Each run starts with an empty output folder, and what
-  the script started ends with it. The AIs are told so, and do not hold a round back for a fault that this rules
+  mistakes, but it is not a wall against a determined attacker. Each try has its own output folder.
+  If the program supervising the test dies, the protected area shuts down with it. Trio waits
+  for the old try to let go of its locks and ignores unfinished results. **Start it anyway**
+  applies only to that try. The AIs are told what the protected area does, and do not hold a round back for a fault that this rules
   out. Read the script first. With `run = "auto"` in the config they run without asking you, after the audit.
 - **Agreement between three AIs is not proof.** They can share the same mistake. Read the
   evidence yourself before you rely on a claim or publish it.

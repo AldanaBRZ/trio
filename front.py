@@ -78,6 +78,8 @@ def research(look, names, now=None):
             meter = signal(t, None)
             says = NOW.get(t["phase"], "working").format(lead=names.get(t["lead"], "the lead"))
             says, end = f"{t['part']}: {says}" if t["part"] else says, (t["ends"] or {}).get("about")
+            if t["part"].startswith("Clean-up with GPT alone"):
+                says = t["now"]
         elif tests:
             p = tests[0]
             meter = signal(None, p)

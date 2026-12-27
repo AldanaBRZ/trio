@@ -386,7 +386,8 @@ class Story:
                 "Between two rounds" if between else f"One more fix of round {self.fix_of}" if self.fix_of else "New round: they plan and do the next step")
         if limit:
             now, then, steps, since, plain, kind = limit, "The round goes on by itself when it can.", [], None, False, ""
-        return {"now": now, "limit": limit, "plain": plain, "kind": kind, "next": then, "ends": None if between or limit else self.ends(working, max_fixes, discuss), "steps": steps, "part": self.part, "title": self.title,
+        part = re.sub(r", \d{4}-\d\d-\d\d \d\d:\d\d$", "", self.part) if self.part.startswith("Clean-up") else self.part
+        return {"now": now, "limit": limit, "plain": plain, "kind": kind, "next": then, "ends": None if between or limit else self.ends(working, max_fixes, discuss), "steps": steps, "part": part, "title": self.title,
                 "who": names(working) if working else "", "since": since if busy or alone else None,
                 "outcome": self.outcome, "phase": self.phase if self.part and not limit else "",
                 "lead": self.lead, "ideas": sorted(self.proposals), "experiment": bool(
@@ -521,6 +522,8 @@ class Story:
     def line(self, a, busy, on, rest, working):
         """What one AI is doing, in a few words. `does`: the same after its name, for the home page."""
         me, out = self.ai[a], self.box(a, busy, on, rest, working)
+        if busy and self.part.startswith("Clean-up with GPT alone") and a != "gpt" and a in on:
+            return out | {"does": "", "text": "Checks later", "ready": False}
         doing, done = LINES.get(self.phase, ("working", "has finished its part"))
         ready = busy and a in on and a not in working and a in self.waves and not me["trouble"] and not rest.get(a) and self.phase in LINES
         if a in working:

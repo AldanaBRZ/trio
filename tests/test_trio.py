@@ -1043,19 +1043,22 @@ class Memory(unittest.TestCase):
     def test_job_gives_back_memory_even_if_it_failed(self):
         s = trio.Study.__new__(trio.Study); s.dir, s.meta, s.cfg = self.t, self.meta, {"jobs": {"hours": 1}}
         s.copy, s.busy = lambda *a: self.t, lambda: True
-        s.handed_in = lambda j: {"reads": [str(self.model)]}
+        s.approval = lambda j, request: {"record": {}, "asked": {"reads": [str(self.model)]}, "most": 60, "can": [str(self.model)]}
         self.enterContext(mock.patch.multiple(trio, FEED=None, say=mock.Mock(), card_in_use=lambda limit: "", card_unseen=lambda: "",
                                               surroundings=lambda out: ({}, True), shielded=lambda *a: []))
         self.enterContext(mock.patch.object(os, "killpg"))
         for code in (0, 1, KeyboardInterrupt()):
-            job = {"id": "test", "commit": "abc", "script": "go"}
+            job = {"id": "test", "commit": "abc", "script": "go", "status": "waiting"}
+            s.state_file = s.meta / "state.json"
+            trio.write_json(s.state_file, {"jobs": [job]})
             p = mock.Mock(pid=1); p.wait.side_effect = [code, 0]
             events = []
             with mock.patch.object(subprocess, "Popen", side_effect=lambda *a, **k: events.append("start") or p), \
                     mock.patch.object(memory, "release", side_effect=lambda files: events.append("release") or 7_000_000_000):
                 if isinstance(code, int):
                     s.run_job(job)
-                    run = trio.read_json(self.meta / "running/test/run.json")
+                    info = trio.read_json(self.meta / "jobs/test.json")
+                    run = trio.read_json(s.job_output("test", info) / "run.json")
                     self.assertEqual((run["exit"], run["memory"]), (code, "Gave 14 GB of memory back to Windows."))
                     (self.meta / "jobs/test.json").unlink()
                 else:
@@ -1408,7 +1411,7 @@ class Loop(Base):
             st = self.state(); st["jobs"][0]["commit"] = subprocess.run(["git", "-C", self.d, "rev-parse", "HEAD"], text=True, capture_output=True).stdout.strip(); (self.d / ".trio/state.json").write_text(json.dumps(st))
             self.cli("approve", "r1-pilot")
         out = self.d / "results/r1-pilot"; read = lambda n: (out / n).read_text()
-        self.assertEqual(read("first").split(), ["output.log"]); a, b = read("path").split(); self.assertEqual((a, a), (b, str(old))); self.assertNotEqual(read("answer.json"), "old"); self.assertEqual({"link", "pipe"} & {p.name for p in out.iterdir()}, set())  # 1
+        self.assertEqual(read("first").split(), ["output.log"]); a, b = read("path").split(); self.assertEqual(a, b); self.assertEqual(Path(a).parent.parent, old.parent); self.assertNotEqual(Path(a), old); self.assertEqual((old / "answer.json").read_text(), "old"); self.assertNotEqual(read("answer.json"), "old"); self.assertEqual({"link", "pipe"} & {p.name for p in out.iterdir()}, set())  # 1
         self.until(lambda: not [x for x in Path("/proc").glob("[0-9]*/environ") if f"MARK={self.t}".encode() in self.quiet(x)])  # 2
         self.assertEqual([p for p in (Path(f"/tmp/trio-{port}"), Path.home() / f"trio-{port}", self.t / "stray") if p.exists()], []); self.assertEqual(((safe / "a").read_text(), read("lands")), ("mine", "stray\n" * 2))  # 3
         self.assertIn("--ro-bind / / ", " ".join(trio.shielded("j.sh", self.d, out)))  # and everywhere else it cannot write
@@ -2216,12 +2219,391 @@ class Pages(Base):
     """Read the same data as the pages, without a browser or a listening socket."""
     def setUp(self):
         super().setUp()
+        self.enterContext(mock.patch.object(trio, "FEED", None))  # Study.lock sets it to this temporary study
         env = mock.patch.dict(os.environ, self.env)
         env.start(); self.addCleanup(env.stop)
         self.h = trio.Home(str(self.d))
         self.h.limits.refresh = lambda *a: None
         self.p = self.h.page()
         self.s = self.p.study()
+
+    def test_simultaneous_declines_keep_their_reasons(self):
+        s = self.s
+        s.state["jobs"] = [{"id": name, "status": "waiting"} for name in ("red", "blue")]
+        together, replace = threading.Barrier(2), Path.replace
+
+        def both_written(tmp, dest):
+            together.wait(3)
+            return replace(tmp, dest)
+
+        with mock.patch.object(Path, "replace", both_written), trio.cf.ThreadPoolExecutor(2) as pool:
+            list(pool.map(s.decline, ["red", "blue"], ["Too long", "Too short"]))
+        self.assertEqual([s.declined(i) for i in ("red", "blue")], ["Too long", "Too short"])
+
+    def test_distinct_scripts_keep_distinct_ids(self):
+        s = self.s
+        files = ["jobs/a/look.sh", "jobs/b/look.sh", "jobs/look-1.sh", "jobs/only.sh"]
+        rec = {"commit": "abc", "lead": "gpt", "passed": True, "audits": [{}],
+               "routine": {"cheaper": False, "why": ""}, "proposals": [], "summary": {"summary": "Ready."}}
+        s.arrived = 0
+        with mock.patch.object(s, "git", side_effect=lambda *a: "\n".join(files) if a[0] == "diff" else ""), \
+                mock.patch.object(trio, "add_to_library"), mock.patch.object(s, "logbook"), mock.patch.object(trio, "say"):
+            s.finish(1, rec, {"proposal": {"title": "Look"}}, "base")
+        ids = {j["script"]: j["id"] for j in self.p.study().waiting()}
+        self.assertEqual(set(ids), set(files))
+        self.assertEqual(len(set(ids.values())), 4)
+        self.assertEqual([ids[f] for f in files[2:]], ["r1-look-1", "r1-only"])
+
+    def request(self, **fields):
+        s = self.s
+        script = "jobs/measure.sh"
+        (s.dir / "jobs").mkdir(exist_ok=True)
+        (s.dir / script).write_text("# Count dots.\nexit 0\n")
+        s.commit("A test")
+        job = {"id": "r1-measure", "script": script, "status": "waiting", "commit": s.head()}
+        s.state.update(round=1, jobs=[job])
+        s.save()
+        rec = {"round": 1, "passed": True, "lead": "gpt", "audits": [{"claude": {"verdict": "pass"}}],
+               "proposals": [{"proposal": {"title": "Count"}}], "summary": {"experiments": [dict(script=script, **fields)]}}
+        f = s.meta / "rounds/001.json"
+        f.parent.mkdir(exist_ok=True)
+        trio.write_json(f, rec)
+        return job, f, rec
+
+    def test_old_approval_uses_the_original_request(self):
+        job, f, rec = self.request(internet="Fetch dots.", reads=[str(self.ctl)], uses="GPU", time="10 minutes")
+        for n in range(2, 52):
+            trio.write_json(f.with_name(f"{n:03}.json"), rec | {"round": n, "summary": {}})
+        shown, = self.p.look(-1)["jobs"]
+        self.assertTrue(self.p.look(-1)["needs"][0]["approval"])
+        k = shown["card"]
+        self.assertEqual((k["internet"], k["can"], k["uses"], k["time"]), ("Fetch dots.", [str(self.ctl)], "GPU", "10 minutes"))
+        self.assertEqual(shown["most"], "20 minutes")
+        self.assertIn("Round 1", shown["decision"]["happened"])
+
+    def test_unreadable_request_cannot_be_approved(self):
+        job, f, rec = self.request(uses="GPU")
+        f.unlink()
+        for bad in (None, "{", "[]", '{"summary": {}}', json.dumps(rec | {"summary": {"experiments": []}})):
+            if bad:
+                f.write_text(bad)
+            shown, = self.p.look(-1)["jobs"]
+            self.assertIn("record", shown["error"])
+            self.assertIn("record", self.h.look()["needs"][0]["text"])
+            self.assertIsNone(shown["card"])
+            with mock.patch.object(subprocess, "Popen") as run:
+                self.assertRaisesRegex(ValueError, "record", self.p.do, {"do": "approve", "id": job["id"]})
+                run.assert_not_called()
+            self.assertIn("record", self.cli("approve", job["id"], ok=False))
+        trio.write_json(f, rec | {"summary": {"summary": "Old format"}})
+        self.assertFalse(self.p.look(-1)["jobs"][0].get("error"))
+
+    def test_first_look_limit_and_approval_times(self):
+        job, f, rec = self.request(time="60 minutes")
+        for rule, most in (("first", 62), ("small", 120), ("full", 120)):
+            trio.write_json(f, rec | {"rule": rule})
+            self.assertEqual(self.s.allowed(job), most)
+            shown, = self.p.look(-1)["jobs"]
+            self.assertEqual(shown["most"], trio.in_words(most))
+            time_text = shown["decision"]["ways"][0]["time"]
+            self.assertIn("60 minutes", time_text)
+            self.assertIn(trio.in_words(most), time_text)
+        rec["summary"]["experiments"][0]["time"] = "at most 20 minutes"
+        trio.write_json(f, rec | {"rule": "first"})
+        self.assertEqual(self.s.allowed(job), 22)
+
+    def test_approval_names_the_blocking_auditor(self):
+        job, f, rec = self.request()
+        rec["audits"][0]["gemini"] = {"verdict": "block", "blocking": ["Missing note."]}
+        trio.write_json(f, rec | {"passed": False, "accepted": {"open": 1}})
+        text = self.p.look(-1)["jobs"][0]["decision"]["happened"]
+        self.assertIn("Claude passed", text)
+        self.assertIn("Gemini blocked", text)
+        self.assertIn("accepted the round with open notes", text)
+
+    def test_pause_wins_over_schedule_and_tidy_saves(self):
+        for action in ({"do": "work", "size": 4}, {"do": "tidy", "on": True, "least": 35}):
+            trio.change_plan(work={"on": True})
+            read, release = threading.Event(), threading.Event()
+            work = trio.work
+
+            def slow_read():
+                w = work()
+                if not read.is_set():
+                    read.set()
+                    release.wait(3)
+                return w
+
+            with mock.patch.object(trio, "work", slow_read), mock.patch.object(self.h, "begin_night"), \
+                    trio.cf.ThreadPoolExecutor(2) as pool:
+                save = pool.submit(self.h.do, action)
+                self.assertTrue(read.wait(2))
+                pause = pool.submit(self.h.do, {"do": "work-pause"})
+                # If the read holds the lock, Pause must wait for the save.
+                if not trio.locked(trio.home() / "plan.lock"):
+                    pause.result(2)
+                release.set()
+                save.result(2)
+                pause.result(2)
+            self.assertFalse(work()["on"])
+            self.assertTrue(work()["paused_at"])
+            self.assertEqual(work()["size"] if "size" in action else work()["tidy_least"], action.get("size", 35))
+
+    def test_stop_all_during_lock_and_stale_stop(self):
+        stop, last = self.s.meta / "STOP", self.s.meta / "last"
+        stop.touch()
+        last.touch()
+        s = self.p.study()
+        s.lock()
+        s.check_stop()
+        s._lock.close()
+        self.assertFalse(last.exists())
+
+        s = self.p.study()
+        flock = fcntl.flock
+        def just_locked(f, flags):
+            result = flock(f, flags)
+            if Path(f.name) == s.meta / "lock" and flags & fcntl.LOCK_EX:
+                self.h.do({"do": "stop-all"})
+            return result
+        with mock.patch.object(fcntl, "flock", just_locked):
+            s.lock()
+        self.addCleanup(s._lock.close)
+        with mock.patch.object(trio, "say"):
+            self.assertRaises(SystemExit, s.check_stop)
+
+    def test_stop_all_before_the_round_has_its_lock(self):
+        s = self.p.study()
+        self.h.do({"do": "stop-all"})
+        s.lock()
+        self.addCleanup(s._lock.close)
+        with mock.patch.object(trio, "say"):
+            self.assertRaises(SystemExit, s.check_stop)
+
+    def test_work_start_leaves_the_right_mark(self):
+        with mock.patch.object(self.h, "begin_night"):
+            for name in ("STOP", "last"):
+                self.h.set_work({"do": "work-pause"})
+                s = self.p.study()
+                s.lock()
+                with mock.patch.object(trio, "at_work", return_value={"turn": s.name} if name == "last" else {}):
+                    self.h.set_work({"do": "work", "on": True})
+                self.assertTrue((s.meta / name).exists())
+                s._lock.close()
+        self.assertFalse('(s.meta / "last").unlink(missing_ok=True)' in SRC.read_text())
+
+    def test_killing_approve_ends_the_sandbox(self):
+        job, _, _ = self.request()
+        script = self.d / job["script"]
+        # Leave the supervisor's process group. A file lock tells us exactly when the writer dies.
+        script.write_text("""exec python3 -c '
+import fcntl, os, signal, time
+os.setsid()
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with open(os.environ["TRIO_OUT"] + "/writer", "w") as f:
+    fcntl.flock(f, fcntl.LOCK_EX)
+    time.sleep(8)
+'
+""")
+        self.s.commit("A writer")
+        job["commit"] = self.s.head()
+        self.s.save()
+        # Run the real bubblewrap with the test script as its PID 1 to keep the process count low.
+        real = trio.shielded
+        def sandbox(*args):
+            cmd = real(*args)
+            cmd.remove("--unshare-net")  # no sockets in this test, even to set up loopback
+            cmd.insert(cmd.index("--"), "--as-pid-1")
+            return cmd
+
+        with mock.patch.multiple(trio, card_in_use=lambda limit: "", card_unseen=lambda: "", shielded=sandbox,
+                                 surroundings=lambda out: ({"PATH": os.environ["PATH"], "TRIO_OUT": str(out)}, True),
+                                 READS=(), say=mock.Mock()):
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    self.s.run_job(job)
+                finally:
+                    os._exit(1)
+        try:
+            def writing():
+                for f in self.d.rglob("output.log"):
+                    self.assertFalse(f.read_text(), f.read_text())
+                    if trio.locked(f.parent / "writer"):
+                        return f.parent / "writer"
+            writer = self.until(writing, 5)
+        finally:
+            os.kill(pid, signal.SIGKILL)
+            _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), -9)
+        self.until(lambda: not trio.locked(writer), 3)
+        self.until(lambda: self.s.waiting(), 3)
+        self.s.settle()
+        self.assertFalse((self.d / "results").exists())
+
+    def test_orphan_keeps_the_job_until_it_releases_the_card(self):
+        job, _, _ = self.request()
+        d = self.s.meta / "jobs"
+        d.mkdir(exist_ok=True)
+        trio.write_json(d / "r1-measure.json", {"status": "running", "at": time.time(), "why": ""})
+        line = trio.Line("card", self.s.name)
+        self.assertTrue(line.take())
+        try:
+            self.s.settle()
+            self.assertFalse(self.s.waiting())
+            self.assertRaises(SystemExit, self.s.run_job, job)
+        finally:
+            line.leave()
+        self.assertEqual(self.s.waiting(), [job])
+
+    def test_attempt_has_its_own_output_locks_and_go(self):
+        job, _, _ = self.request()
+        s, outputs = self.s, []
+        d = s.meta / "jobs"
+        d.mkdir(exist_ok=True)
+        go = d / "r1-measure.go"
+        out = s.meta / "running/r1-measure"
+        out.mkdir(parents=True)
+        (out / "answer.json").write_text("orphan")
+        go.touch()
+        def card(limit):
+            return "busy"
+        def anyway(_):
+            info = s.job_now(job["id"])
+            self.p.do({"do": "go-job", "id": job["id"], "attempt": info["attempt"]})
+            self.assertEqual(trio.read_json(go), info["attempt"])
+        def start(*args, **kw):
+            self.assertFalse(go.exists())
+            self.assertEqual(len(kw["pass_fds"]), 2)
+            outputs.append(Path(kw["env"]["TRIO_OUT"]))
+            raise KeyboardInterrupt
+        with mock.patch.multiple(trio, card_in_use=mock.Mock(side_effect=card), card_unseen=lambda: "", FEED=None,
+                                 shielded=lambda *a: [], say=mock.Mock(), surroundings=lambda out: ({"TRIO_OUT": str(out)}, True)), \
+                mock.patch.object(s, "copy", return_value=self.d), mock.patch.object(time, "sleep", anyway), \
+                mock.patch.object(subprocess, "Popen", side_effect=start):
+            for _ in range(2):
+                self.assertRaises(KeyboardInterrupt, s.run_job, job)
+            self.assertEqual(trio.card_in_use.call_count, 2)
+        self.assertEqual(len(set(outputs)), 2)
+        self.assertEqual((out / "answer.json").read_text(), "orphan")
+
+    def test_night_takes_a_channel_without_restarting_the_round(self):
+        # A scheduler with no page, then two successive pages. Each handover must
+        # leave the same round in the same lane, even though its parent has gone.
+        path, home = str(self.d), trio.home()
+        self.s.pause()
+        trio.change_plan(work={"on": True, "since": time.time()})
+        code = """
+import os, subprocess, sys, trio, time
+trio.boot = lambda: "test"
+n = trio.Night()
+path = sys.argv[1]
+p = subprocess.Popen([sys.executable, "-c", '''
+import sys, time, trio
+s = trio.Study(sys.argv[1])
+s.lock()
+while not (s.meta / "done").exists():
+    s.check_stop()
+    time.sleep(.05)
+''', path])
+n.kids[path], n.lanes[path], n.since[path] = (p, 0), "turn", 123
+n.run()
+"""
+        first = subprocess.Popen([sys.executable, "-c", code, path])
+        processes = [first]
+        def finish():
+            trio.change_plan(work={"on": False})
+            (self.s.meta / "done").touch()
+            for p in processes:
+                p.wait(8)
+        self.addCleanup(finish)
+        now = lambda: trio.read_json(home / "night-now.json", {})
+        self.until(lambda: self.s.busy() and now().get("work") == [path])
+        original = (self.s.meta / "lock").read_text()
+        real = subprocess.Popen
+        def start(cmd, **kwargs):
+            self.assertNotIn(secret, str((cmd, kwargs)))
+            self.assertEqual(kwargs["pass_fds"], (self.h.credit.link.fileno(),))
+            # The only change to the actual command is an invented boot ID.
+            p = real([*cmd[:2], "-c", 'import trio; trio.boot = lambda: "test"; trio.main()', *cmd[3:]], **kwargs)
+            processes.append(p)
+            return p
+        for _ in range(2):
+            self.until(lambda: not now().get("credit"))
+            self.h.credit = page = credit_link.Page(home, {})
+            page.key = secret = "invented-page-only-key"
+            self.addCleanup(page.close)
+            if first is self.h.keeper:
+                page.link.close()  # the page's own copy can be broken too
+            with mock.patch.object(subprocess, "Popen", side_effect=start), \
+                    mock.patch.object(self.h, "name_studies"), mock.patch.object(trio, "scout_due", return_value=False), \
+                    mock.patch.object(time, "sleep", side_effect=KeyboardInterrupt):
+                self.assertRaises(KeyboardInterrupt, self.h.watch)
+            self.assertEqual(page.key, secret)
+            self.assertIsNot(self.h.keeper, first)
+            self.assertIsNotNone(self.h.keeper)
+            self.until(lambda: now().get("credit"), 9)
+            first.wait(5)
+            first = self.h.keeper
+            self.assertTrue(trio.locked(home / "night.lock"))
+            self.assertEqual(now()["since"], {path: 123})
+            self.assertEqual(now()["work"], [path])
+            self.assertTrue(self.s.busy())
+            self.assertEqual((self.s.meta / "lock").read_text(), original)
+            self.assertFalse(any(secret.encode() in f.read_bytes() for f in home.rglob("*") if f.is_file()))
+            page.close()
+        self.assertFalse((self.ctl / "calls").exists())
+
+    def test_changed_request_needs_a_new_yes(self):
+        job, f, rec = self.request(time="10 minutes")
+        shown, = self.p.look(-1)["jobs"]
+        rec["summary"]["experiments"][0]["internet"] = "Read the count."
+        trio.write_json(f, rec)
+        with mock.patch.object(subprocess, "Popen") as run:
+            self.assertRaisesRegex(ValueError, "changed", self.p.do,
+                                   {"do": "approve", "id": job["id"], "request": shown.get("request")})
+            run.assert_not_called()
+        self.assertIn("changed", self.cli("approve", job["id"], "--request", shown["request"], ok=False))
+
+    def test_old_approval_keeps_the_notes_added_by_hand(self):
+        job, f, rec = self.request()
+        trio.write_json(f, rec | {"summary": {"summary": "Old format"}})
+        trio.write_json(self.s.meta / "told.json", {"weak": {"1": [{"text": "The dots may overlap."}]}})
+        d = self.p.look(-1)["jobs"][0]["decision"]
+        self.assertTrue(d["hand"])
+        self.assertEqual(d["weak"][0]["text"], "The dots may overlap.")
+
+    def test_stop_all_covers_a_last_start_while_ending_time_away(self):
+        trio.write_json(trio.home() / "night.json", {"on": True, "until": time.time() + 3600, "studies": [str(self.d)]})
+        end = self.h.set_night
+        last = []
+        def about_to_end(q):
+            self.assertTrue(trio.in_force())
+            last.append(self.p.study())
+            end(q)
+        with mock.patch.object(self.h, "set_night", about_to_end):
+            self.h.do({"do": "stop-all"})
+        s, = last
+        s.lock()
+        self.addCleanup(s._lock.close)
+        with mock.patch.object(trio, "say"):
+            self.assertRaises(SystemExit, s.check_stop)
+
+    def test_collected_try_cannot_start_again_from_a_stale_page(self):
+        job, _, _ = self.request()
+        s = self.p.study()
+        d = s.meta / "jobs"
+        d.mkdir(exist_ok=True)
+        for tag in ("interrupted", "done"):
+            out = s.meta / "running" / tag / job["id"]
+            out.mkdir(parents=True)
+            (out / "answer.json").write_text(tag)
+        info = {"status": "finished", "exit": 0, "attempt": "done", "files": {}}
+        trio.write_json(d / (job["id"] + ".json"), info)
+        s.settle()
+        self.assertEqual((self.d / "results" / job["id"] / "answer.json").read_text(), "done")
+        with mock.patch.object(trio, "card_in_use", side_effect=AssertionError("started again")):
+            self.assertRaises(SystemExit, self.s.run_job, job)
 
     def test_needs_in_order(self):
         story = view.Story()
@@ -3010,9 +3392,14 @@ class Many(Web):
 
     def test_many_cut_off_experiment_starts_again(self):
         self.two_jobs(); (self.ctl / "slow").touch(); p = self.go(self.ds[0], "approve", "r1-pilot"); self.until(lambda: (self.ctl / "jobs").exists()); p.kill(); p.wait()
-        q = self.go(self.ds[1], "approve", "r1-pilot"); self.until(lambda: "comes first" in self.feed(self.ds[1])); time.sleep(1); self.assertEqual((self.ctl / "jobs").read_text().count("in "), 1); q.terminate(); q.wait()  # its script still has the card
+        self.until(lambda: not self.m.Line.holder("card"))
+        self.assertFalse((self.ds[0] / "results").exists())
+        self.assertEqual((self.ctl / "jobs").read_text().count("in "), 1)
         look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); j = look()["jobs"]; self.assertEqual((len(j), j[0]["run"]), (1, None)); (self.ctl / "slow").unlink()
         self.assertEqual(self.req("POST", "/do", {"do": "approve", "id": "r1-pilot"})[0], 200); self.until(lambda: (self.ds[0] / "results/r1-pilot/n").exists() and not look()["jobs"])
+        writes = (self.ctl / "jobs").read_text().splitlines()
+        self.assertEqual([x.split()[0] for x in writes], ["in", "in", "out"])
+        self.assertNotEqual(writes[0].split()[-1], writes[1].split()[-1])
         (self.ctl / "slow").touch(); self.req("POST", "/do", {"do": "approve", "id": "r1-pilot", "study": self.ids["b"]}); self.until(lambda: self.one("b")["working"])
         self.assertEqual(self.req("POST", "/do", {"do": "stop-job", "id": "r1-pilot", "study": self.ids["b"]})[0], 200); self.until(lambda: self.one("b")["needs"]); self.assertFalse((self.ds[1] / "results").exists()); (self.ctl / "slow").unlink()
 
@@ -3020,7 +3407,10 @@ class Many(Web):
         self.two_jobs(); (self.ctl / "card").write_text("18200, 97\n"); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); self.req("POST", "/do", {"do": "approve", "id": "r1-pilot"})
         r = self.until(lambda: (j := look()["jobs"]) and j[0]["run"] and j[0]["run"]["why"] and j[0]["run"]); self.assertEqual((r["status"], r["why"], r["other"]), ("waiting", "another program is using the graphics card (18 GB, 97% busy)", True)); self.assertFalse((self.ctl / "jobs").exists())
         self.assertEqual(self.req("POST", "/do", {"do": "decline", "id": "r1-pilot", "reason": "later"})[0], 200); self.until(lambda: not look()["jobs"]); time.sleep(2.5); self.assertFalse((self.ctl / "jobs").exists())
-        b = self.ids["b"]; self.req("POST", "/do", {"do": "approve", "id": "r1-pilot", "study": b}); self.until(lambda: "another program" in self.one("b")["next"].lower()); self.assertEqual(self.req("POST", "/do", {"do": "go-job", "id": "r1-pilot", "study": b})[0], 200); self.until(lambda: (self.ds[1] / "results/r1-pilot/n").exists())
+        b = self.ids["b"]; self.req("POST", "/do", {"do": "approve", "id": "r1-pilot", "study": b}); self.until(lambda: "another program" in self.one("b")["next"].lower()); go = {"do": "go-job", "id": "r1-pilot", "study": b}
+        self.assertEqual(self.req("POST", "/do", go | {"attempt": r["attempt"]})[0], 400)
+        attempt = self.m.Study(self.ds[1]).job_now("r1-pilot")["attempt"]
+        self.assertEqual(self.req("POST", "/do", go | {"attempt": attempt})[0], 200); self.until(lambda: (self.ds[1] / "results/r1-pilot/n").exists())
 
     def test_many_home_and_new_study(self):
         h = self.home(); self.assertEqual([s["name"] for s in h["studies"]], ["study", "b", "c"]); self.assertEqual(self.req("GET", "/home", key=None)[0], 403); self.assertEqual(self.req("GET", "/look?from=-1&study=nope")[0], 500)
@@ -3330,8 +3720,10 @@ class Many(Web):
         self.assertEqual(json.loads(self.req("GET", "/research")[1])["results"][0]["kind"], "Check for the design"); (self.ctl / "slow").touch(); self.do(do="approve", id="r1-pilot"); self.until(lambda: work()[0] == "2 checks: 1 done, 1 running"); (self.ctl / "slow").unlink(); self.until(lambda: work()[0] == "2 checks: 2 done")
 
     def test_many_live_progress(self):
-        self.two_jobs(); (self.ctl / "slow").touch(); self.do(do="approve", id="r1-pilot"); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); out = self.d / ".trio/running/r1-pilot"
+        self.two_jobs(); (self.ctl / "slow").touch(); self.do(do="approve", id="r1-pilot"); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1])
         self.until(lambda: look()["live"] and look()["live"][0].get("none")); self.assertEqual(look()["ended"], [])
+        s = self.m.Study(self.d)
+        out = s.job_output("r1-pilot", s.job_now("r1-pilot"))
         def put(done, failed=0): (out / "p.tmp").write_text(json.dumps({"unit": "replies", "failed": failed, "answer": "SECRET", "parts": [{"name": "3 passes", "done": done, "total": 10, "verdict": "SECRET"}, {"name": "5 passes", "done": 0, "total": 10}]})); (out / "p.tmp").replace(out / "progress.json")
         put(2); self.until(lambda: look()["live"][0].get("done") == 2); put(5, 1); self.until(lambda: look()["live"][0].get("done") == 5); x = look()["live"][0]
         self.assertEqual((x["total"], x["unit"], x["failed"], x["part"], x["part_done"], x["of"], x["state"]), (20, "replies", 1, "3 passes", 5, 2, "running")); self.assertGreater(x["end"], time.time()); self.assertNotIn("SECRET", json.dumps([look()["live"], self.home()])); self.assertEqual(self.one("study")["live"][0]["done"], 5)
@@ -3798,6 +4190,61 @@ class View(unittest.TestCase):
         about = "WHAT THIS DOES, IN PLAIN WORDS\nIt starts a server on 127.0.0.1 six times. It asks\nsix prompts. " + "It says more here and there. " * 9 + "\nHOW LONG: about 10 to 25 minutes. That is a guess.\n\nMORE\nx"
         for given in (None, "x", [card]): d = e(given, "jobs/other.sh", about); self.assertEqual((d["what"], d["time"], d["why"], d["touches"], d["outcomes"], d["full"]), ("It starts a server on 127.0.0.1 six times. It asks six prompts. It says more here and there.", "about 10 to 25 minutes.", "", "", [], False))
         self.assertEqual((e(None, "x", "")["what"], view.answer({"answer": " It  works. "}), view.answer({"answer": "w " * 60}), view.answer([1]), view.answer(None)), ("", "It works.", "", "", ""))
+
+    def test_end_away_names_what_goes_on(self):
+        page = (SRC.parent / "page.html").read_text()
+        night = page.split("function nightCard(d)")[1].split('act({do: "night-end"})')[0]
+        self.assertIn("d.work.on", night)
+        self.assertIn("Keep rounds going", night)
+        self.assertIn("Stop after this step", night)
+        self.assertIn("go on by themselves", night)
+
+    def test_stop_all_only_while_working_or_away(self):
+        page = (SRC.parent / "page.html").read_text()
+        quiet = re.search(r'quiet = !\((.*?)\); \$\("hstop"\)', page)[1]
+        self.assertNotIn(".busy", quiet)
+        for word in ("d.night.on", "exps.length", ".working"):
+            self.assertIn(word, quiet)
+        self.assertTrue('stopper("Pause automatic starts")' in page)
+
+    def test_resting_card_has_a_step_or_no_next_line(self):
+        page = (SRC.parent / "page.html").read_text()
+        progress = page.split("function progressOf(s)")[1].split("function status(")[0]
+        self.assertIn("s.missing_step", progress)
+        self.assertNotIn(": s.next", progress)
+        self.assertIn("if (!next) return [line]", progress)
+        css = re.search(r"\.find\{([^}]+)", page)[1]
+        self.assertIn("line-clamp:2", css)
+        self.assertNotIn("nowrap", css)
+
+    def test_only_one_schedule_start(self):
+        page = (SRC.parent / "page.html").read_text()
+        now = page[page.index('id="hnow"'):page.index('id="howmore"')]
+        self.assertEqual(now.count(">Start</button>"), 0)
+        self.assertEqual(page.count('id="howgo">Start</button>'), 1)
+        self.assertFalse('$("hstart")' in page)
+
+    def test_solo_clean_up_does_not_wait_for_checkers(self):
+        t = self.solo_story()
+        self.assertEqual(t["who"], "GPT")
+        for a in ("claude", "gemini"):
+            self.assertNotIn("waiting", t["ais"][a]["does"])
+        self.assertIn("check", t["next"].lower())
+
+    def solo_story(self):
+        story = view.Story()
+        for x in ({"step": "repair", "part": "Clean-up with GPT alone, 2026-12-27 19:54", "text": ""},
+                  {"text": "gpt: working with x"}):
+            story.add({"who": "trio", "t": 1, "at": "19:54"} | x)
+        return story.state(True, list(view.AIS), {})
+
+    def test_running_card_leaves_out_date_and_stale_stage(self):
+        t = self.solo_story()
+        self.assertEqual(t["part"], "Clean-up with GPT alone")
+        page = (SRC.parent / "page.html").read_text()
+        now = page.split("function nowCard(d)")[1].split("async function stopAll")[0]
+        self.assertNotIn("facts(", now)
+        self.assertNotIn(".behind", now)
 
     def test_story_scout_and_library_open_in_place(self):
         page = (Path(SRC).parent / "page.html").read_text(); parts, tiles = page.index('<div id="parts">'), page.index('<div id="tiles">'); home = page.index('<div id="studies">')
