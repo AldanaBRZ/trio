@@ -2012,6 +2012,13 @@ class View(unittest.TestCase):
         for x in ("quickshut", "setshut", "panelshut", "nightopen"): self.assertIn(f'id="{x}"', page); self.assertIn(f'$("{x}").onclick', page)
         for x in ("Close this report", "nightOn", "What waits for you"): self.assertNotIn(x, page)  # only the person decides if the report is open
 
+    def test_story_no_general_style_hits_the_working_studies(self):
+        page = (Path(SRC).parent / "page.html").read_text(); css = re.sub(r"/\*.*?\*/", "", re.search(r"<style[^>]*>(.*?)</style>", page, re.S)[1], flags=re.S)
+        named = set(re.findall(r'\$\("(?:hlanes|hmany)"\)\.classList\.toggle\("([\w-]+)"', page)); self.assertEqual(named, {"two", "wide"}); named |= {"in", "bars"}  # and what their boxes are made of
+        general = [x.strip() for part in re.findall(r"([^{}]+)\{", css) for x in part.split(",") if re.match(r"\s*\.([\w-]+)", x) and re.match(r"\s*\.([\w-]+)", x)[1] in named]
+        self.assertEqual(general, [])  # such a rule squeezed all working studies into one narrow column as soon as a test ran
+        for x in ("#hlanes.two", "#hmany.wide", ".deal .two>div"): self.assertIn(x, css)
+
     def test_story_page_has_no_function_twice(self):
         names = re.findall(r"^(?:async )?function (\w+)", (Path(SRC).parent / "page.html").read_text(), re.M); self.assertGreater(len(names), 30); self.assertEqual(sorted(names), sorted(set(names)))  # the second one would silently win
 
