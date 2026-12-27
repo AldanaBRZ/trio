@@ -56,7 +56,8 @@ experiment names the known faults in its script.
 that. What no longer matters is closed with a reason that can be checked, and you can open it again.
 What only you can decide is marked for you. The rest is repaired in batches, first what could change a
 conclusion, and an audit checks only these repairs. A repair that fails the check twice is taken back.
-It adds no features and leaves the question, the design and the files of a running or waiting experiment
+The others from its batch stay if they share no file with it and pass one more check on their own.
+Otherwise the whole batch goes back. It adds no features and leaves the question, the design and the files of a running or waiting experiment
 alone. If a repair changes how replies are counted, the saved replies are counted again beside the old
 count, and the page says whether a result changes. It ends when the list is empty, after three passes, or
 after a pass that closes less than it adds. By day it only takes a place that no round needs. You can also switch

@@ -66,7 +66,8 @@ short README.md that says how it was made, and compare the two. If your change c
 experiment, say why.
 End with only this JSON:
 {"short": "one plain sentence of at most 25 words: what is repaired", "summary": "what you changed and how you tested it",
- "faults": [{"id": "...", "done": true or false, "how": "one plain sentence of at most 25 words"}],
+ "faults": [{"id": "...", "done": true or false, "how": "one plain sentence of at most 25 words",
+ "files": ["path of every file that this repair changed, added or deleted, also tests and recounts"]}],
  "recounts": [{"experiment": "...", "counted": true or false, "changes": true or false,
  "plain": "one plain sentence of at most 30 words: old number, new number, and if the result changes; or why no new count is needed"}]}"""
 
@@ -88,6 +89,7 @@ Other faults that you happen to see and that these repairs did not cause go in "
 Your copy is thrown away, so report problems and do not fix them. End with only this JSON:
 {"verdict": "pass" or "block", "checked": ["what you ran or opened"],
  "faults": [{"id": "...", "fixed": true or false, "why": "at most 25 words"}], "blocking": ["..."],
+ "from": ["the id of every fault whose repair causes something in blocking. Empty if you cannot say it for all of them"],
  "known": [{"text": "what could go wrong, in one sentence of at most 25 everyday words, for a reader who does
  not program", "place": "file and lines, and what exactly is wrong there", "when": "when it would matter"}]}"""
 
@@ -333,6 +335,27 @@ def tidy(s, folder, keep, had):
             shutil.rmtree(f) if f.is_dir() and not f.is_symlink() else f.unlink()
 
 
+def sound(out, audits, changed):
+    """After a failed check: (faults whose repairs may stay, faults whose repairs go, files of the latter). None if
+    they cannot be told apart: an auditor did not say where a problem comes from, or two repairs share a file."""
+    did = {x["id"]: {f for f in x["files"] if isinstance(f, str)} for x in out["faults"]
+           if isinstance(x.get("id"), str) and isinstance(x.get("files"), list) and x["files"]}
+    if "trio" in audits or sum(map(len, did.values())) != len(set().union(*did.values())) or set().union(*did.values()) != set(changed):
+        return None
+    done, bad = {x.get("id") for x in out["faults"] if x.get("done") is True}, set()
+    for v in audits.values():
+        named = {i for i in v.get("from") or [] if isinstance(i, str)} if isinstance(v.get("from"), list) else set()
+        if v.get("blocking") and not named or named - set(did):
+            return None
+        no = {x.get("id") for x in v["faults"] if x.get("fixed") is not True} & done
+        if v["verdict"] != "pass" and not named | no:
+            return None
+        bad |= named | no
+    bad |= set(did) - done  # changed something, and is not done
+    good = [i for i in did if i not in bad]
+    return (good, sorted(bad), sorted(f for i in bad for f in did.get(i, ()))) if good and bad else None
+
+
 def repair(T, s, data, run, p, batch, ais):
     files, had = code_of(s), s.git("ls-tree", "-r", "--name-only", "HEAD").splitlines()
     keep, done = kept_files(s, files), finished(s, files)
@@ -367,9 +390,9 @@ def repair(T, s, data, run, p, batch, ais):
         changed = s.git("diff", "--name-only", "HEAD", ref).splitlines()
         if not changed:
             break
-        look = {"changes__diff": s.git("diff", "HEAD", ref), "summary__json": out} | {k: v for k, v in extra.items() if k != "keep__json"}
 
-        def check(a):
+        def check(a, ref=ref, out=out, shown=shown):
+            look = {"changes__diff": s.git("diff", "HEAD", ref), "summary__json": out, "repair__json": shown, "finished__json": done}
             r = s.call(a, s.copy(f"{a}-recheck", ref, **look), RECHECK, "verdict")
             r["faults"] = [x for x in r["faults"] if isinstance(x, dict)] if isinstance(r.get("faults"), list) else []
             s.talk("recheck", a, [lead], r | {"lines": words(r["faults"], lambda x: f"{'fixed' if x.get('fixed') is True else 'not fixed'}. {x.get('why')}")})
@@ -384,6 +407,22 @@ def repair(T, s, data, run, p, batch, ais):
         if good or last:
             break
         T.say(f"clean-up: the check found problems, {lead} repairs once more")
+    kept, first = "", audits
+    if changed and not good and (parts := sound(out, audits, changed)):
+        stay, go, files = parts
+        T.say(f"clean-up: only the repair of {', '.join(go)} is taken back, and the rest is checked again")
+        folder = s.copy(f"{lead}-rest", ref)
+        s.undo(folder, *files, quiet=True)
+        rest, less = s.capture(folder, "clean-up: known faults"), out | {"faults": [x for x in out["faults"] if x.get("id") in stay]}
+        s.check_stop()
+        s.step("recheck")
+        again = s.each([a for a in s.awake() if a in ais and a != lead], lambda a: check(a, rest, less, [x for x in shown if x["id"] in stay]))
+        if not again:
+            raise Cut("No other AI could check the repairs.")
+        if not missing_counts(s, less["recounts"], rest, s.git("diff", "--name-only", "HEAD", rest).splitlines(), done) and all(
+                v["verdict"] == "pass" and not v.get("blocking") for v in again.values()):
+            ref, out, audits, good = rest, less, again, True
+            kept = f"The repair of {', '.join(go)} was taken back, because the check found a problem twice: "
     f.unlink(missing_ok=True)
     data["did"][lead] = data["did"].get(lead, 0) + 1
     good = bool(changed) and good
@@ -395,9 +434,9 @@ def repair(T, s, data, run, p, batch, ais):
         code = {e["experiment"] for e in done}
         p["recounts"] = [{"experiment": x["experiment"], "counted": x.get("counted") is True, "changes": x.get("changes") is True,
                           "plain": str(x.get("plain") or "")[:400]} for x in out["recounts"] if x.get("experiment") in code]
-    elif changed:
-        found = next((str(b) for v in audits.values() for b in v.get("blocking") or []), "The others did not pass them.")
-        p["back"] = "Repairs were taken back, because the check found a problem twice: " + found[:300]
+    if changed and (kept or not good):
+        found = next((str(b) for v in first.values() for b in v.get("blocking") or []), "The others did not pass them.")
+        p["back"] = (kept or "Repairs were taken back, because the check found a problem twice: ") + found[:300]
     for i in ids:
         if i in fixed:
             data["fixed"][i] = {"t": time.time(), "by": lead}

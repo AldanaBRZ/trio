@@ -74,7 +74,7 @@ elif "_trio/faults.json lists known faults" in task or "Another AI sorted the kn
 elif "Repair these faults here" in task:
     say = json.loads((ctl / "repairs").read_text()) if (ctl / "repairs").exists() else {}; rows = json.load(open("_trio/repair.json")); again = "second and last try" in task
     for k, v in say.get("again" if again and "again" in say else "write", {"src/tool.py": "print(2)\n"}).items(): Path(k).parent.mkdir(parents=True, exist_ok=True); Path(k).write_text(v)
-    r = {"short": "Repaired.", "summary": "Changed the tool.", "faults": [{"id": x["id"], "done": x["id"] not in say.get("open", []), "how": "It checks now."} for x in rows], "recounts": say.get("recounts", [])}
+    r = {"short": "Repaired.", "summary": "Changed the tool.", "faults": [{"id": x["id"], "done": x["id"] not in say.get("open", []), "how": "It checks now."} | ({"files": say["files"][x["id"]]} if x["id"] in say.get("files", {}) else {}) for x in rows], "recounts": say.get("recounts", [])}
 elif "Another AI repaired known faults" in task:
     n = len(list(ctl.glob(f"rechecked-{me}-*"))); (ctl / f"rechecked-{me}-{n}").touch(); (ctl / "repair-diff").write_text(Path("_trio/changes.diff").read_text()); say = json.loads((ctl / "rechecks").read_text()) if (ctl / "rechecks").exists() else {}
     r = {"verdict": "pass", "checked": ["ran it"], "blocking": [], "known": [], "faults": [{"id": x["id"], "fixed": True, "why": "ran it"} for x in json.load(open("_trio/repair.json"))]} | say.get(str(n), {}) | say.get(f"{me} {n}", {})
@@ -630,6 +630,23 @@ class Loop(Base):
         for p in self.ctl.glob("rechecked-*"): p.unlink()
         self.cli("clean"); self.assertEqual(trio.clean.todo(trio.Study(self.d).known(), trio.clean.read(s.meta)), ([], []))  # two tries are enough
         self.assertIn("nothing to do", self.cli("clean"))
+
+    def test_clean_takes_back_only_the_repair_that_failed(self):
+        s = self.faulty("one", "two"); bad = {"verdict": "block", "blocking": ["it breaks the port"], "from": ["r1-K2"]}; (self.d / "src").mkdir(exist_ok=True); (self.d / "src/b.py").write_text("old\n"); s.git("reset", "-q"); s.commit("code")
+        self.say_(repairs={"write": {"src/a.py": "good\n", "src/b.py": "bad\n", "src/new.py": "bad\n"}, "files": {"r1-K1": ["src/a.py"], "r1-K2": ["src/b.py", "src/new.py"]}}, rechecks={"0": bad, "1": bad})
+        out = self.cli("clean"); s = trio.Study(self.d); self.assertIn("only the repair of r1-K2 is taken back", out); self.assertEqual([f["state"] for f in s.known()], ["fixed", "open"])
+        self.assertEqual(((self.d / "src/a.py").read_text(), (self.d / "src/b.py").read_text(), (self.d / "src/new.py").exists()), ("good\n", "old\n", False)); r = trio.clean.report(trio.clean.read(s.meta)["runs"][-1], s.known()); self.assertIn("The repair of r1-K2 was taken back", r["back"][0]); self.assertIn("it breaks the port", r["back"][0]); self.assertIn("1 fixed", r["says"])
+
+    def test_clean_takes_back_all_if_the_rest_fails_too(self):
+        s = self.faulty("one", "two"); head = s.head(); bad = {"verdict": "block", "blocking": ["it breaks the port"], "from": ["r1-K2"]}
+        self.say_(repairs={"write": {"src/a.py": "good\n", "src/b.py": "bad\n"}, "files": {"r1-K1": ["src/a.py"], "r1-K2": ["src/b.py"]}}, rechecks={str(i): bad | ({"from": []} if i > 1 else {}) for i in range(9)})
+        self.cli("clean"); s = trio.Study(self.d); self.assertEqual([f["state"] for f in s.known()], ["open", "open"]); self.assertEqual(s.git("diff", "--name-only", head, "HEAD").split(), ["LOG.md"]); self.assertIn("Repairs were taken back", (self.d / "LOG.md").read_text())
+
+    def test_clean_tells_repairs_apart_only_when_that_is_sure(self):
+        f = trio.clean.sound; out = lambda a=("a",), b=("b",), done=True: {"faults": [{"id": "K1", "done": True, "files": list(a)}, {"id": "K2", "done": done, "files": list(b)}]}
+        no = lambda **x: {"gpt": {"verdict": "block", "blocking": ["x"], "from": ["K2"], "faults": []} | x}; ok = {"verdict": "pass", "blocking": [], "faults": []}
+        self.assertEqual(f(out(), no(), ["a", "b"]), (["K1"], ["K2"], ["b"])); self.assertEqual(f(out(), no(blocking=[], **{"from": []}, faults=[{"id": "K2", "fixed": False}]), ["a", "b"]), (["K1"], ["K2"], ["b"]))
+        for x in (f(out(b=("a", "b")), no(), ["a", "b"]), f(out(), no(), ["a", "b", "c"]), f(out(), no(**{"from": []}), ["a", "b"]), f(out(), no(**{"from": ["K9"]}), ["a", "b"]), f(out(), no(**{"from": ["K1", "K2"]}), ["a", "b"]), f(out(), no() | {"trio": ok}, ["a", "b"]), f(out(b=()), no(), ["a"]), f(out(), no() | {"gemini": ok | {"verdict": "block"}}, ["a", "b"]), f(out(b=3 and ("b",)), no(**{"from": "K2"}), ["a", "b"])): self.assertIsNone(x)
 
     def test_clean_leaves_experiments_alone(self):
         s = self.faulty("one", "two"); (self.d / "src").mkdir(exist_ok=True); s.git("reset", "-q"); job, = s.waiting(); script = (self.d / job["script"]).read_text()

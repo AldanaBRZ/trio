@@ -2794,13 +2794,14 @@ class Study:
             (d / "_trio" / k.replace("__", ".")).write_text(text)
         return d
 
-    def undo(self, folder, *files):
+    def undo(self, folder, *files, quiet=False):
         """Put these files of an AI's copy back as they are in the study."""
         for f in files:
             p = folder / f
             had = self.git("show", f"HEAD:{f}") if self.git("ls-tree", "HEAD", f) else None
             if (p.read_text(errors="replace") if p.exists() else None) != had:
-                say(f"undoing a change to {f}, which routine work may not make")
+                if not quiet:
+                    say(f"undoing a change to {f}, which routine work may not make")
                 p.unlink(missing_ok=True)
                 if had is not None:
                     p.write_text(had)
