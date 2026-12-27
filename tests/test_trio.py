@@ -1674,7 +1674,8 @@ class Loop(Base):
             def go(net):  # as Trio runs it: what the script leaves behind ends with it
                 p = subprocess.Popen(trio.shielded("j.sh", f, o, [more], net), env=os.environ | {"TRIO_OUT": str(o), "PORT": str(srv.getsockname()[1]), "MARK": str(self.t)}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
                 try: return p.wait(40)
-                finally: os.killpg(p.pid, 9)
+                finally:
+                    with contextlib.suppress(ProcessLookupError): os.killpg(p.pid, 9)  # usually nothing is left by then
             left = lambda: [x for x in Path("/proc").glob("[0-9]*/environ") if f"MARK={self.t}".encode() in self.quiet(x)]
             self.assertEqual(go(False), 3); read = lambda n: (o / n).read_text(); self.until(lambda: not left())
             self.assertEqual((read("private"), read("open"), read("mnt"), (f / "mine").read_text()), ("", "here" * 3, "", "yes\n")); self.assertNotIn(".secret", read("home")); self.assertNotIn("letters", read("home"))
@@ -3483,6 +3484,7 @@ with credit_link.ask("audit", "opus") as (data, check):
 
     def test_first_page_shows_every_mode_and_leads_to_the_place(self):
         """One card for each mode in the same shape, what waits for the person, the plans, the graphics card and the settings."""
+        (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh"}]}))  # no details on the card
         m, h, get = self.m, self.srv.house, lambda p: json.loads(self.req("GET", p)[1]); h.limits.refresh = lambda *a: None
         h.limits.last = {a: {"at": 1.0, "rows": [{"name": "5-hour", "left": 80.0, "resets": 9e9}, {"name": "Week", "left": 40.4, "resets": None}, {"name": "Week, Fable", "left": 5.0, "resets": None}]} for a in ("claude", "gpt")}; h.limits.plans["gpt"] = "Pro"
         code, page = self.req("GET", "/", key=None, cookie=self.cookie); self.assertEqual(code, 200); self.assertIn('id="modes"', page); self.assertIn('id="surekeep"', self.req("GET", "/studies", key=None, cookie=self.cookie)[1])
@@ -3672,6 +3674,7 @@ class Many(Web):
         self.at(self.ds[1], "run", "--rounds", "1"); self.assertIsNone(a.poll()); self.at(self.ds[0], "on", "gpt"); self.at(self.ds[0], "on", "claude"); self.assertEqual(a.wait(60), 0)
 
     def test_many_two_approvals_one_card(self):
+        (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh"}]}))  # no details on the card
         self.two_jobs(); (self.ctl / "slow").touch(); codes = []
         ts = [threading.Thread(target=lambda n=n: codes.append(self.req("POST", "/do", {"do": "approve", "id": "r1-pilot", "study": self.ids[n]})[0])) for n in ("study", "b")]
         [t.start() for t in ts]; [t.join() for t in ts]; self.assertEqual(codes, [200, 200])
