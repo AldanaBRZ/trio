@@ -525,7 +525,7 @@ class Blocked(Unavailable):
     """An AI that answers, but could not open a file or run a command. Nothing that it says about the work counts."""
 
 
-NO_WAY_IN = re.compile(r"(can(no|['’])?t|could not|couldn['’]t|unable to|not able to|fail(s|ed)?)\b[^.]{0,90}\b(read|open|access|run|start|execute|create)", re.I)
+NO_WAY_IN = re.compile(r"\b(can(no|['’])?t|could not|couldn['’]t) be (read|opened)\b|(can(no|['’])?t|could not|couldn['’]t|unable to|not able to|fail(s|ed)?)\b[^.]{0,90}\b(read|open|access|run|start|execute|create)", re.I)
 
 
 class SwitchedOff(Unavailable):
@@ -565,7 +565,8 @@ def append(path, obj):
 
 # ---------------------------------------------------------------- talking to the AIs
 
-ASK = "Read _trio/TASK.md and carry it out. Finish with the JSON it asks for."
+ASK = ("Read _trio/TASK.md and carry it out. Finish with the JSON it asks for. Only if you cannot open that file at all, "
+       'end with this JSON instead: {"shut_out": "why, in a few words"}')
 NUDGE = """\
 You were interrupted by a message from the person you work for:
 {}
@@ -848,6 +849,8 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
             if out and need in out:
                 return out
             prompt, session, tries = ASK, None, tries + 1
+    if out and "shut_out" in out:
+        raise Blocked("could not open its files or run a command: " + short(str(out["shut_out"]), 200))
     if 0 < got.get("ran", 0) <= got.get("denied", 0) or NO_WAY_IN.search(got["reply"][:1500]):
         raise Blocked("could not open its files or run a command: " + short(got["reply"], 200))
     raise Unavailable("answered without the JSON that was asked for")
