@@ -258,6 +258,12 @@ def able(T, s, beside):
 
 
 def why_not(T, s, run=None, digest=None):
+    if s.paused():
+        return "This study is paused."
+    return why_none(T, s, run, digest)
+
+
+def why_none(T, s, run, digest):
     """Why no clean-up of this study can start now, or ""."""
     if (s.meta / "open.json").exists():
         return "Its round is not finished yet."

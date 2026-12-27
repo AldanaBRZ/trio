@@ -293,8 +293,9 @@ stops other programs. An experiment's results go into its study before its next 
   a free place by the same rule, and goes before the resting studies.
 - **A limit in the middle of a round.** When the lead runs out, the round waits for the reset and
   goes on from the same step, also after a restart. Such a round is not a failed one.
-- **The stop rule.** After two failed audits in a row, a study stops and asks how to go on. You can
-  also pause it.
+- **The stop rule.** After two failed audits in a row, a study stops and asks how to go on.
+- **Pause**, on each study's card and on its page. A running round goes on to its end, and then nothing starts
+  in that study, also no clean-up, until you press "Go on". What you chose for its next round stays saved.
 - **Names.** Each study has a name of its own, apart from its folder. If you leave it empty, a cheaper
   model suggests a topic of two to five words from the question. Until then it is called "New study"
   and the date. Rename and the choice of a picture are in the study's Settings. A name you typed is never replaced.

@@ -411,7 +411,7 @@ class Story:
                     (x["why"][0].upper() + x["why"][1:] + ". " if x["why"] else "") + "It starts by itself.")
         if not busy:
             if self.paused:
-                return "This study is paused.", "Nothing starts until you choose how to go on, in the Summary tab."
+                return "This study is paused.", "Nothing starts until you press Go on."
             if self.question:
                 return "They stopped because they have a question for you.", (
                     "Your answer is saved. Press \"Run 1 round\" to go on." if self.answered else

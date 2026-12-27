@@ -1662,7 +1662,7 @@ def chosen(path):
     Such a study goes ahead of the resting ones, else the click seems to do nothing."""
     meta = Path(path) / ".trio"
     with contextlib.suppress(OSError, ValueError, AttributeError):
-        c = read_json(meta / "next.json", None)
+        c = None if (meta / "paused.json").exists() else read_json(meta / "next.json", None)
         if c and not c["sent"] and c["how"] != "pause" and c["after"] == (read_json(meta / "state.json", {}) or {}).get("round"):
             return c["how"]
     return ""
@@ -2298,7 +2298,7 @@ class Night:
             with contextlib.suppress(SystemExit, OSError, ValueError):
                 s = Study(path)
                 rec = s.last_record()
-                if not rec or kept(rec) or s.busy() or s.choice_made() or s.was_cut(rec) or (s.meta / "open.json").exists():
+                if not rec or kept(rec) or s.busy() or s.paused() or s.choice_made() or s.was_cut(rec) or (s.meta / "open.json").exists():
                     continue
                 mine, given, r, k = [x for x in log if x.get("path") == path], set(), rec["round"], 0
                 for x in mine:
@@ -3167,6 +3167,8 @@ class Study:
 
     def held_up(self):
         """Why no new round may start before the person chooses, or ""."""
+        if (self.meta / "paused.json").exists():
+            return "You paused this study. Press \"Go on\" to continue it."
         rec = self.last_record()
         if not rec or kept(rec):
             return ""
@@ -3178,14 +3180,17 @@ class Study:
                 "Choose how to go on first.")
 
     def paused(self):
-        c = self.choice_made()
-        return bool(c and c["how"] == "pause")
+        c = self.choice_made()  # an older version wrote a pause there
+        return (self.meta / "paused.json").exists() or bool(c and c["how"] == "pause")
 
-    def pause(self):
-        rec = self.last_record()
-        if not rec or kept(rec):
-            raise ValueError("There is no round that was set aside to go on from.")
-        write_json(self.meta / "next.json", {"after": rec["round"], "how": "pause", "sent": False, "text": ""})
+    def pause(self, on=True):
+        """The study starts no round until the person lets it go on. A round that runs goes on to its end, and
+        what the person chose for the next round stays saved."""
+        if on:
+            return write_json(self.meta / "paused.json", {"t": time.time()})
+        (self.meta / "paused.json").unlink(missing_ok=True)
+        if (c := self.choice_made()) and c["how"] == "pause":
+            (self.meta / "next.json").unlink()
 
     def go_on(self, how, words="", by="person"):
         """by: "night" if Trio chose it itself, because the person asked for that before going away."""
@@ -3196,6 +3201,8 @@ class Study:
         tmp.write_text(json.dumps({"after": rec["round"], "how": how, "sent": False, "by": by,
                                    "text": go_on_text(how, rec["round"], words, old)}))
         tmp.replace(self.meta / "next.json")
+        if by == "person":
+            (self.meta / "paused.json").unlink(missing_ok=True)
 
     def accept(self, n):
         """The person keeps the work of a round that was set aside, with its open notes. It has not passed
@@ -4444,7 +4451,7 @@ class Page:
         asked = [j for j in jobs if not j["run"]]
         ready = self.view.ready((s.dir / "BRIEF.md").read_text())
         inbox = s.messages()
-        return {"busy": busy, "stopping": busy and (s.meta / "STOP").exists(),
+        return {"busy": busy, "paused": s.paused(), "stopping": busy and (s.meta / "STOP").exists(),
                 "discuss": s.option("discuss"), "cheaper": s.option("cheaper"), "round": s.state["round"],
                 "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "folder": str(s.dir),
                 "name": s.name, "story": story.state(busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready,
@@ -4542,7 +4549,7 @@ class Page:
                 "done": sum(x["status"] == "done" for x in r["stages"]), "of": len(r["stages"]), "tests": tests,
                 "facts": r["facts"], "now": st["now"], "next": st["next"], "ends": st["ends"], "busy": busy,
                 "working": bool(busy and st["who"]) or any(i["status"] == "running" for i in runs),
-                "paused": s.paused() and not busy, "waits": bool(runs) or busy and st["now"].startswith("This study waits"),
+                "paused": s.paused(), "waits": bool(runs) or busy and st["now"].startswith("This study waits"),
                 "needs": self.needs(s, busy, on, asked, story), "live": self.live(s), "ended": ended,
                 "faults": {"n": len(clean.open_(s.known())), "no": clean.why_not(ME, s, digest=self.digest)}}
 
@@ -4557,7 +4564,7 @@ class Page:
         whole = f"About {ideas + k} AI steps, up to {ideas + k + fixes * k} if it has to be fixed." if fixes else f"About {ideas + k} AI steps."
         began = story.part == f"Round {n + 1}"
         lead = self.view.NAMES[last["lead"]]
-        return {"round": n, "next": n + 1, "began": began, "chosen": c and c["how"], "can": not began or bool(c) and not busy,
+        return {"round": n, "next": n + 1, "began": began, "chosen": c["how"] if c else "pause" if s.paused() else None, "paused": s.paused(), "can": not began or bool(c) and not busy,
                 "sent": bool(c and c["sent"]), "ways": [
                     {"how": h, "name": name, "what": what, "steps": steps, "no": no,
                      "text": go_on_text(h, n, "", c)} for h, name, what, steps, no in (
@@ -4985,6 +4992,7 @@ class Page:
                 raise ValueError(way["no"])
             if way["how"] == "pause":
                 return s.pause()
+            s.pause(False)
             if way["how"] == "accept":
                 if not s.refit(s.last_record()["commit"]):
                     raise ValueError("The work of this round no longer fits the study. Choose another way to go on.")
@@ -4995,6 +5003,10 @@ class Page:
             s.go_on(way["how"], words)
             if not s.busy():
                 self.start(s, "run", "--rounds", "1")
+        elif what == "pause":
+            if not isinstance(q.get("on"), bool):
+                raise ValueError("That is not one of the answers.")
+            s.pause(q["on"])
         elif what == "decline":
             s.decline(str(q.get("id")), str(q.get("reason") or ""))
         elif what == "clean":

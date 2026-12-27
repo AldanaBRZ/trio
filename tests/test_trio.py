@@ -1118,6 +1118,18 @@ class Many(Web):
             self.assertIn("jobs/pilot.sh", self.main_jobs()); self.assertFalse((d / ".trio/open.json").exists()); shutil.rmtree(d); shutil.copytree(keep, d); n += 1
         self.assertEqual(p.returncode, 0, p.stderr); self.assertGreater(n, 6)
 
+    def test_many_pause_and_go_on_with_any_study(self):
+        self.fast(); d = self.d; self.at(d, "run", "--rounds", "1"); m = self.m; s = m.Study(d); self.assertTrue(m.kept(s.last_record())); i = self.ids["study"]; hold = lambda on: self.req("POST", "/do", {"do": "pause", "on": on, "study": i})[0]
+        self.assertEqual(hold("yes"), 400); self.assertEqual(hold(True), 200); self.assertEqual((self.one("study")["paused"], self.one("study")["busy"]), (True, False)); self.assertIn("You paused", s.held_up()); self.assertEqual(self.req("POST", "/do", {"do": "run", "study": i})[0], 400); self.assertIn("paused", m.clean.why_not(m, s))
+        N = m.Night(); self.assertIn("You paused", N.pick({"studies": [str(d)], "until": time.time() + 86400})[1][str(d)]); self.at(d, "run", "--rounds", "1"); self.assertEqual(m.Study(d).state["round"], 1)
+        self.assertEqual(hold(False), 200); self.assertEqual(s.held_up(), ""); self.assertFalse(self.one("study")["paused"]); self.at(d, "run", "--rounds", "1"); self.assertEqual(m.Study(d).state["round"], 2)
+
+    def test_many_pause_keeps_what_was_chosen(self):
+        self.fast(); d = self.d; f = d / ".trio/config.toml"; f.write_text(re.sub(r"max_fixes = \d", "max_fixes = 0", f.read_text())); (self.ctl / "block").touch(); (self.ctl / "always").touch(); self.at(d, "run", "--rounds", "1"); m = self.m; s = m.Study(d); s.go_on("fix"); self.assertEqual(m.chosen(str(d)), "fix")
+        s.pause(); self.assertEqual((m.chosen(str(d)), s.choice_made()["how"], s.paused()), ("", "fix", True)); s.pause(False); self.assertEqual((m.chosen(str(d)), s.held_up()), ("fix", ""))
+        s.pause(); s.go_on("smaller"); self.assertFalse(s.paused())  # a new choice of the person lets it go on
+        s.pause(); m.write_json(s.meta / "next.json", s.choice_made() | {"how": "pause"}); s.pause(False); self.assertFalse(s.paused())  # the pause of an older version
+
     def test_many_stop_rule_and_pause(self):
         self.fast(); d = self.ds[0]; f = d / ".trio/config.toml"; f.write_text(re.sub(r"max_fixes = \d", "max_fixes = 0", f.read_text())); (self.ctl / "block").touch(); (self.ctl / "always").touch(); run = {"do": "run", "rounds": 1}
         self.assertIn("Rounds 1 and 2 did not pass", self.at(d, "run", "--rounds", "5")); self.assertEqual(self.state_of(d)["round"], 2); self.assertIn("this study has stopped", self.one("study")["needs"][0]["text"]); self.assertEqual(self.req("POST", "/do", run)[0], 400)
