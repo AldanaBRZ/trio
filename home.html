@@ -117,7 +117,7 @@ async function settings() {
 $("setopen").onclick = settings; $("setshut").onclick = () => $("set").close();
 $("away").onclick = () => { try { sessionStorage.setItem("go", "night"); } catch {} location.href = "/studies#all"; };
 $("loadnew").onclick = async () => { try { await api("/do", {do: "load-new"}); } catch (e) { return problem(e.message); } $("loadnew").disabled = true; for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 500)); try { if (i > 1 && (await fetch("/", {cache: "no-store"})).ok) return location.reload(); } catch {} } problem("The new version did not answer. Double-click Trio again."); };
-let lost = false; async function poll() { try { await look(); if (lost) { lost = false; problem(""); } } catch (e) { lost = true; problem("Trio does not answer. Is its window still open?"); } setTimeout(poll, document.hidden ? 15000 : 4000); }
+let lost = false; async function poll() { try { await look(); if (lost) { lost = false; problem(""); } } catch (e) { if (!lost) { lost = Date.now(); } else if (Date.now() - lost > 10000) problem("Trying to reach Trio again…" + (Date.now() - lost > 40000 ? " If you closed its window, double-click Trio." : "")); } setTimeout(poll, document.hidden ? 15000 : 4000); }
 addEventListener("visibilitychange", () => { if (!document.hidden) look().catch(() => {}); }); poll();
 })();
 </script></body></html>

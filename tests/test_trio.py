@@ -1,5 +1,5 @@
 """Tests with stand-ins for claude, codex and agy. Run: python3 tests/test_trio.py"""
-import contextlib, ast, fcntl, http.client, importlib.util, json, os, re, shutil, signal, socket, subprocess, sys, tempfile
+import contextlib, ast, fcntl, io, http.client, importlib.util, json, os, re, shutil, signal, socket, subprocess, sys, tempfile
 import threading, time, types, unittest
 from pathlib import Path
 from unittest import mock
@@ -1135,6 +1135,39 @@ class Web(Base):
         for x in ("/", "/studio", "/look?from=-1", "/api/studio", "/api/studio?key=1", "/api/studio?google=1", "/studies"): self.assertNotIn(secret, self.req("GET", x)[1])
         p.send_signal(signal.SIGHUP); p.wait(40); self.until(lambda: not alive(kid))  # closing the window still stops them
         self.assertNotIn(secret, p.stdout.read()); self.assertFalse([f for f in self.t.rglob("*") if f.is_file() and not f.is_symlink() and secret.encode() in f.read_bytes()])
+
+    def test_every_step_can_be_shown(self):
+        """Each step that the program can be in has its page: a new one must not leave the page empty."""
+        import view
+        code = "".join((Path(SRC).parent / f).read_text() for f in ("trio.py", "clean.py", "inwords.py", "byhand.py"))
+        steps = set(re.findall(r'\.step\("(\w+)"\)', code)) | set(re.findall(r'"at": "(\w+)"|o\["at"\] = "(\w+)"|at="(\w+)"', code) and [x for m in re.findall(r'"at": "(\w+)"|o\["at"\] = "(\w+)"|at="(\w+)"', code) for x in m if x]) | {k for k, _ in view.STEPS + view.CLEAN}
+        self.assertLessEqual({"words", "wordscheck", "sort", "repair", "work", "fix", "audit", "scout"}, steps)
+        for part in ("Round 3", "Pitches", "Clean-up of known faults", ""):
+            for fix_of in (0, 2):
+                for busy in (True, False):
+                    for step in sorted(steps):
+                        for before in ((), ("propose", "critique", "work", "audit")):
+                            s = view.Story(); s.part, s.fix_of, s.lead, s.since = part, fix_of, "gpt", time.time() - 60
+                            for i, k in enumerate((*before, step)): s.go(k, time.time() - 50 + i)
+                            with self.subTest(part=part, fix_of=fix_of, busy=busy, step=step): self.assertTrue(s.state(busy, list(view.AIS), {a: 0 for a in view.AIS})["steps"])
+
+    def test_page_while_words_are_made(self):
+        look = lambda: self.req("GET", "/look?from=-1"); f = self.d / ".trio/feed.jsonl"
+        for step in ("words", "wordscheck"):
+            with open(f, "a") as h: h.write(json.dumps({"t": time.time(), "at": "14:13", "who": "trio", "text": f"Round 1: {step}", "step": step, "part": "Round 1"}) + "\n")
+            code, body = look()[:2]; self.assertEqual(code, 200); self.assertEqual(json.loads(body)["story"]["phase"], step); self.assertEqual(self.req("GET", "/home")[0], 200)
+
+    def test_one_odd_part_does_not_empty_the_page(self):
+        import view
+        look = lambda: self.req("GET", "/look?from=-1"); d = json.loads(look()[1]); real = view.Story.state; asked = []
+        def odd(s, *a):
+            asked.append(1)
+            if len(asked) % 2: raise ValueError("odd")  # the second call is for a page that knows nothing
+            return real(s, *a)
+        with unittest.mock.patch.object(view.Story, "state", odd), unittest.mock.patch.object(self.m.Page, "needs", side_effect=KeyError("x")), unittest.mock.patch.object(self.m.Page, "ended", side_effect=ValueError("y")), contextlib.redirect_stderr(io.StringIO()) as said:
+            code, body = look()[:2]; x = json.loads(body); look()
+        self.assertEqual((code, x["name"], x["needs"], x["ended"], x["ais"] == d["ais"]), (200, d["name"], d["needs"], d["ended"], True)); self.assertIn("can't be shown", x["story"]["now"]); self.assertEqual(said.getvalue().count("what happens now"), 1)
+        with unittest.mock.patch.object(self.m.Page, "card", side_effect=ValueError("y")), contextlib.redirect_stderr(io.StringIO()): self.assertEqual(self.req("GET", "/home")[0], 200)
 
     def test_trio_looks_like_an_app(self):
         import app

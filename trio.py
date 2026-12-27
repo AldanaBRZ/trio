@@ -4531,6 +4531,7 @@ class Page:
         self.story, self.told = view.Story(), 0  # how much of the feed the story has read
         self.pool = None  # gives the lengths of the steps in all studies
         self.hashes, self.records = {}, {}
+        self.good, self.odds = {}, set()  # what each part of the page last was, and what went wrong with one
 
     def study(self):
         return Study(self.path)  # read afresh: the working program changes it
@@ -4557,6 +4558,30 @@ class Page:
         if self.hashes.get(p, (None,))[0] != mark:
             self.hashes[p] = (mark, hashlib.sha256(p.read_bytes()).hexdigest())
         return self.hashes[p][1]
+
+    def part(self, name, make, other=None):
+        """One part of the page. If it cannot be made, the page shows what this part last was, or `other`, and all the
+        rest as always: one odd result must not empty the whole page."""
+        try:
+            self.good[name] = make()
+        except Exception as e:
+            self.odd(name, e)
+        return self.good.get(name, other)
+
+    def odd(self, name, e):
+        """Write down once in Trio's window what went wrong with a part of the page."""
+        text = f"the page could not show \"{name}\" of {Path(self.path).name}: {type(e).__name__}: {e}"
+        if text not in self.odds:
+            self.odds.add(text)
+            print(f"[{now()}] {text}", file=sys.stderr, flush=True)
+
+    def tell(self, story, *args):
+        """What happens now. If that cannot be told, it says so and the rest of the page stays."""
+        try:
+            return story.state(*args)
+        except Exception as e:
+            self.odd("what happens now", e)
+            return self.view.Story().state(*args) | {"now": "What happens right now can't be shown.", "next": "The rounds are not affected.", "ends": None}
 
     def look(self, start):
         s = self.study()
@@ -4609,16 +4634,16 @@ class Page:
         return {"busy": busy, "paused": s.paused(), "stopping": busy and (s.meta / "STOP").exists(),
                 "discuss": s.option("discuss"), "cheaper": s.option("cheaper"), "byhand": byhand.settings(s.meta, ME), "round": s.state["round"],
                 "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "folder": str(s.dir),
-                "name": s.name, "story": story.state(busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready,
-                                                         [i | {"id": j["id"]} for j, i in runs],
-                                                         (s.meta / "open.json").exists(), s.paused(),
-                                                         s.option("discuss")),
-                "small": (now_ := (read_json(s.meta / "open.json", None) or {}).get("rec") or {}).get("small") is True, "why_lead": now_.get("why_lead") or "", "goon": self.weigh(s, self.go_on(s, story, busy, on), story, on), "ready": ready,
+                "name": s.name, "story": self.tell(story, busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready,
+                                                   [i | {"id": j["id"]} for j, i in runs],
+                                                   (s.meta / "open.json").exists(), s.paused(),
+                                                   s.option("discuss")),
+                "small": (now_ := (read_json(s.meta / "open.json", None) or {}).get("rec") or {}).get("small") is True, "why_lead": now_.get("why_lead") or "", "goon": self.part("goon", lambda: self.weigh(s, self.go_on(s, story, busy, on), story, on)), "ready": ready,
                 "gaps": bool(re.search(r"(?m)^\((the result that would settle it|models, data, code, hardware)",
                                        (s.dir / "BRIEF.md").read_text())),
-                "turn": "" if busy else Line.holder("turn"), "receipt": story.receipt(inbox, busy, on),
-                "research": self.current(s, story, asked), "live": self.live(s), "ended": self.ended(s),
-                "needs": self.needs(s, busy, on, asked, story),
+                "turn": "" if busy else Line.holder("turn"), "receipt": self.part("receipt", lambda: story.receipt(inbox, busy, on), ""),
+                "research": self.current(s, story, asked), "live": self.part("live", lambda: self.live(s), []), "ended": self.part("ended", lambda: self.ended(s), []),
+                "needs": self.part("needs", lambda: self.needs(s, busy, on, asked, story), []),
                 "update": version() != self.version, "next": start, "mark": self.mark(s),
                 "events": [{"at": e.get("at", ""), "who": e["who"], "to": e.get("to"),
                             "items": self.view.items(e)} for e in events if "text" in e],
@@ -4677,8 +4702,8 @@ class Page:
         asked, runs = s.waiting(), [i | {"id": j["id"]} for j, i in s.running()]
         ready = self.view.ready((s.dir / "BRIEF.md").read_text())
         rest = {a: max(0, round((s.state["rest"].get(a, 0) - time.time()) / 60)) if not (s.meta / f"wake-{a}").exists() else 0 for a in AIS}
-        st = story.state(busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready, runs,
-                         (s.meta / "open.json").exists(), s.paused(), s.option("discuss"))
+        st = self.tell(story, busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready, runs,
+                       (s.meta / "open.json").exists(), s.paused(), s.option("discuss"))
         r = self.current(s, story, asked)
         stage = next((x["plain"] or x["name"] for x in r["stages"] if x["status"] == "in progress"), "")
         tests = [f"{k}{': ' + x['kind'].lower() if x['kind'] else ''}, " + (
@@ -5249,7 +5274,10 @@ class Home:
     def look(self):
         for a in AIS:
             self.limits.refresh(a, 300)
-        return {"studies": [self.page(x["id"]).card(x) for x in self.listed()],
+        def card(x):
+            missing = {"id": x["id"], "name": x["name"], "path": x["path"], "missing": True, "needs": []}
+            return self.page(x["id"]).part("card", lambda: self.page(x["id"]).card(x), missing)
+        return {"studies": [card(x) for x in self.listed()],
                 "limits": {a: {"now": self.limits.last.get(a), "reading": a in self.limits.going} for a in AIS},
                 "plan": self.plan(), "work": self.work(), "night": self.night(), "library": self.library(), "scout": self.scout(),
                 "cost": {"time": step_times(self.times()[0], True, 2)["round"], "takes": takes(AIS)},

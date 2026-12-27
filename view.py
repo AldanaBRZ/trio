@@ -331,7 +331,7 @@ class Story:
             elif self.seen.get(k):
                 mark = "done"
             else:
-                mark = "skipped" if order.index(k) < order.index(self.step) else "todo"
+                mark = "skipped" if self.step in order and order.index(k) < order.index(self.step) else "todo"
             note, used = "", f"{self.fixes} of {max_fixes} used"
             if mark == "skipped":
                 note = "skipped"
@@ -392,7 +392,7 @@ class Story:
         now = now or time.time()
         gone, mine = now - self.since, times(self.phase)
         low, top = (lambda k: times(k)[int(len(times(k)) * .15)]), (lambda k: times(k)[-1 - int(len(times(k)) * .15)])
-        out = {"step": dict(STEPS)[self.step], "low": round(low(self.phase) / 60), "top": round(top(self.phase) / 60)}
+        out = {"step": dict(STEPS).get(self.step, ""), "low": round(low(self.phase) / 60), "top": round(top(self.phase) / 60)}
         if gone > top(self.phase):
             return out | {"over": True, "last": self.last}
         mid = lambda k: times(k)[len(times(k)) // 2]

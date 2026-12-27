@@ -203,7 +203,7 @@ let study = location.hash.slice(1), many = false, next = -1, tab = "", mine = {}
 async function api(path, body) {
   if (study && study !== "all") { if (body) body = {study, ...body}; else path += (path.includes("?") ? "&" : "?") + "study=" + encodeURIComponent(study); }
   const r = await fetch(path, {method: body ? "POST" : "GET", headers: {"X-Trio-Key": KEY}, body: body && JSON.stringify(body)});
-  const d = await r.json(); if (!r.ok) throw Error(d.error); return d;
+  const d = await r.json(); if (!r.ok) throw Object.assign(Error(d.error), {code: r.status}); return d;
 }
 function problem(text) { put("alert", text); $("alert").hidden = !text; }
 const born = b => { b.dataset.born = performance.now(); };
@@ -1261,10 +1261,17 @@ async function choose() {
 }
 function others(d) { mine = d.studies.find(s => s.id === study) || mine; const n = d.studies.filter(s => s.id !== study && s.needs.length).length; put("all", "All studies" + (n ? ` (${n} more ${n > 1 ? "need" : "needs"} you)` : "")); }
 $("new").onsubmit = async e => { e.preventDefault(); const name = $("newname").value, had = new Set((await api("/home")).studies.map(s => s.id)); if (!await act({do: "new-study", name, question: $("newask").value, ...(fromIdea ? {idea: fromIdea} : {})})) return; fromIdea = ""; preview(); $("new").reset(); const d = await api("/home"), s = d.studies.find(s => !had.has(s.id)); if (s) go(s.id, "Brief"); };
-let looking = null, turns = 0, goTo = "";
+let looking = null, turns = 0, goTo = "", silent = 0;
+// The page keeps what it last showed. For ten seconds it only tries again. An answer with an error means that Trio is there.
+function noAnswer(e) {
+  silent ||= Date.now(); const gone = Date.now() - silent; if (gone < 10000 && e.code !== 403) return; lost = true;
+  if (house) { document.body.classList.toggle("lost", !e.code); if (!e.code) { $("hmark").classList.remove("on"); put("hmark", `Last seen at ${clockAt(seenAt)}`); } }
+  problem(e.code === 403 ? "Trio was started again since you opened this page. Double-click Trio to open it anew." : e.code ? "Trio is running, but this page can't be brought up to date right now. It tries again by itself. Your studies are not affected."
+    : "Trying to reach Trio again…" + (gone > 40000 ? " If you closed its window, double-click Trio." : ""));
+}
 function look() { return looking ||= look1().finally(() => looking = null); }
 async function look1() {
-  let d; try { if (house === null) await choose(); if (house) { const d = await api("/home"); seenAt = Date.now() / 1000; if (lost) { same.home = ""; document.body.classList.remove("lost"); } homeView(d); if (lost) { lost = false; problem(""); } return; } if (many && ++turns % 5 === 0) others(await api("/home")); d = await api("/look?from=" + next); } catch (e) { if (!lost && house) { document.body.classList.add("lost"); $("hmark").classList.remove("on"); put("hmark", `Last seen at ${clockAt(seenAt)}`); } lost = true; put("sentence", "Not connected"); problem("Lost contact with Trio. If you closed its window, double-click Trio again."); throw e; }
+  let d; try { if (house === null) await choose(); if (house) { const d = await api("/home"); seenAt = Date.now() / 1000; silent = 0; if (lost) { same.home = ""; document.body.classList.remove("lost"); } homeView(d); if (lost) { lost = false; problem(""); } return; } if (many && ++turns % 5 === 0) others(await api("/home")); d = await api("/look?from=" + next); } catch (e) { noAnswer(e); throw e; } silent = 0;
   if (lost) { lost = false; problem(""); }
   next = d.next; d.events.forEach(event); put("study", d.name); put("folder", d.folder); $("update").hidden = !d.update;
   $("pitch").disabled = d.busy; $("run").disabled = d.busy || !d.ready || d.paused; { const h = $("hold"); h.textContent = !d.paused ? "Pause" : d.busy ? "Do not pause" : "Go on"; h.hidden = !d.ready; h.classList.toggle("main", d.paused && !d.busy); h.onclick = () => act({do: "pause", on: !d.paused}); } $("runwhy").hidden = d.busy || d.ready; $("rounds").disabled = !d.ready; $("run").classList.toggle("main", d.ready && !d.paused); $("pitch").classList.toggle("main", !d.ready); { const to = $(d.ready ? "setmore" : "controls"); if ($("pitch").parentElement !== to) to.prepend($("pitch")); } $("receipt").hidden = !d.receipt; put("receipt", d.receipt); goOn(d.goon, d.busy); $("stop").disabled = !d.busy || d.stopping; $("stopnow").disabled = !d.busy; if ($("run").hidden !== !!d.busy) for (const k of ["run", "stop", "stopnow"]) born($(k)); for (const k of ["run", "many", "pitch", "runnote"]) $(k).hidden = d.busy; runNote(d); for (const k of ["stop", "stopnow"]) $(k).hidden = !d.busy; $("discuss").checked = d.discuss; { const h = d.byhand, busy = document.activeElement; $("handon").checked = h.on; $("handmore").hidden = !h.on; if (busy !== $("handwait")) $("handwait").value = h.wait; if (busy !== $("handthen")) $("handthen").value = h.then; } $("cheaper").checked = d.cheaper; top(d); jobs(d.jobs); live(d); news(d);
