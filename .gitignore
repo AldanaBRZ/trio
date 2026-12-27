@@ -16,6 +16,7 @@ studies/
 **/studio/choices.json
 **/studio-cache/
 local.json
+credit.sqlite3*
 results/
 reference/
 *.log

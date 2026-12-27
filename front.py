@@ -1,6 +1,6 @@
 """What the first page shows: a card for each mode, what is left of each plan, what happened last, and
 this PC. Nothing is worked out here that another page works out too: it only chooses and shortens."""
-import time
+import datetime as dt, time
 
 NOW = {"propose": "new ideas", "critique": "the ideas are criticised", "reply": "answers to the critics", "rescore": "last scores",
        "work": "{lead} does the work", "audit": "the work is checked", "fix": "{lead} repairs the work",
@@ -41,7 +41,7 @@ def research(look, names, now=None):
             "latest": [{"when": e["at"], "who": s["name"], "text": e["text"], "at": s["id"], "go": ""} for s in here for e in s["events"]]}
 
 
-def left(look, plans, names):
+def left(look, plans, names, credit=None):
     """What is left of each plan. Only the one that runs out first says for how many rounds it is enough."""
     fable, cost = any(s.get("fable") for s in look["studies"]), look["work"]["cost"]
     out = []
@@ -52,6 +52,10 @@ def left(look, plans, names):
         out.append({"ai": a, "name": names[a], "plan": plans.get(a, ""), "keep": look["plan"]["keep"][a], "rows": rows,
                     "read": x.get("at"), "reading": look["limits"][a]["reading"],
                     "rounds": cost[0]["rounds"] if cost and cost[0]["ai"] == a else None})
+        if a == "claude" and credit and (credit["on"] or credit["used"]):
+            day = dt.date.fromisoformat(credit["expires"])
+            used = "less than $0.01" if 0 < credit["used"] < .005 else f"${credit['used']:.2f}"
+            out[-1]["credit"] = f"Claude credit: {used} of ${credit['limit']:g} used, until {day.day} {day:%B}"
     return out
 
 

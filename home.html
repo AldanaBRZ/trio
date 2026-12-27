@@ -82,7 +82,7 @@ function plan(x) {
   let mine; if (editing === x.ai) { const i = named(el("input"), "keep" + x.ai); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = x.keep; i.setAttribute("aria-label", `Keep for yourself, ${x.name}, percent`); let done = false; const save = () => { if (done) return; if (!i.checkValidity()) return i.reportValidity(); done = true; +i.value === x.keep ? (editing = "", same.left = "", draw1()) : keep(x.ai, +i.value); }; i.onblur = save; i.onkeydown = e => { if (e.key === "Enter") save(); if (e.key === "Escape") { done = true; editing = ""; same.left = ""; draw1(); } }; mine = el("label", null, "", "Keep", i, "%"); }
   else { mine = named(el("button", `You keep ${x.keep}%`, "quiet"), "keep" + x.ai); mine.setAttribute("aria-label", `You keep ${x.keep}% of ${x.name}. Change it`); mine.onclick = () => { editing = x.ai; same.left = ""; draw1(); const i = $("left").querySelector("input"); i.focus(); i.select(); }; }
   const rows = x.rows.map(r => { const i = el("i"), u = x.keep > 0 && r.name === "Week" && el("u"), bar = el("span", null, "bar", i, u), low = r.left < Math.max(20, u ? x.keep : 0); i.style.width = r.left + "%"; if (u) { u.style.left = `min(${x.keep}%, 100% - 2px)`; u.title = "What you keep"; } return el("div", null, "lim" + (low ? " low" : ""), el("span", r.name), bar, el("b", (low ? "Low: " : "") + r.left + "%"), el("small", !r.resets || r.resets < Date.now() / 1000 ? "" : typeof r.resets === "string" ? "Full again " + r.resets : `Full again ${day(r.resets) === day(Date.now() / 1000) ? "at " : ""}${when(r.resets)}`)); });
-  return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine), ...(rows.length ? rows : [el("p", x.reading ? "Reading what is left..." : "What is left: not reported", "dim")]), x.rounds !== null && el("p", x.rounds ? `Runs out first: enough for about ${x.rounds} more ${x.rounds === 1 ? "round" : "rounds"}` : "Runs out first: not enough for another round", "what"));
+  return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine), ...(rows.length ? rows : [el("p", x.reading ? "Reading what is left..." : "What is left: not reported", "dim")]), x.rounds !== null && el("p", x.rounds ? `Runs out first: enough for about ${x.rounds} more ${x.rounds === 1 ? "round" : "rounds"}` : "Runs out first: not enough for another round", "what"), x.credit && el("p", x.credit, "dim"));
 }
 function draw1() {
   const d = last, n = d.needs, shown = more ? n : n.slice(0, 3);
@@ -100,6 +100,50 @@ function draw1() {
 }
 async function look() { last = await api("/front"); draw1(); }
 
+function credit(c) {
+  const box = el("section"), key = el("input"), expires = el("input"), limit = el("input"), check = el("input"), research = el("input");
+  const status = el("p"), note = el("small"), save = el("button", "Save credit settings", "go"), forget = el("button", "Forget the key"), test = el("button", "Try it with one tiny question");
+  const what = {propose: "Proposals", critique: "Critiques", reply: "Replies", rescore: "Scoring again", audit: "Audits", "check-gpt": "Repair checks", test: "Tiny questions"};
+  const dollars = n => "$" + n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 9});
+  key.type = "password"; key.autocomplete = "new-password"; key.maxLength = 300; key.spellcheck = false;
+  expires.type = "date"; expires.required = true;
+  limit.type = "number"; limit.min = .01; limit.step = .01; limit.required = true;
+  check.type = research.type = "checkbox"; note.setAttribute("role", "status");
+  function show(x) {
+    key.placeholder = x.on ? "Key saved in memory" : "Paste your Claude API key";
+    expires.value = x.expires; limit.value = x.limit; limit.max = x.max; check.checked = x.check; research.checked = x.research;
+    forget.disabled = !x.on; test.disabled = !x.on || x.expired || !x.left;
+    const items = Object.entries(x.by).map(([k, v]) => what[k] + " " + dollars(v));
+    status.textContent = [dollars(x.used) + " used", x.held && dollars(x.held) + " set aside", dollars(x.left) + " left of your limit", ...items].filter(Boolean).join(" · ");
+    if (x.expired && x.expires) status.textContent += ". Expired. Set the next date when the credit arrives.";
+  }
+  async function send(action) {
+    const body = {do: action};
+    if (action === "save") {
+      if (!expires.reportValidity() || !limit.reportValidity()) return;
+      Object.assign(body, {key: key.value.trim(), expires: expires.value, limit: +limit.value, check: check.checked, research: research.checked});
+    }
+    key.value = ""; save.disabled = forget.disabled = test.disabled = true; note.textContent = "Please wait…";
+    try {
+      const request = api("/credit", body); delete body.key; c = await request;
+      note.textContent = action === "try" ? "That cost " + dollars(c.cost) + ". In the Claude Console, look under Promotional credits to see if it came from there." : action === "save" ? "Saved." : "Key forgotten.";
+    } catch (e) { note.textContent = e.message; try { c = await api("/credit"); } catch {} }
+    save.disabled = false; show(c);
+  }
+  save.onclick = () => send("save"); forget.onclick = () => send("forget"); test.onclick = () => send("try");
+  $("set").onclose = () => { key.value = ""; };
+  box.append(el("h3", "Claude credit"), status,
+    el("small", "Use a key from the account with the credit. Set the limit no higher than your unused credit. Other apps can spend it too. Turn off automatic reload in the Console."),
+    el("label", null, "pick", el("span", "API key"), key), el("label", null, "pick", el("span", "Expires"), expires),
+    el("small", "Trio stops at the start of that day. Paste the key again after closing Trio."),
+    el("label", null, "pick", el("span", "Limit ($)"), limit),
+    el("label", null, "", check, " Check GPT's repairs"),
+    el("small", "Claude uses credit first to check repairs and faults GPT says are gone, even when the plan has room."),
+    el("label", null, "", research, " Research steps while Claude's 5-hour limit is used up"),
+    el("small", "Proposals, critiques, replies, scoring again and audits only."),
+    el("div", null, "row", save, forget), el("div", null, "row", test), note);
+  show(c); return box;
+}
 async function settings() {
   const box = $("setbody"); box.replaceChildren(el("p", "Reading...", "dim")); if (!$("set").open) $("set").showModal(); let c; try { c = await api("/front?settings=1"); } catch (e) { box.replaceChildren(el("p", e.message)); return; }
   const models = el("section", null, "", el("h3", "Models"), el("small", "For the main work, in all studies. Each study's own page also has the effort and the model for easy work."));
@@ -113,6 +157,7 @@ async function settings() {
   for (const a in NAMES) if (c[a].asks) { const i = el("input"), s = el("span"); i.maxLength = 30; i.value = last.left.find(x => x.ai === a).plan; i.placeholder = "for example Pro"; i.onchange = async () => { if (await act("/do", {do: "plan-name", ai: a, name: i.value})) s.textContent = "✓"; }; mine.append(el("small", `${NAMES[a]}'s tool does not say the name of your plan. You can write it here.`), el("label", null, "pick", el("span", NAMES[a]), i, s)); }
   const tools = el("section", null, "", el("h3", "Connected"), el("ul", null, "", ...last.pc.tools.map(x => el("li", x.name + (x.plan ? ", on your plan" : x.ready ? ", on this PC" : ", not found"), x.ready ? "yes" : "no"))));
   box.replaceChildren(models, mine, tools);
+  try { tools.before(credit(await api("/credit"))); } catch { tools.before(el("p", "Claude credit could not be read.")); }
 }
 $("setopen").onclick = settings; $("setshut").onclick = () => $("set").close();
 $("away").onclick = () => { try { sessionStorage.setItem("go", "night"); } catch {} location.href = "/studies#all"; };

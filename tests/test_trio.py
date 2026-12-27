@@ -9,6 +9,7 @@ SRC = HERE.parent / "trio.py"
 sys.path.insert(0, str(HERE.parent))
 sys.dont_write_bytecode = True
 import trio
+import credit, credit_book, credit_link
 import memory
 import view
 FAKE = r'''#!/usr/bin/env python3
@@ -175,6 +176,664 @@ class Base(unittest.TestCase):
     def calls(self): return [json.loads(x) for x in (self.ctl / "calls").read_text().splitlines()]
     def kid(self, ai): return int(self.until(lambda: (self.ctl / f"kid-{ai}").exists() and (self.ctl / f"kid-{ai}").read_text()))
     def state(self): return json.loads((self.d / ".trio/state.json").read_text())
+
+
+class Credit(unittest.TestCase):
+    """The real book and HTTP handler with in-memory connections on both sides."""
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
+        self.secret = trio.secrets.token_hex(25)
+        self.month = trio.dt.date.today() + trio.dt.timedelta(days=10)
+        self.settings = {"expires": str(self.month), "key": self.secret, "research": True}
+        self.page = credit.Account(self.home)
+        self.patch = mock.patch.object(credit, "upstream")
+        self.addCleanup(self.patch.stop)
+        self.up = self.patch.start()
+        self.page.change(self.settings)
+        self.model = credit.MODELS["opus"]
+        self.body = {"model": self.model, "messages": [{"role": "user", "content": "hello"}], "max_tokens": 100}
+        self.usage = {"input_tokens": 1000, "output_tokens": 20, "cache_read_input_tokens": 200,
+                      "cache_creation_input_tokens": 110, "cache_creation": {"ephemeral_5m_input_tokens": 100,
+                                                                          "ephemeral_1h_input_tokens": 10}}
+
+    def tearDown(self):
+        self.assertNotIn(self.secret, str(self.page.state()))
+        for f in self.home.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(self.secret.encode(), f.read_bytes())
+
+    def reply(self, body, code=200):
+        r = io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode())
+        r.status = code
+        self.up.return_value.getresponse.return_value = r
+
+    def request(self, step, path="/v1/messages", method="POST", host="127.0.0.1:1234", ticket=None, extra="", raw=None, **changes):
+        body = raw or json.dumps(self.body | changes).encode()
+        h = (f"{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {len(body)}\r\n"
+             f"Authorization: Bearer {ticket or step.ticket}\r\n{extra}\r\n").encode()
+        sent, log = io.BytesIO(), io.StringIO()
+        sock = types.SimpleNamespace(makefile=lambda *_: io.BytesIO(h + body), sendall=sent.write)
+        with contextlib.redirect_stderr(log):
+            credit.Handler(sock, ("127.0.0.1", 1111), types.SimpleNamespace(server_port=1234, step=step))
+        self.assertNotIn(self.secret.encode(), sent.getvalue())
+        self.assertNotIn(self.secret, log.getvalue())
+        return sent.getvalue()
+
+    def stream(self, text="hello", end=True):
+        events = [{"type": "message_start", "message": {"model": self.model, "usage": self.usage | {"output_tokens": 1}}},
+                  {"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}},
+                  {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 20}},
+                  {"type": "message_stop"}]
+        return "".join("data: " + json.dumps(e) + "\n\n" for e in events[:4 if end else 3]).encode()
+
+    def test_credit_ceiling_of_a_step_with_tools(self):
+        use = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}
+        thought = {"type": "thinking", "thinking": "", "signature": "abc"}
+        result = lambda content: {"type": "tool_result", "tool_use_id": "t1", "content": content, "cache_control": {"type": "ephemeral"}}
+        asked = lambda content: {"messages": [*self.body["messages"], {"role": "system", "content": "x", "output_config": {"effort": "high"}},
+                                              {"role": "assistant", "content": [thought, use]},
+                                              {"role": "user", "content": [result(content)]}]}
+        picture = {"type": "image", "source": {"type": "base64", "data": "AAAA"}}
+        for content, fine in (("made.txt", True), ([{"type": "text", "text": "made.txt"}], True), ([], True), ([picture], False),
+                              ([{"type": "new kind", "text": "x"}], False)):
+            self.assertEqual(credit.plain(self.body | asked(content)), fine)
+        self.assertFalse(credit.plain(self.body | {"messages": [{"role": "user", "content": [use | {"more": 1}]}]}))
+        with self.page.step("propose", "opus") as step, mock.patch.object(credit, "worst", wraps=credit.worst) as worst:
+            for body in (self.body, self.body | asked("made.txt"), self.body | asked([picture])):
+                self.reply(self.stream())
+                self.assertIn(b"200", self.request(step, raw=json.dumps(body | {"stream": True}).encode()).split(b"\r\n")[0])
+            sizes = [c.kwargs["text_bytes"] for c in worst.call_args_list]
+            sent = [len(c.args[2]) for c in self.up.return_value.request.call_args_list]
+            self.assertEqual(sizes, [sent[0], sent[1] + 20, None])  # what was written before may come back shorter
+
+    def test_credit_page_and_handover(self):
+        # The same page handler, including login, with a memory stream instead of a browser.
+        with mock.patch.dict(os.environ, {"TRIO_HOME": str(self.home)}), mock.patch.object(trio, "Server") as make:
+            server, link, _ = trio.make_server(None, ports=(0,))
+            self.addCleanup(server.credit.close)
+            server.server_port = 1234
+            handler = make.call_args.args[1]
+            def visit(path, data=None, key="", host="trio.localhost:1234", cookie=""):
+                raw = json.dumps(data).encode() if data else b""
+                headers = (f"{'POST' if data else 'GET'} {path} HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\n"
+                           f"X-Trio-Key: {key}\r\nContent-Length: {len(raw)}\r\n\r\n")
+                sent, log = io.BytesIO(), io.StringIO()
+                sock = types.SimpleNamespace(makefile=lambda *_: io.BytesIO(headers.encode() + raw), sendall=sent.write)
+                with contextlib.redirect_stderr(log):
+                    handler(sock, ("127.0.0.1", 1), server)
+                out = sent.getvalue().decode()
+                self.assertNotIn(self.secret, out + log.getvalue())
+                return out
+            opened = visit(link().split(":1234")[1])
+            cookie = opened.split("Set-Cookie: ")[1].split(";")[0]
+            html = visit("/", cookie=cookie)
+            key = html.split('KEY = "')[1].split('"')[0]
+            self.assertIn("Try it with one tiny question", html)
+            self.assertIn('key.value = ""', html)
+            self.assertNotIn("innerHTML", html)
+            q = self.settings | {"do": "save"}
+            for token, host in (("", "trio.localhost:1234"), (key, "example.invalid")):
+                self.assertIn("403", visit("/credit", q, token, host))
+            self.assertIn("400", visit("/credit", q | {"key": self.secret + "!"}, key))
+            self.assertIn('"on": true', visit("/credit", q, key))
+            self.up.assert_not_called()
+            self.reply({"type": "message", "model": credit.TINY, "usage": {"input_tokens": 9, "output_tokens": 1}, "stop_reason": "end_turn"})
+            result = visit("/credit", {"do": "try"}, key)
+            self.assertEqual(json.loads(result.split("\r\n\r\n")[1])["cost"], .0000014)
+            self.up.assert_called_once()
+            for path in ("/credit", "/front?settings=1", "/", "/studio", "/studies"):
+                visit(path, key=key, cookie=cookie)
+            handed = server.credit.handover()
+            handed["channel"] = list(map(os.dup, handed["channel"]))
+            with mock.patch.object(threading.Thread, "start"):
+                again = credit_link.Page(self.home, handed)
+            self.addCleanup(again.close)
+            self.assertTrue(again.key == self.secret)
+            self.assertEqual(again.state()["by"], {"test": .0000014})
+            self.assertNotIn("credit", handed)
+            self.assertIn('"on": false', visit("/credit", {"do": "forget"}, key))
+            self.assertIn("400", visit("/credit", {"do": "try"}, key))
+            self.up.assert_called_once()
+
+    def test_request_after_api_refusal_is_blocked(self):
+        with self.page.step("critique", "opus") as step:
+            self.reply({"message": self.secret}, 403)
+            self.assertIn(b"403", self.request(step))
+            self.assertEqual(step.error, credit.REFUSED)
+            self.assertEqual(self.page.state()["used"], 0)
+            self.assertIn(b"403", self.request(step))
+            self.up.assert_called_once()
+
+    def test_check_switch_and_counts_on_the_private_channel(self):
+        # Stand-ins for both ends of a private conversation. Run the real
+        # handler twice before the worker asks for its final usage.
+        def serve(kind, probe=True):
+            client, sent = mock.MagicMock(), []
+            client.send.side_effect = sent.append
+            def finish(size):
+                step, = self.page.live
+                info = json.loads(sent[0])
+                for _ in range(2):
+                    self.reply(self.stream())
+                    self.assertIn(b"200 OK", self.request(step, ticket=info["ticket"], stream=True))
+                return b"usage"
+            client.recv.side_effect = finish
+            with mock.patch.object(credit_link, "Listener") as listener, mock.patch.object(
+                    credit_link.select, "select", return_value=([client], [], [])):
+                listener.return_value.__enter__.return_value.server_port = 1234
+                credit_link.Page.serve(self.page, json.dumps([kind, "opus", probe]), client)
+            self.assertNotIn(self.secret, repr(sent))
+            return sent
+        self.assertEqual(serve("check-gpt"), [b"{}"])
+        self.page.change(self.settings | {"check": True, "research": False})
+        for kind in ("audit", "test", "repair", "recheck", "sortcheck"):
+            self.assertEqual(serve(kind), [b"{}"])
+        self.assertEqual(serve("check-gpt"), [b'{"ready":true}'])
+        mine, theirs = mock.MagicMock(), mock.MagicMock()
+        mine.recv.side_effect = serve("check-gpt", False)
+        with mock.patch.object(socket, "socketpair", return_value=(mine, theirs)), mock.patch.object(
+                socket, "send_fds"), credit_link.ask("check-gpt", "opus") as (info, _):
+            self.assertEqual(set(info), {"model", "ticket", "port"})
+        mine.send.assert_called_once_with(b"usage")
+        self.assertEqual(info["counts"], [2000, 200, 20, 400, 40])
+        self.assertEqual(self.page.state()["by"], {"check-gpt": .01004})
+        self.page.forget()
+        self.assertEqual(json.loads(serve("check-gpt")[0]), {"error": credit.NO_KEY})
+
+    def test_history_is_by_kind(self):
+        with self.page.step("audit", "opus") as step:
+            self.assertEqual(self.page.state()["held"], 3)
+            for _ in range(2):
+                self.reply({"type": "message", "model": self.model, "stop_reason": "end_turn",
+                            "usage": {"input_tokens": 1, "cache_creation_input_tokens": 800000,
+                                      "cache_creation": {"ephemeral_1h_input_tokens": 800000}, "output_tokens": 1}})
+                self.assertIn(b"200 OK", self.request(step, system="a" * 800000))
+        with self.page.step("audit", "opus"):
+            self.assertAlmostEqual(self.page.state()["held"], self.page.state()["used"] * 1.25)
+        with self.page.step("reply", "opus"):
+            self.assertEqual(self.page.state()["held"], 3)
+
+    def test_only_text_has_a_byte_ceiling(self):
+        block = {"type": "text", "text": "é" * 200}
+        full = credit.worst(self.model, 100)
+        self.assertEqual(full, credit.worst(self.model, 100, text_bytes=2**21))
+        self.up.return_value.request.side_effect = OSError("cut off")
+        for content, system, plain in (
+                ("hello", [block], True), ([block], "system", True),
+                ([block, {"type": "image"}], "", False), ("hello", [{"type": "document"}], False),
+                ([{"type": "tool_result", "content": [{"type": "image"}]}], "", False),
+                ([{"type": "other", "text": "hello"}], "", False)):
+            before = self.page.state()["used"]
+            with self.page.step("audit", "opus") as step:
+                self.assertIn(b"403", self.request(step, messages=[{"role": "user", "content": content}], system=system))
+            body = self.up.return_value.request.call_args.args[2]
+            size = len(body) + credit_book.EXTRA if plain else credit_book.CONTEXT
+            expected = credit_book.price(self.model, (0, 0, size, 0, 100))
+            self.assertAlmostEqual(self.page.state()["used"] - before, expected / credit.DOLLAR)
+
+    def test_prices_settings_and_tiny_question(self):
+        fresh = credit.Account(self.home / "other")
+        (self.home / "other").mkdir()
+        info = fresh.state()
+        self.assertEqual((info["check"], info["research"], info["limit"], info["on"]), (False, False, 90, False))
+        for kind in ("fix", "work", "repair", "recheck", "mend", "scout", "test"):
+            self.assertFalse(credit.may_use(kind, True, True, True))
+        for kind in credit_book.RESEARCH:
+            self.assertTrue(credit.may_use(kind, False, True, True))
+            self.assertFalse(credit.may_use(kind, True, False, True))
+            self.assertFalse(credit.may_use(kind, True, True, False))
+        self.assertTrue(credit.may_use("check-gpt", True, False, False))
+        self.assertFalse(credit.may_use("check-gpt", False, True, True))
+        self.assertEqual(credit_book.price(self.model, credit.tokens(self.usage)), 5_020_000)
+        self.assertEqual(credit_book.price(credit.TINY, (100001, 0, 0, 0, 1)), 50_003_000)
+        with self.assertRaises(credit.Refused), self.page.step("audit", "unknown"): pass
+        for limit in (101, -1, 0, True, 1.111, float("nan")):
+            self.assertRaises(credit.Refused, self.page.change, self.settings | {"limit": limit})
+        self.assertRaises(credit.Refused, fresh.tiny)
+        self.up.assert_not_called()
+        self.reply({"type": "message", "model": credit.TINY, "usage": {"input_tokens": 9, "output_tokens": 1}, "stop_reason": "end_turn"})
+        self.assertEqual(self.page.tiny(), .0000014)
+        self.assertEqual(self.page.state()["by"], {"test": .0000014})
+        self.up.assert_called_once()
+        method, path, body, h = self.up.return_value.request.call_args.args
+        self.assertEqual((method, path, json.loads(body)["max_tokens"], json.loads(body)["model"]), ("POST", "/v1/messages", 50, credit.TINY))
+        self.assertEqual(h["x-api-key"], self.secret)
+
+    def test_relay_doors(self):
+        with self.page.step("audit", "opus") as old: pass
+        with self.page.step("propose", "opus") as foreign, self.page.step("audit", "opus") as s:
+            for bad in (dict(ticket="bad"), dict(ticket=old.ticket), dict(ticket=foreign.ticket), dict(path="/v1/messages/batches"),
+                        dict(path="//v1/messages"), dict(path="/v1/messages?fast=true"), dict(method="GET"), dict(method="CONNECT"),
+                        dict(host="api.anthropic.com"), dict(extra="Host: 127.0.0.1:1234\r\n"), dict(extra="Transfer-Encoding: chunked\r\n"),
+                        dict(extra="anthropic-beta: fast-mode-2026\r\n"), dict(speed="fast"), dict(inference_geo="us"),
+                        dict(service_tier="priority"), dict(model=credit.TINY), dict(model="another"), dict(max_tokens=credit.OUTPUT+1),
+                        dict(max_tokens=True), dict(tools=[{"type": "web_search_20250305"}]), dict(tools=[{"name": "WebSearch"}]),
+                        dict(raw=b'{"model":"bad",' + json.dumps(self.body).encode()[1:]), dict(mcp_servers=[])):
+                self.assertIn(b"403", self.request(s, **bad), list(bad))
+            self.assertIn(b"403", self.request(old))
+            self.up.assert_not_called()
+            self.reply({"input_tokens": 12, "secret": self.secret})
+            out = self.request(s, path="/v1/messages/count_tokens")
+            self.assertIn(b'"input_tokens": 12', out)
+            self.assertEqual(self.page.state()["used"], 0)
+            self.page.forget()
+            self.assertIn(b"403", self.request(s))
+            self.up.assert_called_once()
+
+    def test_stream_and_restart(self):
+        self.reply(self.stream())
+        with self.page.step("critique", "opus") as s:
+            out = self.request(s, path="/v1/messages?beta=true", stream=True, extra="anthropic-beta: interleaved-thinking-2025-05-14\r\n")
+            for x in (b"200 OK", b"event: message_stop", b"hello"): self.assertIn(x, out)
+            self.assertTrue(self.page.state()["held"])
+            head = self.up.return_value.request.call_args.args[-1]
+            self.assertNotIn(s.ticket, str(head))
+            self.assertEqual(head["anthropic-beta"], "interleaved-thinking-2025-05-14")
+        after = credit.Account(self.home)
+        self.assertFalse(after.state()["on"])
+        self.assertEqual((after.state()["held"], after.state()["by"]), (0, {"critique": .00502}))
+        with after.book.open() as db:
+            row = db.execute("SELECT model,fresh,five,hour,hits,output FROM steps").fetchone()
+            self.assertEqual(row, (credit_book.PRICES[self.model][0], 1000, 100, 10, 200, 20))
+
+    def test_broken_no_retry_redirect_and_secrets(self):
+        for body, code in ((self.stream(end=False), 200), (self.stream(self.secret), 200), (self.secret.encode(), 307),
+                           (self.stream().replace(self.model.encode(), b"unknown"), 200), (b"{}", 500)):
+            self.reply(body, code)
+            with self.page.step("audit", "opus") as step:
+                self.request(step, stream=True)
+                self.assertIn(b"403", self.request(step, stream=True))
+                self.assertNotIn(self.secret, step.error)
+                self.assertTrue(step.error)
+                self.up.assert_called_once()
+                size = len(self.up.return_value.request.call_args.args[2])
+                self.up.reset_mock()
+        self.assertEqual(self.page.state()["used"], credit.worst(self.model, 100, text_bytes=size) * 5 / credit.DOLLAR)
+        self.up.side_effect = OSError("x-api-key: " + self.secret)
+        with self.assertRaises(credit.Refused) as err: self.page.tiny()
+        self.assertNotIn(self.secret, str(err.exception))
+        self.assertIsNone(err.exception.__context__)
+
+    def test_month_end_and_forget(self):
+        with self.page.step("propose", "opus") as s:
+            self.assertRaises(credit.Refused, self.page.change, self.settings | {"expires": str(self.month + trio.dt.timedelta(days=1))})
+            with mock.patch.object(credit_book, "today", return_value=self.month.toordinal()):
+                self.assertTrue(self.page.state()["expired"])
+                self.assertIn(b"403", self.request(s))
+                self.assertRaises(credit.Refused, self.page.tiny)
+                self.page.change(self.settings | {"expires": str(self.month + trio.dt.timedelta(days=30))})
+                self.assertFalse(self.page.state()["expired"])
+        self.page.forget()
+        self.assertRaises(credit.Refused, self.page.tiny)
+        self.up.assert_not_called()
+
+    def test_simultaneous_at_the_last_cent(self):
+        self.page.change(self.settings | {"limit": 3})
+        # Spend $0.003. Six steps now fit by history. Of the $0.999 requests
+        # two fit straight away and one only once the other steps let go.
+        with self.page.step("audit", "opus") as s:
+            self.reply({"type": "message", "model": self.model, "stop_reason": "end_turn",
+                        "usage": {"input_tokens": 750, "output_tokens": 0}})
+            self.assertIn(b"200 OK", self.request(s))
+        q = self.body | {"max_tokens": credit.OUTPUT, "inference_geo": "global", "service_tier": "standard_only"}
+        pad = 42955 - credit_book.EXTRA - len(json.dumps(q, separators=(",", ":")))
+        q["messages"][0]["content"] += "x" * pad
+        self.up.reset_mock()
+        self.up.side_effect = OSError("cut off")
+        gate = threading.Barrier(6)
+        def one(i):
+            account = credit.Account(self.home, self.secret)
+            with account.step("audit", "opus") as s:
+                gate.wait(timeout=10)
+                with self.assertRaises(credit.Refused):
+                    s.send(credit.MESSAGES, q, {}, lambda _: None)
+                state = account.state()
+                self.assertLessEqual(state["used"] + state["held"], 3)
+                gate.wait(timeout=10)
+                return s.error
+        with trio.cf.ThreadPoolExecutor(6) as pool:
+            errors = list(pool.map(one, range(6)))
+        self.assertEqual(errors.count(credit_book.LOW), 4)
+        self.assertEqual(self.up.call_count, 2)  # the other four still held their shares
+        with self.page.step("audit", "opus") as s, self.assertRaises(credit.Refused):
+            s.send(credit.MESSAGES, q, {}, lambda _: None)
+        self.assertEqual((self.page.state()["used"], self.page.state()["left"]), (3, 0))
+        self.assertRaises(credit.Refused, self.page.tiny)
+        self.assertEqual(self.up.call_count, 3)
+
+    def test_step_fits_but_its_next_request_does_not(self):
+        self.page.change(self.settings | {"limit": 9.05})
+        with self.page.step("audit", "opus") as s:
+            self.reply({"type": "message", "model": self.model, "stop_reason": "end_turn",
+                        "usage": {"input_tokens": 2000, "output_tokens": 2}})
+            self.assertIn(b"200 OK", self.request(s))
+            self.assertIn(b"403", self.request(s, max_tokens=credit.OUTPUT, messages=[{"role": "user", "content": [{"type": "image"}]}]))
+            self.assertEqual(s.error, credit_book.LOW)
+            self.up.assert_called_once()
+
+
+class CreditSteps(Base):
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, self.env)
+        env.start()
+        self.addCleanup(env.stop)
+        self.page = credit.Account(trio.home())
+        self.secret = trio.secrets.token_hex(28)
+        self.page.change({"key": self.secret, "expires": str(trio.dt.date.today() + trio.dt.timedelta(days=2)), "research": True})
+        self.s = trio.Study(self.d)
+        self.s.step("propose")
+        self.folder = self.s.copy("claude-propose")
+        self.rows = {"claude": [{"name": "5-hour", "left": 0, "resets": time.time() + 500}]}
+
+    def pending(self, repair=False):
+        s = self.s
+        fault = {"id": "c1-K1", "text": "old", "place": "a.py", "when": "always", "round": 1, "pass": 1, "by": "gpt"}
+        gone = {"id": fault["id"], "is": "gone", "kind": "unused", "why": "removed", "check": "grep"}
+        data = trio.clean.read(s.meta) | {"new": [fault], "pending": {fault["id"]: {"gone": gone}}}
+        if repair:
+            s.commit("edits by hand")
+            folder = s.copy("gpt-repair")
+            (folder / "b.py").write_text("print(2)\n")
+            ref = s.capture(folder, "repair")
+            data["new"].append(fault | {"id": "c1-K2", "place": "b.py"})
+            data["pending"]["c1-K2"] = {"ref": ref, "out": {"faults": [{"id": "c1-K2", "how": "fixed"}], "recounts": []}}
+        trio.later.save(trio, s, data)
+
+    def checks(self, answer, rows):
+        text, s, place = io.StringIO(), self.s, trio.clean.place
+        @contextlib.contextmanager
+        def link(kind, model, probe=False):
+            self.assertEqual((kind, model), ("check-gpt", "opus"))
+            yield ({"ready": True} if probe else {"model": credit.MODELS["opus"]}, lambda: None)
+        def now(T, s, patient, **kw):
+            place(T, s, False, **kw)
+        with contextlib.redirect_stdout(text), mock.patch.object(trio, "FEED", s.meta / "feed.jsonl"), mock.patch.object(
+                credit_link, "channel", True), mock.patch.object(credit_link, "ask", link), mock.patch.object(
+                trio.clean, "place", now), mock.patch.object(trio, "readings", side_effect=rows), mock.patch.object(
+                trio, "nests", return_value=True), mock.patch.object(importlib.util, "find_spec", return_value=True), mock.patch.object(
+                trio, "ask_ai", side_effect=answer) as ask:
+            trio.clean.go(trio, s, check=True)
+        self.assertNotIn(self.secret, text.getvalue())
+        return ask, text.getvalue()
+
+    def test_credit_first_for_both_checks(self):
+        self.pending(repair=True)
+        def answer(ai, cfg, folder, task, need, minutes, poll, used, paid):
+            self.assertEqual(ai, "claude")
+            board = trio.clean.board(trio, self.s, True)
+            self.assertIn("credit", board["run"]["says"])
+            self.assertIn("credit", board["now"]["says"])
+            paid[0]["counts"] = [5, 10, 15, 20, 25]
+            used.update(models=["alias"], tokens={"in": 1})
+            if need == "faults":
+                return {"faults": [{"id": "c1-K1", "right": True}]}
+            return {"verdict": "pass", "faults": [{"id": "c1-K2", "fixed": True}]}
+        ask, _ = self.checks(answer, AssertionError("checks need no Claude plan reading"))
+        self.assertEqual(ask.call_count, 2)
+        self.assertEqual([f["state"] for f in self.s.known()], ["gone", "fixed"])
+        self.assertEqual([(x["kind"], x["credit"]) for x in self.s.conversation()], [("sortcheck", True), ("recheck", True)])
+        data = trio.clean.read(self.s.meta)
+        self.assertEqual([data[k][i]["checked"] for k, i in [("gone", "c1-K1"), ("fixed", "c1-K2")]], ["claude"] * 2)
+        run = data["runs"][-1]
+        self.assertIn("credit for 2 checks", trio.clean.report(run, self.s.known())["says"])
+        for p, u, phase in zip(run["passes"], trio.usage(), ("sortcheck", "recheck"), strict=True):
+            self.assertEqual((u["step"], u["model"], u["credit"]), (phase, credit.MODELS["opus"], True))
+            self.assertEqual(u["tokens"], {"in": 50, "fresh": 5, "writes": 25, "five": 10, "hour": 15, "cached": 20, "out": 25})
+            self.assertEqual(p["step"]["tokens"], u["tokens"])
+
+    def test_paid_check_refused_uses_only_an_eligible_plan(self):
+        self.pending()
+        def rows(ais, age=0):
+            return {a: [{"name": name, "left": 0 if a == "claude" else 100, "resets": None}
+                        for name in ("5-hour", "Week")] for a in ais}
+        self.s.switch("gemini", False)
+        ask, text = self.checks(credit.Refused(credit_book.LOW), rows)
+        self.assertEqual((ask.call_count, text.count(credit_book.LOW)), (1, 1))
+        self.assertEqual(self.s.known()[0]["state"], "open")
+        self.assertTrue(trio.clean.read(self.s.meta)["pending"])
+        self.assertTrue(trio.usage()[-1]["credit"])
+        self.s.switch("gemini", True)
+        ask, _ = self.checks([credit.Refused(credit_book.LOW), {"faults": [{"id": "c1-K1", "right": True}]}], rows)
+        self.assertEqual([(c.args[0], "paid" in c.kwargs) for c in ask.call_args_list], [("claude", True), ("gemini", False)])
+        self.assertEqual(self.s.known()[0]["gone"]["checked"], "gemini")
+        self.assertNotIn("credit", trio.usage()[-1])
+
+    def test_paid_check_falls_back_to_claudes_plan_once(self):
+        self.pending()
+        def full(ais, age=0):
+            return {a: [{"name": n, "left": 95, "resets": None} for n in ("5-hour", "Week")] for a in ais}
+        def answer(ai, cfg, folder, task, need, minutes, poll, used, paid=None):
+            self.assertEqual(ai, "claude")
+            if paid:
+                used["tokens"] = {"in": 30}
+                (folder / "stray").touch()
+                raise credit.Refused(credit.REFUSED)
+            self.assertFalse((folder / "stray").exists())
+            self.assertFalse(used)
+            return {"faults": [{"id": "c1-K1", "right": True}]}
+        ask, text = self.checks(answer, full)
+        self.assertEqual([bool(c.kwargs.get("paid")) for c in ask.call_args_list], [True, False])
+        self.assertEqual(text.count(credit.REFUSED), 1)
+        self.assertEqual(self.s.known()[0]["gone"]["checked"], "claude")
+        step, = self.s.steps
+        self.assertFalse(step.get("credit") or step.get("tokens"))
+
+    def test_only_checks_of_gpt_may_use_check_credit(self):
+        with mock.patch.object(credit_link, "channel", True), mock.patch.object(credit_link, "ask") as link, mock.patch.object(
+                trio, "ask_ai", return_value={"faults": []}), mock.patch.object(trio, "say"):
+            for mode in ("", "alone", "check"):
+                self.s.cleaning = {"mode": mode}
+                for step in trio.clean.STEPS:
+                    self.s.step(step)
+                    for ai in trio.AIS:
+                        if mode == "check" and step in ("recheck", "sortcheck") and ai == "claude":
+                            continue
+                        self.s.call(ai, self.folder, "task", "faults")
+                        with self.assertRaises(trio.clean.Cut):
+                            self.s.call(ai, self.folder, "task", "faults", check_gpt=True)
+            link.assert_not_called()
+
+    def test_clean_starters_pass_only_the_channel(self):
+        self.pending()
+        link, other = socket.socketpair()
+        page = trio.Page(self.d)
+        page.credit = types.SimpleNamespace(link=link)
+        def left(ais, age=0):
+            return {a: [{"name": n, "left": 90 if a == "gpt" else 0, "resets": None}
+                        for n in ("5-hour", "Week")] for a in ais}
+        with link, other, mock.patch.object(credit_link, "channel", link), mock.patch.object(
+                trio.Study, "credit_ready", return_value=True) as ready, mock.patch.object(
+                trio, "readings", side_effect=left), mock.patch.object(trio.subprocess, "Popen") as start:
+            page.start(self.s, "clean", "--check")
+            night = {"since": time.time(), "until": time.time() + 7200, "clean": [str(self.d)]}
+            self.assertTrue(trio.Night().tidy(night, set()))
+            self.s.pause()
+            self.s.set_option("alone", True)
+            trio.Night().keep_clean(set(), trio.work() | {"on": True})
+            self.assertEqual(start.call_count, 3)
+            for call in start.call_args_list:
+                self.assertEqual(call.args[0][-2:], credit_link.args(link))
+                self.assertEqual(call.kwargs["pass_fds"], (link.fileno(),))
+                self.assertNotIn(self.secret, str(call))
+            ready.assert_called_with("check-gpt", "opus", quiet=True)
+            self.s.switch("claude", False)
+            self.assertIsNone(trio.later.checker(trio, self.s, 0, True, True))
+            self.s.switch("claude", True)
+            ready.return_value = False
+            self.assertFalse(trio.later.checker(trio, self.s, 0, False))
+
+    def test_waiting_for_credit_says_why_without_repeating_it(self):
+        self.pending()
+        self.s.pause()
+        self.s.set_option("alone", True)
+        with mock.patch.object(credit_link, "channel", True), mock.patch.object(
+                credit_link, "ask", side_effect=credit.Refused(credit_book.LOW)), mock.patch.object(
+                trio, "readings", return_value={}), mock.patch.object(trio, "say") as say:
+            for _ in range(2):
+                pick = trio.idle.next_(trio, [str(self.d)], None, {}, only=True)
+                self.assertIsNone(pick["path"])
+                self.assertIn(credit_book.LOW, pick["why"])
+            say.assert_not_called()
+            for _ in range(2):
+                self.assertIsNone(trio.later.checker(trio, self.s, 0, False, requested=True))
+            say.assert_called_once()
+            self.assertIn(credit_book.LOW, say.call_args.args[0])
+
+    def test_home_shows_only_the_credit_line(self):
+        home, studio = trio.Home(None), mock.Mock()
+        home.credit = self.page
+        home.limits.refresh = mock.Mock()
+        studio.front.return_value = {"needs": [], "latest": []}
+        def line():
+            out = home.front({"/api/studio": studio})
+            self.assertNotIn(self.secret, str(out))
+            return [x["credit"] for x in out["left"] if "credit" in x]
+        self.page.forget()
+        self.assertEqual(line(), [])
+        self.page.change({"expires": "2099-01-03", "key": self.secret, "research": True})
+        self.assertEqual(line(), ["Claude credit: $0.00 of $90 used, until 3 January"])
+        with self.page.step("audit", "opus") as step:
+            self.page.book.debit(step.number, 12_400_000_000)
+        self.page.forget()
+        self.assertEqual(line(), ["Claude credit: $12.40 of $90 used, until 3 January"])
+        html = (SRC.parent / "home.html").read_text()
+        self.assertIn('el("p", x.credit', html)
+        self.assertNotIn("Repair checks will be available later", html)
+
+    def test_paid_step_and_fallback_after_request_refused(self):
+        @contextlib.contextmanager
+        def link(kind, model, probe=False):
+            self.assertEqual((kind, model), ("propose", "opus"))
+            yield ({"ready": True} if probe else {"model": credit.MODELS["opus"], "counts": [10, 2, 3, 5, 6]}, lambda: None)
+        with mock.patch.object(credit_link, "channel", True), mock.patch.object(credit_link, "ask", link), mock.patch.object(
+                trio, "readings", return_value=self.rows), mock.patch.object(trio, "nests", return_value=True), mock.patch.object(
+                importlib.util, "find_spec", return_value=True), mock.patch.object(trio, "say"), mock.patch.object(trio, "ask_ai") as ask:
+            ask.return_value = {"title": "idea"}
+            self.assertEqual(self.s.call("claude", self.folder, "task", "title"), {"title": "idea"})
+            self.assertTrue(trio.usage()[-1]["credit"])
+            step = self.s.steps[-1]
+            self.assertTrue(step["credit"])
+            self.assertEqual(step["model"], trio.usage()[-1]["model"])
+            self.assertEqual(step["tokens"], {"in": 20, "cached": 5, "fresh": 10, "five": 2, "hour": 3, "writes": 5, "out": 6})
+            self.assertEqual(step["tokens"], trio.usage()[-1]["tokens"])
+            self.assertEqual(self.s.used["claude"], credit.MODELS["opus"])
+            self.assertTrue(ask.call_args.kwargs["paid"])
+            ask.reset_mock()
+            ask.side_effect = [credit.Refused(credit.REFUSED), {"title": "plan"}]
+            def reset(ready, why):
+                self.assertFalse(ready())
+                self.rows["claude"][0]["left"] = 100
+                self.assertTrue(ready())
+            with mock.patch.object(self.s, "hold", side_effect=reset):
+                self.assertEqual(self.s.call("claude", self.folder, "task", "title"), {"title": "plan"})
+            self.assertEqual(["paid" in c.kwargs for c in ask.call_args_list], [True, False])
+            self.assertNotIn("credit", trio.usage()[-1])
+
+    def test_missing_package_and_refusal_keep_the_step(self):
+        text = io.StringIO()
+        with contextlib.redirect_stdout(text), mock.patch.object(credit_link, "channel", True), mock.patch.object(
+                trio, "readings", return_value=self.rows), mock.patch.object(credit_link, "ask") as ask:
+            ask.return_value.__enter__.return_value = ({"ready": True}, None)
+            with mock.patch.object(importlib.util, "find_spec", return_value=None):
+                for _ in range(2):
+                    self.assertEqual(self.s.call("claude", self.folder, trio.PROPOSE, "title")["title"], "Alpha")
+            ask.side_effect = credit.Refused(credit_book.LOW)
+            self.assertEqual(self.s.call("claude", self.folder, trio.PROPOSE, "title")["title"], "Alpha")
+            ask.reset_mock()
+            for phase in ("work", "fix", "repair", "audit"):
+                self.s.step(phase)
+                self.s.call("claude", self.folder, trio.PROPOSE, "title")
+            self.s.step("propose")
+            self.rows["claude"][0]["left"] = .1
+            self.s.call("claude", self.folder, trio.PROPOSE, "title")
+            ask.assert_not_called()
+        self.assertEqual((text.getvalue().count("SDK is missing"), text.getvalue().count(credit_book.LOW)), (1, 1))
+        self.assertNotIn(self.secret, text.getvalue())
+        self.assertTrue(all(c["argv"][1] == "-p" for c in self.calls()))
+
+    def test_budget_keeps_week_and_small_remainders(self):
+        def blocked():
+            def hold(ready, why):
+                return "" if ready() else why()
+            with mock.patch.object(self.s, "hold", side_effect=lambda ready, why: messages.append(hold(ready, why))):
+                messages = []
+                self.s.budget()
+            return messages[0]
+        with mock.patch.object(credit_link, "channel", True), mock.patch.object(trio, "usual_drop", return_value=8), mock.patch.object(
+                self.s, "credit_ready", return_value=True) as ready, mock.patch.object(trio, "readings", return_value=self.rows), mock.patch.object(trio, "say"):
+            self.assertEqual(blocked(), "")
+            self.assertTrue(self.s.wait_for_plan)
+            self.plan({"claude": 20, "gpt": 0, "gemini": 0})
+            self.rows["claude"].append({"name": "Week", "left": 1, "resets": None})
+            self.assertIn("week", blocked())
+            self.rows["claude"].pop()
+            self.rows["claude"][0]["left"] = .1
+            self.assertIn("5-hour", blocked())
+            self.rows["claude"][0]["left"] = 0
+            ready.return_value = False
+            self.assertIn("5-hour", blocked())
+
+    def starter(self, cage):
+        fake = r"""
+import json, os, sys
+from types import SimpleNamespace
+class ClaudeAgentOptions(SimpleNamespace): pass
+class SystemMessage(SimpleNamespace): pass
+class AssistantMessage(SimpleNamespace): pass
+class ResultMessage(SimpleNamespace): pass
+class ToolUseBlock(SimpleNamespace): pass
+class TextBlock(SimpleNamespace): pass
+async def query(*, prompt, options):
+    a = options
+    assert a.model == "claude-opus-5-6" and a.permission_mode == "acceptEdits"
+    assert a.strict_mcp_config and a.setting_sources == ["user"] and a.extra_args == {"permission-prompts": "none"}
+    assert a.disallowed_tools == ["WebSearch"] and a.allowed_tools == ["WebFetch"]
+    assert a.tools == {"type":"preset","preset":"claude_code"}
+    assert a.env["ANTHROPIC_AUTH_TOKEN"] == "one-step" and a.env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:1234"
+    assert a.cwd == os.getcwd() and os.path.isfile("_trio/TASK.md")
+    assert not any(k in os.environ for k in ("ANTHROPIC_API_KEY","ANTHROPIC_AUTH_TOKEN","ANTHROPIC_BASE_URL","OPENAI_API_KEY"))
+    assert "one-step" not in repr(sys.argv)
+    assert json.loads(a.settings)["sandbox"] == {"enabled":True,"allowUnsandboxedCommands":False,"failIfUnavailable":True,"autoAllowBashIfSandboxed":True}
+    if "PAGE_PID" in os.environ:
+        for name in ("mem", "environ", "fd/0", "root"):
+            assert not os.access("/proc/" + os.environ["PAGE_PID"] + "/" + name, os.R_OK)
+    yield SystemMessage(subtype="init",data={"session_id":"abc"})
+    yield AssistantMessage(model=a.model,content=[TextBlock(text="checking"),ToolUseBlock(name="Read",input={"path":"file"})],parent_tool_use_id=None)
+    yield ResultMessage(session_id="abc",result='{"title":"answer"}',is_error=False,usage={"input_tokens":10,"output_tokens":2})
+"""
+        (self.ctl / "claude_agent_sdk.py").write_text(fake)
+        original = trio.run_cli
+        def start(ai, cmd, folder, env, minutes, *more, **kw):
+            self.assertFalse(set(trio.KEYS) & set(env))
+            self.assertNotIn(self.secret, str((cmd, env, kw)))
+            self.assertEqual((ai, minutes, folder), ("claude", 1, self.folder))
+            for flag in ("--unshare-pid", "--proc", "--die-with-parent", "--tmpfs"): self.assertIn(flag, cmd)
+            self.assertNotIn("one-step", str(cmd))
+            env["PYTHONPATH"] = str(self.ctl)
+            if cage:
+                env["PAGE_PID"] = str(os.getpid())
+            else:
+                cmd = cmd[cmd.index("--") + 1:]  # exercise the actual starter separately from bubblewrap
+            return original(ai, cmd, folder, env, minutes, *more, **kw)
+        cfg, used = self.s.choice("claude"), {}
+        paid = ({"port": 1234, "ticket": "one-step", "model": credit.MODELS["opus"]}, lambda: None)
+        with mock.patch.object(trio, "NESTS", [True]), mock.patch.object(trio, "run_cli", side_effect=start), mock.patch.object(
+                trio, "FEED", self.ctl / "feed"), mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "stripped"}):
+            result = trio.ask_ai("claude", cfg, self.folder, "ask", "title", 1, used=used, paid=paid)
+        self.assertEqual((result["title"], used["model"], used["tokens"]["in"]), ("answer", "claude-opus-5-6", 10))
+        self.assertIn("> Read", (self.ctl / "feed").read_text())
+        self.assertNotIn(self.secret, repr((result, used)))
+        for f in self.t.rglob("*"):
+            if f.is_file() and not f.is_symlink(): self.assertNotIn(self.secret.encode(), f.read_bytes())
+
+    def test_starter_with_fake_package(self):
+        self.starter(False)
+
+    def test_page_hidden_from_cage(self):
+        if not trio.nests(): self.skipTest("bubblewrap cannot nest here")
+        self.starter(True)
 
 
 class Apart(Base):
@@ -1046,6 +1705,13 @@ class Loop(Base):
         self.assertEqual([f["state"] for f in s.known()], ["open", "fixed"]); self.assertIn("no longer fits", b["rows"]["r1-K1"]["says"])
         self.assertEqual((self.d / "src/tool.py").read_text(), "by hand\n"); self.assertNotIn("tool.py", (self.ctl / "repair-diff").read_text())
 
+    def test_a_cut_off_step_does_not_work_on_in_the_next_part(self):
+        story = view.Story()
+        for x in ({"step": "sort", "part": "Clean-up, 1", "text": ""}, {"text": "claude: working with opus"},
+                  {"step": "sort", "part": "Clean-up with GPT alone, 2", "text": ""}, {"text": "gpt: working with x"}):
+            story.add({"who": "trio", "t": 1, "at": "10:00"} | x)
+        self.assertEqual([a for a, x in story.ai.items() if x["working"]], ["gpt"])
+
     def test_alone_after_a_stop(self):
         s = self.faulty("one", "two"); s.pause(); s.set_option("alone", True)
         self.say_(repairs={"r1-K2": {"write": {"src/other.py": "ok\n"}}})
@@ -1244,7 +1910,16 @@ class Loop(Base):
     def test_step_tokens_are_numbers_only(self):
         def of(*ds):
             got = {}; [trio.add_tokens(got, d) for d in ds]; return got.get("tokens")
-        self.assertEqual(of({"type": "result", "usage": {"input_tokens": 10, "cache_read_input_tokens": 80, "cache_creation_input_tokens": 5, "output_tokens": 7}}), {"in": 95, "cached": 80, "out": 7})
+        u = {"input_tokens": 10, "cache_read_input_tokens": 80, "cache_creation_input_tokens": 5, "output_tokens": 7}
+        self.assertEqual(of({"type": "result", "usage": u}), {"in": 95, "fresh": 10, "writes": 5, "cached": 80, "out": 7})
+        u["cache_creation"] = {"ephemeral_5m_input_tokens": 2, "ephemeral_1h_input_tokens": 3}
+        self.assertEqual(of({"type": "result", "usage": u}, {"type": "result", "usage": {"input_tokens": 1}}),
+                         {"in": 96, "fresh": 11, "writes": 5, "five": 2, "hour": 3, "cached": 80, "out": 7})
+        mixed = of({"type": "result", "usage": u}, {"type": "result", "usage": {"cache_creation_input_tokens": 2}})
+        self.assertEqual(mixed, {"in": 97, "fresh": 10, "writes": 7, "cached": 80, "out": 7})
+        old = {"tokens": {"in": 12, "cached": 6, "out": 2}}
+        trio.add_tokens(old, {"type": "result", "usage": {"cache_creation_input_tokens": 1}})
+        self.assertEqual((old["tokens"]["in"], old["tokens"]["writes"]), (13, 1))
         g = {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 60, "output_tokens": 9}}; self.assertEqual(of(g, g), {"in": 200, "cached": 120, "out": 18})
         self.assertIsNone(of({"type": "result", "result": "text"}, {"type": "assistant", "usage": {"input_tokens": 3}}, {"type": "result", "result": {"response": "x"}})); self.assertEqual(of({"type": "result", "usage": {"input_tokens": "secret", "output_tokens": True}}), {"in": 0, "cached": 0, "out": 0})
 
@@ -1349,6 +2024,38 @@ class Web(Base):
         if key is not None: h["X-Trio-Key"] = key or self.key
         c.request(m, path, json.dumps(body) if body else None, h); r = c.getresponse(); t = r.read().decode(); c.close()
         return r.status, t
+
+    def test_round_can_only_ask_for_its_own_ticket(self):
+        secret, link = trio.secrets.token_hex(30), self.srv.credit.link
+        save = {"do": "save", "expires": str(trio.dt.date.today() + trio.dt.timedelta(days=10)), "key": secret, "research": True}
+        self.assertEqual(self.req("POST", "/credit", save)[0], 200)
+        code = """
+import credit_link, sys, os, json, http.client
+credit_link.inherit(int(sys.argv[-1]))
+assert not os.get_inheritable(credit_link.channel.fileno())
+with credit_link.ask("work", "opus") as (denied, check):
+    assert not denied
+with credit_link.ask("audit", "opus") as (data, check):
+    assert set(data) == {"model","ticket","port"}
+    c = http.client.HTTPConnection("127.0.0.1", data["port"], timeout=5)
+    body = {"messages": [{"role":"user","content":"test"}],"max_tokens":5,"model":data["model"]}
+    c.request("POST","/v1/messages",json.dumps(body),{"Authorization":"Bearer "+data["ticket"],"Content-Type":"application/json"})
+    r = c.getresponse()
+    assert r.status == 200
+    print(r.read(),os.environ,sys.argv)
+"""
+        with mock.patch.object(credit, "upstream") as up:
+            answer = io.BytesIO(json.dumps({"type": "message", "model": credit.MODELS["opus"], "stop_reason": "end_turn",
+                                            "usage": {"input_tokens": 2, "output_tokens": 1}}).encode())
+            answer.status = 200
+            up.return_value.getresponse.return_value = answer
+            p = subprocess.run([sys.executable, "-c", code, *credit_link.args(link)], cwd=SRC.parent, env=self.env,
+                               **credit_link.child(link), capture_output=True, timeout=15)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertNotIn(secret.encode(), p.stdout + p.stderr)
+            up.assert_called_once()
+            self.until(lambda: not self.srv.credit.live)
+            self.assertEqual(self.srv.credit.state()["by"], {"audit": .000028})
 
     @unittest.skipUnless(os.environ.get("TRIO_TEST_BROWSER"), "needs a folder with node and chrome-headless-shell")
     def test_by_hand_buttons_in_a_browser(self, without=False):
@@ -1612,18 +2319,28 @@ class Web(Base):
             try: return look()
             except (OSError, http.client.HTTPException): return None
         paid = lambda: json.loads(self.req("GET", "/api/studio")[1])["google"]["on"]; self.assertFalse(paid()); self.assertEqual(self.req("POST", "/api/studio", {"do": "google", "key": secret + "!", "limit": 5})[0], 400); r = self.req("POST", "/api/studio", {"do": "google", "key": secret, "limit": 5}); self.assertEqual((r[0], paid()), (200, True)); self.assertNotIn(secret, r[1])
+        api = trio.secrets.token_hex(30)
+        settings = {"do": "save", "expires": str(trio.dt.date.today() + trio.dt.timedelta(days=10)), "key": api, "limit": 72}
+        self.assertEqual(self.req("POST", "/credit", settings)[0], 200)
         (self.ctl / "hang-gpt").touch(); self.req("POST", "/do", {"do": "pitch"}); kid = self.kid("gpt"); self.assertFalse(look()["update"])
         (self.t / "page.html").write_text((self.t / "page.html").read_text().replace("<title>Trio", "<title>Newer")); self.assertTrue(look()["update"])
         good = (self.t / "view.py").read_text(); (self.t / "view.py").write_text("oops("); self.assertEqual(self.req("POST", "/do", {"do": "load-new"})[0], 400); self.assertTrue(look()["busy"]); (self.t / "view.py").write_text(good)
         self.assertEqual(self.req("POST", "/do", {"do": "load-new"})[0], 200); time.sleep(0.6)
         self.assertFalse(self.until(tries)["update"]); self.assertIn("<title>Newer", self.req("GET", "/studies", key=None, cookie=cookie)[1])
         self.assertTrue(look()["busy"]); self.assertTrue(alive(kid))
-        self.assertTrue(paid())  # the new version has the key, by a pipe and not by a file
+        self.assertTrue(paid())
+        state = self.req("GET", "/credit")[1]
+        self.assertNotIn(api, state)
+        self.assertEqual((json.loads(state)["on"], json.loads(state)["limit"]), (True, 72))
+        self.assertNotIn(api, Path(f"/proc/{p.pid}/cmdline").read_text())
         self.assertNotIn(self.key, Path(f"/proc/{p.pid}/cmdline").read_text()); self.assertNotIn(secret, Path(f"/proc/{p.pid}/cmdline").read_text())
         for f in ("environ", "mem"): self.assertRaises(PermissionError, Path(f"/proc/{p.pid}/{f}").read_bytes)
         for x in ("/", "/studio", "/look?from=-1", "/api/studio", "/api/studio?key=1", "/api/studio?google=1", "/studies"): self.assertNotIn(secret, self.req("GET", x)[1])
         p.send_signal(signal.SIGHUP); p.wait(40); self.until(lambda: not alive(kid))  # closing the window still stops them
-        self.assertNotIn(secret, p.stdout.read()); self.assertFalse([f for f in self.t.rglob("*") if f.is_file() and not f.is_symlink() and secret.encode() in f.read_bytes()])
+        output = p.stdout.read()
+        for value in (api, secret):
+            self.assertNotIn(value, output)
+            self.assertFalse([f for f in self.t.rglob("*") if f.is_file() and not f.is_symlink() and value.encode() in f.read_bytes()])
 
     def test_every_step_can_be_shown(self):
         """Each step that the program can be in has its page: a new one must not leave the page empty."""

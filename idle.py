@@ -95,9 +95,9 @@ def next_(T, order, last, done, skip=(), only=False, beside=0):
                     continue
                 some = True
                 if T.later.enabled(s) and T.later.todo(s, data, small) and T.later.gpt(T, s, beside) or (
-                        T.later.waiting(s, data) and T.later.checker(T, s, beside, True)):
+                        T.later.waiting(s, data) and T.later.checker(T, s, beside, True, quiet=True)):
                     return {"path": path, "do": do, "asks": asks, "why": "", "later": True, "small": small}
-                low = low or f"{s.name} waits for the AIs to have enough left."
+                low = low or f"{s.name} waits for the AIs to have enough left. {s.credit_notice}".rstrip()
                 continue
         some = True
         ais, why = pair(T, s)

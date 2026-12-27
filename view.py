@@ -176,7 +176,7 @@ class Story:
         self.proposals = {}  # what each AI handed in as its idea for this round
         self.waves = set()
         for a in self.ai.values():
-            a.update(todo=None, trouble="", doing=None)
+            a.update(working=False, todo=None, trouble="", doing=None)  # one that was cut off never said that it stopped
         if part:
             self.go("propose", at)
 

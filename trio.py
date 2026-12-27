@@ -3,7 +3,8 @@
 
 Drives the three vendors' own command-line tools (claude, codex, agy), signed in
 with your subscriptions. Common API keys are removed from the environment.
-Check saved logins and disable paid overages. Python 3.11+, standard library only.
+Check saved logins and disable paid overages. Python 3.11+. Only optional Claude
+credit steps need the Python Agent SDK.
 
   trio.py doctor                   check the three tools are installed and answer
   trio.py init DIR [--from REPO]   start a study (REPO: a folder or a git URL)
@@ -29,7 +30,10 @@ import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
 import app as trio_app
 import byhand
+import claude_step
 import clean
+import credit
+import credit_link
 import front
 import idle
 import inwords
@@ -634,6 +638,10 @@ class Unavailable(Exception):
     """This AI could not give a usable answer right now."""
 
 
+class TimedOut(Unavailable):
+    """The time for this step is up, including any fallback."""
+
+
 class Blocked(Unavailable):
     """An AI that answers, but could not open a file or run a command. Nothing that it says about the work counts."""
 
@@ -693,9 +701,7 @@ def command(ai, cfg, last, prompt=ASK, session=None, *, planning=False, apps=Non
     `apps` is for a maker of Trio Studio: the only connected apps that it may use, mostly none."""
     m, e = cfg["model"], cfg["effort"]
     if ai == "claude":
-        settings = {"sandbox": {"enabled": True, "failIfUnavailable": True,
-                                "autoAllowBashIfSandboxed": True,
-                                "allowUnsandboxedCommands": False}}
+        settings = {"sandbox": claude_step.SANDBOX}
         cmd = ["claude", "-p", prompt, "--model", m, "--effort", e,
                "--output-format", "stream-json", "--verbose",
                "--permission-mode", "acceptEdits", "--permission-prompts", "none",
@@ -745,6 +751,11 @@ def scratch_space(tmp, folder, last):
             cmd += ["--bind", str(p), str(p)]
     # its /tmp also stays at its real place: Codex looks up where /tmp comes from, and makes its own sandbox's folders there
     return cmd + ["--tmpfs", str(base), "--bind", str(tmp), str(tmp), "--bind", str(last), str(last), "--chdir", str(folder), "--"]
+
+
+def sdk():
+    """The Python Agent SDK in a folder of its own, for steps on Claude credit."""
+    return home() / "tools" / claude_step.SDK
 
 
 NESTS = []  # whether a sandbox works inside another one here. Asked once
@@ -854,20 +865,42 @@ def read_event(ai, d, got):
     return None
 
 
+def add_counts(got, counts):
+    total = got.setdefault("tokens", {})
+    for k, v in counts.items():
+        total[k] = total.get(k, 0) + v
+    if "writes" in total:
+        total["fresh"] = total["in"] - total["cached"] - total["writes"]
+        if total.get("five", 0) + total.get("hour", 0) != total["writes"]:
+            # At least one answer gave only a combined count.
+            total.pop("five", None)
+            total.pop("hour", None)
+
+
 def add_tokens(got, d):
-    """What a step used, as the tool itself reports it when it ends: {"in", "cached", "out"}. Only numbers."""
+    """Keep 'in' inclusive as before. Claude reports new input separately from reads and writes."""
     r = d.get("result")
     u = d.get("usage") or (r.get("usage") or r.get("stats") if isinstance(r, dict) else None)
     if d.get("type") not in ("result", "turn.completed") or not isinstance(u, dict):
         return
-    n = lambda *keys: next((u[k] for k in keys if isinstance(u.get(k), int) and not isinstance(u[k], bool)), 0)
+    n = lambda *keys: next((u[k] for k in keys if type(u.get(k)) is int and u[k] >= 0), 0)
     cached = n("cached_input_tokens", "cache_read_input_tokens", "cached_tokens", "cached")
-    all_ = n("input_tokens", "prompt_tokens", "input") + (cached + n("cache_creation_input_tokens") if "cache_read_input_tokens" in u else 0)
-    new, old = {"in": all_, "cached": cached, "out": n("output_tokens", "completion_tokens", "output")}, got.get("tokens") or {}
-    got["tokens"] = {k: v + old.get(k, 0) for k, v in new.items()}
+    fresh = n("input_tokens", "prompt_tokens", "input")
+    counts = {"in": fresh, "cached": cached, "out": n("output_tokens", "completion_tokens", "output")}
+    if "cache_read_input_tokens" in u or "cache_creation_input_tokens" in u or "cache_creation" in u:
+        split = u.get("cache_creation")
+        writes = n("cache_creation_input_tokens")
+        if isinstance(split, dict):
+            five, hour = (split.get(f"ephemeral_{t}_input_tokens", 0) for t in ("5m", "1h"))
+            if all(type(x) is int and x >= 0 for x in (five, hour)) and u.get("cache_creation_input_tokens", five + hour) == five + hour:
+                writes = five + hour
+                counts.update(five=five, hour=hour)
+        counts["writes"] = writes
+        counts["in"] += cached + writes
+    add_counts(got, counts)
 
 
-def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None):
+def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None, starter=None):
     """Run one step, writing what the AI does to the feed. `poll` can cut it short.
     `take` gets each line of the output as it is, and must not write it anywhere: it can hold a signed link.
     Returns what was read from the output, the exit code, and what poll() returned."""
@@ -879,6 +912,8 @@ def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None):
     def read(stream):
         for line in stream:
             try:
+                if starter:
+                    line = line.replace(starter["ticket"], "[removed]")
                 d = json.loads(line)
                 if take and isinstance(d, dict):
                     take(d)
@@ -891,17 +926,24 @@ def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None):
 
     with tempfile.TemporaryFile("w+") as err:
         p = subprocess.Popen(cmd, cwd=folder, env=env, text=True, errors="replace",
-                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
+                             stdin=subprocess.PIPE if starter else subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL if starter else err,
                              start_new_session=True)
-        reader = threading.Thread(target=read, args=(p.stdout,), daemon=True)
+        def watch():
+            with p.stdout:
+                read(p.stdout)
+        reader = threading.Thread(target=watch, daemon=True)
         reader.start()
         end, cut = time.time() + minutes * 60, None
         try:
+            if starter:
+                with contextlib.suppress(BrokenPipeError), p.stdin:
+                    p.stdin.write(json.dumps(starter))
             while p.poll() is None:
                 if QUIT.is_set():
                     raise SwitchedOff("trio was stopped")
                 if time.time() > end:
-                    raise Unavailable(f"took longer than {minutes} minutes")
+                    raise TimedOut(f"took longer than {minutes} minutes")
                 # A message waits until there is a conversation to go back to.
                 if cut := poll(bool(got["session"])):
                     break
@@ -938,7 +980,7 @@ def refused(error):
         r"(unknown|invalid|unsupported|unrecogni[sz]ed) (\w+ )?model", e) and not re.search(r"limit|quota|capacity|overloaded|busy|tempor", e))
 
 
-def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, used=None, *, rules=None, take=None):
+def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, used=None, *, rules=None, take=None, paid=None):
     """Give one AI a task in its folder. Returns its closing JSON, which has key `need`.
     `used` is a dict that gets the name of the model that answered, if the tool tells.
     poll() may return ("off", "") to stop it, or ("nudge", text) to tell it something."""
@@ -947,17 +989,31 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
     env = {k: v for k, v in os.environ.items() if k not in KEYS}
     prompt, session, tries = ASK, None, 0
     with own_scratch(folder, env) as (inside, tmp):
+        if paid:
+            if not inside or ai != "claude" or rules is not None:
+                raise credit.Refused("Trio cannot protect a Claude credit step here.")
+            inside = inside[:-1] + ["--unshare-pid", "--proc", "/proc", "--die-with-parent", "--"]
+            env = {k: v for k, v in env.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_", "PYTHON"))}
+            ticket, stopped = paid
         last = tmp / "last.txt"
-        while tries < (1 if rules is not None else 2):  # Studio has a fixed call budget
+        while tries < (1 if rules is not None or paid else 2):
             last.unlink(missing_ok=True)
             try:
-                cmd = command(ai, cfg, last, prompt, session, planning=rules is not None)
-                got, cut = run_cli(ai, inside + cmd, folder, env,
-                                   minutes, last, poll, *([take] if take else []))
+                if paid:
+                    cmd = [sys.executable, "-B", "-P", str(HERE / "claude_step.py"), str(sdk())]
+                    starter = ticket | {"effort": cfg["effort"], "session": session, "prompt": prompt, "output": credit.OUTPUT}
+                    got, cut = run_cli(ai, inside + cmd, folder, env, minutes, last,
+                                       lambda ready: poll(ready) or stopped(), starter=starter)
+                    if not cut:
+                        stopped()
+                else:
+                    cmd = command(ai, cfg, last, prompt, session, planning=rules is not None)
+                    got, cut = run_cli(ai, inside + cmd, folder, env,
+                                       minutes, last, poll, *([take] if take else []))
             except FileNotFoundError as e:
                 raise Unavailable(f"{e.filename} is not installed")
             if used is not None and got.get("tokens"):
-                used["tokens"] = {k: v + used.get("tokens", {}).get(k, 0) for k, v in got["tokens"].items()}
+                add_counts(used, got["tokens"])
             if used is not None and got.get("model"):
                 used["model"] = got["model"]
                 used["models"] = list(dict.fromkeys(
@@ -970,6 +1026,8 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
                 prompt, session = NUDGE.format(cut[1]), got["session"]
                 continue
             if got["error"]:
+                if paid:
+                    raise credit.Refused("The Claude credit step did not finish.")
                 if not session:
                     raise Unavailable(got["error"][-300:])
                 prompt, session = ASK, None  # could not go back to it: start the step again
@@ -2428,8 +2486,10 @@ class Night:
     def start(self, path, lane="turn", more=()):
         s = Study(path)
         with open(s.meta / "run.log", "w") as log:
+            link = credit_link.channel
             p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "run", path, "--rounds", "1"]
-                                 + ["--lane", lane, *more], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                                 + ["--lane", lane, *more, *credit_link.args(link)], stdin=subprocess.DEVNULL,
+                                 stdout=log, stderr=subprocess.STDOUT, start_new_session=True, **credit_link.child(link))
         self.kids[path], self.since[path] = (p, s.state["round"]), time.time()
         self.lanes[path] = lane
         end = time.time() + 5
@@ -2473,6 +2533,13 @@ class Night:
                     (s.meta / "next.json").unlink(missing_ok=True)
                     self.note(path=path, name=s.name, unfix=c["after"])
 
+    def start_clean(self, s, *args):
+        link = credit_link.channel
+        with open(s.meta / "run.log", "w") as log:
+            return subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "clean", str(s.dir),
+                                     *args, *credit_link.args(link)], stdin=subprocess.DEVNULL, stdout=log,
+                                    stderr=subprocess.STDOUT, start_new_session=True, **credit_link.child(link))
+
     def tidy(self, n, used):
         """Clean up the known faults of one study, if the person chose that for the time away. Called when no
         round can use this place now, or when the person wants one place kept for this. The study that had the fewest passes goes first."""
@@ -2483,15 +2550,18 @@ class Night:
             with contextlib.suppress(SystemExit, OSError, ValueError):
                 s = Study(path)
                 run = clean.started(T, s, n["since"], n.get("clean_small") is True)
-                if not s.busy() and not s.paused() and not run["why"] and not clean.why_not(T, s, run) and len(clean.able(T, s, len(used))) > 1 \
-                        and time.time() + lengths(s)[1] - lengths(s)[0] < n["until"]:
+                if s.busy() or s.paused() or run["why"] or clean.why_not(T, s, run):
+                    continue
+                if later.waiting(s, clean.read(s.meta)):
+                    ready = later.checker(T, s, len(used), False, quiet=True)
+                else:
+                    ready = len(clean.able(T, s, len(used))) > 1
+                if ready and time.time() + lengths(s)[1] - lengths(s)[0] < n["until"]:
                     by.append((len(run["passes"]), len(by), path))
         if not by or studio_goes_first() or queue() or crowded(len(used)):
             return False
         path = min(by)[2]
-        with open(Path(path) / ".trio" / "run.log", "w") as log:
-            p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "clean", path, "--night", str(n["since"]), *(["--small"] if n.get("clean_small") is True else [])],
-                                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        p = self.start_clean(Study(path), "--night", str(n["since"]), *(["--small"] if n.get("clean_small") is True else []))
         self.kids[path], self.lanes[path] = (p, time.time()), next(x for x in LANES if x not in used)
         self.tidying.add(path)
         self.since[path] = time.time()
@@ -2532,10 +2602,8 @@ class Night:
         if got["do"] == "fix":
             self.start(got["path"], free[0], ["--kept"])
         else:
-            with open(s.meta / "run.log", "w") as log:
-                small = ["--small"] if got.get("small", True) else []
-                p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "clean", got["path"], *small, "--kept", str(w.get("tidy_since") or 1)],
-                                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            small = ["--small"] if got.get("small", True) else []
+            p = self.start_clean(s, *small, "--kept", str(w.get("tidy_since") or 1))
             self.kids[got["path"]], self.lanes[got["path"]] = (p, time.time()), free[0]
             self.tidying.add(got["path"])
             self.since[got["path"]] = time.time()
@@ -2601,8 +2669,10 @@ class Night:
         rounds, which know nothing of it. No round is lost and none is started twice."""
         kids = {p: [k.pid, had] for p, (k, had) in self.kids.items()}
         os.set_inheritable(lock.fileno(), True)
+        if link := credit_link.channel:
+            link.set_inheritable(True)
         sys.stdout.flush()
-        os.execv(sys.executable, [sys.executable, "-u", os.path.abspath(__file__), "night", "--handed", json.dumps(
+        os.execv(sys.executable, [sys.executable, "-u", os.path.abspath(__file__), "night", *credit_link.args(link), "--handed", json.dumps(
             {"lock": lock.fileno(), "kids": kids, "lanes": self.lanes, "dry": self.dry, "since": self.since, "tidying": list(self.tidying), "kept_out": self.kept_out, "idle": self.idle})])
 
     def take_over(self, handed):
@@ -2833,6 +2903,7 @@ class Study:
         if not self.meta.is_dir():
             sys.exit(f"{self.dir} is not a study. Create it with: trio.py init {path}")
         self.used, self.steps, self.phase, self.guard = {}, [], "", threading.Lock()
+        self.credit_notice, self.wait_for_plan = "", False
         self.cfg = tomllib.loads((self.meta / "config.toml").read_text())
         self.state_file = self.meta / "state.json"
         self.state = json.loads(self.state_file.read_text())
@@ -2938,8 +3009,10 @@ class Study:
                {"at": now()[-5:], "t": round(time.time()), "who": "you", "to": to, "text": text})
 
     def talk(self, kind, who, to, data):
+        step = next((x for x in reversed(self.steps) if x["ai"] == who), {})
         append(self.meta / "talk.jsonl",
                message(kind, who, to, data) | {"at": now(), "part": self.part}
+               | ({"credit": True} if step.get("credit") else {})
                | ({"model": self.used[who]} if who in self.used else {}))
 
     def step(self, name):
@@ -3103,7 +3176,71 @@ class Study:
         tmp.write_text(json.dumps(all_, indent=1))
         tmp.replace(f)
 
-    def call(self, ai, folder, task, need, rest=True, easy=False):
+    def exhausted(self, rows):
+        """Only an empty five-hour window, never a small remainder or a weekly limit."""
+        return any(r["name"] == "5-hour" and r["left"] == 0 and
+                   (not r.get("resets") or r["resets"] > time.time()) for r in rows.get("claude", []))
+
+    def credit_ready(self, kind, model, quiet=False):
+        import importlib.util
+        if not credit_link.channel or not (home() / "credit.sqlite3").exists():
+            return False
+        try:
+            with credit_link.ask(kind, model, probe=True) as (info, _):
+                if not info:
+                    return False
+            if not (sdk() / "claude_agent_sdk").is_dir() and not importlib.util.find_spec("claude_agent_sdk"):
+                raise credit.Refused("The Claude Agent SDK is missing.")
+            if not nests():
+                raise credit.Refused("Trio cannot protect a Claude credit step here.")
+            return True
+        except (credit.Refused, OSError) as e:
+            why = str(e) if isinstance(e, credit.Refused) else credit.FAILED
+            if quiet:  # scheduler polls a fresh Study each time. Show the reason where it waits.
+                self.credit_notice = why
+            else:
+                self.no_credit(why)
+            return False
+
+    def no_credit(self, why):
+        if self.credit_notice != why:
+            say(why + " Trio will use the plan when it can.")
+            self.credit_notice = why
+
+    def credit_step(self, kind, cfg, folder, task, need, poll, used):
+        if kind != "check-gpt" and not self.credit_ready(kind, cfg["model"]):
+            return None
+        result = None
+        try:
+            with credit_link.ask(kind, cfg["model"]) as paid:
+                if not paid[0]:
+                    raise credit.Refused("Claude credit is off for this step.")
+                model, result = paid[0]["model"], {}
+                say(f"claude: working with {model} (on credit)")
+                out = ask_ai("claude", cfg, folder, task, need, self.cfg["loop"]["step_minutes"],
+                             poll, result, paid=paid)
+            if counts := paid[0].get("counts"):
+                fresh, five, hour, hits, output = counts
+                result["tokens"] = {"in": fresh + five + hour + hits, "fresh": fresh, "writes": five + hour,
+                                    "five": five, "hour": hour, "cached": hits, "out": output}
+            used.update(result, credit=True, models=[model])
+            self.wait_for_plan = kind != "check-gpt"
+            return out
+        except (SwitchedOff, TimedOut):
+            raise
+        except credit.Refused as e:
+            self.no_credit(str(e))
+        except (Unavailable, OSError):
+            self.no_credit("The Claude credit step did not finish.")
+        if result is not None:
+            say("claude: stopped")
+            if kind == "check-gpt":
+                used.update(result, credit=True, models=[model])
+
+    def call(self, ai, folder, task, need, rest=True, easy=False, *, check_gpt=False):
+        if check_gpt and (ai != "claude" or self.phase not in ("recheck", "sortcheck")
+                          or getattr(self, "cleaning", {}).get("mode") != "check"):
+            raise clean.Cut("Only Claude can use credit to check GPT's repairs.")
         if byhand.offered(self, ME, ai, self.phase):  # the person may ask it in the Gemini app
             out = byhand.ask(self, ME, ai, self.phase, folder, task, need, lambda _: self.is_off(ai))
             if out:
@@ -3118,7 +3255,7 @@ class Study:
                 f"- {m}" for m in note)
 
         def poll(can_nudge):
-            nonlocal seen
+            nonlocal seen, task
             if self.is_off(ai):
                 return "off", ""
             if can_nudge and not self.deaf:
@@ -3126,14 +3263,34 @@ class Study:
                 text = "\n".join(m["text"] for m in new if m["to"] in ("all", ai))
                 if text:
                     say(f"{ai}: got your message", read=seen)
+                    task += "\nMessage from the person you work for:\n" + text
                     return "nudge", text
             return None
+        can_pay = (ai == "claude" and credit_link.channel and (home() / "credit.sqlite3").exists()
+                   and credit.may_use(self.phase, False, True, True) and (self.phase != "audit" or need == "verdict"))
         while True:
             cfg, used, began = self.choice(ai, easy), {}, time.time()
             asked = cfg["model"]
-            say(f"{ai}: working with {asked}" + (", the cheaper model" if cfg["easy"] else ""),
-                read=len(inbox))
             try:
+                if check_gpt:
+                    out = self.credit_step("check-gpt", cfg, folder, task, need, poll, used)
+                    if out is None:
+                        raise credit.Refused()  # later.py must choose again before using any plan
+                    break
+                if can_pay and self.exhausted(readings([ai])):
+                    can_pay = False
+                    out = self.credit_step(self.phase, cfg, folder, task, need, poll, used)
+                    if out is not None:
+                        break
+                if ai == "claude" and self.wait_for_plan:
+                    self.hold(lambda: QUIT.is_set() or self.is_off(ai) or not self.exhausted(readings([ai])),
+                              lambda: "Waiting for Claude's 5-hour limit to reset. This step will continue on the plan.")
+                    if QUIT.is_set() or self.is_off(ai):
+                        raise SwitchedOff("you switched it off")
+                    self.wait_for_plan = False
+                    began = time.time()
+                say(f"{ai}: working with {asked}" + (", the cheaper model" if cfg["easy"] else ""),
+                    read=len(inbox))
                 out = ask_ai(ai, cfg, folder, task, need, self.cfg["loop"]["step_minutes"],
                              poll, used)
                 break
@@ -3141,6 +3298,14 @@ class Study:
                 say(f"{ai}: stopped, {e}")
                 raise
             except Unavailable as e:
+                if can_pay and re.search(r"5.hour limit", str(e), re.I) and self.exhausted(readings([ai], 0)):
+                    can_pay = False
+                    out = self.credit_step(self.phase, cfg, folder, task, need, poll, used)
+                    if out is not None:
+                        break
+                    if self.credit_notice:
+                        self.wait_for_plan = True
+                        continue
                 if refused(str(e)):
                     with self.guard:
                         self.state.setdefault("refused", {})[f"{ai} {asked}"] = {
@@ -3156,12 +3321,13 @@ class Study:
                     self.state.setdefault("blocked", {})[ai] = {"t": time.time(), "step": self.phase, "why": str(e)[-200:]}
                 raise
             finally:
-                note_use(path=str(self.dir), ai=ai, s=round(time.time() - began, 1), step=self.phase, round=self.state["round"] + 1, **({"tokens": used["tokens"]} if used.get("tokens") else {}))
-        really = " and then ".join(used.get("models") or [asked])
+                really = " and then ".join(used.get("models") or [asked])
+                step = {"step": self.phase, "ai": ai, "model": really} | {k: used[k] for k in ("tokens", "credit") if used.get(k)}
+                if not check_gpt or used:
+                    note_use(path=str(self.dir), s=round(time.time() - began, 1), round=self.state["round"] + 1, **step)
         self.used[ai] = really
         self.state.get("blocked", {}).pop(ai, None)
-        self.steps.append({"step": self.phase, "ai": ai, "model": really, "asked": asked,
-                           "effort": cfg["effort"], "cheaper": cfg["easy"]})
+        self.steps.append(step | {"asked": asked, "effort": cfg["effort"], "cheaper": cfg["easy"]})
         if not cfg["easy"]:
             self.state.setdefault("worked", {})[ai] = {"model": asked, "effort": cfg["effort"]}
         say(f"{ai}: done with {really}")
@@ -3255,8 +3421,19 @@ class Study:
                 self.state["out"] = self.state.get("out", []) + out
                 self.save()
                 say(f"{' and '.join(NAMES[a] for a in out)} is left out of this round")
-            self.night_off(too_low(self.awake()))
-            low[:] = [x for x in too_low(self.awake()) if said.get(f"{x['ai']} {x['row']}") != "use"]
+            awake = self.awake()
+            rows = readings(awake)
+            limits = too_low(awake, rows)
+            self.wait_for_plan = False
+            if credit_link.channel and self.exhausted(rows) and (home() / "credit.sqlite3").exists():
+                opening = read_json(self.meta / "open.json", {}) or {}
+                kind = opening.get("at", "fix" if (self.choice_made() or {}).get("how") == "fix" else "propose")
+                if kind in ("propose", "audit") and self.credit_ready(kind, self.choice("claude")["model"]):
+                    self.wait_for_plan = True
+                    limits = [x for x in limits if (x["ai"], x["row"]) != ("claude", "5-hour")]
+            self.night_off(limits)
+            awake = self.awake()
+            low[:] = [x for x in limits if x["ai"] in awake and said.get(f"{x['ai']} {x['row']}") != "use"]
             if low != read_json(f, []):
                 write_json(f, low)
             return not low
@@ -4028,7 +4205,7 @@ class Study:
         mine, all_, end = {}, {}, time.time()
         fix = {"clean": True} if clean else {"fix": True} if (self.last_record() or {}).get("fix_of") else {}
         for x in usage():
-            if began and ("path" in x or "studio" in x) and (s := min(x["t"], end) - max(x["t"] - x["s"], began)) > 0:
+            if began and not x.get("credit") and ("path" in x or "studio" in x) and (s := min(x["t"], end) - max(x["t"] - x["s"], began)) > 0:
                 all_[x["ai"]] = all_.get(x["ai"], 0) + s
                 mine[x["ai"]] = mine.get(x["ai"], 0) + s * (x.get("path") == str(self.dir))
         about = others or any(all_[a] - mine[a] > 1 for a in all_)
@@ -4777,6 +4954,8 @@ class Page:
     """What the page can see and do. The program doing the research owns state.json, so
     everything asked for here goes through files of its own or a new trio.py process."""
 
+    credit = None
+
     def __init__(self, path, limits=None):
         import view
         self.view = view
@@ -5411,10 +5590,11 @@ class Page:
                 raise ValueError("They are already working.")
             self.why = ""
             with open(s.meta / "run.log", "w") as log:
+                link = self.credit.link if self.credit and args[0] in ("run", "clean") else None
                 self.child = subprocess.Popen(
                     [sys.executable, "-u", os.path.abspath(__file__), args[0], str(s.dir),
-                     *args[1:]], stdin=subprocess.DEVNULL, stdout=log,
-                    stderr=subprocess.STDOUT, start_new_session=True)
+                     *args[1:], *credit_link.args(link)], stdin=subprocess.DEVNULL, stdout=log,
+                    stderr=subprocess.STDOUT, start_new_session=True, **credit_link.child(link))
 
     def do(self, q):
         s, what = self.study(), q.get("do")
@@ -5539,6 +5719,8 @@ HOUSE = ("plan-name", "tidy", "work", "work-pause", "anyway", "stop-all", "switc
 class Home:
     """All studies on this page. `path` is the one it was opened for, if any."""
 
+    credit = None
+
     def __init__(self, path):
         self.path, self.limits, self.pages, self.guard = path, Limits(), {}, threading.Lock()
         self.version, self.looker, self.trouble, self.namers = version(), None, "", {}
@@ -5556,6 +5738,7 @@ class Home:
     def page(self, id=None):
         """The page of one study, by its id. Without one: the study it was opened for."""
         p = self.find_page(id)
+        p.credit = self.credit
         p.pool = self.times
         return p
 
@@ -5599,8 +5782,9 @@ class Home:
             front.research(look, NAMES) if m.key == "research" else apps["/api/" + m.key].front()) for m in workspaces.MODES if m.key != "home"]
         needs = [x | {"mode": c["name"], "path": c["path"]} for c in cards for x in c.pop("needs")]
         latest = [x | {"path": c["path"]} for c in cards for x in c.pop("latest")]
+        account = self.credit.state() if self.credit and self.credit.book.path.exists() else None
         return {"modes": cards, "needs": needs, "latest": sorted(latest, key=lambda x: -x["when"])[:4],
-                "left": front.left(look, self.plan_names(), NAMES), "pc": self.this_card() | {"tools": [
+                "left": front.left(look, self.plan_names(), NAMES, account), "pc": self.this_card() | {"tools": [
                     x | {"mode": c["name"]} for c in cards for x in c.pop("tools", [])]}, "update": look["update"]}
 
     def plan_names(self):
@@ -5691,8 +5875,10 @@ class Home:
 
     def begin_night(self):
         with open(home() / "night.txt", "w") as log:
-            self.keeper = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "night"], stdin=subprocess.DEVNULL,
-                                           stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            link = self.credit.link if self.credit else None
+            self.keeper = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "night", *credit_link.args(link)],
+                                           stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                           start_new_session=True, **credit_link.child(link))
 
     def library(self):
         return [{k: x.get(k) for k in ("id", "kind", "title", "note", "source", "study", "round",
@@ -6080,6 +6266,12 @@ class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     seen = 0  # when an open page last asked for something
 
+    def server_close(self):
+        if getattr(self, "credit", None):
+            self.credit.close()
+            self.credit = None
+        super().server_close()
+
     def server_bind(self):
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.socket.bind(self.server_address)
@@ -6293,7 +6485,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
             self.wfile.write(data)
 
         def right_host(self):
-            return self.headers.get("Host") == f"{HOST}:{self.server.server_port}"
+            return self.headers.get_all("Host") == [f"{HOST}:{self.server.server_port}"]
 
         def allowed(self):
             if self.right_host() and same(self.headers.get("X-Trio-Key"), key):
@@ -6333,6 +6525,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     return self.send(200, house.look())
                 if url.path == "/front":
                     return self.send(200, house.choices() if "settings" in q else house.front(apps))
+                if url.path == "/credit":
+                    return self.send(200, house.credit.state())
                 if url.path == "/brief":
                     return self.send(200, {"text": house.brief(q.get("idea"))})
                 page = house.page(q.get("study"))
@@ -6354,6 +6548,25 @@ def make_server(path, handed=None, ports=PORTS, options=()):
         def do_POST(self):
             if not self.allowed():
                 return None
+            if self.path == "/credit":
+                try:
+                    size = int(self.headers.get("Content-Length", 0))
+                    if not credit.closed() or not 0 < size <= 2048:
+                        raise credit.Refused("Trio could not safely read the credit settings.")
+                    q = json.loads(self.rfile.read(size))
+                    result = {}
+                    if q.get("do") == "save":
+                        house.credit.change(q)
+                    elif q.get("do") == "forget":
+                        house.credit.forget()
+                    elif q.get("do") == "try":
+                        result["cost"] = house.credit.tiny()
+                    else:
+                        raise ValueError
+                    return self.send(200, house.credit.state() | result)
+                except Exception as e:
+                    return self.send(400, {"error": str(e) if isinstance(e, credit.Refused)
+                                           else "Trio could not use these credit settings."})
             try:
                 size = int(self.headers.get("Content-Length", 0))
                 path, _, more = self.path.partition("?")
@@ -6427,20 +6640,26 @@ def make_server(path, handed=None, ports=PORTS, options=()):
         """Become the new version. The address, the open page and a running round all stay."""
         children = [(path_, k, c.pid) for path_, k, c in house.children()]
         os.set_inheritable(server.socket.fileno(), True)
-        r, w = os.pipe()  # a pipe, because files and the environment can be read by others
-        os.write(w, json.dumps({"secrets": [key, ticket], "google": apps["/api/studio"].google.key if "/api/studio" in apps else "", "socket": server.socket.fileno(),
-                                "children": children, "why": page.why if page else ""}).encode())
-        os.close(w)
-        os.set_inheritable(r, True)
+        # A socket cannot be reopened through /proc during exec, even before prctl runs.
+        r, w = socket.socketpair()
+        with w:
+            w.sendall(json.dumps({"secrets": [key, ticket], "google": apps["/api/studio"].google.key if "/api/studio" in apps else "",
+                                  "socket": server.socket.fileno(), "children": children, "why": page.why if page else "",
+                                  **house.credit.handover()}).encode())
+        r.set_inheritable(True)
         os.execv(sys.executable, [sys.executable, "-u", str(HERE / "trio.py"), "ui",
                                   *([str(path)] if path else []),
-                                  "--handed", str(r), *options])
+                                  "--handed", str(r.fileno()), *options])
 
     def link():
         links.clear()
         links.add(code := secrets.token_urlsafe(24))
         return f"http://{HOST}:{server.server_port}/open?link={code}"
     server.house = house
+    credit.closed()
+    server.credit = house.credit = credit_link.Page(home(), handed or {})
+    if page:
+        page.credit = house.credit
     server.apps = apps
     if not studio_goes_first() and not Line.holder(STUDIO):  # else another Trio page has a plan
         for app in apps.values():
@@ -6598,13 +6817,17 @@ def main():
     sub.add_parser("scout")
     sub.add_parser("shorten")
     sub.add_parser("shortcut", help="put Trio with its icon on the Windows desktop and in the Start menu")
-    sub.add_parser("night").add_argument("--handed", help=argparse.SUPPRESS)
+    nightly = sub.add_parser("night")
+    nightly.add_argument("--handed", help=argparse.SUPPRESS)
+    nightly.add_argument("--credit-fd", type=int, help=argparse.SUPPRESS)
     for c in ("name", "init", "pitch", "run", "clean", "jobs", "approve", "accept", "decline", "say", "status", "ui",
               "on", "off"):
         p = sub.add_parser(c)
         p.add_argument("dir", **({"nargs": "?"} if c == "ui" else {}))
         if c == "init":
             p.add_argument("--from", dest="source")
+        if c in ("run", "clean"):
+            p.add_argument("--credit-fd", type=int, help=argparse.SUPPRESS)
         if c == "run":
             p.add_argument("--rounds", type=int)
             p.add_argument("--lane", choices=LANES, default="turn", help=argparse.SUPPRESS)  # beside other studies
@@ -6627,6 +6850,8 @@ def main():
         if c == "say":
             p.add_argument("--to", choices=AIS, default="all")
     a = ap.parse_args()
+    if getattr(a, "credit_fd", None) is not None:
+        credit_link.inherit(a.credit_fd)
     if a.cmd == "doctor":
         return doctor()
     if a.cmd == "init":

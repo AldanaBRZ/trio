@@ -40,12 +40,22 @@ def gpt(T, s, beside):
         beside and T.tight(["gpt"], beside + 1, weekly=False))
 
 
-def checker(T, s, beside, kept, requested=False):
+def on_credit(s, quiet=False):
+    return "claude" in s.awake() and s.credit_ready("check-gpt", s.choice("claude")["model"], quiet=quiet)
+
+
+def checker(T, s, beside, kept, requested=False, paid=None, quiet=False):
     """A button needs one checker. An automatic check waits for a pair."""
+    if paid is None:
+        paid = on_credit(s, quiet)
+    if paid and (requested or gpt(T, s, beside)):
+        return "claude"
     ais = clean.able(T, s, beside, kept)
     keep = T.plan()["keep"]
     week = T.idle.week(T, [a for a in ais if a != "gpt"], 60)
     others = [a for a in ais if a != "gpt" and week.get(a, 0) > keep[a]]
+    if paid:
+        return "claude" if any(a != "claude" for a in others) else None
     if others and (requested or len(others) > 1 or gpt(T, s, beside)):
         return others[0]
 
@@ -90,9 +100,9 @@ def rebuild(s, data, parent):
                 leave(data, i, STALE)
 
 
-def start(T, s, step, rows, checker=None, again=False):
+def start(T, s, step, rows, checker=None, again=False, paid=False):
     s.step(step)
-    clean.note(T, s, step, ids=[f["id"] for f in rows], lead="gpt", check=[checker] if checker else [], again=again)
+    clean.note(T, s, step, ids=[f["id"] for f in rows], lead="gpt", check=[checker] if checker else [], again=again, credit=paid)
     task = "sorting" if step.startswith("sort") else "repair"
     T.say(f"clean-up: gpt leads the {task} of {len(rows)} known faults")
 
@@ -172,7 +182,7 @@ def summary(items):
             **{k: [r for x in items for r in x["out"][k]] for k in ("faults", "recounts")}}
 
 
-def check(T, s, data, run, p, rows, checker, keep, done):
+def check(T, s, data, run, p, rows, checker, keep, done, paid=False):
     """Check a batch on today's study. Only merge the exact tree that passed."""
     pending, head = data["pending"], s.head()
     ref = head
@@ -195,11 +205,12 @@ def check(T, s, data, run, p, rows, checker, keep, done):
         return head
     ids = [f["id"] for f in batch]
     items = [pending[i] for i in ids]
-    start(T, s, "sortcheck" if gone else "recheck", batch, checker)
+    start(T, s, "sortcheck" if gone else "recheck", batch, checker, paid=paid)
     out = None
     if gone:
         said = [x["gone"] for x in items]
-        r, _ = clean.ask(T, s, checker, "sortcheck", clean.SORTCHECK, "faults", faults__json=clean.sort_rows(batch), sorted__json=said)
+        r, _ = clean.ask(T, s, checker, "sortcheck", clean.SORTCHECK, "faults", check_gpt=paid,
+                         faults__json=clean.sort_rows(batch), sorted__json=said)
         got = r["faults"] if isinstance(r.get("faults"), list) else []
         s.talk("sortcheck", checker, ["gpt"], {"lines": clean.words(got, lambda x: x.get("why", ""))})
         closed, _, matters = clean.verdicts(batch, said, got, "gpt", checker, time.time())
@@ -212,7 +223,7 @@ def check(T, s, data, run, p, rows, checker, keep, done):
         bad = set(ids) - closed.keys()
     else:
         out = summary(items)
-        r = clean.recheck(T, s, checker, "gpt", ref, out, clean.repair_rows(batch, data), done)
+        r = clean.recheck(T, s, checker, "gpt", ref, out, clean.repair_rows(batch, data), done, check_gpt=paid)
         clean.add_known(s, data, run, p, {checker: r})
         bad = {i for i in ids if [x.get("fixed") is True for x in r["faults"] if x.get("id") == i] != [True]}
         if r.get("blocking") or r["verdict"] != "pass":
@@ -227,6 +238,7 @@ def check(T, s, data, run, p, rows, checker, keep, done):
             for i in ids:
                 how = pending[i]["out"]["faults"][0].get("how")
                 data["fixed"][i] = {"by": "gpt", "checked": checker, "how": " ".join(str(how or "").split())[:300], "t": time.time()}
+    p["step"] = s.steps[-1]
     for i in p["gone"] + p["fixed"]:
         del pending[i]
     for i in bad:
@@ -335,7 +347,7 @@ def work(T, s, data, run, requested):
     pending, alone, seen = data["pending"], run["mode"] == "alone", set()
     kept, small = run["kept"], run["small"]
     head, paused, active = None, s.paused(), T.work()["on"]
-    read_at = None
+    read_at, plan_only = None, False
 
     def ready(beside):
         w = T.work()
@@ -345,11 +357,16 @@ def work(T, s, data, run, requested):
             raise SystemExit(0)
         if repair_now:
             if gpt(T, s, beside):
-                return ["gpt"]
+                return "gpt", False
             raise clean.Cut("GPT has too little left.")
-        if other := checker(T, s, beside, kept, requested):
-            return [other]
+        paid = not plan_only and on_credit(s)
+        if other := checker(T, s, beside, kept, requested, paid):
+            return other, paid
         raise clean.Cut("No other AI can check the repairs now.")
+
+    def plans(beside):
+        who, paid = ready(beside)
+        return [] if paid else [who]  # only plans have to leave room for a film
 
     try:
         save(T, s, data)
@@ -363,10 +380,10 @@ def work(T, s, data, run, requested):
                 break
             f, i = rows[0], rows[0]["id"]
             repair_now = alone or "retry" in pending[i]
-            clean.place(T, s, head is None and not run["night"], ready=ready)
+            clean.place(T, s, head is None and not run["night"], ready=plans)
             try:
                 beside = len(T.at_work()) - 1
-                who, = ready(beside)
+                who, paid = ready(beside)
                 if head is None:
                     if not alone:
                         s.settle()
@@ -379,7 +396,7 @@ def work(T, s, data, run, requested):
                     if live != head:
                         keep = sorted(set(keep) | set(clean.kept_files(s, clean.code_of(s, live))))
                 s.check_results()
-                before, began = T.readings([who]), time.time()
+                before, began = {} if paid else T.readings([who]), time.time()
                 if s.head() != head:
                     raise clean.Cut("The study changed while the clean-up ran.")
                 p = {"t": began, "fixed": [], "gone": [], "person": [], "added": [], "recounts": [], "back": ""}
@@ -396,11 +413,20 @@ def work(T, s, data, run, requested):
                     repair(T, s, data, f, head, keep, done)
                     rebuild(s, data, head)
                 else:
-                    head = check(T, s, data, run, p, rows, who, keep, done)
+                    try:
+                        head = check(T, s, data, run, p, rows, who, keep, done, paid)
+                    except T.credit.Refused:
+                        # The reservation or request failed after selection. Start
+                        # the check afresh, with all the usual plan and place tests.
+                        run["passes"].pop()
+                        plan_only = True
+                        continue
+                    plan_only = False
                 p["end"] = time.time()
                 save(T, s, data)
                 s.save()
-                s.note_drops(before, began, beside > 0, clean=True)
+                if not paid:
+                    s.note_drops(before, began, beside > 0, clean=True)
             finally:
                 s.line.leave()
             s.check_stop()

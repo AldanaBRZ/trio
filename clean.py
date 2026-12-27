@@ -223,6 +223,9 @@ def report(run, faults, tried=None):
     if run.get("mode") == "alone":
         waiting = sum(f["id"] in run.get("waiting", {}) for f in open_(faults))
         says = f"{n(start, 'fault', 'faults')}, {waiting} waiting for a check, {len(person)} for you to decide"
+    paid = [p["step"] for p in run["passes"] if p.get("step", {}).get("credit")]
+    if paid:
+        says += ". Claude used credit for " + n(len(paid), "check", "checks")
     word = lambda i: (f := by.get(i)) and (f.get("plain") or f["text"] or f["full"][:200]) or i
     counts = [x for p in run["passes"] for x in p["recounts"]]
     return {"t": run["t"], "end": run.get("ended", 0), "night": bool(run.get("night")), "passes": len(run["passes"]), "says": says + ".",
@@ -314,10 +317,10 @@ class Cut(Exception):
     """An AI could not go on. What was sorted is kept, and the rest is tried again another time."""
 
 
-def ask(T, s, a, step, task, need, ref="HEAD", extra="", **files):
+def ask(T, s, a, step, task, need, ref="HEAD", extra="", check_gpt=False, **files):
     folder = s.copy(f"{a}-{step}", ref, **files)
     try:
-        return s.call(a, folder, task + extra, need), folder
+        return s.call(a, folder, task + extra, need, check_gpt=check_gpt), folder
     except T.Unavailable as e:
         raise Cut(f"{T.NAMES[a]} could not go on: {e}") from e
 
@@ -473,9 +476,9 @@ def repair_rows(batch, data):
              "weight": (data["sorted"].get(f["id"]) or {}).get("weight", "detail")} for f in batch]
 
 
-def recheck(T, s, a, lead, ref, out, shown, done):
+def recheck(T, s, a, lead, ref, out, shown, done, check_gpt=False):
     look = {"changes__diff": s.git("diff", "HEAD", ref), "summary__json": out, "repair__json": shown, "finished__json": done}
-    r = s.call(a, s.copy(f"{a}-recheck", ref, **look), RECHECK, "verdict")
+    r = s.call(a, s.copy(f"{a}-recheck", ref, **look), RECHECK, "verdict", check_gpt=check_gpt)
     r["faults"] = [x for x in r["faults"] if isinstance(x, dict)] if isinstance(r.get("faults"), list) else []
     s.talk("recheck", a, [lead], r | {"lines": words(r["faults"], lambda x: f"{'fixed' if x.get('fixed') is True else 'not fixed'}. {x.get('why')}")})
     return r
@@ -813,6 +816,8 @@ def progress(T, s, data, now, faults):
             "repair": f"{name(now.get('lead'))} repairs {'this fault' if many == 1 else f'these {many} together'}" + (", for the second time" if now.get("again") else ""),
             "recheck": f"{who} {'check' if len(now.get('check') or []) > 1 else 'checks'} the {'repair' if many == 1 else f'{many} repairs'}",
             "wait": f"It waits. {now.get('why', '')}", "finish": "Trio puts the result into the study"}[step]
+    if now.get("credit"):
+        says += " on credit"
     left = [r for r in rows if order[r["state"]] < 2]
     fresh = sum(r["id"] not in data["sorted"] for r in left)
     return {"rows": rows, "done": done, "of": len(rows), "pass": max(1, len(passes)), "most": MOST * 2 if of.get("small") else MOST, "says": says, "since": now["t"],
@@ -888,6 +893,8 @@ def board(T, s, alive):
     elif does:
         says = {"sort": f"{name(now.get('lead'))} is sorting the list.", "sortcheck": "The sorting is being checked."}.get(now["step"]) or (
             f"{name(now.get('lead'))} is repairing {len(now['ids'])} of them." if now["step"] == "repair" else f"The repairs of {len(now['ids'])} are being checked.")
+        if now.get("credit"):
+            says += " Claude is using credit."
     run = progress(T, s, data, now, on_list(s, True)) if now and (now.get("run") or {}).get("ids") else None
     return {"rows": rows, "extra": extra, "counts": counts, "run": run,
             "now": {"says": says, "done": run["done"] if run else now.get("done", 0), "of": run["of"] if run else now.get("of", 0), "end": run and run["end"]} if says else None,
