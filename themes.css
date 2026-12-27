@@ -334,3 +334,5 @@
   #dashboard .emblem{width:34px;height:34px;border-radius:10px}
   #dashboard .studyLine{grid-template-columns:34px minmax(0,1fr);gap:7px 9px}
 }
+/* Who works now: white on a slightly deeper tone by day. At night the tones are light, so the text stays dark. */
+[data-theme="day"] .nowai span{color:#fff;background:color-mix(in srgb,var(--me) 90%,#000)}
