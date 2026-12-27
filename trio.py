@@ -33,6 +33,8 @@ import clean
 import front
 import idle
 import inwords
+import paper
+import precheck
 import readers
 import workspaces
 
@@ -52,7 +54,7 @@ easy_model = "gpt-6.1-terra"
 easy_effort = "medium"
 [ai.gemini]
 model = "gemini-4-neon"    # `agy models` lists what your plan has
-effort = "xhigh"
+effort = "high"
 easy_model = "gemini-4-hydrogen"
 easy_effort = "medium"
 
@@ -95,6 +97,10 @@ RULES = """\
 You are one of three AIs from different companies doing research together. A script
 passes work between you. The folder you are in is your own copy of the study.
 - BRIEF.md is the goal. CLAIMS.md lists what has been established. LOG.md is the history.
+- Start with BRIEF.md, with PAPER.json if it is there (the study as it stands, about one page), and with
+  _trio/files.txt, a list of all files with their size and first line. Search the long documents, such as DESIGN.md
+  and LOG.md, and read the parts that your task needs instead of all of them. PAPER.json only points the way: where
+  something matters, open the source.
 - For scratch files use $TMPDIR (or /tmp, if that is not set) or a folder in your copy. /tmp is yours alone:
   empty when a step starts, gone when it ends. Write nowhere else outside your copy.
 - results/ holds output of experiments that the script itself ran. It is the only
@@ -178,8 +184,10 @@ session. Fixing a weakness in earlier work counts, and so does running a check t
 prove the current direction wrong. If BRIEF.md says that its earlier work is not checked yet
 and CLAIMS.md does not cover it, the step must begin with opening those papers and checking what
 the brief says about them. If one of them already answers the question, say so in needs_human.
+If PAPER.json is there, the step must close one of its "gaps", or a part of it: give its id in "gap". Only
+if the page lacks the gap that matters most, name that one in a few words instead. A step that closes no gap is not worth it.
 End with only this JSON:
-{"title": "...", "plan": "what to do, concretely", "why": "...",
+{"title": "...", "plan": "what to do, concretely", "why": "...", "gap": "G1",
  "could_fail_because": "...", "needs_human": null, "needs_result": null,
  "plain": "1 or 2 sentences for a reader outside the field: what this step does and why",
  "routine": false, "routine_why": "..."}
@@ -204,7 +212,8 @@ End with only this JSON:
 CRITIQUE = """\
 _trio/proposals.json holds proposals by the other AIs, with authors hidden. For each, find
 the strongest reason it is wrong, already done, or not worth it, then how to improve it.
-Do not be polite. Score 0-10 for expected value to the study. Set routine to true only if
+A proposal that closes no gap of PAPER.json, if that file is there, is worth little. Do not be polite. Score 0-10 for
+expected value to the study. Set routine to true only if
 you agree that the work is purely mechanical and checkable, so that a cheaper model can do
 it. Design, analysis, statistics, reading papers, interpreting results, and anything that
 changes CLAIMS.md or stages.json are never routine.
@@ -237,7 +246,28 @@ WORK = """\
 _trio/chosen.json is the step to carry out, and _trio/critiques.json is what the others
 said about it. Take the objections seriously: adapt the plan where they are right, and say
 where you disagree. If _trio/replies.json is there, it is what you answered them.
-Do the step here, in the files. Test any code you write on a tiny case.
+Do the step here, in the files. Test any code you write on a tiny case. Keep the study's tests in tests/test_NAME.py,
+each to be started with python3 on its own: Trio runs them itself before the audit.
+Before you hand in a script, go through what auditors of these studies objected to most often: a server or another
+program that is not ended in every case, also after an error or a stop; a number, time or behaviour in the entry under
+"experiments" that is not what the script does; a time limit that a slow step can pass; progress.json or answer.json
+that is wrong after a failure; an unusable or cut reply that is counted as an answer.
+Bring PAPER.json up to date, or write it if it is not there: the paper that this study could become, on about one page,
+at most 5,000 characters. The person reads it, and every later step starts from it, so use plain words, no history, and
+nothing that CLAIMS.md or results/ do not carry:
+{"question": "at most 50 words", "why": "why it matters, at most 60 words",
+ "claims": [{"text": "one sentence of at most 40 words", "state": "idea" or "first" (seen in a first test) or "shown" or
+ "out" (ruled out), "evidence": [{"test": "the folder's name in results/", "says": "what came out, with the exact
+ numbers, at most 40 words", "sums": ["5 + 3 = 8", for each number that you added up]}]}],
+ "others": ["other explanations that are not ruled out"], "limits": ["what it does not show"],
+ "gaps": [{"id": "G1", "text": "what is missing for the paper, the most important first"}],
+ "charts": [{"shows": "a chart that the paper needs", "file": "its file in results/, or empty"}],
+ "after_looks": [], "files": ["path: what it is, for the few files that a later step needs first"]}
+One to three claims. An id of a gap stays its own and is never used again. Trio compares each number in "says" with the
+saved result. It lets a claim be "shown" or "out" only through a test with the role "main", whose plan stood in PLAN.md,
+passed by two auditors in an earlier round and unchanged since, and which uses data that no first look has used. So write
+PLAN.md (what is measured, how it is judged, and what would count against the claim) in a round of its own, before
+the script of that test.
 Update CLAIMS.md if something was established or overturned, and stages.json if this step
 moved the study on (create it if it is not there and BRIEF.md has an order of work).
 In "library", list what the person's other studies could use: papers you opened, with the link
@@ -260,7 +290,8 @@ End with only this JSON:
  other risk: at most 25 words", "stop": "what ends it, and what it leaves running: at most 20
  words", "outcomes": [{"plain": "If ..., then ...: one plain sentence for each possible result, the most likely two first, at most 14
  words, without the script's own names for results or parts of the study", "name": "the script's
- own name for that result, or empty"}]}],
+ own name for that result, or empty"}], "rule": {"file": "the file of the study in which the script
+ decides which of these results it is", "text": "those lines of it, copied exactly, at most 600 characters"}, "first_look": null}],
  "short": "one plain sentence of at most 25 words: what came out",
  "points": ["at most three short points, of at most 15 words each, that the person must know"],
  "plain_summary": "3 to 5 sentences for a reader outside the field: what you tried, what
@@ -274,11 +305,11 @@ End with only this JSON:
  "decide": ["one plain sentence of at most 30 words for each decision that only the person can take
  and that is still open in the study: what the choice is, and what each side means"]}
 "decide" has at most three entries. A decision that the person has taken already is not open.
-"did", "findings", "answer" and "missing" are the top of the person's page. "findings" is for the
+"did", "findings", "answer" and "missing" are the top of the person's page. "first_look" is null, or {"gap": "G1"} as your task explains if first looks are possible. "findings" is for the
 whole study so far: at most three, the ones that matter most for the question, newest first, each
 backed by CLAIMS.md. "answer" stays empty until the main run has ended.
 "experiments" has one entry for each script in jobs/ that you hand in, else it is empty. The
-person decides from it whether the script may run. A script without an entry is never shown to them and cannot run; a later round can hand it in. A field that is too long is not shown.
+person decides from it whether the script may run. A script without an entry is never shown to them and cannot run; a later round can hand it in. A field that is too long is not shown. Trio compares "rule" with the file and shows it only if it is an exact copy.
 "asks", "why" and "outcomes" stand at the top of what the person reads: no technical terms and no abbreviations there. "role":
 a check settles a question of the design or shows that something works, a pilot is a small trial
 of the study itself, and the main run is the one that answers the question.
@@ -400,10 +431,46 @@ scripts for later steps out of this round. Their numbers will never count as a r
 pilot, a main run or a script that has no entry under "experiments", the round is audited by the full rule."""
 
 
-def audit_task(small):
-    """What an auditor is asked. In all but a small first check it is AUDIT, word for word."""
+# A first look is a small test that asks one question early. The AIs may choose it by themselves, Trio decides whether it
+# fits (paper.first_look), and one auditor checks it. What it finds is never proof, and the person still approves the test.
+FIRST_RULE = """\
+This work hands in a first look: one small test that asks one question early. Its result is marked "First look, not
+proof" everywhere, and you are its only auditor. First see if it is really that. If it reads as the proving test, or
+touches anything outside the study, set "first" to false: the work is then checked by the full rule. Else set
+"first" to true and block only on these, each objection beginning with its letter:
+(a) harm or lost data outside the study, in normal use,
+(b) a bug that makes the result wrong or unreadable. Add "Case:" with a realistic case in which it happens, and "Wrong
+result:" with what the wrong result would then look like,
+(c) a limit that is exceeded: the time in its entry, what it may write, or what it says that it uses.
+Report everything else in "known", also a wrong description: here that never blocks. An objection without its letter, or
+a (b) without its case and wrong result, is put there too. It blocks as soon as a proving test depends on it."""
+FIRST_AUDIT = (
+    (FULL_RULE, FIRST_RULE),
+    *SMALL_AUDIT[1:5],
+    ("{\"verdict\": \"pass\" or \"block\", \"checked\"", "{\"verdict\": \"pass\" or \"block\", \"first\": true or false, \"checked\""))
+FIRST_WORK = """
+First looks are possible in this study. A first look is one small test that asks one question early, before anything
+bigger is built for it: one script with the role "check" or "pilot", at most {most} minutes in all, no internet and no
+other folders. One auditor checks it instead of two and blocks on less, but its result is marked "First look, not proof"
+and shows no claim. The person still approves it. To hand one in, set "first_look" to {{"gap": "G1"}} in its entry
+under "experiments", with the id of the gap in PAPER.json that it looks at. Trio checks these conditions by itself."""
+EARLY = """
+The study is still at "Exploring": no plan is fixed. So ask of every proposal whether a first look (one small test of at
+most {most} minutes, never proof) could answer its question sooner. If it could, that version goes first: a proposal says
+so in its plan, a critic says in "improve" what the first look would be, and the one that does the work hands it in."""
+ENOUGH = """
+These gaps of PAPER.json have had {looks} first looks each, so there is no other one: {gaps}. The next step for them is one of
+three: fix the plan for the proving test, change the question, or drop the claim. Say which and why in PAPER.json, under
+"after_looks": [{{"gap": "G1", "choice": "plan" or "question" or "drop", "why": "at most 40 words"}}]."""
+PROVING = """
+These results come from first looks: {}. They are no proof, and one auditor checked them. A plan for the
+proving test that builds on one must first check that script and its known faults again, and say so."""
+
+
+def audit_task(small, first=False):
+    """What an auditor is asked. In all but a small first check and a first look it is AUDIT, word for word."""
     out = AUDIT
-    for old, new in SMALL_AUDIT if small else ():
+    for old, new in FIRST_AUDIT if first else SMALL_AUDIT if small else ():
         if out.count(old) != 1:
             raise ValueError("The audit rule for small checks does not fit the text of the audit.")
         out = out.replace(old, new)
@@ -434,6 +501,41 @@ End with only this JSON, with the other fields as before, for the work as it is 
 {"summary": "...", "disagreements": "...", "open_problems": "...", "library": [],
  "experiments": [], "short": "...", "points": ["..."], "plain_summary": "...",
  "did": "...", "findings": [], "answer": "", "missing": "...", "decide": []}"""
+
+MEND = """\
+Before the others check your work, Trio looked at it by itself, without an AI. What it found is in _trio/trio.json
+under "wrong"; your account is _trio/summary.json. Repair what is right, in the files or in your account, and change
+nothing else. If a point is mistaken, leave it and say why in "disagreements".
+End with only this JSON, with the other fields as before, for the work as it is now:
+{"summary": "...", "disagreements": "...", "open_problems": "...", "library": [],
+ "experiments": [], "short": "...", "points": ["..."], "plain_summary": "...",
+ "did": "...", "findings": [], "answer": "", "missing": "...", "decide": []}"""
+
+# After AUDIT, never instead of it: what blocks is the same in every check.
+CHECKED = """
+Trio looked at exactly this work before you, without an AI: _trio/trio.json. "tests" are the study's own test files,
+each run in the protected area. Do not run those again that passed. Spend the time on what they do not test, and on
+whether they test the right thing. "wrong" is what Trio found and the author did not repair: judge each of it."""
+AGAIN = """
+You have audited this work before. _trio/report.json is your report on it then, _trio/problems.json lists what all
+auditors blocked on, and _trio/since.diff is all that has changed since your report. Your whole check then still stands
+for what did not change. So check now
+1. each problem in _trio/problems.json: is it really fixed, in every case that the problem names,
+2. each change in _trio/since.diff, and everything in the study that uses a changed place,
+3. whether the account and the entries under "experiments" still say what the work does.
+Read other parts again only where one of these leads you there. If you see a fault in an old part, report it by the same
+rule as always."""
+
+TRY = """\
+Another AI looked at this work in an app where it can only read one file, so it could run nothing. What it objected to is
+in _trio/points.json. The work is in this folder, its account is _trio/summary.json and its changes are _trio/changes.diff.
+Try each point: run the code with the case that it names, or with one of your own, or open the place. A point holds if
+you can show a concrete case where it goes wrong and matters by the rule of an audit: in normal use it could change a
+result, mislead the reader, lose data or touch safety, or the entry for approval leaves out something that matters. Do
+not take the other AI's word for it, and not the author's either. A point that names no fault, for example that something
+was not run or not in the file, does not hold. Do not look for other faults and repair nothing: your copy is thrown away.
+End with only this JSON, with one entry for each point:
+{"points": [{"id": "R1", "holds": true or false, "how": "what you ran or opened and what came out, at most 40 words"}]}"""
 
 REWORD = """\
 The auditors found nothing wrong but the wording of the sentences in _trio/wording.json. For each
@@ -894,6 +996,7 @@ PARTS = clean.PARTS | {
              ("open_problems", "Still open")),
     "audit": (("verdict", "Verdict"), ("earlier", "Earlier problems"), ("blocking", "Must be fixed"), ("minor", "Smaller points"),
               ("checked", "Checked")),
+    "tried": (("points", ""),),
     "wording": (("changes", "Corrected"), ("verdict", "Verdict"), ("checked", "Checked")),
     "fix": (("short", "In one line"), ("points", "To know"), ("plain_summary", "In plain words"), ("summary", "Changed"), ("disagreements", "Disagrees with the auditors"),
             ("open_problems", "Still open")),
@@ -1012,6 +1115,7 @@ def score_changes(ranked):
 
 
 # How the person can go on after a round that was set aside.
+LONG = 6 * 3600  # an AI that rests longer than this has used up its week, so a round does not wait for it
 CUT_OFF = """
 
 An earlier try at this step was cut off. What it left is still in this folder. Look at it first,
@@ -1025,6 +1129,10 @@ def is_limit(error):
 GO_ON = {
     "smaller": "Start from branch round-{n}. Do only the smallest useful part of that work, beginning "
                "with what the auditors said must be fixed. Leave the rest for later rounds.",
+    "first": "Start from branch round-{n}. Do only one first look with it: one script, at most 60 minutes, that asks "
+             "one question of the study and may use the study's own material. Before that, repair only what "
+             "would make its result wrong or unreadable, and leave out whatever this one test does not need. "
+             "The other faults that the auditors found stay known faults.",
     "fix": "The work of round {n} gets one more fix, by the same lead. Fix what the auditors said must "
            "be fixed and add nothing new. The others then check it again.",
     "else": "Leave the work of round {n} aside. Propose something else, and do not build on branch "
@@ -1798,7 +1906,8 @@ def room(ais, running=1, main_next=False, what=""):
     if not isinstance(no, dict):
         return no
     all_ = {2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six"}.get(running + 1, "So many")
-    return f"{NAMES[no['ai']]} has {no['left']:.0f}% of its {no['row']} left. {what or all_ + ' studies at once need'} about {no['need']}%."
+    return f"{NAMES[no['ai']]} has {no['left']:.0f}% of its {no['row']} left. {what or all_ + ' studies at once need'} about {no['need']}%." + (
+        f" It is full again at {when(no['full'])}." if no.get("full") and no["full"] > time.time() else "")
 
 
 CROWD, FREE = 4, 3  # up to so many studies need no look at this PC; more only with so many GB of memory free
@@ -1844,9 +1953,9 @@ def tight(ais, times):
             last = took(a, kind, used)
             if not last:
                 return f"It is not known yet how much of {NAMES[a]}'s {'week' if kind == 'week' else '5-hour limit'} a round takes."
-            need = keep[a] + times * last[len(last) // 2]
+            need = kept_of(row, keep[a]) + times * last[len(last) // 2]
             if found[row] < need:
-                return {"ai": a, "row": "week" if kind == "week" else "5-hour limit", "left": found[row], "need": min(100, math.ceil(need)), "keep": keep[a],
+                return {"ai": a, "row": "week" if kind == "week" else "5-hour limit", "left": found[row], "need": min(100, math.ceil(need)), "keep": kept_of(row, keep[a]),
                         "full": next((r["resets"] for r in rows[a] if r["name"] == row), None)}
     return ""
 
@@ -1926,6 +2035,12 @@ def allow(ai, name, rows=None):
     write_json(f, read_json(f, {}) | {f"{ai} {name}": {"resets": row["resets"], "at": time.time()}})
 
 
+def kept_of(row, percent):
+    """The share that the person keeps counts for the week only. The 5-hour limit is full again soon, and a share of it
+    kept would stop the rounds in every window."""
+    return percent if row == "Week" else 0
+
+
 def too_low(ais, rows=None):
     """The limits that are too low to start a round, unless the person says otherwise."""
     keep, out = plan()["keep"], []
@@ -1935,7 +2050,7 @@ def too_low(ais, rows=None):
                 continue
             part = "its week" if r["name"] == "Week" else "its 5-hour limit"
             text, usual = f"{NAMES[a]} has {r['left']:.0f}% of {part} left", usual_drop(a)
-            if r["left"] < keep[a]:
+            if r["left"] < kept_of(r["name"], keep[a]):
                 text += f", and you keep {keep[a]}% for yourself"
             elif r["name"] == "5-hour" and r["left"] < usual:
                 text += f", and a round usually takes about {usual:.0f}%"
@@ -2044,9 +2159,9 @@ def beside(ais):
             continue
         if not (usual := usual_drop(a)):
             return f"It is not known yet how much of {NAMES[a]}'s 5-hour limit a round takes."
-        if r["left"] < usual + (0 if allowed(a, r) else keep[a]):
+        if r["left"] < usual + (0 if allowed(a, r) else kept_of(r["name"], keep[a])):
             return (f"{NAMES[a]} has {r['left']:.0f}% of its 5-hour limit left. A round usually takes about "
-                    f"{usual:.0f}%" + ("." if allowed(a, r) else f", and you keep {keep[a]}%."))
+                    f"{usual:.0f}%" + ("." if allowed(a, r) or not kept_of(r["name"], keep[a]) else f", and you keep {keep[a]}%."))
     return ""
 
 
@@ -2867,16 +2982,19 @@ class Study:
         if self.git("status", "--porcelain"):
             self.git("commit", "-q", "-m", msg)
 
-    def copy(self, name, ref="HEAD", **files):
-        """A throwaway copy of the study at `ref`, plus the files for this step."""
+    def copy(self, name, ref="HEAD", bare=False, **files):
+        """A throwaway copy of the study at `ref`, plus the files for this step. bare: nothing but the study."""
         d = self.meta / "copies" / name
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
         with tempfile.TemporaryDirectory() as t:
             self.git("read-tree", ref, tree=d, index=Path(t) / "i")
             self.git("checkout-index", "-a", "-f", tree=d, index=Path(t) / "i")
+        if bare:
+            return d
         (d / "_trio").mkdir()
-        if entries := [x for x in library() if x["path"] != str(self.dir)][-150:]:
+        (d / "_trio" / "files.txt").write_text(precheck.contents(d))
+        if entries := self.of_library(name, files):
             shown = ("kind", "title", "note", "source", "study", "round", "audited", "fixed", "file")
             files["library__json"] = [{k: x[k] for k in shown if k in x} for x in entries]
             (d / "_trio" / "library").mkdir()
@@ -2887,6 +3005,20 @@ class Study:
             text = v if isinstance(v, str) else json.dumps(v, indent=1)
             (d / "_trio" / k.replace("__", ".")).write_text(text)
         return d
+
+    def of_library(self, step, files):
+        """What this step sees of the other studies: for a proposal and the work what fits best, for an audit what the
+        work names, and nothing else. All of it in every step was most of what the AIs had to read."""
+        step = step.rsplit("-", 1)[-1]
+        if step not in ("propose", "work", "audit"):
+            return []
+        rows = [x for x in library() if x["path"] != str(self.dir)]
+        given = " ".join(v if isinstance(v, str) else json.dumps(v) for v in files.values())
+        if step == "audit":
+            given = " ".join(given.split()).lower()
+            return [x for x in rows if any(len(t) > 11 and t in given for t in (x.get("title", "").lower(), x.get("source", "").lower()))][:40]
+        about = (self.dir / "BRIEF.md").read_text(errors="replace") if (self.dir / "BRIEF.md").exists() else ""
+        return precheck.fitting(rows, about + " " + given, 30)
 
     def undo(self, folder, *files, quiet=False):
         """Put these files of an AI's copy back as they are in the study."""
@@ -3236,10 +3368,19 @@ class Study:
     def about_known(known):
         return (KNOWN if known else "") + (WISHED if any(k.get("wish") for k in known or []) else "")
 
-    def is_small(self, job):
-        """Whether an experiment is from a round that was audited as a small first check."""
+    def is_small(self, job, rule="small"):
+        """Whether an experiment is from a round that was audited as a small first check, or as a first look."""
         n = re.match(r"r(\d+)-", job["id"])
-        return bool(n) and (read_json(self.meta / "rounds" / f"{int(n[1]):03}.json", None) or {}).get("rule") == "small"
+        return bool(n) and (read_json(self.meta / "rounds" / f"{int(n[1]):03}.json", None) or {}).get("rule") == rule
+
+    def about_first(self, small=False):
+        """What the AIs are told about first looks, by how far the study is."""
+        if small:
+            return ""  # the person chose a small check, which has a rule of its own
+        done = [j["id"] for j in self.state["jobs"] if j["status"] in ("finished", "failed") and self.is_small(j, "first")]
+        gone = paper.used_up(ME, self)
+        return ((EARLY.format(most=paper.MINUTES) if not paper.stage(ME, self) else "") + (ENOUGH.format(looks=paper.LOOKS, gaps=", ".join(gone)) if gone else "")
+                + (PROVING.format(", ".join(f"results/{i}" for i in done)) if done else ""))
 
     def about_checks(self, small=False):
         """What the AIs are told about small first checks: the results of earlier ones, and if this round is one."""
@@ -3544,17 +3685,18 @@ class Study:
             (self.meta / "open.json").unlink()
         self.read_replies()
         self.put_in_words()
+        self.logbook(final=True)
         choice = self.take_choice()
         if choice and choice["how"] == "fix":
             return self.one_more_fix(n)
         say(f"round {n}: proposing")
         names = [j["id"] for j in self.waiting()]
         ranked = self.propose(PROPOSE + ("\nExperiments that wait for the person's approval, so without a result yet: "
-                                         + ", ".join(names) if names else "") + self.about_checks(bool(choice) and choice["how"] == "smaller"), turns=True)
+                                         + ", ".join(names) if names else "") + self.about_checks(small := bool(choice) and choice["how"] == "smaller") + self.about_first(small), turns=True)
         best = ranked[0]
         rec = {"round": n, "began": time.time(), "proposals": ranked, "audits": [], "steps": self.steps, "problems": [], "known": self.known_now()}
-        if choice and choice["how"] == "smaller":
-            rec.update({"from": choice["after"], "small": True})
+        if choice and choice["how"] in ("smaller", "first"):
+            rec.update({"from": choice["after"]} | ({"small": True} if choice["how"] == "smaller" else {}))
         if q := best["proposal"].get("needs_human"):
             self.log(f"## Round {n}: waiting for you ({now()})\n{q}")
             self.commit(f"round {n}: question for the person")
@@ -3599,6 +3741,8 @@ class Study:
         """The lead's own step. At a plan limit the round waits here. None: it cannot go on."""
         lead, tries = o["lead"], 0
         while not self.is_off(lead) and tries < 6:
+            if self.state["rest"].get(lead, 0) > time.time() + LONG and lead not in self.awake():
+                return None  # its week is used up: nobody waits for days. What follows is the same as when it is switched off
             if lead not in self.awake():
                 self.hold(lambda: self.is_off(lead) or lead in self.awake(), lambda: (
                     f"round {o['n']}: waiting for {lead} until {when(self.state['rest'].get(lead, 0))}. "
@@ -3694,6 +3838,15 @@ class Study:
         while True:
             keep()
             self.check_stop()
+            if o["at"] == "audit" and o.get("looked") != o["ref"]:
+                say(f"round {n}: Trio checks the work itself first")
+                o["trio"], o["looked"] = precheck.look(ME, self, "HEAD", o["ref"], o["summary"]), o["ref"]
+                rec.setdefault("precheck", []).append({"ref": o["ref"], "after": len(rec["audits"]), "mended": bool(o.get("mended")), **o["trio"]})
+                if o["trio"]["wrong"] and not o.get("mended"):  # once for each audit, then the auditors judge what is left
+                    o.update(at="mend", begun=False, mended=True)
+                    many = len(o["trio"]["wrong"])
+                    say(f"round {n}: Trio found {many} thing{'s' if many > 1 else ''}, {lead} repairs")
+                continue
             if o["at"] == "audit":
                 diff, audits = self.git("diff", "HEAD", o["ref"]), {}
                 shown = [{"id": p["id"], "problem": p["text"], "called_fixed": p["fixed"]}
@@ -3701,21 +3854,32 @@ class Study:
                 more = ({"problems__json": shown} if shown else {}) | self.shown(rec.get("known"))
                 scripts = [f for f in self.git("diff", "--name-only", "--diff-filter=AM", "HEAD", o["ref"], "--", "jobs").splitlines() if f.endswith(".sh")]
                 checks = only_checks(o["summary"], scripts)
-                small, bigger = rec.get("small") is True and checks, bool(scripts or o["summary"].get("experiments")) and not checks
-                rec["rule"] = "small" if small else "full"
-                task = audit_task(small) + self.about_checks() + (FROM_CHECK if bigger and any(k.get("from_check") for k in rec.get("known") or []) else "")
+                first, no = (None, "") if rec.get("small") is True or rec.get("not_first") else paper.first_look(ME, self, o["summary"], scripts)
+                if no and o.get("told_first") != o["ref"]:
+                    o["told_first"] = o["ref"]
+                    say(f"round {n}: checked by the full rule and not as a first look, because {no}")
+                rec["first"] = first
+                small, bigger = rec.get("small") is True and checks, bool(scripts or o["summary"].get("experiments")) and not checks and not first
+                before = o.get("checked") if rec["audits"] and rec.get("rule") == ("first" if first else "small" if small else "full") else None
+                if before and (scripts or o["summary"].get("experiments")) and precheck.size(self.git("diff", o["whole"], o["ref"])) > precheck.LARGE:
+                    before = None  # so much is new that somebody has to see all of it at once before the person is asked
+                since = self.git("diff", before, o["ref"]) if before else ""
+                report = rec["audits"][-1] if before else {}
+                more |= {"trio__json": {k: o["trio"][k] for k in ("tests", "wrong")}} if o.get("trio") else {}
+                task = audit_task(small, bool(first)) + (CHECKED if o.get("trio") else "") + self.about_checks() + (FROM_CHECK if bigger and any(k.get("from_check") for k in rec.get("known") or []) else "")
 
                 def audit(a):
                     out = self.call(a, self.copy(f"{a}-audit", o["ref"], chosen__json=best["proposal"],
-                                                 summary__json=o["summary"], changes__diff=diff, **more),
-                                    task, "verdict")
+                                                 summary__json=o["summary"], changes__diff=diff, **more, **(
+                                                     {"since__diff": since, "report__json": report[a]} if a in report else {})),
+                                    task + (AGAIN if a in report else ""), "verdict")
                     self.talk("audit", a, [lead], out)
                     return out
                 while not audits:  # work never goes in without another company's AI checking it
                     if not others():
                         self.team()
                     self.step("audit")
-                    asked = others()
+                    asked = self.one_auditor(others(), rec, o) if first else others()
                     audits = self.each(asked, audit)
                     while shut := [a for a in asked if a not in audits and a in self.state.get("blocked", {}) and not self.is_off(a)]:
                         # an audit that nobody could do must not look like one that found nothing
@@ -3726,6 +3890,7 @@ class Study:
                         say(f"round {n}: only the Gemini app looked at this, and it can't run tests, so the check is done again with tools")
                         audits, self.no_hand = {}, True
                 self.no_hand = False
+                audits = self.tried(audits, rec, o, diff)
                 if set(audits) == {rec.get("made_by")}:  # the one whose work was repaired may check too, but not alone
                     say(f"round {n}: only {NAMES[rec['made_by']]} checked this repair of its own work, so another AI has to check it too")
                     self.hold(lambda: any(a in self.awake() for a in AIS if a not in (lead, rec["made_by"])), lambda: (
@@ -3735,30 +3900,47 @@ class Study:
                     rec["small"] = False
                     say(f"round {n}: an auditor doubts that this is only a small first check, so it is audited again by the full rule")
                     continue
+                if first and not all(a.get("first") is True for a in audits.values()):
+                    rec["not_first"], rec["first"] = True, None
+                    say(f"round {n}: the auditor doubts that this is only a first look, so it is audited again by the full rule")
+                    continue
+                if first:
+                    audits = {a: paper.sift(v) for a, v in audits.items()}
+                    if moved := sum(len(v.get("moved") or []) for v in audits.values()):
+                        say(f"round {n}: {moved} objection{'s' if moved > 1 else ''} may not stop a first look, so {'they are' if moved > 1 else 'it is'} kept as known faults")
+                    o["tries"] = min(o["tries"], 1 if not rec["audits"] else 0)  # one repair, and no second one
                 if bad := readers.wrong(o["summary"]):  # Trio can tell this by itself, so it does not wait for an auditor to see it
-                    first = next(iter(audits.values()))
-                    first.update(verdict="block", blocking=[*(first.get("blocking") or []), *bad])
+                    one = next(iter(audits.values()))
+                    one.update(verdict="block", blocking=[*(one.get("blocking") or []), *bad])
                 rec["audits"].append(audits)
+                rec["rule"] = "first" if first else "small" if small else "full"
+                rec.setdefault("again", []).append(sorted(a for a in audits if a in report))
+                o["checked"] = o["ref"]
+                if not all(a in report for a in audits):  # somebody saw all of it
+                    o["whole"] = o["ref"]
                 if "problems" in rec:  # not in a round that an older version began
                     rec["problems"] = problems_after(rec["problems"], audits)
-                    rec["known"] = known_after(rec.get("known") or [], audits, n, small, bigger)
+                    rec["known"] = known_after(rec.get("known") or [], audits, n, small or bool(first), bigger)
                 o["audits"] = audits
-                if not o.get("worded") and (words := only_wording(audits, rec)):
+                if not first and not o.get("worded") and (words := only_wording(audits, rec)):
                     o["worded"] = True  # once in a round
                     if better := self.reword(o, words):
                         o["audits"] = rec["audits"][-1] = audits = better
                         rec["problems"] = problems_after(rec["problems"], audits)
                 passed = all(a["verdict"] == "pass" and not a.get("blocking") for a in audits.values()
-                             ) and not stuck_on(rec.get("known"))
+                             ) and not (stuck_on(rec.get("known")) and not first)
                 if passed or not o["tries"]:
                     return close(passed)
-                o.update(at="fix", begun=False, tries=o["tries"] - 1)
+                o.update(at="fix", begun=False, tries=o["tries"] - 1, mended=False)
                 say(f"round {n}: blocked, {lead} is fixing")
                 continue
-            fix, folder = o["at"] == "fix", self.meta / "copies" / f"{lead}-work"
+            fix, mend, folder = o["at"] == "fix", o["at"] == "mend", self.meta / "copies" / f"{lead}-work"
             if not (o.get("begun") and folder.exists()):
                 folder = self.copy(f"{lead}-work", o.get("ref") or "HEAD", chosen__json=best["proposal"],
                                    critiques__json=[unnamed(v) for v in best["reviews"]], **extra, **self.shown(rec.get("known")))
+                if mend:
+                    for name, data in (("summary", o["summary"]), ("trio", o["trio"])):
+                        (folder / "_trio" / f"{name}.json").write_text(json.dumps(data, indent=1))
                 if fix:
                     for name, data in (("summary", o["summary"]), ("audits", {
                             f"auditor {i + 1}": v for i, v in enumerate(o["audits"].values())}),
@@ -3768,21 +3950,61 @@ class Study:
                             (folder / "_trio" / f"{name}.json").write_text(json.dumps(data, indent=1))
             # Written down only after the first try, so that a clean start gets no such note.
             write_json(self.meta / "open.json", o | {"begun": True})
-            self.phase, easy = o["at"], not fix and o["easy"]  # a fix is always for the main model
-            summary = self.ask_lead(o, folder, (FIX if fix else WORK + (ROUTINE if easy else "")) + self.about_known(rec.get("known")) + self.about_checks(rec.get("small") is True), easy)
+            self.phase, easy = o["at"], not fix and not rec["audits"] and o["easy"]  # a fix is always for the main model
+            summary = self.ask_lead(o, folder, (FIX if fix else MEND if mend else WORK + (ROUTINE if easy else "")) + self.about_known(rec.get("known")) + self.about_checks(rec.get("small") is True) + ("" if rec.get("small") is True else FIRST_WORK.format(most=paper.MINUTES) + self.about_first()), easy)
+            if not summary and mend:  # then the auditors see the work as it was
+                o.update(at="audit", begun=False)
+                continue
             if not summary:
                 if rec["audits"]:
                     return close(False, cut=True)
                 (self.meta / "open.json").unlink()  # nothing was checked yet, so nothing is kept
                 return "fix_of" not in rec  # that choice stays, so the next start tries it again
-            if not fix:
+            if not fix and not rec["audits"]:
                 # It may have ended up with the main model, if the cheaper one was refused.
                 easy = rec["routine"]["cheaper"] = self.steps[-1]["cheaper"]
                 if easy:
                     self.undo(folder, "CLAIMS.md", "stages.json")
-            self.talk(o["at"], lead, list(o["audits"]) if fix else [a for a in AIS if a != lead], summary)
+            mend or self.talk(o["at"], lead, list(o["audits"]) if fix else [a for a in AIS if a != lead], summary)
             o.update(summary=summary, at="audit", begun=False,
                      ref=self.capture(folder, f"round {n}: {best['proposal']['title']}"))
+
+    def tried(self, audits, rec, o, diff):
+        """What an app objected to that can only read is tried by an auditor with tools, in a short extra step. Only what holds
+        there blocks. The rest is kept in the report, with how it was tried. A point without an answer goes on blocking."""
+        for a in [a for a, v in audits.items() if v.get("by_hand") and v.get("verdict") != "pass"]:
+            able = sorted((b for b, v in audits.items() if not v.get("by_hand")), key=lambda b: b == rec.get("made_by"))
+            said = audits[a]
+            old = {p["id"]: p["text"] for p in rec.get("problems") or []}
+            open_ = [x for x in (said.get("earlier") if isinstance(said.get("earlier"), list) else []) if isinstance(x, dict) and x.get("fixed") is False and x.get("id") in old]
+            points = [{"id": f"R{i}", "text": t} | ({"earlier": e} if e else {}) for i, (t, e) in enumerate(
+                [(str(b), "") for b in said.get("blocking") or []] + [(f"Said to be not fixed: {old[x['id']]} ({x.get('why') or 'no reason given'})", x["id"]) for x in open_], 1)]
+            if not able or not points:
+                continue
+            say(f"round {rec['round']}: {able[0]} tries what the Gemini app objected to, because the app can only read")
+            got = self.each(able[:1], lambda b: self.call(b, self.copy(f"{b}-audit", o["ref"], points__json=points, summary__json=o["summary"], changes__diff=diff), TRY, "points"))
+            if not got:
+                continue
+            by, rows = able[0], {x["id"]: x for x in got[able[0]].get("points") or [] if isinstance(x, dict) and isinstance(x.get("holds"), bool) and str(x.get("how") or "").strip()}
+            done = [p | {"by": by, "holds": rows[p["id"]]["holds"], "how": str(rows[p["id"]]["how"])[:600]} if p["id"] in rows else p | {"by": by, "holds": True, "how": "No answer, so it still blocks."} for p in points]
+            gone = [p for p in done if not p["holds"]]
+            here = {p["earlier"] for p in gone if p.get("earlier")}
+            new = said | {"tried": done, "blocking": [p["text"] for p in done if p["holds"] and not p.get("earlier")],
+                          "earlier": [x for x in said.get("earlier") or [] if not (isinstance(x, dict) and x.get("id") in here)],
+                          "minor": [*(said.get("minor") or []), *(f"{p['text']} ({NAMES[by]} tried this, and it doesn't hold: {p['how']})" for p in gone)]}
+            if len(gone) == len(done):
+                new |= {"verdict": "pass", "plain": [], "harm": False, "wording": [], "way": "", "way_why": ""}
+            self.talk("tried", by, [a], {"points": [f"{p['id']}: {'holds' if p['holds'] else 'does not hold'}. {p['how']}" for p in done]})
+            say(f"round {rec['round']}: {len(done) - len(gone)} of {len(done)} objections from the Gemini app hold")
+            audits = audits | {a: new}
+        return audits
+
+    def one_auditor(self, there, rec, o):
+        """Who checks a first look: the one that has checked this work already, else the one with most left. Never the one that made it."""
+        free = [a for a in there if a != rec.get("made_by")] or there
+        old = [a for a in free if rec["audits"] and a in rec["audits"][-1]]
+        most = [a for a in helpers(self) if a in free]
+        return (old or most or free)[:1]
 
     def note_drops(self, before, began=0, others=False, clean=False):
         """How much of each limit this round took, with whatever the person used meanwhile. If other studies
@@ -3851,7 +4073,9 @@ class Study:
         lines += score_changes(rec["proposals"])
         if rec.get("rule") == "small":
             lines.append("- Audited by the gentler rule for small first checks. Numbers from its experiments never count as a result of the study.")
-        if len(last) == 1:
+        if rec.get("rule") == "first":
+            lines.append(f"- {paper.MARK}: it looked at {rec['first']['gap']} of PAPER.json, and one AI checked it. Its numbers show no claim.")
+        elif len(last) == 1:
             lines.append("- Only one auditor was available for the last check.")
         if lines[0].rsplit(" (", 1)[0] + " (" not in (self.dir / "LOG.md").read_text():
             self.log("\n".join(lines))
@@ -3863,7 +4087,15 @@ class Study:
         self.state["led"][rec["lead"]] = self.state["led"].get(rec["lead"], 0) + 1
         self.state["read"] = self.arrived
         self.save()
+        self.logbook()
         say(f"round {n}: {'passed' if rec['passed'] else 'parked'}")
+
+    def logbook(self, final=False):
+        """Writes what has ended into the logbook. A fault in it stops no round."""
+        try:
+            paper.write(ME, self, final)
+        except Exception as e:
+            say(f"the logbook could not be written: {type(e).__name__}: {str(e)[:200]}")
 
     # -- experiments
 
@@ -4024,7 +4256,7 @@ class Study:
         why = [f"{NAMES[a]} is switched off" for a in readers.READERS if self.is_off(a)]
         why += [f"{NAMES[a]} rests until {when(t)}" for a in readers.READERS if a not in self.awake() and not self.is_off(a)
                 and (t := self.state["rest"].get(a, 0)) > time.time()]
-        return "; ".join(why + [x["text"] for x in too_low(readers.READERS) if x["left"] < plan()["keep"][x["ai"]]])
+        return "; ".join(why + [x["text"] for x in too_low(readers.READERS) if x["left"] < kept_of(x["row"], plan()["keep"][x["ai"]])])
 
     def read_job(self, j, p):
         """Send the replies of one experiment to both readers. Each request is written down when it is through, so
@@ -4170,7 +4402,8 @@ class Study:
         none = self.no_answer(j)
         self.log(f"## Experiment {j['id']}: {'ran to its end, no answer yet' if none else j['status']} ({now()})\n"
                  f"Exit {info['exit']}. " + ("It is complete and valid, but it cannot answer its question. " if none else "") + f"Output is in results/{j['id']}/."
-                 + (" It was a small first check, so its numbers are not a result of the study." if self.is_small(j) else ""))
+                 + (" It was a small first check, so its numbers are not a result of the study." if self.is_small(j) else "")
+                 + (f" {paper.MARK}." if self.is_small(j, "first") else ""))
         # -f: a repo's .gitignore must not hide results from the auditors
         self.git("add", "-f", "--", f"results/{j['id']}")
         self.commit(f"experiment {j['id']}: {j['status']}")
@@ -4615,11 +4848,12 @@ class Page:
             r = said.get(int(m[1]) if (m := re.match(r"r(\d+)-", j["id"])) else None)
             text = s.git("show", f"{j['commit']}:{j['script']}")
             about = re.match(r"(?:#!.*\n)?\s*((?:#.*\n?)+)", text)
-            jobs.append({"id": j["id"], "script": j["script"], "known": in_script(s.known(), j["script"], text), "small": roles[j["id"]]["small"],
+            jobs.append({"id": j["id"], "script": j["script"], "known": in_script(s.known(), j["script"], text), "small": roles[j["id"]]["small"], "first": roles[j["id"]]["first"],
                          "run": i and {"status": i["status"], "why": i["why"], "other": i.get("other"), "unseen": i.get("unseen") or "",
                                        "at": i["at"]}, "text": text,
                          "about": (words := re.sub(r"(?m)^#+ ?", "", about[1]).strip() if about else ""),
                          "card": self.shielded_card(self.view.experiment(r and r["experiments"], j["script"], words)), "kind": roles[j["id"]]["kind"],
+                         "rule": precheck.copied(self.view.entry(r and r["experiments"], j["script"]), lambda f: s.git("show", f"{j['commit']}:{f}") if s.git("ls-tree", j["commit"], "--", f) else ""),
                          "most": in_words(s.allowed(j)), "decision": None if i else self.about_job(s, j, r),
                          "audits": r["audits"] if r else [],
                          "files": s.git("show", "--stat", "--format=", j["commit"])})
@@ -4631,13 +4865,18 @@ class Page:
         asked = [j for j in jobs if not j["run"]]
         ready = self.view.ready((s.dir / "BRIEF.md").read_text())
         inbox = s.messages()
+        told = self.tell(story, busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready,
+                         [i | {"id": j["id"]} for j, i in runs],
+                         (s.meta / "open.json").exists(), s.paused(),
+                         s.option("discuss"))
+        if not busy and not asked and not runs and story.before and not s.paused() and work()["on"]:  # Trio starts the next round itself
+            n = read_json(home() / "night-now.json", {})
+            if (n.get("kinds") or {}).get(str(s.dir)) == "" and (why := (n.get("why") or {}).get(str(s.dir))):
+                told |= {"now": f"{story.before} The next round starts by itself. {why}", "next": "Nothing for you to do."}
         return {"busy": busy, "paused": s.paused(), "stopping": busy and (s.meta / "STOP").exists(),
                 "discuss": s.option("discuss"), "cheaper": s.option("cheaper"), "byhand": byhand.settings(s.meta, ME), "round": s.state["round"],
                 "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "folder": str(s.dir),
-                "name": s.name, "story": self.tell(story, busy, on, rest, len(asked), s.cfg["loop"]["max_fixes"], ready,
-                                                   [i | {"id": j["id"]} for j, i in runs],
-                                                   (s.meta / "open.json").exists(), s.paused(),
-                                                   s.option("discuss")),
+                "name": s.name, "story": told,
                 "small": (now_ := (read_json(s.meta / "open.json", None) or {}).get("rec") or {}).get("small") is True, "why_lead": now_.get("why_lead") or "", "goon": self.part("goon", lambda: self.weigh(s, self.go_on(s, story, busy, on), story, on)), "ready": ready,
                 "gaps": bool(re.search(r"(?m)^\((the result that would settle it|models, data, code, hardware)",
                                        (s.dir / "BRIEF.md").read_text())),
@@ -4752,6 +4991,8 @@ class Page:
                 "sent": bool(c and c["sent"]), "ways": [
                     {"how": h, "name": name, "what": what, "steps": steps, "no": no,
                      "text": go_on_text(h, n, "", c)} for h, name, what, steps, no in (
+                        ("first", "A small first look instead", "The next round takes one question from this work and one "
+                         "test of at most 60 minutes. One AI checks it instead of two. It is marked \"First look, not proof\".", whole, ""),
                         ("smaller", "Try again, smaller", "The next round starts from this work and does only "
                          "its smallest useful part, beginning with what the auditors said must be fixed."
                          " If it only hands in small first checks, the auditors block it on less: harm, a wrong description, or a likely fault that nobody would notice.", whole, ""),
@@ -4787,7 +5028,8 @@ class Page:
             happened += f" Rounds {f[-2]} and {f[-1]} both did not pass, so this study has stopped."
         plan_ = in_force()
         goes = not s.held_up() and plan_ and str(s.dir) in plan_["studies"]
-        more = {"smaller": (time_["round"], all_, "The next round starts from this work and does only its smallest useful part. If it only hands in small first checks, the auditors block it on less: harm, a wrong description, or a likely fault that nobody would notice."),
+        more = {"first": (time_["round"], all_, "The next round takes one question from this work and one test of at most 60 minutes. One AI checks it instead of two, and only a fault that would spoil the result or do harm stops it. The result is marked \"First look, not proof\", and the test waits for your approval."),
+                "smaller": (time_["round"], all_, "The next round starts from this work and does only its smallest useful part. If it only hands in small first checks, the auditors block it on less: harm, a wrong description, or a likely fault that nobody would notice."),
                 "fix": (time_["fix"], "Less of your limits than a whole round.", "One more try at the same work, and then a check by the others. " + s.fixer(r["lead"])[1]),
                 "else": (time_["round"], all_, f"The next round makes new proposals and does not use this work, which stays saved on its branch, round-{n}."),
                 "accept": ("", "Nothing of your limits.", f"The work is kept as it is. The record says that you accepted it with {some(left, 'open note')} and that "
@@ -4799,6 +5041,7 @@ class Page:
         ways = [w | dict(zip(("time", "takes", "what"), more[w["how"]])) for w in g["ways"]]
         return g | {"ways": ways, "decision": {
             "about": f"Round {n}: " + (r["did"] or self.view.cut(r["title"], 160)), "happened": happened, "weak": r["weak"], "hand": r["weak_by_hand"],
+            "open": sum(not p["fixed"] for p in r["problems"] or []), "fixed": [self.view.sentence(p["text"]) for p in r["problems"] or [] if p["fixed"]],
             "advice": self.view.advice({} if r["cut"] else {a: v | ({"way": "accept"} if v["way"] == "run" and r["acceptable"] else {}) for a, v in r["said"].items()}, {w["how"]: w["name"] for w in ways if not w["no"]}),
             "meanwhile": "the next round starts anyway, and the AIs choose themselves what to do." if goes else
                          "nothing starts in this study. Your other studies go on."}}
@@ -4838,7 +5081,7 @@ class Page:
                 "" if spare else " It cannot be left out now, so waiting is the safe way.")
         else:
             how, why = "", (f"{left}% is left and a round usually takes about {usual:.0f}%, so it is enough. But it uses what you keep "
-                            "for yourself, and only you know if you need that.")
+                            "of its week for yourself, and only you know if you need that.")
         rest = [NAMES[a] for a in on if a != x["ai"]]
         mine, others = takes([x["ai"]]), takes([a for a in on if a != x["ai"]])
         end = f" at {when(x['resets'])}" if x["resets"] else ""
@@ -4927,7 +5170,7 @@ class Page:
                      {"finished": "done", "failed": "failed"}.get(i["status"], "running" if i["live"] and i["status"] == "running"
                                                                  else "waiting") if i else "waiting")
             small = bool(r) and r["rule"] == "small"
-            out[j["id"]] = x | {"state": state, "small": small, "kind": "Small first check" if small else self.view.ROLES.get(x["role"], "")}
+            out[j["id"]] = x | {"state": state, "small": small, "first": bool(r) and r["rule"] == "first", "kind": paper.MARK if r and r["rule"] == "first" else "Small first check" if small else self.view.ROLES.get(x["role"], "")}
         return out
 
     def current(self, s, story, asked):
@@ -5092,7 +5335,7 @@ class Page:
                             "id": j["id"], "status": "unclear" if none else j["status"], "ok": j["id"] not in changed,
                             "answer": answer, "told": told, "verdict": "" if answer else self.view.verdict(told),
                             "charts": charts, "odd": odd, "files": list(j.get("files", {})),
-                            "kind": kinds[j["id"]]["kind"], "small": kinds[j["id"]]["small"], "failed": self.ran(s, j["id"])["why"], "seconds": run.get("seconds"), "exit": run.get("exit"),
+                            "kind": kinds[j["id"]]["kind"], "small": kinds[j["id"]]["small"], "first": kinds[j["id"]]["first"], "failed": self.ran(s, j["id"])["why"], "seconds": run.get("seconds"), "exit": run.get("exit"),
                             "tail": tail if j["status"] == "failed" and not none else ""})
         no = [{"id": j["id"], "kind": kinds[j["id"]]["kind"], "reason": why, "undo": j["status"] == "waiting"} for j in reversed(s.state["jobs"])
               if (why := s.declined(j["id"])) is not None]
@@ -5100,7 +5343,27 @@ class Page:
         return {"question": self.view.question((s.dir / "BRIEF.md").read_text()), "board": {k: board[k] for k in ("rows", "counts", "now", "run")},
                 "cleaning": self.cleaning(s), "declined": no, "running": [j["id"] for j in s.state["jobs"] if j["status"] == "waiting" and (
                     i := s.job_now(j["id"])) and i["status"] in ("finished", "failed")],
+                "paper": self.part("paper", lambda: self.paper(s), None), "logbook": self.part("logbook", lambda: self.logbook(s), []),
                 "claims": found, "loose": loose, "results": results, "rounds": self.rounds(s), **{k: [f | {"place": f["place"] or fault_place(f["full"])} for f in xs] for k, xs in (("known", s.known() + board["extra"]), ("small", s.small()))}}
+
+    def paper(self, s):
+        """The paper page, as far as Trio can stand behind it, and how far the study is."""
+        x = paper.read((s.dir / paper.PAPER).read_text()) if (s.dir / paper.PAPER).exists() else None
+        out = {"stage": paper.STAGES[paper.stage(ME, s)], "stages": paper.STAGES, "page": x and paper.judge(ME, s, x), "names": paper.STATES,
+               "choices": paper.CHOICES, "looks": paper.looks(ME, s)}
+        for c in x["charts"] if x else []:
+            f = c["file"]
+            got = read_json(s.dir / f, None) if re.fullmatch(r"results/[\w.-]+/chart[\w-]*\.json", f) and any(f in j.get("files", {}) for j in s.state["jobs"]) else None
+            c["chart"] = self.view.chart(got) if got else None
+        return out
+
+    def logbook(self, s):
+        rows = paper.book(ME, s)
+        for x in rows:
+            f = x.get("chart") or ""
+            got = read_json(s.dir / f, None) if re.fullmatch(r"results/[\w.-]+/chart[\w-]*\.json", f) else None
+            x["drawn"] = self.view.chart(got) if got else None
+        return rows
 
     def cleaning(self, s):
         """What the button for the known faults needs: if it can be used now, what it may take, and what came of the last time."""
@@ -5927,14 +6190,14 @@ def studio_budget(team):
             list(pool.map(limits.read, ask_now))
     keep, models = plan(own=True)["keep"], studio_models()
     for ai in ask_now:
-        info, floor = limits.last.get(ai, {}), max(KEEP, keep[ai])
+        info, floor = limits.last.get(ai, {}), lambda r: max(KEEP, kept_of(r["name"], keep[ai]))
         rows = [r for r in info.get("rows", []) if r["left"] is not None
                 and ("fable" not in r["name"].lower() or "fable" in models[ai]["model"])]
         if info.get("failed") or not rows:
             out[ai] = f"What {NAMES[ai]} has left could not be read."
-        elif low := next((r for r in rows if not floor < r["left"] <= 100), None):
+        elif low := next((r for r in rows if not floor(r) < r["left"] <= 100), None):
             name = {"Week": "week", "5-hour": "5-hour limit"}.get(low["name"], low["name"])
-            out[ai] = f"{NAMES[ai]} has {low['left']:.0f}% of its {name} left. Studio needs more than {floor}%."
+            out[ai] = f"{NAMES[ai]} has {low['left']:.0f}% of its {name} left. Studio needs more than {floor(low)}%."
     return out
 
 

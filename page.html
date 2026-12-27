@@ -129,6 +129,7 @@ button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration
 @media (max-width:560px){#steps{flex-wrap:wrap;gap:8px}#steps li{flex:1 0 22%}#steps li::before{display:none}}
 @media (prefers-reduced-motion:reduce){.party{display:none}*,*::before,*::after{animation:none!important;transition:none!important}}
 .kind{font-weight:600;margin:0}.listbar{margin-top:10px;justify-content:flex-start;gap:12px}.listbar.on{position:sticky;top:0;z-index:3;background:var(--card);padding:8px 0}#knownlist .group{border-top:1px solid var(--line);padding:9px 0}#knownlist .group>summary{font-weight:600;cursor:pointer}#knownlist .one{padding:3px 0 3px 14px}#knownlist .one>summary{cursor:pointer;display:flex;gap:8px;align-items:center;min-width:0}#knownlist .one>summary>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}#knownlist .one[open]>summary>span{white-space:normal}#knownlist .one>summary i{font-style:normal;flex:none}
+#paperpage,#logbook{padding:18px 26px;border-radius:18px;display:grid;gap:12px}#paperpage>.head2 h2,#logbook>.head2 h2{font-size:18px}#paperbody,#logbody{display:grid;gap:16px}#paperbody>p,#logbody>*{max-width:86ch}#paperbody .half{display:grid;gap:16px;align-content:start;min-width:0}#paperbody .claims{display:grid;gap:10px}@media (min-width:1050px){#paperbody:has(.half){grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:32px}}#paperbody h3{font-size:15px;margin:0 0 6px}#paperbody ul,#paperbody ol{margin:0;padding-left:20px;display:grid;gap:5px}#paperbody .claim{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:6px}#paperbody .claim>p{margin:0}#paperstage{margin:0;display:flex;flex-wrap:wrap;gap:4px 14px}#paperstage b{color:var(--ink)}#paperstage span{color:var(--dim)}#logbody article{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:6px}#logbody article h3{font-size:16px;margin:0}#logbody article p{margin:0}#logbody article .when{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:14px;color:var(--dim)}#logbody dl{margin:0;display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:4px 12px}#logbody dt{color:var(--dim)}#logbody dd{margin:0}@media (max-width:700px){#paperpage,#logbook{padding:16px}#logbody dl{grid-template-columns:1fr;gap:0}#logbody dd{margin-bottom:6px}}
 #tidy{display:grid;gap:8px}#tidy .row{justify-content:flex-start;gap:9px;align-items:center}#tidy input[type=number]{width:4.4em}#tidy p{margin:0}
 </style></head><body>
 <header><h1 aria-label="Trio Research"><svg id="mark" width="34" height="32" viewBox="0 0 34 32" aria-hidden="true"><circle cx="17" cy="11" r="9" fill="var(--claude)"/><circle cx="11" cy="21" r="9" fill="var(--gpt)"/><circle cx="23" cy="21" r="9" fill="var(--gemini)"/></svg><span id="word" hidden>Trio Research</span></h1>{{SWITCHER}}<span id="hneeds" class="hb"></span><span id="hbar" class="hb"><span id="quickat"><button id="hlimits" aria-expanded="false" aria-controls="quick" aria-label="What is left of each plan"></button><div id="quick" role="dialog" aria-label="What is left" hidden><div class="top"><h2>What is left</h2><small id="quickread"></small><button id="readnow">Read again</button><button id="quickshut" aria-label="Close: What is left">Close</button></div><div id="quickais"></div><div class="foot"><small>Below what you keep, Trio asks you first.</small><button id="quickall" class="quiet" aria-expanded="false" aria-controls="quickmore">More details</button><div id="quickmore" hidden></div></div></div></span><button id="haway" aria-controls="night">While I'm away</button><button id="hnew" class="main" aria-controls="new">New study</button></span>
@@ -166,6 +167,8 @@ button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration
 <section id="hero" class="card st" aria-label="This round, right now"><div id="now"><div id="words"><p id="stepat" class="label"></p><h2 id="sentence" role="status">Connecting…</h2><p id="then"></p><p id="ends" class="dim" hidden></p><div id="trying"></div></div><div id="scene"></div><ol id="steps" aria-label="Steps of this round"></ol></div></section>
 <section id="resting" class="card st" aria-label="The three AIs" hidden><span id="faces" aria-hidden="true"></span><p id="restsay"></p><button id="whatdid" aria-expanded="false" aria-controls="cols">What they did</button></section>
 <div id="cols" class="st"></div>
+<section id="paperpage" class="card st" aria-labelledby="paperhead" hidden><div class="row head2"><h2 id="paperhead">The paper so far</h2><button id="papershut" aria-expanded="true" aria-controls="paperbody">Close</button></div><p id="paperstage"></p><div id="paperbody"></div></section>
+<section id="logbook" class="card st" aria-labelledby="loghead" hidden><div class="row head2"><h2 id="loghead">Logbook</h2><button id="logshut" aria-expanded="true" aria-controls="logbody">Close</button></div><p id="logsay" class="dim"></p><div id="logbody"></div></section>
 <section id="rnds" class="card st" aria-labelledby="rndhead"><h2 id="rndhead">Rounds</h2><p id="rndsay" class="dim"></p><div id="goon"></div><div id="sums"></div></section>
 <section id="known" class="card st" aria-labelledby="knownhead" hidden><div class="row head2"><h2 id="knownhead">Known faults</h2><span id="knownsay" class="pill mid"></span></div><p class="dim" id="knownwhat">Faults that did not stop the work, or that were left when a round was set aside. The AIs see this list. They may fix one while they work on that place, but they spend no round on it unless you choose it.</p><div id="knownbar"></div><div id="knownlist"></div></section>
 <nav class="st" id="tabs" aria-label="More about this study"></nav>
@@ -308,7 +311,7 @@ function allLimits(name, d, reading, keep) {
     const row = el("div"), known = r.left !== null; row.append(el("span", r.name));
     if (known && r.left < 20) row.className = "low";
     if (known) { const p = el("progress"); p.max = 100; p.value = r.left; p.setAttribute("aria-label", r.name + " left"); const text = el("span", null, "", el("b", (r.left < 20 ? "Low: " : "") + Math.round(r.left) + "% left"), el("small", r.resets ? " resets " + clock(r.resets) : ""));
-      if (keep === undefined) row.append(p, text); else { const bar = el("span", null, "bar", p), kept = keep > 0 && ["5-hour", "Week"].includes(r.name); if (kept) { const m = el("i"); m.style.left = `min(${keep}%, 100% - 2px)`; bar.append(m); } row.append(text, bar); if (kept && r.left < keep) row.append(el("span", `Below the ${keep}% you keep`, "under")); } }
+      if (keep === undefined) row.append(p, text); else { const bar = el("span", null, "bar", p), kept = keep > 0 && r.name === "Week"; if (kept) { const m = el("i"); m.style.left = `min(${keep}%, 100% - 2px)`; bar.append(m); } row.append(text, bar); if (kept && r.left < keep) row.append(el("span", `Below the ${keep}% you keep`, "under")); } }
     else row.append(el("span", "not reported"));
     out.push(row);
   }
@@ -568,14 +571,43 @@ function attempt(r, open, isNew, now) {
 }
 let allRounds = false;
 function summary(d) {
-  const g = last.goon, going = g && g.began && ["fix", "smaller"].includes(g.chosen) ? g : null, now1 = last.busy && last.story.part.startsWith("Round") ? last.story : null; $("rnds").hidden = !last.ready && !d.rounds.length;
-  known(d);
+  const g = last.goon, going = g && g.began && ["fix", "smaller", "first"].includes(g.chosen) ? g : null, now1 = last.busy && last.story.part.startsWith("Round") ? last.story : null; $("rnds").hidden = !last.ready && !d.rounds.length;
+  known(d); paperPage(d.paper); logBook(d.logbook || []);
   if (!changed("summary", [d.rounds, going, now1 && [now1.part, now1.now, last.small, last.why_lead], study, allRounds])) return;
   const box = $("sums"), was = box.dataset.of === study ? new Set([...box.querySelectorAll("details.try[open]")].map(x => +x.dataset.round)) : new Set(), focus = box.contains(document.activeElement) && document.activeElement.closest("details.try"); box.dataset.of = study; const n = d.rounds.length, ok = d.rounds.filter(r => r.passed).length;
   put("rndsay", n ? `${ok} of ${n} passed` + (d.rounds.some(r => r.accepted) ? `, ${d.rounds.filter(r => r.accepted).length} accepted by you with open notes` : "") + `. Set aside means the others still found a fault, so the work doesn't count yet.` : "No round is finished yet. When one is, you can read here what they tried and what the others said about it.");
   const {now, fresh} = unseen(d), cheap = c => { const rs = d.rounds.filter(r => r.routine && r.routine.cheaper === c); return `${count(rs.length, "round")}, ${rs.filter(r => r.blocked).length} blocked at the first audit`; }, more = el("button", `Show all ${n} rounds`, "quiet"); more.onclick = () => { allRounds = true; show(); };
-  box.replaceChildren(...(now1 ? [el("div", null, "try now", el("i", "●", "good"), el("b", now1.part), el("span", now1.now + (going ? going.chosen === "fix" ? ` One more fix of round ${going.round}.` : ` A smaller try, from round ${going.round}.` : "") + (last.small ? " As a small first check it gets the gentler audit rule." : "") + (last.why_lead ? " " + last.why_lead : ""), "one"), el("small", "Now", "end"))] : []), ...(allRounds ? d.rounds : d.rounds.slice(0, 5)).map(r => attempt(r, was.has(r.round), fresh.rounds.includes(r.round), now)), ...(!allRounds && n > 5 ? [more] : []), ...(d.rounds.some(r => r.routine && r.routine.cheaper) ? [el("small", `Work done by a cheaper model: ${cheap(true)}. By the main model: ${cheap(false)}.`)] : []));
+  box.replaceChildren(...(now1 ? [el("div", null, "try now", el("i", "●", "good"), el("b", now1.part), el("span", now1.now + (going ? going.chosen === "fix" ? ` One more fix of round ${going.round}.` : going.chosen === "first" ? ` A first look, from round ${going.round}.` : ` A smaller try, from round ${going.round}.` : "") + (last.small ? " As a small first check it gets the gentler audit rule." : "") + (last.why_lead ? " " + last.why_lead : ""), "one"), el("small", "Now", "end"))] : []), ...(allRounds ? d.rounds : d.rounds.slice(0, 5)).map(r => attempt(r, was.has(r.round), fresh.rounds.includes(r.round), now)), ...(!allRounds && n > 5 ? [more] : []), ...(d.rounds.some(r => r.routine && r.routine.cheaper) ? [el("small", `Work done by a cheaper model: ${cheap(true)}. By the main model: ${cheap(false)}.`)] : []));
   if (n) saw(now, []); if (focus) { const x = box.querySelector(`details.try[data-round="${focus.dataset.round}"]>summary`); if (x) x.focus({preventScroll: true}); }
+}
+
+// The paper page: what the AIs say in PAPER.json, and beside it what Trio itself found in the saved results
+const STATEPILL = {shown: "good", first: "mid", idea: "plain", out: "plain"}, shutBook = {}, dayTime = t => new Date(t * 1000).toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+function shutter(name, button, body) { const on = !shutBook[name]; $(body).hidden = !on; $(button).textContent = on ? "Close" : "Open"; $(button).setAttribute("aria-expanded", String(on)); }
+for (const [name, button, body] of [["paper", "papershut", "paperbody"], ["log", "logshut", "logbody"]]) $(button).onclick = () => { shutBook[name] = !shutBook[name]; shutter(name, button, body); };
+function paperPage(d) {
+  $("paperpage").hidden = !d; if (!d || !changed("paperpage", [study, d])) return;
+  const at = d.stages.indexOf(d.stage), x = d.page, part = (name, xs, tag = "ul") => xs.length ? [el("div", null, "", el("h3", name), el(tag, null, "", ...xs.map(t => el("li", t))))] : [];
+  $("paperstage").replaceChildren(...d.stages.map((s, i) => el(i === at ? "b" : "span", (i < at ? "✓ " : i === at ? "● " : "○ ") + s)));
+  if (!x) return $("paperbody").replaceChildren(el("p", "There is no paper page yet. The AI that leads the next round writes it, and the others check it.", "dim"));
+  const claim = c => el("div", null, "claim", el("p", null, "row", el("span", d.names[c.state], "pill " + STATEPILL[c.state]), el("b", c.text)), ...(c.note ? [el("p", `The AIs called this "${d.names[c.said]}". ${c.note}`, "dim")] : []),
+    ...(c.evidence.length ? [el("ul", null, "", ...c.evidence.map(e => el("li", null, "", el("span", e.says || "It does not say what came out."), el("small", ` (${e.test}${e.first ? ", " + e.first.toLowerCase() : ""}${!e.there ? ", no saved result" : e.lost.length ? ", Trio did not find " + e.lost.join(", ") + " in the result" : ", numbers found in the result"})`))))] : [el("p", "No test supports this yet.", "dim")]));
+  const gap = g => { const n = d.looks[g.id] || 0, a = x.after_looks.find(a => a.gap === g.id); return el("li", null, "", el("span", g.text), ...(n ? [el("small", ` (${count(n, "first look")}${a ? `, so now: ${d.choices[a.choice]}. ${a.why}` : ""})`)] : [])); };
+  $("paperbody").replaceChildren(el("div", null, "half", el("div", null, "", el("h3", "The question"), el("p", x.question || "Not written yet."), ...(x.why ? [el("p", x.why, "dim")] : [])),
+    el("div", null, "claims", el("h3", "What it could claim"), ...(x.claims.length ? x.claims.map(claim) : [el("p", "Nothing yet.", "dim")]))), el("div", null, "half",
+    ...(x.gaps.length ? [el("div", null, "", el("h3", "What is still missing, most important first"), el("ol", null, "", ...x.gaps.map(gap)))] : []),
+    ...part("Other explanations that are not ruled out", x.others), ...part("What it does not show", x.limits),
+    ...(x.charts.length ? [el("div", null, "", el("h3", "Charts the paper needs"), el("ul", null, "", ...x.charts.map(c => el("li", null, "", el("span", c.shows), ...(c.chart ? [chart(c.chart)] : [el("small", " (not there yet)")])))))] : [])));
+}
+let allLines = false;
+function logBook(xs) {
+  $("logbook").hidden = !xs.length; if (!changed("logbook", [study, xs, allLines])) return;
+  put("logsay", `${count(xs.length, "entry", "entries")}, newest first. Trio writes it by itself and never changes an entry. A correction is a new one.`);
+  const line = x => { const test = x.kind === "Test", good = ["Passed", "Finished", "Accepted by you"].includes(x.state), rows = [["What was done", x.did], ["What came out", x.result], ["In numbers", x.number], ["What it means", x.means === x.result ? "" : x.means], ["What follows", x.next]].filter(r => r[1]);
+    return el("article", null, "", el("p", null, "when", el("span", dayTime(x.at)), el("b", x.id[0].toUpperCase() + x.id.slice(1)), el("span", x.state, "pill " + (good ? "good" : "mid")), ...(x.first ? [el("span", x.first, "pill mid")] : []), ...(x.corrects ? [el("span", "Corrects an earlier entry", "pill plain")] : []), ...(x.open ? [el("span", "Being put into words", "pill plain")] : [])),
+      el("h3", x.asks), el("dl", null, "", ...rows.flatMap(([a, b]) => [el("dt", a), el("dd", b)])), ...(x.drawn ? [chart(x.drawn)] : [])); };
+  const more = el("button", allLines ? "Show only the newest 5" : `Show all ${xs.length} entries`, "quiet"); more.onclick = () => { allLines = !allLines; logBook(xs); };
+  $("logbody").replaceChildren(...(allLines && xs.length > 5 ? [more.cloneNode(true)] : []), ...(allLines ? xs : xs.slice(0, 5)).map(line), ...(xs.length > 5 ? [more] : [])); if (allLines && xs.length > 5) $("logbody").firstElementChild.onclick = more.onclick;
 }
 
 // where the faults and remarks stand: a thin line and the numbers in words. Each number opens the list there
@@ -648,7 +680,7 @@ function known(d) {
   if (at) { const x = $("knownlist").querySelector(`[data-fault="${at}"]`) || $("knownlist").querySelector(`[data-fault$="${at.slice(1)}"]`); if (x) x.focus({preventScroll: true}); }
 }
 
-const SAYS = {sort: "sorts the known faults for", sortcheck: "checks the sorting of", repair: "repairs known faults, checked by", recheck: "checks the repairs of", proposal: "proposes", critique: "criticises", reply: "answers", rescore: "gives a final score to", work: "reports its work to", audit: "audits the work of", fix: "answers the audit by", wording: "settles the wording with"};
+const SAYS = {sort: "sorts the known faults for", sortcheck: "checks the sorting of", repair: "repairs known faults, checked by", recheck: "checks the repairs of", proposal: "proposes", critique: "criticises", reply: "answers", rescore: "gives a final score to", work: "reports its work to", audit: "audits the work of", fix: "answers the audit by", wording: "settles the wording with", tried: "tries the objections of"};
 let follow = true;
 $("part").onchange = () => { follow = $("part").selectedIndex === 0; same.talk = ""; show(); };
 // a list that can get long: the newest five, and the rest after a click. What was opened stays open in this study
@@ -713,7 +745,7 @@ function brief(j) {
   return [top, [...(k.why ? [el("h3", "Why"), el("p", k.why)] : []), ...(k.outcomes.length ? [el("h3", "What the result would mean"), el("ul", null, "", ...k.outcomes.map(x => el("li", null, "", x.text, ...(x.name ? [el("small", ` (the script calls this ${x.name})`)] : []))))] : []), ...(k.full ? [] : [el("p", "The AIs did not give every short fact for this one. The full description may say more.", "dim")])]];
 }
 function folded(j) { const a = el("details", null, "more"), b = el("details", null, "more"), c = el("details", null, "more"); a.append(el("summary", "Full description, in the AIs' words"), j.about ? md(j.about) : el("p", "The script has none.")); b.append(el("summary", "The script"), el("pre", j.text)); c.append(el("summary", "Other files from the same round, which it may use"), el("pre", j.files)); return [a, b, c]; }
-const kind = x => x.kind ? [el("span", x.kind, "pill plain")] : [], smallNote = x => x.small ? [el("p", "The auditors used the gentler rule for small first checks. Its numbers never count as a result of the study.", "dim")] : [];
+const kind = x => x.kind ? [el("span", x.kind, "pill plain")] : [], smallNote = x => x.first ? [el("p", "This is a first look, checked by one AI. It is not proof, and nothing can count as shown because of it.", "dim")] : x.small ? [el("p", "The auditors used the gentler rule for small first checks. Its numbers never count as a result of the study.", "dim")] : [];
 function going(j) {
   const on = j.run.status === "running", c = el("section", null, "sum", el("div", null, "row", el("h2", j.id), ...kind(j), el("span", on ? "● Running now" : "Approved, waiting", "pill mid")));
   c.append(el("p", on ? "It runs on your PC since " + clock(j.run.at) + "." + (j.run.unseen ? ` Trio could not check whether the graphics card was free, because ${j.run.unseen}.` : "") + " Its results go into the study before the next round." : (j.run.why ? j.run.why[0].toUpperCase() + j.run.why.slice(1) + ". " : "") + "It starts by itself when the graphics card is free."));
@@ -825,21 +857,22 @@ function adviceLine(a, audits, ways) {
   if (!way) return a.by.length ? names(a.by) + " see no better way." : ok.length ? names(ok) + " passed it, without a common suggestion." : "There is no suggestion.";
   return ok.length === a.by.length && ok.every(x => a.by.includes(x)) ? `${names(ok)} passed it and ${ok.length > 1 ? "say" : "says"}: ${way}.` : `${names(a.by)} ${a.by.length > 1 ? "say" : "says"}: ${way}.`;
 }
-const SHORT = {fix: "They repair only what was found, and check it again.", smaller: "They do the smallest useful part of it.", else: "They look for a different next step.", accept: "The work is kept, with its open notes.", pause: "Nothing starts until you go on."};
+const SHORT = {first: "One question, one short test, early.", fix: "They repair only what was found, and check it again.", smaller: "They do the smallest useful part of it.", else: "They look for a different next step.", accept: "The work is kept, with its open notes.", pause: "Nothing starts until you go on."};
 const three = xs => el("div", null, "three", ...xs.filter(x => x[1].length).map(([k, v]) => el("div", null, "", el("small", k), ...v.map(x => el("span", x)))));
 const choice2 = (b, what) => el("div", null, "", b, el("small", what));
 function approval(j, yes, no, box) {
-  const k = j.card, d = j.decision, weak = sameOnce(d.weak || []), card = /graphics|gpu/i.test(k.uses), uses = [(card ? "Your graphics card" : "Your processor") + (k.internet ? " and the internet" : ", no internet")];
+  const k = j.card, d = j.decision, weak = sameOnce(d.weak || []), card = /graphics|\bgpu|\brtx|geforce|nvidia|cuda|vram/i.test(k.uses), uses = [(card ? "Your graphics card" : "Your processor") + (k.internet ? " and the internet" : ", no internet")];
   const title = k.asks || k.what || j.id, reason = k.why || (k.asks ? k.what : ""), why = lengthOf([reason]) <= 25 ? reason : "", line = adviceLine(d.advice, j.audits, {run: "run it", skip: "don't run it"}), time = k.time || `At most ${j.most}`;
   const all = k.outcomes.map(x => x.text), fixed = [line, "Approve and run Don't run it It starts on your PC now. The study goes on without this answer. How long What it uses What you'll know after it What could go wrong What the result would mean More about it", time, uses[0]];
   const room = 92 - lengthOf([title, why, ...fixed]), know = []; for (const x of all.slice(0, 2)) if (lengthOf([...know, x]) <= room) know.push(x); if (know.length < Math.min(2, all.length)) know.splice(0, 9, k.asks ? "The answer to the question above, or that the test must be repaired" : "See what the result would mean, below");  // one of several outcomes alone would mislead
   const remarks = j.audits.flatMap(a => [...a.blocking, ...a.minor].map(x => el("li", null, "", el("b", who(a.by) + ": "), long(x, 110))));
   const li = xs => el("ul", null, "", ...xs), top = brief(j)[0];
-  return el("section", null, "sum deal", el("h2", title), ...(why ? [el("p", why)] : []), el("p", line, "says"),
+  return el("section", null, "sum deal", el("h2", title), ...(j.first ? [el("p", null, "", el("span", "First look, checked by one AI. Not proof.", "pill mid"), ...(j.known.length ? [` ${count(j.known.length, "known fault")} in its script could affect the result.`] : []))] : []), ...(why ? [el("p", why)] : []), el("p", line, "says"),
     el("div", null, "two", choice2(yes, "It starts on your PC now."), choice2(no, "The study goes on without this answer.")), box,
     three([["How long", [time]], ["What it uses", uses], ["What you'll know after it", know]]),
     ...(weak.length || d.advice.why ? [fold("What could go wrong", weak.length, ...(weak.length ? [said3(weak)] : []), el("p", d.advice.why))] : []),
     ...(all.length && all.some(x => !know.includes(x)) ? [fold("What the result would mean", all.length, li(all.map(x => el("li", x))))] : []),
+    ...(j.rule ? [fold("The script's own rule for this, word for word", 0, el("pre", j.rule.text), el("small", "From " + j.rule.file))] : []),
     fold("More about it", 0, ...(reason && !why ? [el("p", reason)] : []), ...(k.reading ? [el("h4", "How the replies are judged"), el("p", "After the run, two AIs read replies separately, by one fixed question."), fold("The exact question and the number of requests", 0, el("p", k.reading))] : []),
     el("h4", "What it may touch, and how it stops"), shield(k), ...top,
     ...(j.known.length ? [el("h4", `Known faults in its script (${j.known.length})`), li(j.known.map(f => el("li", null, "", f.text, ...(f.when ? [el("small", " Matters when: " + f.when)] : []), ...(f.aside ? [el("small", " (from a round that was set aside, not checked again)")] : []))))] : []),
@@ -871,7 +904,7 @@ function goOn(g, busy) {
   box.replaceChildren(el("section", null, "deal", el("h2", `Round ${g.round} didn't pass. How should it go on?`), el("p", g.decision.happened), el("p", line, "says"),
     el("div", null, "two", ...(s ? [choice2(first, SHORT[s.how])] : []), choice2(other, "You see every way, and can add your own words.")), form,
     three([["How long", s && s.time ? [s.time] : []], ["What it uses", s && s.takes ? [s.takes] : []], ["Until you decide", [g.decision.meanwhile.startsWith("nothing") ? "This study waits, the others go on" : "The next round starts anyway"]]]),
-    fold("What was wrong", weak.length, el("p", g.decision.about), ...(weak.length ? [said3(weak)] : []), el("p", g.decision.advice.why))));
+    fold("What was wrong" + (g.decision.fixed.length ? ` (${g.decision.open} left, ${g.decision.fixed.length} fixed)` : ""), g.decision.fixed.length ? 0 : weak.length, el("p", g.decision.about), ...(weak.length ? [said3(weak)] : []), ...(g.decision.fixed.length ? [fold("Fixed in this round", g.decision.fixed.length, el("ul", null, "", ...g.decision.fixed.map(x => el("li", x))))] : []), el("p", g.decision.advice.why))));
   $("needs").after(box);
 }
 function hover(e, text) { e.addEventListener("pointermove", v => { const t = $("tip"); t.textContent = text; t.hidden = false; t.style.left = Math.min(v.clientX + 12, innerWidth - t.offsetWidth - 8) + "px"; t.style.top = v.clientY + 14 + "px"; }); e.addEventListener("pointerleave", () => $("tip").hidden = true); }
@@ -918,7 +951,7 @@ let homeWork = null;
 // the person chose how this study goes on, and its round has not begun: say so, and why it waits
 function chosenNext(s) {
   const w = homeWork, how = w && w.chosen && w.chosen[s.id]; if (!how) return "";
-  const what = how === "fix" ? "Your fix is next" : how === "smaller" ? "Your smaller try is next" : "Your choice is next";
+  const what = how === "fix" ? "Your fix is next" : how === "first" ? "Your first look is next" : how === "smaller" ? "Your smaller try is next" : "Your choice is next";
   return what + (!w.on && !s.busy ? ". It starts when you press Start" : w.why[s.id] ? ". " + w.why[s.id].replace(/\.$/, "") : "");
 }
 // it waits only because an AI has a little less left than usual: the numbers, and a way to start it anyway
@@ -926,7 +959,7 @@ function offerOf(s) { const o = homeWork && homeWork.offer; return o && o.id ===
 const offerSays = o => `${NAMES[o.ai]} has ${Math.round(o.left)}% of its ${o.row === "week" ? "week" : "5 hours"} left, Trio wants ${o.need}% for ${["", "one study", "two studies", "three studies", "four studies", "five studies", "six studies"][o.studies] || "so many studies"}.` + (o.full ? ` Full again ${Date.now() / 1000 + 86400 < o.full || new Date(o.full * 1000).getDate() !== new Date().getDate() ? "on " + new Date(o.full * 1000).toLocaleDateString("en-GB", {weekday: "long"}) + " at " : "at "}${oclock(o.full)}.` : "");
 function anyway(s) {
   const o = offerOf(s); if (!o) return []; const b = el("button", "Start it anyway"); b.setAttribute("aria-label", `Start ${s.name} anyway`); b.dataset.anyway = s.id;
-  b.onclick = async () => { if (await ask(`Start ${s.name} anyway?`, [offerSays(o), `All the studies that work now share what is left. If ${NAMES[o.ai]} gets down to the ${o.keep}% that you keep for yourself, the rounds wait until it is full again. Then they go on where they were.`], "Start it", "Let it wait")) { b.disabled = true; act({do: "anyway", id: s.id}); } };
+  b.onclick = async () => { if (await ask(`Start ${s.name} anyway?`, [offerSays(o), `All the studies that work now share what is left. If ${NAMES[o.ai]} ${o.keep ? `gets down to the ${o.keep}% that you keep for yourself` : "runs out"}, the rounds wait until it is full again. Then they go on where they were.`], "Start it", "Let it wait")) { b.disabled = true; act({do: "anyway", id: s.id}); } };
   return [b];
 }
 const upNext = d => d.work.line.filter(id => { const s = d.studies.find(s => s.id === id); return s && !s.missing && !s.turn && (s.queued || d.work.on && ["", "short", "long", "busy"].includes(d.work.kinds[id])); });

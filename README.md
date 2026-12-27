@@ -73,6 +73,25 @@ named and the others check it again. Trio stops with that when an auditor says t
 possible, or does not say, and when an extra fix leaves an earlier fault unrepaired. Then the choice is yours,
 and the report says why. It never accepts a round and never approves an experiment.
 
+**A small first look instead.** A round can also try out one question before anybody builds a whole test for it. Such a
+test takes at most 60 minutes, runs only in the protected area and is checked by one other AI, not by two. It is blocked
+only for harm or lost data, a bug that would make the result wrong or unreadable, or a limit that it exceeds. Everything
+else goes to the known faults, and there is one repair at most. Trio decides by itself what may count as a first look,
+and if the auditor doubts it, the full rule holds. The page marks it "First look, not proof". It still needs your approval
+to run. After three first looks at the same gap, the AIs have to fix the plan, change the question or drop the claim.
+
+**The paper page and the logbook.** Each study keeps one page, `PAPER.json`: the question and why it matters, the claims
+with their state (idea, seen in a first test, shown, ruled out) and evidence, other explanations, limits, and what is still
+missing. The AI that leads a round keeps it, the others check it, and Trio compares its numbers with the saved results.
+A claim is "shown" only with a plan that was fixed in `PLAN.md` before the test, fresh data and two checkers that did not
+do the work. The logbook has one entry for each test and each finished round, also for those that failed. Trio writes it,
+and never changes an entry. The code is in `paper.py`.
+
+**Trio looks first.** Before an audit, Trio checks what a program can check: missing files, code that does not parse, the
+study's own tests, and the entry that you would approve. The AI that did the work repairs what it finds. This lets no work
+pass; only an audit does. After a repair, an auditor sees what changed and checks its own earlier problems. If the
+repairs were large, it gets the whole work again. The code is in `precheck.py`.
+
 **Ask in the Gemini app**, under "Settings" and off by default, lets you do some of Gemini's steps by hand, because the
 app has a limit of its own. When a check, a review of ideas or an idea comes up, Trio packs one text file with the
 task, the study's texts and the changes. One click saves it, copies the question and opens gemini.google.com. You add
@@ -80,7 +99,8 @@ the file, ask, copy the answer and press "Take the answer". Trio checks its form
 back if something is missing. If you don't answer in the time you set, the step goes the usual way, or on without
 Gemini. The file goes to Google, so look at what is in it before the first time. Trio takes out home folders, addresses,
 keys and every line with a name that you list. The app can only read, so such a check is marked "couldn't run
-anything", and it never counts alone. Trio never opens or clicks that page by itself. The code is in `byhand.py`.
+anything", and it never counts alone. What it objects to is first tried by an AI that can run the work, and only what holds there
+blocks. The report keeps the rest, with how it was tried. Trio never opens or clicks that page by itself. The code is in `byhand.py`.
 
 **An app of its own.** On Windows, `python3 trio.py shortcut` puts "Trio" with its picture on the desktop and into
 the Start menu. It opens the page in a Chrome window without tabs, and brings that window to the front if it is open
@@ -292,8 +312,8 @@ Approved experiments run beside that, one after another, because they share the 
 If another program is using the card, the experiment waits and the page says so. Trio never
 stops other programs. An experiment's results go into its study before its next round.
 
-- **Your limits.** You keep a part of each plan for yourself, 20% unless you change it. When less
-  is left, no new round starts: "Needs you" asks whether to use that AI for this round, leave it
+- **Your limits.** You keep a part of each week for yourself, 20% unless you change it. The 5-hour limit is
+  used in full, because it is soon full again. When less of the week is left, no new round starts: "Needs you" asks whether to use that AI for this round, leave it
   out of this round, or use it down to 1% until it resets. A round also waits when a 5-hour limit has less left than a round usually takes.
 - **How should they work?** One study until it ends, one round each in your order, or a few rounds each.
   Rounds then start by themselves until you pause. With one main study, the others may work while it waits
@@ -312,7 +332,7 @@ stops other programs. An experiment's results go into its study before its next 
   If you allow it, two to six studies work at the same time while every AI has clearly enough left for all of them.
   More than four only work while the PC has 3 GB of memory free and no experiment uses the graphics card.
   If one has a little less, the study's card says so with the numbers and offers **Start it anyway**, as long
-  as each AI has a whole round above what you keep for yourself. A round that you start yourself takes
+  as each AI has enough for a whole round, and of its week also what you keep for yourself. A round that you start yourself takes
   a free place by the same rule, and goes before the resting studies.
 - **A limit in the middle of a round.** When the lead runs out, the round waits for the reset and
   goes on from the same step, also after a restart. Such a round is not a failed one.

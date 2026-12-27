@@ -163,11 +163,14 @@ class Story:
         self.sent, self.read = 0, {}  # messages from the person, and how many each AI was given
         self.took, self.fixed, self.odd = {}, [], False  # lengths of earlier steps, and fixes per round
         self.by, self.pool, self.last = {}, None, None  # the same by (step, AI) for work and fixes; those of all studies; the last action
+        self.before, self.prep = "", ""  # how the last round ended, and what is done before the next one
         self.begin("", None)
 
     def begin(self, part, at):
+        self.prep = ""
         self.part, self.at, self.lead, self.title, self.outcome = part, at, None, "", ""
         self.phase, self.seen, self.told, self.waiting = "", {}, False, ""
+        self.own = ""  # what Trio itself does before an audit: "look", or how many things are being repaired
         self.words = 0  # sentences that are being corrected after the audit
         self.fixes, self.fix_of = 0, ""  # fix_of: the round whose work gets one more fix
         self.proposals = {}  # what each AI handed in as its idea for this round
@@ -236,6 +239,8 @@ class Story:
         elif re.match(r"round \d+: blocked, \w+ is fixing", text):
             self.fixes += 1
             self.go("fix", at)
+        elif m := re.match(r"round \d+: Trio (checks the work itself|found (\d+) things?)", text):
+            self.own = m[2] or "look"
         elif m := re.match(r"round \d+: only wording is left, \w+ corrects (\w+)", text):
             self.words = int(m[1])
         elif re.match(r"round \d+: (not only wording|\d+ sentences? corrected)", text):
@@ -244,7 +249,12 @@ class Story:
             self.outcome = m[1]
             if not self.fix_of and m[1] != "accepted":
                 self.fixed.append(self.fixes)
+            self.before = f"{self.part} " + {"passed": "passed.", "parked": "did not pass.", "accepted": "was accepted by you."}[m[1]]
             self.go("done", at)
+        elif m := re.match(r"experiment \S+: (.+) read (\d+) repl(?:y|ies), separately", text):
+            self.prep = f"{m[1]} are reading {'one reply' if m[2] == '1' else m[2] + ' replies'} of the last test, each alone."
+        elif re.match(r"experiment \S+: its replies are read", text):
+            self.prep = ""
         elif m := re.match(r"clean-up: (\w+) leads the (.*)", text):
             self.lead, self.title = m[1], m[2]
         elif m := re.match(r"clean-up: (finished|cut off|nothing to do)", text):
@@ -352,14 +362,19 @@ class Story:
             elif k == "done" and mark == "done" and self.outcome == "parked":
                 mark, label = "aside", "Set aside"
             steps.append({"label": label, "mark": mark, "note": note})
+        between = bool(busy and self.before and not alone and (self.phase in ("words", "wordscheck") or self.phase == "done" and self.part.startswith("Round")))
+        if between:  # the bar of the old round would look as if the new one were done
+            steps = []
+            now = f"{self.before} " + (now if self.waiting or self.phase != "done" else self.prep or "The next round is starting.")
+            then = then if self.waiting else "Then the next round begins by itself. Nothing for you to do."
         if self.part.startswith("Pitches"):
             steps = [s for s in steps if s["label"] not in ("Work", "Audit", "Fix")]
         since = self.experiment["at"] if alone else self.since if self.part else None
         # an ordinary step, which the lines of the three AIs tell in full
-        plain = bool(busy and self.part and not self.waiting and not alone and self.phase in LINES)
+        plain = bool(busy and self.part and not self.waiting and not alone and not between and self.phase in LINES)
         kind = ("" if not self.part else "Clean-up of known faults" if self.part.startswith("Clean-up") else "They propose topics" if self.part.startswith("Pitches") else
-                f"One more fix of round {self.fix_of}" if self.fix_of else "New round: they plan and do the next step")
-        return {"now": now, "plain": plain, "kind": kind, "next": then, "ends": self.ends(working, max_fixes, discuss), "steps": steps, "part": self.part, "title": self.title,
+                "Between two rounds" if between else f"One more fix of round {self.fix_of}" if self.fix_of else "New round: they plan and do the next step")
+        return {"now": now, "plain": plain, "kind": kind, "next": then, "ends": None if between else self.ends(working, max_fixes, discuss), "steps": steps, "part": self.part, "title": self.title,
                 "who": names(working) if working else "", "since": since if busy or alone else None,
                 "outcome": self.outcome, "phase": self.phase if self.part else "",
                 "lead": self.lead, "ideas": sorted(self.proposals), "experiment": bool(
@@ -459,8 +474,8 @@ class Story:
             "sortcheck": (f"{who} {'is' if len(working) < 2 else 'are'} checking which known faults still matter.", "Then the ones that do are repaired."),
             "repair": (f"{lead} is repairing known faults.", "Then the others check only these repairs."),
             "recheck": (f"{who} {'is' if len(working) == 1 else 'are'} checking the repairs of {lead}.", "What does not pass stays out of the study."),
-            "words": (f"{who or 'One of them'} is putting the result of the last experiment into plain words for you.", "Then another AI checks them against the numbers."),
-            "wordscheck": (f"{who or 'Another AI'} is checking the plain words against the numbers.", "Then the round begins."),
+            "words": (f"{who if working else 'One of them'} is putting the result of the last experiment into plain words for you.", "Then another AI checks them against the numbers."),
+            "wordscheck": (f"{who if working else 'Another AI'} is checking the plain words against the numbers.", "Then the round begins."),
             "propose": (f"{who} {'is' if len(working) == 1 else 'are'} working out, each alone, what to do."
                         if working else "Each AI works out alone what to do.",
                         "Then they criticise each other's ideas."),
@@ -475,7 +490,7 @@ class Story:
                       if self.fixes < self.max_fixes and not self.fix_of else
                       "This is the last check. If they find a serious one, the work is set aside. "
                       "If not, it is kept."),
-            "words": (f"Only the wording is left. {lead} corrects {'one sentence' if self.words == 1 else f'{self.words} sentences'}, and who objected checks "
+            "wording": (f"Only the wording is left. {lead} corrects {'one sentence' if self.words == 1 else f'{self.words} sentences'}, and who objected checks "
                       f"{'it' if self.words == 1 else 'them'}.", "If it is right now, the work is kept. If not, it goes the normal way."),
             "fix": (f"{lead} is giving its work from round {self.fix_of} one more fix.",
                     f"Then {others} will check it one last time.") if self.fix_of else
@@ -483,7 +498,9 @@ class Story:
                     f"Then {others} will check it " + ("again." if self.fixes < self.max_fixes
                                                        else "one last time.")),
             "done": (f"{self.part} is finished.", "The next step is starting."),
-        }.get("words" if self.phase == "audit" and self.words else self.phase, ("They are starting.", ""))
+            "own": ("Trio checks the work itself before the others look: its form, its numbers and its tests.", f"Then {others} will try to find mistakes in it."),
+            "mend": (f"{lead} repairs {'one thing' if self.own == '1' else f'{self.own} things'} that Trio's own check found.", f"Then {others} will try to find mistakes in the work."),
+        }.get("wording" if self.phase == "audit" and self.words else ("own" if self.own == "look" else "mend") if self.own and self.phase in ("work", "fix") else self.phase, ("They are starting.", ""))
 
     def line(self, a, busy, on, rest, working):
         """What one AI is doing, in a few words. `does`: the same after its name, for the home page."""
