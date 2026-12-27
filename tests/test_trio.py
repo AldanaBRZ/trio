@@ -3096,6 +3096,7 @@ n.run()
             processes.append(p)
             return p
         for _ in range(2):
+            self.h.relink(now().get("credit"))  # the page looks every three seconds, so it saw the last link work
             self.until(lambda: not now().get("credit"))
             self.h.credit = page = credit_link.Page(home, {})
             page.key = secret = "invented-page-only-key"
