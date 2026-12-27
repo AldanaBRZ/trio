@@ -642,6 +642,11 @@ class Unavailable(Exception):
     """This AI could not give a usable answer right now."""
 
 
+class NoJson(Unavailable):
+    """The AI did answer, only not in the form that was asked for. So asking once more is no second try at an unknown outcome."""
+    answered = True
+
+
 class TimedOut(Unavailable):
     """The time for this step is up, including any fallback."""
 
@@ -1044,7 +1049,7 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
         raise Blocked("could not open its files or run a command: " + short(str(out["shut_out"]), 200))
     if 0 < got.get("ran", 0) <= got.get("denied", 0) or NO_WAY_IN.search(got["reply"][:1500]):
         raise Blocked("could not open its files or run a command: " + short(got["reply"], 200))
-    raise Unavailable("answered without the JSON that was asked for")
+    raise NoJson("answered without the JSON that was asked for")
 
 
 # ---------------------------------------------------------------- who said what to whom

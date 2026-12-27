@@ -171,8 +171,31 @@ class Process(unittest.TestCase):
             answer = fake(prompt)
             answer["cut"]["hook"] = "I am Gemini. Claude reads."
             loop.finish(d, answer)
+            loop.tell(d, dict(message="d"*16, text="Paint like Gemini would"))
         prompt, _ = loop.begin(d, loop.next_turn(d), None)
         self.assertIn("I am [anonymous]. Claude reads.", prompt)
+        self.assertIn("Paint like Gemini would", prompt)
+
+    def test_a_title_that_only_contains_a_name_gives_nobody_away(self):
+        d = loop.new(film(2) | {"title": "Claudette at sea"}, SAME, LIMITS)
+        for _ in range(2):
+            prompt, _ = loop.begin(d, loop.next_turn(d), None)
+            answer = fake(prompt)
+            answer["cut"]["hook"] = "I am Claude."
+            loop.finish(d, answer)
+        prompt, _ = loop.begin(d, loop.next_turn(d), None)
+        self.assertTrue("Claudette at sea" in prompt and "I am [anonymous]." in prompt)
+
+    def test_a_later_note_has_its_own_second_try(self):
+        bad = []
+        def change(d, phase, by, answer):
+            if (phase, by) in [("settle", d["decision"] and d["decision"].get("proposer")), ("note", "A")] and len(d["messages"]) < 2:
+                loop.tell(d, dict(message=str(len(d["messages"]))*16, text=f"Late {len(d['messages'])}"))
+            elif (phase, by) == ("note", "A") and not bad:
+                bad.append(answer.update(note=""))
+        d = self.play(2, change)
+        self.assertEqual((len(bad), d["status"], d["left_out"]), (1, "ready to make", {}))
+        self.assertTrue(all(any("Late 1" in p for _, b, p in self.prompts if b == a) for a in "AB"))
 
     def test_tool_disappears_before_settlement(self):
         d = loop.new(film(), SAME, LIMITS)
@@ -403,6 +426,33 @@ class Worker(unittest.TestCase):
         self.assertEqual(len(self.calls), 17)
         self.assertEqual(len(set(self.calls)), 17)
 
+    def test_only_an_answer_that_arrived_is_asked_for_again(self):
+        import trio
+        for error, count in ((trio.NoJson("no JSON"), 13), (trio.Unavailable("failed"), None), (UnicodeDecodeError("utf-8", b"x", 0, 1, "bad"), None)):
+            self.calls.clear()
+            def once():
+                if len(self.calls) == 1:
+                    raise error
+            self.on_ask = once
+            self.p = self.s.do({"do": "create", "film": film(2)})["film"]
+            self.ident, self.q["id"] = self.p["id"], self.p["id"]
+            with patch.object(self, "assertIn"):  # this film is in no project
+                self.start()
+                d = self.result()
+            self.assertEqual(d["requests"][0]["state"], "invalid" if count else "unknown")
+            self.assertEqual(d["status"], "ready to make" if count else "incomplete")
+            if count:
+                self.assertEqual(len(self.calls), count)
+
+    def test_the_bar_never_goes_back(self):
+        d = loop.new(self.p, SAME, LIMITS) | {"since": time.time(), "elapsed": 60}
+        d["requests"] = [dict(phase="x", by=a, state="done", elapsed=50) for a in "ABCABCABCABC"]
+        self.s.loop.data = d
+        before = self.s.loop.progress()["done"]
+        loop.exclude(d, "C", "out")
+        self.assertGreaterEqual(self.s.loop.progress()["done"], before)
+        self.s.loop.data = None
+
     def test_crash_after_dispatch_is_unknown_and_never_resent(self):
         d = loop.new(self.p, SAME, LIMITS)
         loop.begin(d, loop.next_turn(d))
@@ -491,3 +541,7 @@ class Page(unittest.TestCase):
         js = (ROOT / "studio_loop.js").read_text()
         self.assertNotRegex(js, r"innerHTML|outerHTML|insertAdjacentHTML|fetch\(|eval\(")
         self.assertTrue({"loop.py", "studio_loop.py", "studio_loop.html", "studio_loop.css", "studio_loop.js"} <= set(workspaces.FILES))
+
+
+if __name__ == "__main__":
+    unittest.main()

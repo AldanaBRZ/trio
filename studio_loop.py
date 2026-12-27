@@ -216,7 +216,9 @@ class FilmLoop:
         writers = loop.team(d)
         n = len(writers)
         done = sum(r["by"] in writers for r in finished)
-        total = max(done + 1, n * 5 + 2)
+        gone_by = len(finished) - done  # answers of an AI that is out now: the bar never goes back
+        total = max(done + 1, n * 5 + 2) + gone_by
+        done += gone_by
         # Include the time spent reading the plans. An open request taking
         # longer than usual pushes the end forward, like a Studio draft.
         average = finished[-1]["elapsed"] / len(finished)
@@ -244,10 +246,8 @@ class FilmLoop:
             raw, unknown = None, False
             try:
                 raw = s.generate(ai, prompt, field)
-            except ValueError:
-                pass
-            except Exception:
-                unknown = True
+            except Exception as e:  # only an answer that did arrive may be asked for again
+                unknown = not getattr(e, "answered", False)
             with s.guard:
                 if options and not unknown:
                     now = catalogue(s, d)

@@ -70,7 +70,7 @@ planner = (() => {
       items.push({id:"r"+i,at:r.finished,title:author(r.by)+" · "+(r.reason?"No usable answer":verbs[r.phase]),body:entry(r)});
     }
     for(const m of record.messages){
-      const sent=[...new Set(record.requests.filter(r=>r.messages.includes(m.id)).map(r=>author(r.by)+(r.state==="unknown"?" (unknown)":"")))];
+      const got=record.requests.filter(r=>r.messages.includes(m.id)), sent=[...new Set(got.map(r=>r.by))].map(a=>author(a)+(got.some(r=>r.by===a && r.state!=="unknown")?"":" (unknown)"));
       items.push({id:m.id,at:m.time,title:"You · "+(sent.length?"Sent to "+listed(sent):"Saved for the next turn"),body:m.text});
     }
     $("loopTalk").hidden=!items.length;

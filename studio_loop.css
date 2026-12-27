@@ -19,6 +19,7 @@
 #loopEntries p,#loopRows p{padding:0 12px 0 20px;font-size:14px}
 #loopRows summary{display:grid;grid-template-columns:9px 1.2fr 1.5fr .85fr auto 2fr}
 #loopRows summary span:nth-child(n+3){font-weight:400;color:var(--dim)}
+#loopEntries details[open] summary :is(span,small){white-space:normal}
 #loopRows{container-type:inline-size}
 @container (max-width:640px){
   #loopRows summary{grid-template-columns:9px 1.2fr 1.5fr .85fr auto}
