@@ -2613,7 +2613,7 @@ with credit_link.ask("audit", "opus") as (data, check):
         t = lambda phase: {"who": "Claude", "phase": phase, "lead": "gpt", "part": "Round 4", "ends": {"about": 2000}}
         look = {"work": {"main": "b", "how": "one", "on": True, "line": ["a", "c"], "kinds": {"c": ""}, "why": {"c": "It has its turn soon."}}, "studies": [
             s("a", turn=True, working=True, story=t("fix")), s("b", working=True, live=[{"state": "running", "done": 40, "total": 256, "unit": "replies", "end": 900}]), s("c"), {"id": "d", "missing": True}]}
-        d = f.research(look, self.m.NAMES, now=1000); self.assertEqual([(r["name"], r["star"], r["now"], r["until"]) for r in d["rows"]], [("B", True, "Its experiment is running, 40 of 256 replies", None), ("A", False, "Round 4: GPT repairs the work", 2000)]); self.assertEqual(d["says"], "2 studies working")
+        d = f.research(look, self.m.NAMES, now=1000); self.assertEqual([(r["name"], r["star"], r["now"], r["until"]) for r in d["rows"]], [("B", True, "Experiment · 40 of 256 replies", None), ("A", False, "Round 4: GPT repairs the work", 2000)]); self.assertEqual(d["says"], "2 studies working")
         look["studies"] = [s("c")]; self.assertEqual(f.research(look, self.m.NAMES)["idle"], "Nothing is running. Next is C. It has its turn soon."); look["work"]["on"] = False; self.assertIn("until you start", f.research(look, self.m.NAMES)["idle"]); self.assertEqual(f.plan_name("max_5x"), "Max 5x")
 
     def test_a_blocking_auditors_plain_words_stand_first(self):
