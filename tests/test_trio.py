@@ -136,7 +136,7 @@ class Base(unittest.TestCase):
                                  "FAKE": str(self.t / "ctl"), "OPENAI_API_KEY": "x", "TRIO_HOME": str(self.t / "home")}
         (self.t / "bin/nvidia-smi").write_text('#!/bin/sh\ncat "$FAKE/card" 2>/dev/null || echo "900, 3"\n'); (self.t / "bin/nvidia-smi").chmod(0o755)
         # the real protected area, only that the made-up script may also reach the folder that these tests watch
-        (self.t / "bin/bwrap").write_text("#!/bin/bash\na=()\nfor x; do [ \"$x\" = -- ] && a+=(--bind \"$FAKE\" \"$FAKE\"); a+=(\"$x\"); done\nexec %s \"${a[@]}\"\n" % shutil.which("bwrap")); (self.t / "bin/bwrap").chmod(0o755)
+        (self.t / "bin/bwrap").write_text("#!/bin/bash\nexport FAKE=%s\na=()\nfor x; do [ \"$x\" = -- ] && a+=(--bind \"$FAKE\" \"$FAKE\"); a+=(\"$x\"); done\nexec %s \"${a[@]}\"\n" % (self.t / "ctl", shutil.which("bwrap"))); (self.t / "bin/bwrap").chmod(0o755)
         self.d, self.ctl = self.t / "study", self.t / "ctl"
         (self.t / "home").mkdir(); self.plan({"claude": 0, "gpt": 0, "gemini": 0}); self.cli("init"); (self.d / "BRIEF.md").write_text("a question")
 
@@ -164,6 +164,58 @@ class Base(unittest.TestCase):
     def calls(self): return [json.loads(x) for x in (self.ctl / "calls").read_text().splitlines()]
     def kid(self, ai): return int(self.until(lambda: (self.ctl / f"kid-{ai}").exists() and (self.ctl / f"kid-{ai}").read_text()))
     def state(self): return json.loads((self.d / ".trio/state.json").read_text())
+
+
+class Apart(Base):
+    """Each step has a scratch folder of its own, and each experiment the same surroundings."""
+    def step(self, name, sh, ai="claude", **env):
+        f = self.t / "bin" / {"gpt": "codex"}.get(ai, ai); f.write_text("#!/bin/bash\n" + sh + "\n"); f.chmod(0o755); d = self.t / name; (d / "_trio").mkdir(parents=True)
+        with mock.patch.dict(os.environ, self.env | env):
+            os.environ.pop("OPENAI_API_KEY", None)
+            with self.assertRaises(trio.Unavailable): trio.ask_ai(ai, {"model": "m", "effort": "low"}, d, "x", "ready", 1)
+        return d
+
+    def test_scratch_is_new_and_apart_for_every_step(self):
+        mark = Path("/tmp") / f"trio-mark-{os.getpid()}"; mark.write_text("theirs"); self.addCleanup(mark.unlink, True); own = "d=${TMPDIR:-/tmp}; "
+        sh = own + f"ls -A $d /var/tmp /dev/shm > seen; [ -e {mark} ] && echo theirs >> seen; echo mine > $d/old; ls $FAKE/../home/scratch > others; echo \"T=$TMPDIR\" >> seen; exit 3"
+        (self.t / "home/scratch/other/tmp").mkdir(parents=True); (self.t / "home/scratch/other/tmp/x").write_text("keep")
+        a, b = self.step("one", sh, TMPDIR="/somewhere"), self.step("two", sh); self.assertEqual((a / "seen").read_text(), (b / "seen").read_text()); self.assertNotIn("old", (b / "seen").read_text())
+        for x in ("theirs", "somewhere"): self.assertNotIn(x, (a / "seen").read_text())
+        self.assertNotIn("other", (a / "others").read_text()); self.assertEqual((mark.read_text(), (self.t / "home/scratch/other/tmp/x").read_text()), ("theirs", "keep")); self.assertEqual([p.name for p in (self.t / "home/scratch").iterdir()], ["other"])
+
+    def test_scratch_of_steps_that_run_together(self):
+        sh = "d=${TMPDIR:-/tmp}; mkdir $d/old || echo clash > clash; echo $PWD > $d/old/x; sleep 1; cat $d/old/x > seen; rm -r $d/old; exit 3"; ts = [threading.Thread(target=self.step, args=(n, sh)) for n in ("p", "q", "r")]
+        with mock.patch.dict(os.environ, self.env):
+            for t in ts: t.start()
+            for t in ts: t.join()
+        for n in "pqr": self.assertEqual(((self.t / n / "seen").read_text().strip(), (self.t / n / "clash").exists()), (str(self.t / n), False))
+
+    def test_scratch_without_a_sandbox_in_a_sandbox(self):
+        with mock.patch.object(trio, "NESTS", [False]): d = self.step("one", "echo $TMPDIR $CLAUDE_CODE_TMPDIR > seen; touch $TMPDIR/x; exit 3")
+        a, b = (d / "seen").read_text().split(); self.assertEqual(a, b); self.assertTrue(a.startswith(str(self.t / "home/scratch"))); self.assertFalse(Path(a).exists())
+
+    def test_time_allowed(self):
+        for said, most in (("10 to 30 minutes, at most 30", 32), ("about 20 to 40 minutes, at most 60", 62), ("about 1 h 30 min", 180), ("2 hours, at most 3", 182), (None, 720), ("soon", 720), ("2 days", 720), ("2 minutes", 10), ("capped at 30 minutes", 32), ("stops itself after 60 minutes, plus up to a minute", 62), ("at most 1 hour and 30 minutes", 92)): self.assertEqual(trio.time_allowed(said, 12), most, said)
+        self.assertEqual([trio.in_words(x) for x in (1, 32, 180, 182, 720)], ["1 minute", "32 minutes", "3 hours", "3 hours and 2 minutes", "12 hours"])
+
+    def test_time_over_ends_the_run_and_keeps_what_it_has(self):
+        out = self.t / "r1-x"; out.mkdir(); s = trio.Study.__new__(trio.Study)
+        p = subprocess.Popen(["bash", "-c", f"trap 'echo saved > {out}/n; exit 0' TERM; echo up > {out}/up; sleep 300 & wait"], start_new_session=True); self.addCleanup(p.wait); self.addCleanup(lambda: p.poll() is None and os.killpg(p.pid, 9)); self.until(lambda: (out / "up").exists()); t = time.time()
+        with mock.patch.object(trio, "say"): self.assertEqual(s.follow_job(p, out, t, lambda **x: 0, 0.05), "stopped by Trio: the approved time of 0.05 minutes was over")
+        self.assertLess(time.time() - t, 20); self.assertEqual((out / "n").read_text(), "saved\n"); self.assertRaises(ProcessLookupError, os.killpg, p.pid, 0)
+
+    def test_surroundings_are_those_of_a_terminal(self):
+        h = self.t / "h"; (h / ".local/bin").mkdir(parents=True); (h / ".profile").write_text('. "$HOME/.bashrc"\n'); (h / ".bashrc").write_text('echo noise\ncase $- in *i*) ;; *) return;; esac\nexport LD_LIBRARY_PATH=/opt/cuda MY_TOKEN=no PATH="/opt/mine:/mnt/c/x:$PATH"\n')
+        got = []
+        for more in ({}, {"PATH": "/usr/bin:/bin", "LD_LIBRARY_PATH": "/else", "ODD": "1"}):
+            with mock.patch.dict(os.environ, {"HOME": str(h), "SHELL": "/bin/bash"} | more): got.append(trio.surroundings(Path("/o")))
+        self.assertEqual(got[0], got[1]); e, same = got[0]; self.assertTrue(same); self.assertEqual((e["LD_LIBRARY_PATH"], e["TRIO_OUT"], e["PATH"].split(":")[0]), ("/opt/cuda", "/o", "/opt/mine")); self.assertNotIn("/mnt", e["PATH"]); self.assertIn(str(h / ".local/bin"), e["PATH"])
+        for k in ("MY_TOKEN", "ODD", "PWD"): self.assertNotIn(k, e)
+        with mock.patch.object(trio, "terminal", lambda: {}), mock.patch.dict(os.environ, {"ODD": "1", "X_TOKEN": "2"}): e, same = trio.surroundings(Path("/o")); self.assertEqual((same, e["ODD"], "X_TOKEN" in e), (False, "1", False))
+
+    def test_card_that_cannot_be_checked_is_said(self):
+        self.cli("run", "--rounds", "1"); (self.t / "bin/nvidia-smi").write_text("#!/bin/sh\nexit 9\n"); say = self.cli("approve", "r1-pilot"); self.assertIn("could not check whether the graphics card is free, because the tool nvidia-smi gave no answer", say)
+        r = json.loads((self.d / "results/r1-pilot/run.json").read_text()); self.assertIs(r["card_checked"], False); self.assertIn("PATH", r["surroundings"])
 
 
 class Loop(Base):
@@ -424,6 +476,12 @@ class Loop(Base):
     def test_reading_plan_that_cannot_work_is_blocked_by_trio(self):
         (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh", "role": "pilot", "reading": self.READING | {"answers": ["yes", "Unclear"]}}]})); self.cli("run", "--rounds", "1")
         rec = json.loads((self.d / ".trio/rounds/001.json").read_text()); self.assertFalse(rec["passed"]); self.assertIn("Trio found: the entry of jobs/pilot.sh", json.dumps(rec["audits"])); self.assertEqual(self.state()["jobs"], [])
+
+    def test_reading_faults_are_all_named_at_once(self):
+        import readers as r
+        why = r.plan(self.READING | {"answers": ["yes", "Unclear"], "most": None, "file": 3})[1]
+        for x in ('"file"', '"answers"', '"most"'): self.assertIn(x, why)
+        self.assertNotIn('"question"', why); self.assertEqual(len(r.wrong({"experiments": [{"script": "jobs/a.sh", "reading": self.READING | {"most": 0, "file": ""}}]})), 1)
 
     def test_reading_rules(self):
         import readers as r
@@ -1088,6 +1146,33 @@ class Many(Web):
         self.assertEqual(self.night(main="b"), 200); self.assertEqual(self.night(main="b"), 400); n = self.home()["night"]; self.assertTrue(n["on"]); self.assertEqual(self.m.plan()["keep"]["gpt"], 0); self.assertEqual(self.m.plan(own=True)["keep"]["gpt"], 90)
         self.until(lambda: self.home()["night"].get("why") == {self.ids["study"]: "b has the turn."}); log = self.until(lambda: len(x := self.nlog()) > 1 and x, 60); self.assertEqual([(x["name"], x["round"]) for x in log[:2]], [("b", 1), ("b", 2)])
         self.end(); n = self.home()["night"]; self.assertFalse(n["on"]); self.assertFalse(n["works"]); self.assertEqual(self.m.plan()["keep"]["gpt"], 90); self.assertEqual({k: v for k, v in json.loads((self.t / "home/plan.json").read_text()).items() if k != "work"}, before); self.assertEqual(self.req("POST", "/do", {"do": "night-seen"})[0], 200); self.assertNotIn("plan", self.home()["night"])
+
+    def test_many_night_mend_rules(self):
+        m = self.m; no = lambda harm=False, **x: {"verdict": "block", "blocking": ["x"], "harm": harm} | x; ok = {"verdict": "pass", "blocking": [], "harm": False}
+        rec = lambda *fixed, **a: {"audits": [a or {"gpt": no(), "gemini": ok}], "problems": [{"id": f"P{i + 1}", "fixed": f} for i, f in enumerate(fixed)]}; e = m.fixes_end
+        self.assertEqual((e(rec(False), None, 0), e(rec(True, False), rec(False), 1)), ("", "")); self.assertIn("P1 is still there", e(rec(False, False), rec(False), 1)); self.assertEqual(e(rec(False, False), rec(False), 0), "")
+        self.assertIn("P1 and P2 are", e(rec(False, False), rec(False, False), 1)); self.assertIn("2 extra fixes", e(rec(True, False), rec(False), 2))
+        self.assertIn("harm or lost data is possible", e(rec(False, gpt=no(True)), None, 0)); self.assertIn("harm or lost data is possible", e(rec(False, gpt=no(), gemini=ok | {"harm": True}), None, 0))
+        for x in (None, "no"): self.assertIn("did not say", e(rec(False, gpt=no(x)), None, 0))
+        self.assertIn("did not say", e({"audits": []}, None, 0))
+
+    def test_many_night_mend_gives_two_and_stops(self):
+        self.fast(); self.plan({"claude": 0, "gpt": 0, "gemini": 0}); self.addCleanup(self.end); (self.ctl / "audit.json").write_text(json.dumps({"gemini": {"verdict": "block", "blocking": ["seed is wrong"], "harm": False}}))
+        (self.ctl / "earlier").write_text(json.dumps({"gemini": [{"id": f"P{i}", "fixed": True} for i in range(1, 30)]})); self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0)
+        self.assertEqual(self.night(on=["study"], fix=True), 200); mine = lambda: [{k: x[k] for k in ("fix", "nth", "nofix", "why") if k in x} for x in self.nlog() if "fix" in x or "nofix" in x]
+        self.assertEqual(self.until(lambda: len(x := mine()) > 2 and x, 100), [{"fix": 1, "nth": 1}, {"fix": 2, "nth": 2}, {"nofix": 3, "why": "It had 2 extra fixes already."}])
+        s = self.m.Study(self.d); self.assertEqual([m.get("fix_of") for m in (json.loads((self.d / f".trio/rounds/00{i}.json").read_text()) for i in (1, 2, 3))], [None, 1, 2]); self.assertIsNone(s.choice_made()); self.assertIn("so this study has stopped", s.held_up())
+        time.sleep(3); self.assertEqual((len(mine()), self.m.Study(self.d).state["round"]), (3, 3)); self.assertIn("The person asked for that before going away.", json.dumps(s.messages()))
+
+    def test_many_night_mend_is_off_by_default_and_ends_with_the_plan(self):
+        self.fast(); self.plan({"claude": 0, "gpt": 0, "gemini": 0}); m, d, far = self.m, str(self.d), time.time() + 86400; self.addCleanup(self.end); (self.ctl / "audit.json").write_text(json.dumps({"gemini": {"verdict": "block", "blocking": ["seed is wrong"], "harm": False}}))
+        self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0); N = m.Night(); plan = {"on": True, "since": time.time() - 1, "until": far, "studies": [d], "fix": True}
+        N.mend(plan | {"until": time.time() + 60}); self.assertIsNone(m.Study(d).choice_made())  # no time for it
+        N.mend(plan); N.mend(plan); c = m.Study(d).choice_made(); self.assertEqual((c["how"], c["by"], c["sent"]), ("fix", "night", False)); N.unmend([d]); self.assertIsNone(m.Study(d).choice_made())
+        log = [x for x in m.night_log(plan)]; self.assertEqual([sorted(set(x) & {"fix", "unfix"}) for x in log], [["fix"], ["unfix"]])
+        N.mend(plan); self.assertEqual(m.night_log(plan)[-1]["nth"], 1); N.unmend([d])  # one that never began does not count
+        m.Study(d).go_on("smaller"); N.mend(plan); N.unmend([d]); self.assertEqual(m.Study(d).choice_made()["how"], "smaller")  # the person's own choice stays
+        self.assertEqual(self.night(on=["b"]), 200); self.assertIs(json.loads((m.home() / "night.json").read_text())["fix"], False)
 
     def test_many_night_goes_on_without_busywork(self):
         self.fast(); self.plan({"claude": 0, "gpt": 0, "gemini": 0}); self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0); self.assertTrue(self.m.Study(self.d).waiting()); self.ctl.joinpath("dull").touch(); self.addCleanup(self.end)

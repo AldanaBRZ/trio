@@ -66,7 +66,7 @@ rest_minutes = 60          # how long to leave an AI alone after it fails or hit
 #   "ask"   wait for `trio.py approve`
 #   "auto"  run as soon as the auditors have passed the code
 run = "ask"
-hours = 12                 # time limit for one experiment
+hours = 12                 # the most for one experiment. It ends earlier if its approval names less
 card_mb = 5000             # with more than this in use by other programs, an experiment waits
 """
 
@@ -91,6 +91,8 @@ RULES = """\
 You are one of three AIs from different companies doing research together. A script
 passes work between you. The folder you are in is your own copy of the study.
 - BRIEF.md is the goal. CLAIMS.md lists what has been established. LOG.md is the history.
+- For scratch files use $TMPDIR (or /tmp, if that is not set) or a folder in your copy. /tmp is yours alone:
+  empty when a step starts, gone when it ends. Write nowhere else outside your copy.
 - results/ holds output of experiments that the script itself ran. It is the only
   place measured numbers may come from. Never invent, estimate or hand-type a result.
 - To run an experiment, write jobs/NAME.sh. It is run from the study folder with bash,
@@ -107,7 +109,10 @@ passes work between you. The folder you are in is your own copy of the study.
   1. $TRIO_OUT is a new folder, made just before the script starts, at a plain full path without links. Only
      output.log is in it, where Trio keeps what the script prints.
   2. When the script ends, or Trio stops it, Trio ends everything that the script started, also in the
-     background. That is no time limit: Trio's own is many hours, so a shorter one is up to the script.
+     background. It stops the script when the time in its entry is over: 2 minutes after the most that "time"
+     names for the whole run, as in "about 20 minutes, at most 40", or after twice the guess if no most is
+     named. The script gets SIGTERM then and has 20 seconds to save what it has. Shorter limits for single
+     parts are up to the script.
   3. Nothing that the script writes outside its two folders reaches a real file. In /tmp and the home folder it
      lands in an empty place that is gone after the run, and elsewhere writing fails.
   4. Without "internet" the script has a network of its own: no port is taken by a program outside, and no
@@ -239,7 +244,7 @@ End with only this JSON:
  "experiments": [{"script": "jobs/NAME.sh", "role": "check" or "pilot" or "main", "step": the
  number of the step in the brief's order of work that it belongs to, or null, "asks": "the
  one thing it finds out, as a question of at most 12 words", "what": "what it does, at most 25 words",
- "why": "what we learn from it, at most 25 words", "time": "how long, at most 12 words",
+ "why": "what we learn from it, at most 25 words", "time": "about how long the whole run takes, and at most how long: at most 12 words",
  "uses": "graphics card, memory, programs: at most 20 words", "internet": "what it needs the internet
  for and which sites: at most 20 words, or empty if it needs none", "reads": ["full path of each other
  file or folder that it has to read outside the study, mostly none"], "reading": null, or, if two AIs have to
@@ -595,6 +600,68 @@ def command(ai, cfg, last, prompt=ASK, session=None, *, planning=False, apps=Non
             "--output-format", "stream-json", *(["--conversation", session] if session else [])]
 
 
+def end_group(p, sig, secs=10):
+    """Ask everything that a program started to end, and wait for that. Returns whether all of it is gone."""
+    end = time.time() + secs
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(p.pid, sig)
+        while time.time() < end:
+            p.poll()  # otherwise a program that has ended still counts
+            os.killpg(p.pid, 0)
+            time.sleep(0.1)
+        return False
+    p.wait()
+    return True
+
+
+def scratch_space(tmp, folder, last):
+    """What goes before the command of an AI, so that /tmp, /var/tmp and /dev/shm are its own: empty at first, and
+    out of reach for all others. The scratch folders of other steps are not there. The rest stays as it is."""
+    base, cmd = (home() / "scratch").resolve(), [shutil.which("bwrap") or "bwrap", "--dev-bind", "/", "/", "--bind", str(tmp), "/tmp",
+                                                 "--tmpfs", "/var/tmp", "--tmpfs", "/dev/shm"]
+    for p in dict.fromkeys(Path(x).resolve() for x in (home().parent, folder)):
+        if p.is_relative_to("/tmp") or p.is_relative_to("/var/tmp"):  # Trio itself can stand in there
+            cmd += ["--bind", str(p), str(p)]
+    return cmd + ["--tmpfs", str(base), "--bind", str(last), str(last), "--chdir", str(folder), "--"]
+
+
+NESTS = []  # whether a sandbox works inside another one here. Asked once
+
+
+def nests():
+    if not NESTS:
+        inner = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid", "--unshare-net", "--", "true"]
+        try:
+            NESTS.append(subprocess.run(["bwrap", "--dev-bind", "/", "/", "--tmpfs", "/var/tmp", "--", shutil.which("bwrap") or "bwrap", *inner],
+                                        capture_output=True, timeout=20).returncode == 0)
+        except (OSError, subprocess.SubprocessError):
+            NESTS.append(False)
+    return NESTS[0]
+
+
+@contextlib.contextmanager
+def own_scratch(folder, env):
+    """A scratch folder for one step of one AI, gone afterwards. Gives the start of its command and the folder for
+    its last answer. Studies work beside each other, so one must never find or change what another one put there."""
+    base = home() / "scratch"
+    base.mkdir(parents=True, exist_ok=True)
+    for old in base.iterdir():  # left behind when Trio was cut off
+        with contextlib.suppress(OSError):
+            if time.time() - old.stat().st_mtime > 3 * 86400:
+                shutil.rmtree(old, ignore_errors=True)
+    with tempfile.TemporaryDirectory(dir=base, ignore_cleanup_errors=True) as t:
+        tmp, last = Path(t).resolve() / "tmp", Path(t).resolve() / "last"
+        tmp.mkdir()
+        last.mkdir()
+        for k in ("TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"):
+            env.pop(k, None)
+        if nests():
+            yield scratch_space(tmp, Path(folder).resolve(), last), last
+        else:  # the next best: only the usual place is another one
+            env |= {k: str(tmp) for k in ("TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR")}
+            yield [], last
+
+
 def short(x, n=400):
     x = x if isinstance(x, str) else json.dumps(x, ensure_ascii=False)
     x = " ".join(x.split())
@@ -668,6 +735,9 @@ def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None):
     `take` gets each line of the output as it is, and must not write it anywhere: it can hold a signed link.
     Returns what was read from the output, the exit code, and what poll() returned."""
     got = {"session": None, "reply": "", "error": "", "part": ""}
+    tool = cmd[cmd.index("--") + 1] if Path(cmd[0]).name == "bwrap" else cmd[0]
+    if not shutil.which(tool):
+        raise FileNotFoundError(2, "not found", tool)
 
     def read(stream):
         for line in stream:
@@ -699,12 +769,7 @@ def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None):
                     break
                 time.sleep(0.5)
         finally:
-            for sig in (signal.SIGINT, signal.SIGKILL):  # also ends what the AI started
-                try:
-                    os.killpg(p.pid, sig)
-                    p.wait(10)
-                except (ProcessLookupError, subprocess.TimeoutExpired):
-                    pass
+            end_group(p, signal.SIGINT) or end_group(p, signal.SIGKILL)  # also ends what the AI started
         reader.join(10)
         if ai == "gpt":
             got["reply"] = last.read_text() if last.exists() else ""
@@ -743,12 +808,13 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
     todo.write_text((RULES if rules is None else rules) + "\n# Your task\n" + task + "\n")
     env = {k: v for k, v in os.environ.items() if k not in KEYS}
     prompt, session, tries = ASK, None, 0
-    with tempfile.TemporaryDirectory() as tmp:
-        last = Path(tmp) / "last.txt"
+    with own_scratch(folder, env) as (inside, tmp):
+        last = tmp / "last.txt"
         while tries < (1 if rules is not None else 2):  # Studio has a fixed call budget
             last.unlink(missing_ok=True)
             try:
-                got, cut = run_cli(ai, command(ai, cfg, last, prompt, session, planning=rules is not None), folder, env,
+                cmd = command(ai, cfg, last, prompt, session, planning=rules is not None)
+                got, cut = run_cli(ai, inside + cmd, folder, env,
                                    minutes, last, poll, *([take] if take else []))
             except FileNotFoundError as e:
                 raise Unavailable(f"{e.filename} is not installed")
@@ -952,6 +1018,27 @@ def acceptable(rec):
         v.get("harm") is True or any(isinstance(x, dict) and x.get("weight") != "detail" for x in v.get("plain") or []) for v in last.values())
 
 
+def faults_of(rec):
+    return rec.get("problems") or problems_after([], rec["audits"][-1] if rec["audits"] else {})
+
+
+def fixes_end(rec, before, given):
+    """Why Trio gives a round that was set aside no further fix by itself, or "". `before` is the round that it was
+    a fix of, `given` how many fixes in a row Trio gave already."""
+    last = rec["audits"][-1] if rec["audits"] else {}
+    if any(v.get("harm") is True for v in last.values()):
+        return "An auditor says that harm or lost data is possible."
+    if not last or any(v.get("harm") is not False for v in last.values() if v.get("verdict") != "pass" or v.get("blocking")):
+        return "An auditor did not say whether harm is possible."
+    old = {p["id"] for p in faults_of(before)} if given and before else set()
+    if back := [p["id"] for p in faults_of(rec) if not p["fixed"] and p["id"] in old]:
+        return f"The extra fix did not repair everything: {' and '.join(back)} {'is' if len(back) == 1 else 'are'} still there."
+    return f"It had {MOST_FIXES} extra fixes already." if given >= MOST_FIXES else ""
+
+
+MOST_FIXES = 2  # that Trio gives by itself, one after another, for the same work
+
+
 def problems_after(old, audits):
     """Everything that auditors blocked on in one line of work, with what the last audit says about
     it. Only an auditor can call a problem fixed. Without an answer it stays as it was."""
@@ -1049,12 +1136,40 @@ def more_reads(handed_in):
     return ok[:8], no[:8] + ok[8:]
 
 
+def terminal():
+    """The surroundings that a terminal of the person has, so that an experiment gets the same ones however Trio was
+    started. {} if that cannot be found out."""
+    shell = shutil.which("zsh") if os.environ.get("SHELL", "").endswith("/zsh") else None
+    base = {k: os.environ[k] for k in ("USER", "LOGNAME", "WSL_DISTRO_NAME") if k in os.environ} | {
+        "HOME": str(Path.home()), "SHELL": shell or "/bin/bash", "TERM": "dumb", "LANG": "C.UTF-8",
+        "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+    try:
+        out = subprocess.run([shell or "bash", "-lic", "printf '\\0TRIO\\0'; env -0; printf 'TRIO\\0'"], env=base, cwd="/", text=True, errors="replace",
+                             stdin=subprocess.DEVNULL, capture_output=True, start_new_session=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if out.count("\0TRIO\0") != 2:
+        return {}
+    return {k: v for x in out.split("\0TRIO\0")[1].split("\0") if "=" in x for k, v in [x.split("=", 1)]
+            if k not in ("PWD", "OLDPWD", "SHLVL", "_", "MOTD_SHOWN") and not k.startswith("BASH_FUNC_")}
+
+
+def surroundings(out):
+    """What an experiment finds set: as in a terminal, without keys and without ways to programs outside."""
+    found = terminal()
+    env = {k: v for k, v in (found or os.environ).items() if k not in KEYS and not re.search(
+        r"(KEY|TOKEN|SECRET|PASSWORD|SOCK|INTEROP)$|^(DBUS_|DOCKER_|WAYLAND_|PULSE_|DISPLAY$)", k)}
+    path = [p for p in env.get("PATH", "").split(":") if p and not p.startswith("/mnt/")]
+    path += [p for p in (str(Path.home() / ".local/bin"), CARD_TOOLS, "/usr/local/bin", "/usr/bin", "/bin") if os.path.isdir(p)]
+    return env | {"PATH": ":".join(dict.fromkeys(path)), "TRIO_OUT": str(out)}, bool(found)
+
+
 def shielded(script, folder, out, reads=(), internet=False):
     """The command that runs an approved script in a protected area. It writes only to its two folders. The
     home folder, other drives and what other programs listen on are not there, so that it reaches no
     sign-ins, no Docker and, on Windows, no Windows programs."""
     mine, real = Path.home(), os.path.realpath
-    cmd = ["bwrap", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--tmpfs", "/dev/shm", "--proc", "/proc"]
+    cmd = [shutil.which("bwrap") or "bwrap", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--tmpfs", "/dev/shm", "--proc", "/proc"]
     for d in dict.fromkeys(real(d) for d in ("/tmp", "/var/tmp", "/run", "/mnt", "/media", mine)):
         if os.path.isdir(d) and d != "/":
             cmd += ["--tmpfs", d]
@@ -2003,10 +2118,34 @@ def lengths(s):
     return start, start + 2 * mid("audit", 700) + mid("fix", 1500)
 
 
+CAP = r"\b(?:at (?:the )?most|max(?:imum)?|up to|(?:no|not|never) (?:more|longer) than|at the latest|limit(?:ed to)?|capped at|(?:stops|ends)(?: itself)? after)\b"
+
+
+def time_allowed(said, hours):
+    """After how many minutes Trio ends an experiment: the most that its approval names, and 2 minutes for a script
+    that stops itself at that time. If the time is only a guess, without words like "at most", twice as long.
+    Never more than the hours in trio.toml."""
+    unit = re.search(r"\d\s*(h|min|day)", str(said), re.I)  # "20 minutes, at most 40" means 40 minutes
+    said = re.sub(rf"({CAP}\W+\d+(?:\.\d+)?)(?=\s*(?:[,.;)]|$))", rf"\1 {({'h': 'hours', 'm': 'min', 'd': 'days'})[unit[1][0].lower()]}", str(said), flags=re.I) if unit else said
+    named = minutes(said)
+    if not named:
+        return hours * 60
+    return min(hours * 60, named + 2 if re.search(CAP, str(said), re.I) else max(2 * named, 10))
+
+
+def in_words(m):
+    """Minutes, as a person says them."""
+    if m < 120:
+        return "1 minute" if m == 1 else f"{m:g} minutes"
+    h, rest = divmod(round(m), 60)
+    return f"{h} hours" + (f" and {rest} minutes" if rest else "")
+
+
 def minutes(text):
     """The longest time that a short text names, in minutes, or None."""
+    text = re.sub(r"(\d+)\s*h(?:ours?|rs?)?\b,?\s*(?:and\s*)?(\d+)\s*m(?:in(?:utes?)?)?\b", lambda m: f"{int(m[1]) * 60 + int(m[2])} min", str(text).lower())
     found = [float(n) * (60 if u[0] == "h" else 1440 if u[0] == "d" else 1) for n, u in re.findall(
-        r"(\d+(?:\.\d+)?)\s*(h(?:ours?|rs?)?|days?|min(?:utes?)?)\b", str(text).lower())]
+        r"(\d+(?:\.\d+)?)\s*(h(?:ours?|rs?)?|days?|min(?:utes?)?)\b", text)]
     return max(found) if found else None
 
 
@@ -2133,6 +2272,42 @@ class Night:
         while p.poll() is None and not s.busy() and time.time() < end:
             time.sleep(0.05)
 
+    def mend(self, n):
+        """Give rounds that were set aside one more fix, if the person asked for that for the time away."""
+        log = night_log({"since": 0})
+        for path in n["studies"]:
+            if path in self.kids:
+                continue
+            with contextlib.suppress(SystemExit, OSError, ValueError):
+                s = Study(path)
+                rec = s.last_record()
+                if not rec or kept(rec) or s.busy() or s.choice_made() or s.was_cut(rec) or (s.meta / "open.json").exists():
+                    continue
+                mine, given, r, k = [x for x in log if x.get("path") == path], set(), rec["round"], 0
+                for x in mine:
+                    given = given | {x["fix"]} if "fix" in x else given - {x["unfix"]} if "unfix" in x else given
+                while r - 1 - k in given:
+                    k += 1
+                why = fixes_end(rec, read_json(s.meta / "rounds" / f"{r - 1:03}.json", None), k)
+                if not why and s.is_off(rec["lead"]):
+                    why = f"{NAMES[rec['lead']]}, which did the work, is switched off."
+                if why:
+                    if not any(x.get("nofix") == r and x["t"] >= n["since"] for x in mine):
+                        self.note(path=path, name=s.name, nofix=r, why=why)
+                elif time.time() + lengths(s)[0] <= n["until"]:
+                    s.go_on("fix", "Trio gives this fix by itself. The person asked for that before going away.", by="night")
+                    self.note(path=path, name=s.name, fix=r, nth=k + 1)
+
+    def unmend(self, paths):
+        """The time away is over: a fix that Trio chose itself and that has not begun is up to the person again."""
+        for path in paths:
+            with contextlib.suppress(SystemExit, OSError, ValueError):
+                s = Study(path)
+                c = s.choice_made()
+                if c and c.get("by") == "night" and not c["sent"] and not s.busy():
+                    (s.meta / "next.json").unlink(missing_ok=True)
+                    self.note(path=path, name=s.name, unfix=c["after"])
+
     def tidy(self, n, used):
         """Clean up the known faults of one study, if the person chose that for the time away. Called when no
         round can use this place now, or when the person wants one place kept for this. The study that had the fewest passes goes first."""
@@ -2238,6 +2413,8 @@ class Night:
             except BlockingIOError:
                 sys.exit("the plan runs already")
             self.came_back()
+            if not night():
+                self.unmend(read_json(home() / "night.json", {}).get("studies", []))
         mine = version()
         away = guard = None  # the time away that this program knows of, and what keeps the PC awake
         try:
@@ -2258,6 +2435,8 @@ class Night:
                     self.tell({})
                     time.sleep(1)
                     continue
+                if away and n.get("fix"):
+                    self.mend(n)
                 w, no, can = work(), "", None
                 used = set(at_work()) | {self.lanes[p] for p in self.kids}
                 self.anyway(n, used, w["many"])
@@ -2308,6 +2487,7 @@ class Night:
     def end_night(self, guard):
         """The time away is over. If the studies work on as set on the home page, no round is stopped."""
         old, goes_on = read_json(home() / "night.json", {}), work()["on"]
+        self.unmend(old.get("studies", []))
         if old.get("stop") and not goes_on:
             for path in self.kids:
                 (Study(path).meta / "STOP").touch()
@@ -2370,10 +2550,26 @@ def shorten():
     print(f"{len(found)} of {len(texts)} ideas now have a short form")
 
 
+CARD_TOOLS = "/usr/lib/wsl/lib"  # under WSL the tool for the graphics card is here, not always on the search path
+
+
+def card_tool():
+    return shutil.which("nvidia-smi") or shutil.which("nvidia-smi", path=CARD_TOOLS) or "nvidia-smi"
+
+
+def card_unseen():
+    """Why Trio cannot check the graphics card although this PC has one, or ""."""
+    if not any(os.path.exists(p) for p in ("/dev/dxg", "/dev/nvidia0", "/dev/nvidiactl")) and not shutil.which(card_tool()):
+        return ""
+    if not shutil.which(card_tool()):
+        return "the tool nvidia-smi was not found"
+    return "the tool nvidia-smi gave no answer" if card_now() is None else ""
+
+
 def card_load():
     """How busy the graphics card is, in percent, or None."""
     try:
-        return int(subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+        return int(subprocess.run([card_tool(), "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
                                   capture_output=True, text=True, timeout=10, check=True).stdout.split()[0])
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
@@ -2382,7 +2578,7 @@ def card_load():
 def card_now():
     """How much of the graphics card's memory is taken, in GB, or None if there is no such card."""
     try:
-        return round(int(subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+        return round(int(subprocess.run([card_tool(), "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
                                         capture_output=True, text=True, timeout=10, check=True).stdout.split()[0]) / 1000, 1)
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
@@ -2394,7 +2590,7 @@ def card_in_use(limit):
     seen = []
     for i in range(3):
         try:
-            out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,utilization.gpu",
+            out = subprocess.run([card_tool(), "--query-gpu=memory.used,utilization.gpu",
                                   "--format=csv,noheader,nounits"], capture_output=True, text=True,
                                  timeout=20, check=True).stdout
             seen.append([int(x) for x in out.splitlines()[0].split(",")])
@@ -2968,12 +3164,13 @@ class Study:
             raise ValueError("There is no round that was set aside to go on from.")
         write_json(self.meta / "next.json", {"after": rec["round"], "how": "pause", "sent": False, "text": ""})
 
-    def go_on(self, how, words=""):
+    def go_on(self, how, words="", by="person"):
+        """by: "night" if Trio chose it itself, because the person asked for that before going away."""
         rec = self.last_record()
         if how not in GO_ON or not rec or kept(rec):
             raise ValueError("There is no round that was set aside to go on from.")
         old, tmp = self.choice_made(), self.meta / "next.tmp"
-        tmp.write_text(json.dumps({"after": rec["round"], "how": how, "sent": False,
+        tmp.write_text(json.dumps({"after": rec["round"], "how": how, "sent": False, "by": by,
                                    "text": go_on_text(how, rec["round"], words, old)}))
         tmp.replace(self.meta / "next.json")
 
@@ -3570,15 +3767,19 @@ class Study:
                     said = re.sub(r"\(.*", "", why)
                     say(f"experiment {id}: waiting, {why}")
                 time.sleep(2)
-            note(status="running", why="", at=time.time())
+            unseen = card_unseen()
+            if unseen:
+                say(f"experiment {id}: Trio could not check whether the graphics card is free, because {unseen}. It starts anyway")
+            note(status="running", why="", at=time.time(), unseen=unseen)
             if self.declined(id) is not None:  # the person said no at the last moment
                 return
             shutil.rmtree(out, ignore_errors=True)
             out.mkdir(parents=True)
             folder = self.copy(f"job-{id}", job["commit"])
             say(f"experiment {id}: running")
-            env = {k: v for k, v in os.environ.items() if k not in KEYS and not re.search(
-                r"(KEY|TOKEN|SECRET|PASSWORD|SOCK|INTEROP)$|^(DBUS_|DOCKER_|WAYLAND_|PULSE_|DISPLAY$)", k)} | {"TRIO_OUT": str(out)}
+            env, same = surroundings(out)
+            if not same:
+                say(f"experiment {id}: the settings of your terminal could not be read, so it gets those that Trio has")
             asked = self.handed_in(job)
             cmd = shielded(job["script"], folder, out, more_reads(asked.get("reads"))[0], bool(asked.get("internet")))
             start = time.time()
@@ -3589,7 +3790,7 @@ class Study:
                                      # so the card stays taken even if this program is killed
                                      pass_fds=(line.held.fileno(),))
                 try:
-                    code = self.follow_job(p, out, start, note)
+                    code = self.follow_job(p, out, start, note, self.allowed(job))
                 finally:
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(p.pid, 9)  # also what the script left behind
@@ -3600,7 +3801,8 @@ class Study:
             (out / "run.json").write_text(json.dumps(
                 {"script": job["script"], "commit": job["commit"], "exit": code,
                  "started": dt.datetime.fromtimestamp(start).isoformat(timespec="seconds"),
-                 "seconds": round(time.time() - start)}, indent=1))
+                 "seconds": round(time.time() - start), "card_checked": not unseen,
+                 "surroundings": {k: env[k] for k in ("PATH", "LD_LIBRARY_PATH") if k in env}}, indent=1))
             info.pop("progress", None)
             note(exit=code, files={
                 f"results/{id}/{p.relative_to(out)}": hashlib.sha256(p.read_bytes()).hexdigest()
@@ -3621,6 +3823,10 @@ class Study:
             with contextlib.suppress(SystemExit):
                 self.lock()  # takes them in
                 self._lock.close()
+
+    def allowed(self, job):
+        """After how many minutes this experiment is ended. The approval shows the same number."""
+        return time_allowed(self.handed_in(job).get("time"), self.cfg["jobs"]["hours"])
 
     def handed_in(self, job):
         """What the AIs wrote for the approval of this experiment."""
@@ -3736,15 +3942,17 @@ class Study:
         r = read_json(self.dir / "results" / (j["id"] + BY_AIS) / "reading.json", None) if j.get("reading") else None
         return " " + readers.sentence(r) if r else ""
 
-    def follow_job(self, p, out, start, note):
+    def follow_job(self, p, out, start, note, most):
         """Wait for a script and note how far it is. Nothing that goes wrong here may stop it."""
         import view
         known, shown, looked = None, None, 0
         while True:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 return p.wait(timeout=2)
-            if time.time() - start > self.cfg["jobs"]["hours"] * 3600:
-                return "stopped at the time limit"
+            if time.time() - start > most * 60:
+                say(f"experiment {out.name}: the approved time of {in_words(most)} is over, so it is ended now")
+                end_group(p, signal.SIGTERM, 20)  # time to save what it has
+                return f"stopped by Trio: the approved time of {in_words(most)} was over"
             with contextlib.suppress(Exception):
                 if said := view.progress(read_json(out / "progress.json")):
                     known = view.track(known, said, time.time(), start)
@@ -4192,11 +4400,11 @@ class Page:
             text = s.git("show", f"{j['commit']}:{j['script']}")
             about = re.match(r"(?:#!.*\n)?\s*((?:#.*\n?)+)", text)
             jobs.append({"id": j["id"], "script": j["script"], "known": in_script(s.known(), j["script"], text), "small": roles[j["id"]]["small"],
-                         "run": i and {"status": i["status"], "why": i["why"], "other": i.get("other"),
+                         "run": i and {"status": i["status"], "why": i["why"], "other": i.get("other"), "unseen": i.get("unseen") or "",
                                        "at": i["at"]}, "text": text,
                          "about": (words := re.sub(r"(?m)^#+ ?", "", about[1]).strip() if about else ""),
                          "card": self.shielded_card(self.view.experiment(r and r["experiments"], j["script"], words)), "kind": roles[j["id"]]["kind"],
-                         "hours": s.cfg["jobs"]["hours"], "decision": None if i else self.about_job(s, j, r),
+                         "most": in_words(s.allowed(j)), "decision": None if i else self.about_job(s, j, r),
                          "audits": r["audits"] if r else [],
                          "files": s.git("show", "--stat", "--format=", j["commit"])})
         on = [a for a in AIS if not s.is_off(a)]
@@ -4466,8 +4674,8 @@ class Page:
         run = read_json(f, {})
         out = {"at": f.stat().st_mtime if f.exists() else 0, "why": ""}
         if j.get("status") == "failed":
-            long = (run.get("seconds") or 0) >= s.cfg["jobs"]["hours"] * 3600 - 60
-            out["why"] = ("It ran out of time." if long else "It stopped with an error" + (
+            long = isinstance(run.get("exit"), str) and run["exit"].startswith("stopped")
+            out["why"] = ("Its approved time was over, so Trio ended it." if long else "It stopped with an error" + (
                 f" (exit code {run['exit']})." if isinstance(run.get("exit"), int) else ".")) + (
                 " The next round gets its output and decides what to repair. Nothing runs again without your approval.")
         return out
@@ -4917,7 +5125,7 @@ class Home:
         left = {a: [{k: r[k] for k in ("name", "left")} for r in rows] for a, rows in self.rows().items()}
         (home() / "night-now.json").unlink(missing_ok=True)
         tidy = [paths[i] for i in dict.fromkeys(q.get("clean") or []) if i in paths]
-        write_json(f, {"on": True, "since": time.time(), "until": end, "studies": chosen, "clean": tidy, "keeps_one": bool(tidy) and q.get("keepsOne") is True, "low": q["low"], "keep": {a: keep[a] for a in AIS}, "left": left})
+        write_json(f, {"on": True, "since": time.time(), "until": end, "studies": chosen, "clean": tidy, "fix": q.get("fix") is True, "keeps_one": bool(tidy) and q.get("keepsOne") is True, "low": q["low"], "keep": {a: keep[a] for a in AIS}, "left": left})
         if not locked(home() / "night.lock"):
             self.begin_night()
 

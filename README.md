@@ -63,6 +63,12 @@ after a pass that closes less than it adds. By day it only takes a place that no
 it on for the studies you choose under "While I'm away". There, one place is kept for it if two or more
 studies work at the same time, so that rounds do not crowd it out. The code is in `clean.py`.
 
+**Keep fixing rounds that are set aside**, also under "While I'm away" and off by default, gives such a round
+up to two extra fixes, one after another, until the time that you set. The same AI repairs what the auditors
+named and the others check it again. Trio stops with that when an auditor says that harm or lost data is
+possible, or does not say, and when an extra fix leaves an earlier fault unrepaired. Then the choice is yours,
+and the report says why. It never accepts a round and never approves an experiment.
+
 ## What you need
 
 - Linux, or Windows with WSL2. It was written and used on Ubuntu 24.04 under WSL2 only.
@@ -360,6 +366,14 @@ what it opens and does not count a reading that looked at the study.
 
 ## Safety: what it does and does not protect
 
+- **Each step of an AI has a /tmp of its own**, also /var/tmp and /dev/shm. It is empty at first and gone
+  afterwards, so studies that work beside each other cannot change each other's scratch files. If a sandbox
+  does not work inside another one on your system, only the usual scratch folder is a separate one.
+- **An experiment gets the surroundings of your terminal**, however Trio was started: the search paths and
+  settings that your shell loads, without keys and tokens. Its `run.json` holds the paths. If Trio cannot
+  check whether the graphics card is free, it says so.
+- **An experiment ends when its approved time is over**: 2 minutes after the most that the approval names, or
+  after twice the time if that is only a guess. The approval shows the number. What it saved is kept.
 - **The AIs' shell commands run in each tool's own sandbox**, set to write only to their copy of
   the study. The sandboxes come from the tools; Trio only switches them on. The AIs **can read
   other files on your computer**, and they can use the web. Do not run Trio where there is

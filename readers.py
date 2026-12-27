@@ -40,15 +40,18 @@ def plan(x):
     if not isinstance(x, dict):
         return None, "\"reading\" is not an object"
     file, question, answers, most = (x.get(k) for k in ("file", "question", "answers", "most"))
+    bad = []  # all of it at once, so that one fix can repair everything
     if not isinstance(file, str) or not re.fullmatch(r"[\w-][\w.-]*\.jsonl", file):
-        return None, "\"file\" is not the plain name of a .jsonl file in $TRIO_OUT"
+        bad.append("\"file\" is not the plain name of a .jsonl file in $TRIO_OUT")
     if not isinstance(question, str) or not 10 <= len(question.strip()) <= 1500:
-        return None, "\"question\" needs 10 to 1500 characters"
+        bad.append("\"question\" needs 10 to 1500 characters")
     if not isinstance(answers, list) or not 2 <= len(answers) <= 5 or not all(isinstance(a, str) and 0 < len(a.strip()) <= 60 for a in answers) \
             or len({a.strip().lower() for a in answers} | {OPEN}) != len(answers) + 1:
-        return None, f"\"answers\" needs 2 to 5 different short answers, without \"{OPEN}\", which Trio adds"
+        bad.append(f"\"answers\" needs 2 to 5 different short answers, without \"{OPEN}\", which Trio adds")
     if isinstance(most, bool) or not isinstance(most, int) or not 1 <= most <= MOST:
-        return None, f"\"most\" is not a number from 1 to {MOST}"
+        bad.append(f"\"most\" is not a number from 1 to {MOST}")
+    if bad:
+        return None, ", and ".join(bad)
     return {"file": file, "question": " ".join(question.split()), "answers": [a.strip() for a in answers], "most": most}, ""
 
 
