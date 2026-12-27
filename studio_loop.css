@@ -1,0 +1,40 @@
+#brief,#loopPlan,#loopPlan>*{min-width:0}
+#brief,#loopPlan,#loopPlan .stack{grid-template-columns:minmax(0,1fr)}
+#loopSteps{list-style:none;padding:0;margin:0;display:flex;justify-content:space-between;overflow:auto;gap:14px;white-space:nowrap;font-size:14px;color:var(--dim);border-bottom:1px solid var(--line)}
+#loopSteps li{padding:9px 0}
+#loopSteps li[aria-current]{color:var(--accent);font-weight:650;border-bottom:3px solid}
+#loopSteps li:nth-child(n+4){opacity:.58}
+#loopPlan p{overflow-wrap:anywhere;white-space:pre-wrap}
+#loopPlan #loopTeam{margin:0}
+#loopSays{overflow-wrap:anywhere}
+#loopWish[open]>summary{margin-bottom:14px}
+#loopSame{margin-top:12px}
+#loopEntries>details,#loopRows>details{border-top:1px solid var(--line);padding:10px 0;min-width:0}
+#loopEntries summary,#loopRows summary{display:flex;gap:10px;align-items:center;color:var(--ink);font-size:14px}
+#loopEntries summary::before,#loopRows summary::before{content:"›";color:var(--accent);font-size:18px}
+#loopEntries details[open] summary::before,#loopRows details[open] summary::before{transform:rotate(90deg)}
+#loopEntries summary span{flex:1;min-width:0}
+#loopEntries summary small{display:block}
+#loopEntries summary :is(span,small),#loopRows summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#loopEntries p,#loopRows p{padding:0 12px 0 20px;font-size:14px}
+#loopRows summary{display:grid;grid-template-columns:9px 1.2fr 1.5fr .85fr auto 2fr}
+#loopRows summary span:nth-child(n+3){font-weight:400;color:var(--dim)}
+#loopRows{container-type:inline-size}
+@container (max-width:640px){
+  #loopRows summary{grid-template-columns:9px 1.2fr 1.5fr .85fr auto}
+  #loopRows summary span:last-child{display:none}
+}
+@container (max-width:460px){
+  #loopRows summary{grid-template-columns:9px 1fr 1.2fr auto}
+  #loopRows summary span:nth-child(3){display:none}
+}
+#loopNeeds p{margin:0}
+#loopChoice .panel{gap:4px}
+#loopChoice p{margin:4px 0}
+#loopChoice summary,#loopNeeds summary{overflow-wrap:anywhere}
+@media(max-width:720px){
+  #loopPlan{gap:12px}
+  #loopSteps{font-size:13px;gap:0 14px;flex-wrap:wrap;justify-content:flex-start}
+  #loopStart .grid{grid-template-columns:1fr 1fr;gap:9px;align-items:end}
+  #loopRows summary{font-size:13px;gap:5px}
+}

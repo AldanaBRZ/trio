@@ -2,6 +2,7 @@
 from html import escape
 from typing import NamedTuple
 import app
+import studio
 from makers.pc import TOOLS
 from studio import Studio
 
@@ -23,9 +24,9 @@ MODES = (
     Workspace("research", "Research", "page.html"),
     Workspace("studio", "Studio", "studio.html", Studio),
 )
-FILES = ("trio.py", "app.py", "byhand.py", "view.py", "front.py", "clean.py", "later.py", "readers.py", "inwords.py", "idle.py", "memory.py", "precheck.py", "paper.py", "workspaces.py", "studio.py", "media.py", "draft.py", "hand.py", "switcher.html", "makers/__init__.py", "makers/google.py", "makers/scenes.py", "pc/run_remotion.mjs",
+FILES = ("trio.py", "app.py", "byhand.py", "view.py", "front.py", "clean.py", "later.py", "readers.py", "inwords.py", "idle.py", "memory.py", "precheck.py", "paper.py", "workspaces.py", "studio.py", "loop.py", "studio_loop.py", "media.py", "draft.py", "hand.py", "switcher.html", "makers/__init__.py", "makers/google.py", "makers/scenes.py", "pc/run_remotion.mjs",
          "credit.py", "credit_book.py", "credit_link.py", "claude_step.py",
-         "appearance.html", "themes.css", *app.LANDSCAPES,
+         "appearance.html", "themes.css", "studio_loop.html", "studio_loop.js", "studio_loop.css", *app.LANDSCAPES,
          "makers/chatgpt_picture.py", "makers/chatgpt_sound.py", "makers/gemini_picture.py", "makers/pc.py", "pc/base.py",
          *(f"pc/run_{tool}.py" for tool in TOOLS if tool != "remotion"),
          *(mode.filename for mode in MODES))
@@ -44,6 +45,10 @@ def pages(root):
             links.append(f'<a href="{mode.path}" data-mode="{mode.key}"{current}>{escape(mode.label)}</a>')
         nav = switcher.replace("{{LINKS}}", "".join(links)).replace("{{MODE}}", here.key)
         page = (root / here.filename).read_text(encoding="utf-8")
+        if here.key == "studio":
+            for kind in ("html", "css", "js"):
+                part = (root / f"studio_loop.{kind}").read_text(encoding="utf-8") if studio.LOOP else ""
+                page = page.replace("{{LOOP_" + kind.upper() + "}}", part)
         if "{{SWITCHER}}" not in page:
             raise ValueError(f"{here.filename} needs a workspace switcher.")
         decorated = app.dress(page).replace("</head>", appearance.replace("{{MODE}}", here.key) + "</head>")

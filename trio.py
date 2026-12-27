@@ -7043,7 +7043,7 @@ def studio_beside(team):
     return room(team, max(1, len(at_work())), what="A film plan beside the research needs")
 
 
-def studio_budget(team):
+def studio_budget(team, *, weeks=None):
     """Which of these AIs may not plan a film now, and why. From a fresh reading: a limit that the tool does
     not report is left out, but at least one must be there. Each needs more than what the person keeps, and
     more than 20%, so that a plan ends before the included use does and never runs into paid credits."""
@@ -7067,7 +7067,10 @@ def studio_budget(team):
             out["gpt"] = "Codex is not signed in with ChatGPT."
     limits, ask_now = Limits(), [a for a in team if a not in out]
     limits.listed = {a: time.time() for a in team}
-    if ask_now:
+    if weeks is not None:
+        for ai in ask_now:
+            limits.read(ai)
+    elif ask_now:
         with cf.ThreadPoolExecutor(max_workers=len(ask_now)) as pool:
             list(pool.map(limits.read, ask_now))
     keep, models = plan(own=True)["keep"], studio_models()
@@ -7075,6 +7078,8 @@ def studio_budget(team):
         info, floor = limits.last.get(ai, {}), lambda r: max(KEEP, kept_of(r["name"], keep[ai]))
         rows = [r for r in info.get("rows", []) if r["left"] is not None
                 and ("fable" not in r["name"].lower() or "fable" in models[ai]["model"])]
+        if weeks is not None and not info.get("failed"):
+            weeks[ai] = next((r["left"] for r in rows if r["name"] == "Week"), None)
         if info.get("failed") or not rows:
             out[ai] = f"What {NAMES[ai]} has left could not be read."
         elif low := next((r for r in rows if not floor(r) < r["left"] <= 100), None):

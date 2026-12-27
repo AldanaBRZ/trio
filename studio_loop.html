@@ -1,0 +1,33 @@
+<section id="loopPlan" class="stack" aria-label="Film plan">
+  <ol id="loopSteps" aria-label="Steps">
+    <li aria-current="step">1 Your wish</li><li>2 Debate</li><li>3 Who makes what</li>
+    <li>4 Make</li><li>5 Watch and criticise</li><li>6 Your turn</li>
+  </ol>
+  <div id="loopNow" class="panel" hidden>
+    <div class="spread"><strong role="status" id="loopSays"></strong><small id="loopUntil"></small></div>
+    <progress id="loopBar" max="1" aria-label="Plan progress"></progress>
+    <p id="loopTeam" class="small"></p>
+    <div class="row" id="loopActions"><button id="pausePlan">Pause</button><button id="stopPlan" class="stop">Stop</button></div>
+  </div>
+  <div class="stack" id="loopTell" hidden>
+    <label>Tell all three<textarea id="loopWords" maxlength="2000" rows="2" placeholder="What should they keep in mind?"></textarea></label>
+    <div class="row"><button id="tellPlan" class="primary" disabled>Send</button><small id="loopSent" role="status"></small></div>
+  </div>
+  <details id="loopWish" open><summary>Your wish</summary>
+    <div id="wishFields" class="stack"></div>
+    <details id="loopSame" class="small"><summary>The same in every film</summary><p></p></details>
+  </details>
+  <div class="nextstep" id="loopStart">
+    <strong>Limits for this film</strong>
+    <div class="grid">
+      <label>Each AI’s week (%)<input type="number" id="loopWeek" required min="1" max="100" step="1" value="3"></label>
+      <label>Time in minutes<input type="number" id="loopMinutes" required min="1" max="1440" step="1" value="30"></label>
+    </div>
+    <p class="small">Your reserves still apply. Studio waits for Research. It checks limits between requests, so the last one may go over.</p>
+    <div class="row"><button class="primary" id="startPlan">Let the three make it</button><small id="loopCount"></small></div>
+  </div>
+  <section id="loopChoice" class="stack" hidden></section>
+  <section id="loopNeeds" class="nextstep" hidden></section>
+  <section id="loopTable" class="stack" hidden><h2>Who makes what</h2><div id="loopRows"></div></section>
+  <section id="loopTalk" class="stack" hidden><h2>Conversation</h2><div id="loopEntries"></div></section>
+</section>

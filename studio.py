@@ -23,6 +23,7 @@ import hand
 import media
 from makers import MAKERS, google, pc, scenes
 
+LOOP = False  # Steps 1–3 are under test. No page setting.
 TEAM = ("claude", "gpt", "gemini")
 HAND = ("hand", "hand-folder", "hand-take", "hand-skip", "hand-end")
 RULES = """You are working in Trio Studio. Return a single JSON object as your final answer.
@@ -192,6 +193,10 @@ class Studio:
         self.problem = ""
         self.google = google.Account(root.with_name("google.json"))  # what was spent; the key itself is only in memory
         self.wait = None  # what the person makes by hand on another website now
+        self.loop = None
+        if LOOP:
+            from studio_loop import FilmLoop
+            self.loop = FilmLoop(self)
 
     def projects(self):
         """The person's projects, and which film is in which. In a file of its own: a film that moves is not changed."""
@@ -283,12 +288,22 @@ class Studio:
         if not self.kept.is_file():
             return
         with self.guard:
+            if self.loop and self.active:
+                return
             try:
                 old = read(self.kept)
                 film = read(self.folder(old["id"]) / "film.json")
             except (KeyError, OSError, TypeError, ValueError):
                 self.kept.unlink(missing_ok=True)
                 self.problem = "A plan was interrupted, and its film is not there any more."
+                return
+            if old.get("loop"):
+                if self.loop:
+                    try:
+                        with self.lock(self.root / ".edit"):
+                            self.loop.start(film, restart=key(old["round"]))
+                    except (KeyError, OSError, TypeError, ValueError):
+                        self.problem = "Could not reopen the film plan. Your saved work is still there."
                 return
             if "draft" in old:  # it costs nothing, and what is made already is used again
                 self.start(film, draft=old["draft"])
@@ -334,6 +349,8 @@ class Studio:
                 return self.waiting()
             elif "id" in q:
                 folder = self.folder(q["id"])
+                if self.loop and "loop" in q:
+                    return self.loop.get(q["id"], q["loop"])
                 if "round" in q:
                     return read(folder / ("round-" + key(q["round"]) + ".json"))
                 if "draft" in q:
@@ -371,6 +388,7 @@ class Studio:
                     broken += 1
             shelf, lost = self.shelf(items)
             return {"films": sorted(items, key=lambda x: x["updated"], reverse=True), "projects": shelf,
+                    **({"loop": True} if self.loop else {}),
                     "order": [f["id"] for f in sorted(items, key=lambda f: in_order(f["title"]))],
                     "active": self.active | self.bar() | {"for": self.seen[1].get("working", []) if self.active["waiting"] else []} if self.active else None, "unreadable": broken,
                     "problem": self.problem or lost,
@@ -521,11 +539,15 @@ class Studio:
         return path.read_bytes(), media.TYPES[kind]
 
     def do(self, q):
-        if not isinstance(q, dict) or q.get("do") not in (*ARRANGE, "create", "save", "pitch", "stop", "delete", "make", "draft", "google", *HAND):
+        extra = self.loop.ACTIONS if self.loop else ()
+        if not isinstance(q, dict) or q.get("do") not in (*ARRANGE, "create", "save", "pitch", "stop", "delete", "make", "draft", "google", *HAND, *extra):
             raise ValueError("Unknown Studio action.")
         with self.guard:
             if self.closed:
                 raise ValueError("Trio is restarting. Try again in a moment.")
+            if self.loop and (q["do"] in ("loop-pause", "loop-tell") or q["do"] == "stop" and self.active and self.active.get("loop")):
+                with self.lock(self.root / ".edit"):
+                    return self.loop.control(q)
             if q["do"] == "stop":
                 if not self.active or (q.get("id"), q.get("round")) != (self.active["id"], self.active["round"]):
                     raise ValueError("That round has already ended.")
@@ -558,8 +580,14 @@ class Studio:
                     version = old["version"]
                     if type(q.get("version")) is not int or q["version"] != version:
                         raise ValueError("This film changed in another window. Export your edits before reloading.")
+                    if self.loop and not self.active and self.kept.exists():
+                        job = read(self.kept)
+                        if job.get("loop") and job["id"] == ident:
+                            raise ValueError("Another Studio window is planning this film.")
                     if self.active and self.active["id"] == ident and not (("make" in self.active or "draft" in self.active) and q["do"] == "save"):
                         raise ValueError("Wait for this film’s round to finish, or stop it first.")
+                    if q["do"] in ("loop-start", "loop-resume"):
+                        return self.loop.start(old, q)
                     if q["do"] == "pitch":
                         if q.get("included_only") is not True:
                             raise ValueError("Check subscription sign-ins and disable paid overages first.")
@@ -673,7 +701,7 @@ class Studio:
             return {}
 
     def start(self, film, when="", run=None, make=None, draft=None):
-        if self.active:
+        if self.active or self.loop and self.kept.exists() and read(self.kept).get("loop"):
             raise ValueError("One Studio round is already running.")
         ident, run = film["id"], run or secrets.token_hex(8)
         self.cancel.clear()
@@ -768,6 +796,8 @@ class Studio:
 
     def bar(self):
         """How far it is now, and when it is ready. One that takes longer than it used to moves the end."""
+        if self.active.get("loop"):
+            return {"bar": progress} if (progress := self.loop.progress()) else {}
         b = self.active.get("bar")
         if not b or not b["at"]:
             return {}

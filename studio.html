@@ -52,7 +52,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 #rings{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:14px;color:inherit;text-decoration:none}#rings span{display:flex;gap:6px;align-items:center}#rings svg{width:22px;height:22px;transform:rotate(-90deg);fill:none;stroke-width:4}#saved{font-size:13px;color:var(--dim)}#new{white-space:nowrap}#models{margin-top:7px}#footer{padding:7px 3px}
 @media(max-width:980px){main{grid-template-columns:198px minmax(0,1fr);gap:12px}.pair{grid-template-columns:1fr}.team label{flex:auto}.specs{grid-template-columns:1fr 1fr}.specs label:last-child{grid-column:1/-1}.tabs{gap:15px}}
 @media(max-width:720px){body{padding:12px}main{grid-template-columns:minmax(0,1fr)}aside{gap:8px}#films{display:flex;max-height:none;overflow-x:auto}#films button{min-width:145px;width:auto;max-width:190px;flex-shrink:0}#asidehint,.brand{display:none}.grid{grid-template-columns:1fr}.specs{grid-template-columns:1fr 1fr}.card{padding:14px}.tabs{gap:5px;justify-content:space-between}.tabs button{font-size:13px}.actions{gap:6px}header{margin-bottom:12px}.pane{gap:14px}.make{padding-top:0}#status{font-size:12px}.team label{width:100%}}
-</style></head>
+{{LOOP_CSS}}</style></head>
 <body>
 <header>
 <svg class="brand" width="34" height="32" viewBox="0 0 34 32" aria-hidden="true"><circle cx="17" cy="11" r="9" fill="#f47230"/><circle cx="11" cy="21" r="9" fill="#00b894"/><circle cx="23" cy="21" r="9" fill="#257de0"/></svg>
@@ -92,6 +92,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <button data-step="edit">Shot list</button><button data-step="screen">Screening</button>
 </nav>
 <div class="pane" id="brief">
+{{LOOP_HTML}}
 <div class="spread"><p class="muted">Give the team one clear idea to work on.</p><button id="example" class="mini">Try an example</button></div>
 <label>Film title<input maxlength="100" id="title" placeholder="A short working title"></label>
 <label>What should viewers understand or feel?<textarea rows="4" id="goal" maxlength="6000" placeholder="Describe the idea, key moments and anything that must stay accurate."></textarea></label>
@@ -249,6 +250,7 @@ function controls(){
   $("example").hidden=!!saved;$("delete").hidden=!saved;$("delete").disabled=busy||!!running&&running.id===saved?.id;
   const n=Object.keys(names).filter(k=>$("use-"+k)?.checked).length;
   $("estimate").textContent=n<2?"Choose at least two":"Up to "+(n*2)+" text requests";
+  planner?.controls(n);
 }
 function modified(){
   dirty=true; controls();
@@ -263,6 +265,7 @@ function tab(step){
   if(step==="edit")updateDirection();
   if(step==="screen")$("ask").textContent=$("question").value || "What do you remember about the film?";
   if(step==="pitches")showRounds().catch(fail);
+  planner?.activity();
 }
 steps.forEach(x=>x.onclick=()=>tab(x.dataset.step));
 function total(){
@@ -644,6 +647,7 @@ function setFilm(p, draft=false, files=[]){
   for(const k in names)$("use-"+k).checked=p.team.includes(k);
   loadCut(p.cut);updateDirection();$("rounds").replaceChildren();$("results").replaceChildren();
   if(p.id)here=state.films.find(f=>f.id===p.id)?.project||"";
+  planner?.open();
   history.replaceState(null,"",p.id?"#"+p.id:"#new");lastList="";if(view!=="film")scrollTo(0,0);place("film");homes();list();message();controls();tab("brief");
 }
 for(const k of ["title","goal","audience","duration","format","languages","notes","hook","music","question"]){
@@ -734,12 +738,13 @@ async function refresh(){
     const x=lastMake;await loadMedia();const ys=x.orders.map(o=>media.find(z=>z.id===o.id)).filter(Boolean),ok=ys.filter(y=>y.state==="done").length;
     if(ys.length===1)message(ok?"The "+x.makes+" is ready in the shot list.":ys[0].why,!ok&&ys[0].state!=="stopped",true);
     else if(ys.length)message(ok+" of "+ys.length+" "+x.makes+"s are ready in the shot list."+(ok<ys.length?" The shots say what happened to the others.":""),ok<ys.length&&!ys.some(y=>y.state==="stopped"),true);
-  }else if(lastActive && !d.active && saved?.id===lastActive){
+  }else if(lastActive && !d.active && saved?.id===lastActive && !planner?.wasRunning){
     if(current==="pitches")await showRounds();
     else if(!d.problem)message("The round has finished. Open Pitches for the result.");
   }
   if(lastMake&&d.active?.make&&d.active.make.at!==lastMake.at&&saved?.id===d.active.id)await loadMedia();
   lastActive=d.active?.id||"";lastMake=d.active?.make||null;lastDraft=d.active?.draft?d.active.round:"";lastDoing=doing;
+  if(planner)await planner.refresh();
 }
 function canLeave(){
   return !dirty||confirmAction("Leave unsaved edits?","Save your changes first to keep them in this film.","Leave without saving");
@@ -1004,13 +1009,15 @@ async function start(){
   const id=state.films.find(x=>x.id===hash)?.id,to=hash.startsWith("p-")?hash.slice(2):null;
   if(id)await openFilm(id);else if(hash==="new")setFilm(empty());
   else if(to==="other"&&inProject("").length)await openProject("");else if(to&&project(to))await openProject(to);else await openShelf();
-  if(state.active?.id===saved?.id && saved)tab(state.active.make?"edit":"pitches");
+  if(state.active?.id===saved?.id && saved&&!state.active.loop)tab(state.active.make?"edit":"pitches");
   async function poll(){
     try{await refresh();}catch(e){fail(e);}
     setTimeout(poll,state.active?1500:5000);
   }
   setTimeout(poll,1500);
 }
+let planner;
+{{LOOP_JS}}
 start().catch(e=>{fail(e);$("desk").inert=true;});
 })();
 </script></body></html>

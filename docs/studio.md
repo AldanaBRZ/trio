@@ -2,6 +2,14 @@
 
 This page describes what each part of Trio Studio does and needs. The [README](../README.md) has the short version.
 
+## The film loop, not switched on yet
+
+The first three steps let the team debate a brief, choose a shot list and agree on tools. A tie goes to the
+earlier letter, assigned at random before the debate. Each film has a time limit and a share of each AI’s week.
+Studio counts waiting time and checks plan readings between requests. Other use can count too, and one request
+can go over. The loop pauses at “ready to make”. Making, watching together and another round after your feedback
+come later.
+
 ## From an idea to a cut
 
 1. **Brief.** Start a new film. Choose a running time, format, languages and audience.
