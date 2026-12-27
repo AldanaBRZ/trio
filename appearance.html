@@ -1,0 +1,44 @@
+<script nonce="{{NONCE}}">
+// Apply the preference before first paint. The browser owns appearance, never a study.
+(() => {
+  const root = document.documentElement, key = "trio-appearance";
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  root.dataset.space = "{{MODE}}";
+  let choice = "auto";
+  function apply() {
+    const night = choice === "auto" ? system.matches : choice === "night";
+    root.dataset.theme = night ? "night" : "day";
+    for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+      meta.content = night ? "#060e1b" : "#fcf6e8";
+    }
+    const picker = document.getElementById("appearance");
+    if (picker) {
+      picker.value = choice;
+      document.getElementById("themeLabel").textContent = {auto:"Auto", day:"Day", night:"Night"}[choice];
+      picker.title = (night ? "Observatory" : "Journal") + (choice === "auto" ? " · follows your system" : "");
+    }
+  }
+  function restore() {
+    try {
+      const value = localStorage.getItem(key);
+      choice = value === "day" || value === "night" ? value : "auto";
+    } catch { /* Storage is optional. */ }
+    apply();
+  }
+  restore();
+  system.addEventListener("change", apply);
+  addEventListener("storage", e => { if (!e.key || e.key === key) restore(); });
+  addEventListener("pageshow", e => { if (e.persisted) restore(); });
+  document.addEventListener("DOMContentLoaded", () => {
+    apply();
+    document.getElementById("appearance").addEventListener("change", e => {
+      choice = e.target.value;
+      apply();
+      try { localStorage.setItem(key, choice); } catch { /* Use it for this page. */ }
+    });
+  });
+})();
+</script>
+<style nonce="{{NONCE}}">
+{{THEMES}}
+</style>

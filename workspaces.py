@@ -25,6 +25,7 @@ MODES = (
 )
 FILES = ("trio.py", "app.py", "byhand.py", "view.py", "front.py", "clean.py", "later.py", "readers.py", "inwords.py", "idle.py", "memory.py", "precheck.py", "paper.py", "workspaces.py", "studio.py", "media.py", "draft.py", "hand.py", "switcher.html", "makers/__init__.py", "makers/google.py", "makers/scenes.py", "pc/run_remotion.mjs",
          "credit.py", "credit_book.py", "credit_link.py", "claude_step.py",
+         "appearance.html", "themes.css", *app.LANDSCAPES,
          "makers/chatgpt_picture.py", "makers/chatgpt_sound.py", "makers/gemini_picture.py", "makers/pc.py", "pc/base.py",
          *(f"pc/run_{tool}.py" for tool in TOOLS if tool != "remotion"),
          *(mode.filename for mode in MODES))
@@ -33,6 +34,8 @@ FILES = ("trio.py", "app.py", "byhand.py", "view.py", "front.py", "clean.py", "l
 def pages(root):
     """Build the navigation from trusted constants. Never use a request path as a filename."""
     switcher = (root / "switcher.html").read_text(encoding="utf-8")
+    appearance = (root / "appearance.html").read_text(encoding="utf-8")
+    appearance = appearance.replace("{{THEMES}}", (root / "themes.css").read_text(encoding="utf-8"))
     result = {}
     for here in MODES:
         links = []
@@ -43,5 +46,6 @@ def pages(root):
         page = (root / here.filename).read_text(encoding="utf-8")
         if "{{SWITCHER}}" not in page:
             raise ValueError(f"{here.filename} needs a workspace switcher.")
-        result[here.path] = app.dress(page).replace("{{SWITCHER}}", nav)
+        decorated = app.dress(page).replace("</head>", appearance.replace("{{MODE}}", here.key) + "</head>")
+        result[here.path] = decorated.replace("{{SWITCHER}}", nav)
     return result

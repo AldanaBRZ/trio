@@ -1,16 +1,50 @@
-<style nonce="{{NONCE}}">
-#workspaces{display:inline-flex;flex-wrap:wrap;align-items:center;margin:0 auto 0 0;gap:3px;padding:3px;background:var(--card);border:1px solid var(--line);border-radius:14px}
-#workspaces a{font:600 14px/1.35 "Segoe UI",system-ui,sans-serif;letter-spacing:-.01em;color:var(--dim);text-decoration:none;padding:7px 13px;border-radius:10px}
-#workspaces a[aria-current]{background:var(--fill);color:#fff}
-#workspaces a:not([aria-current]):hover{background:var(--soft);color:var(--ink)}
-#workspaces a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#trioname{font:700 20px/1.2 "Segoe UI",system-ui,sans-serif;letter-spacing:-.02em;color:var(--ink);margin-left:-4px}
-@media(max-width:700px){#workspaces{order:-2;margin-right:0}#workspaces a{font-size:13px;padding:7px 10px}}
-</style>
-<b id="trioname" aria-hidden="true">Trio</b>
+<b id="trioname">
+<svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
+  <path class="day petal0" d="M17 18C7 17 4 8 6 1Q18 4 17 18" transform="rotate(0 18 18)"/>
+  <path class="day petal1" d="M17 18C7 17 4 8 6 1Q18 4 17 18" transform="rotate(120 18 18)"/>
+  <path class="day petal2" d="M17 18C7 17 4 8 6 1Q18 4 17 18" transform="rotate(240 18 18)"/>
+  <path class="night petal0" d="M18 17C13 12 8 11 12 5C16-2 28 1 24 8C23 11 20 14 18 17" transform="rotate(0 18 18)"/>
+  <path class="night petal1" d="M18 17C13 12 8 11 12 5C16-2 28 1 24 8C23 11 20 14 18 17" transform="rotate(120 18 18)"/>
+  <path class="night petal2" d="M18 17C13 12 8 11 12 5C16-2 28 1 24 8C23 11 20 14 18 17" transform="rotate(240 18 18)"/>
+  <circle cx="18" cy="18" r="2" fill="currentColor"/>
+</svg>Trio</b>
 <nav id="workspaces" aria-label="Trio workspaces">{{LINKS}}</nav>
+<label id="themePicker">
+  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+    <g class="day"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></g>
+    <path class="night" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
+  </svg>
+  <span id="themeLabel" aria-hidden="true">Auto</span>
+  <select id="appearance" aria-label="Color theme">
+    <option value="auto">Auto · Follow system</option>
+    <option value="day">Day · Journal</option>
+    <option value="night">Night · Observatory</option>
+  </select>
+</label>
 <script nonce="{{NONCE}}">
 (() => {
+  const icons = {
+    home:"M3 10 12 3 21 10V20H15V14H9V20H3Z",
+    research:"M8 3H16M10 3V10L4 19Q3 21 6 21H18Q21 21 20 19L14 10V3M7 15Q10 14 12 15T17 15",
+    studio:"M3 6L20 2L21 6L4 10ZM4 10H21V20H4ZM7 5L10 8M13 4L16 7",
+    away:"M20.7 14.5A9 9 0 0 1 9.5 3.3A9 9 0 1 0 20.7 14.5ZM17 2V8M14 5H20M21 9V12M19.5 10.5H22.5",
+    setopen:"M10 2h4l.6 2.8 2 .9 2.5-1.3 2 3.5-2.2 1.8v4.6l2.2 1.8-2 3.5-2.5-1.3-2 .9L14 22h-4l-.6-2.8-2-.9-2.5 1.3-2-3.5 2.2-1.8V9.7L2.9 7.9l2-3.5 2.5 1.3 2-.9ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0"
+  };
+  document.addEventListener("DOMContentLoaded", () => {
+    for (const link of document.querySelectorAll("#workspaces a, header #away, header #setopen")) {
+      const d = icons[link.dataset.mode || link.id];
+      if (!d) continue;
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+      for (const [k,v] of Object.entries({width:17, height:17, viewBox:"0 0 24 24", fill:"none",
+          stroke:"currentColor", "stroke-width":1.7, "stroke-linecap":"round", "stroke-linejoin":"round", "aria-hidden":"true"}))
+        svg.setAttribute(k, v);
+      path.setAttribute("d", d);
+      svg.append(path);
+      link.prepend(svg);
+      if (link.id === "setopen") link.title = "Settings";
+    }
+  });
   // URLs, including existing #all and #study links, stay usable without browser storage.
   const key = "trio-view-{{MODE}}";
   try {

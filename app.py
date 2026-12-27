@@ -7,6 +7,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FILES = ("trio-192.png", "trio-512.png", "trio-512-full.png")
+LANDSCAPES = ("icons/observatory.webp", "icons/journal.webp")
 RINGS = '<circle cx="17" cy="11" r="9" fill="#e76624"/><circle cx="11" cy="21" r="9" fill="#00a888"/><circle cx="23" cy="21" r="9" fill="#338ced"/>'
 MANIFEST = {"id": "/", "name": "Trio", "short_name": "Trio", "description": "Three AIs work on your studies and films, on this PC.",
             "start_url": "/", "scope": "/", "display": "standalone", "background_color": "#181b28", "theme_color": "#181b28",
@@ -65,6 +66,8 @@ def public(path, query):
         return json.dumps(MANIFEST), "application/manifest+json"
     if path == "/favicon.ico":
         return (HERE / "icons/trio.ico").read_bytes(), "image/x-icon"
+    if path in ("/" + name for name in LANDSCAPES):
+        return (HERE / path[1:]).read_bytes(), "image/webp"
     if path.removeprefix("/icons/") in FILES and path.startswith("/icons/"):
         return (HERE / path[1:]).read_bytes(), "image/png"
     return None
