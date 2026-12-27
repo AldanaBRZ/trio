@@ -28,13 +28,15 @@ Anthropic, OpenAI or Google.
    least in all your studies goes first. A fix stays with the AI
    that did the work. The page says why an AI leads.
 4. **Work.** The lead does it in its own copy of the study, with the objections in hand.
-5. **Audit.** The other two try to break it. A fault stops the work if, in normal use, it could change
+5. **Audit.** The others try to break it. Trio asks once more if an auditor names nothing it checked.
+   An empty audit does not count. The page says when only one auditor checked the work.
+   A fault stops the work if, in normal use, it could change
    a result, mislead you, lose data or touch safety. An unlikely one goes on the list of known faults.
    If the only fault is a sentence that says more than was shown, the author writes just that sentence again
    and Trio puts it in, without any other change. Who objected checks it. The summary of the round shows
    the old and the new sentence. Code, data, numbers and the plan never change this way.
    **Small first checks** get a gentler rule. Such a check only shows if something works or can be read. It
-   is blocked only for harm, for a wrong description of what you approve, or for a likely fault that gives a wrong
+   gets audit objections only for harm, for a wrong description of what you approve, or for a likely fault that gives a wrong
    go-ahead nobody would notice. Everything else goes on the list of known faults, and has to be
    answered as soon as a pilot or a main run is handed in. A round is a small check only if you chose "Try again,
    smaller" and it hands in nothing but checks. If an auditor doubts it, the full rule holds. The
@@ -42,7 +44,8 @@ Anthropic, OpenAI or Google.
 6. **Fix.** Blocked work goes back to the lead, twice at most.
 7. **Done.** Work that passes is merged. Work that does not is set aside on its own branch, and
    the page asks how to go on: try again smaller, one more fix of the same work, or something
-   else. There is no way to keep work that no other AI has passed.
+   else. Accepting work with open notes takes a pass and only minor objections. Each blocking auditor
+   must explicitly rule out harm or lost data.
 
 Each study task starts with a short guide made from that copy and its commit. The AIs can
 search `_trio/files.txt` and open the sources they judge. In `results/` and `data/`, the map
@@ -94,7 +97,7 @@ possible, or does not say, and when an extra fix leaves an earlier fault unrepai
 and the report says why. It never accepts a round and never approves an experiment.
 
 **A small first look instead.** A round can also try out one question before anybody builds a whole test for it. Such a
-test takes at most 60 minutes, runs only in the protected area and is checked by one other AI, not by two. It is blocked
+test takes at most 60 minutes, runs only in the protected area and is checked by one other AI. That auditor blocks
 only for harm or lost data, a bug that would make the result wrong or unreadable, or a limit that it exceeds. Everything
 else goes to the known faults, and there is one repair at most. Trio decides by itself what may count as a first look,
 and if the auditor doubts it, the full rule holds. The page marks it "First look, not proof". It still needs your approval
@@ -103,14 +106,17 @@ to run. After three first looks at the same gap, the AIs have to fix the plan, c
 **The paper page and the logbook.** Each study keeps one page, `PAPER.json`: the question and why it matters, the claims
 with their state (idea, seen in a first test, shown, ruled out) and evidence, other explanations, limits, and what is still
 missing. The AI that leads a round keeps it, the others check it, and Trio compares its numbers with the saved results.
-A claim is "shown" only with a plan that was fixed in `PLAN.md` before the test, fresh data and two checkers that did not
-do the work. The logbook has one entry for each test and each finished round, also for those that failed. Trio writes it,
+For "shown" or "ruled out", every cited test needs a finished main run, a plan fixed in `PLAN.md` beforehand,
+two independent checkers and identifiable data unused by any earlier test. A failed test can document failure.
+An inconclusive test can document that it could not tell. Changed or missing results need restoring.
+The logbook has one entry for each test and each finished round, also for those that failed. Trio writes it,
 and never changes an entry. On the page both are closed at first, with one line on what is new; a click opens them.
 The code is in `paper.py`.
 
-**Trio looks first.** Before an audit, Trio checks what a program can check: missing files, code that does not parse, the
-study's own tests, and the entry that you would approve. The AI that did the work repairs what it finds. This lets no work
-pass; only an audit does. After a repair, an auditor sees what changed and checks its own earlier problems. If the
+**Trio looks first.** Before an audit, Trio checks required files, Python compilation, the study's tests and the
+entry for each new or changed script. A file that ran no test gets its own finding. Missing or unreadable required
+files, compilation errors and missing entries block a pass even after repair. If fixes run out, Trio sets the round aside.
+After a repair, an auditor sees what changed and checks its own earlier problems. If the
 repairs were large, it gets the whole work again. The code is in `precheck.py`.
 
 **Ask in the Gemini app**, under "Settings" and off by default, lets you do some of Gemini's steps by hand, because the
@@ -415,10 +421,12 @@ stops other programs. An experiment's results go into its study before its next 
 - **The brief** is shown as text, with an Edit button. Trio asks before a round starts with a brief that
   still has empty parts from the template.
 - **What is left** of each plan is on the Home page, with the part that you keep.
-- **A study's page** starts with the question and the answer so far. It says "We don't know yet" until a
-  main experiment has run and a later round that passed its audit has drawn an answer from it. The code
-  keeps to that, not the AIs. Below are at most three findings, each with its number and whether the
-  other AIs checked it, and the stages up to an answer with what is still missing.
+- **A study's page** starts with the question and the answer so far. The round giving an answer must have
+  started after the main test it cites finished. An answer you accepted with open notes is provisional.
+  Below are at most three findings and the stages. A completed stage needs a study file. A measurement
+  needs an unchanged result file, from a finished main test if the step calls for one.
+  Earlier rounds and their unchanged entries keep their original rules. To see the differences without
+  changing anything or running the study's tests, use `python3 tools/stricter.py STUDY...`.
 - **Rounds** are one line each: what the round did and what became of its faults. "Fixed" stands there
   only when one more fix of that round passed. Open a line for the full account.
 - **Since you were last here** lists on the page of all studies what ended while you were away for more than ten minutes.

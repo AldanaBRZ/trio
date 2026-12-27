@@ -5,10 +5,15 @@ The AI that leads a round keeps it, the others check it, and Trio compares its n
 decides how far a claim may go: "shown" takes a plan that was fixed before the test, fresh data and two checkers.
 The logbook is written by Trio alone, one line for each test and each round. A line is never changed: a correction is a
 new line. A first look is a small test that one AI checks instead of two. It is never proof. `T` is trio.py."""
+from collections import Counter
+from decimal import Decimal
+import csv
 import json
+import subprocess
 import re
 import time
 
+import byhand
 import clean
 import inwords
 import view
@@ -39,11 +44,12 @@ def read(text):
         return None
     few, rows, dicts = view.few, [], lambda xs: [r for r in xs if isinstance(r, dict)] if isinstance(xs, list) else []
     for i, c in enumerate(dicts(x.get("claims"))[:3]):
-        proof = [{"test": str(e.get("test") or "")[:80], "says": few(e.get("says"), 40), "sums": [str(s)[:80] for s in e.get("sums") or []][:6] if isinstance(e.get("sums"), list) else []}
+        proof = [{"test": str(e.get("test") or "")[:80], "says": few(e.get("says"), 40),
+                  **({"field": str(e["field"])[:180]} if e.get("field") else {}), "sums": [str(s)[:80] for s in e.get("sums") or []][:6] if isinstance(e.get("sums"), list) else []}
                  for e in dicts(c.get("evidence"))[:5]]
-        rows.append({"id": f"C{i + 1}", "text": few(c.get("text"), 40), "state": c.get("state") if c.get("state") in STATES else "idea", "evidence": proof})
+        rows.append({"id": f"C{i + 1}", "text": few(c.get("text"), 40), "state": c.get("state") if isinstance(c.get("state"), str) and c["state"] in STATES else "idea", "evidence": proof})
     gaps = [{"id": str(g.get("id") or ""), "text": few(g.get("text"), 40)} for g in dicts(x.get("gaps"))[:8]]
-    after = [{"gap": str(a.get("gap") or ""), "choice": a["choice"], "why": few(a.get("why"), 40)} for a in dicts(x.get("after_looks"))[:4] if a.get("choice") in CHOICES]
+    after = [{"gap": str(a.get("gap") or ""), "choice": a["choice"], "why": few(a.get("why"), 40)} for a in dicts(x.get("after_looks"))[:4] if isinstance(a.get("choice"), str) and a["choice"] in CHOICES]
     charts = [{"shows": few(c.get("shows"), 30), "file": str(c.get("file") or "")[:200]} for c in dicts(x.get("charts"))[:6]]
     return {"question": few(x.get("question"), 50), "why": few(x.get("why"), 60), "claims": rows, "others": texts(x.get("others"), few, 40, 5),
             "limits": texts(x.get("limits"), few, 40, 5), "gaps": gaps, "charts": charts, "after_looks": after, "files": texts(x.get("files"), few, 30, 15)}
@@ -53,7 +59,7 @@ def amounts(text):
     return [n.rstrip(",").replace(",", "") for n in NUMBER.findall(text)]
 
 
-def lost(row, text):
+def old_lost(row, text):
     """The numbers of one piece of evidence that do not stand in the saved result. A sum counts if its parts stand there
     and Trio gets the same, and a share if it follows from an "9 of 144" beside it."""
     have = set(amounts(text))
@@ -73,12 +79,75 @@ def lost(row, text):
     return list(dict.fromkeys(out))
 
 
-def result(s, id):
+VALUE = re.compile(r"(?<![\w.+−-])([+−-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][+-]?\d{1,4})?)(?![\d_-]|\.\d)")
+UNIT = re.compile(r"\s*(%|(?:percentage points?|percent|pp|ms|milliseconds?|seconds?|sec|s|minutes?|hours?|kg|mg|g|cm|km|mm|m|points?)\b)", re.I)
+COUNT = re.compile(r"\s+(?:runs?|tests?|steps?|groups?|models?|trials?|cases?|examples?|sets?|times?|ways?|parts?|methods?|pairs?|conditions?)\b", re.I)
+
+
+def values(text):
+    """Signed amounts and clear units. Ignore identifiers, ordinals and short counts of things in the design."""
+    for m in VALUE.finditer(text):
+        tail = text[m.end():m.end() + 50]
+        n = m[1].replace(",", "").replace("−", "-")
+        u = UNIT.match(tail)
+        if not u and (re.match(r"\w", tail) or len(n) == 1 and COUNT.match(tail)):
+            continue
+        if n[0].isdigit() and re.search(r"\b(fell|decreased|dropped|declined) by\s*$", text[max(0, m.start()-24):m.start()], re.I):
+            n = "-" + n
+        unit = u[1].lower() if u else ""
+        if unit not in ("ms", "s"):
+            unit = unit.removesuffix("s")
+        unit = {"percent": "%", "percentage point": "pp", "millisecond": "ms", "sec": "s", "second": "s"}.get(unit, unit)
+        yield n, (Decimal(n), unit)
+
+
+def lost(row, text):
+    """Compare only like amounts. Each addend needs its own occurrence in the result."""
+    have = Counter(value for _, value in values(text))
+    counts = Counter({n: k for (n, unit), k in have.items() if not unit})
+    for s in row.get("sums", []):
+        if m := re.fullmatch(r"\s*(\d+(?:\s*\+\s*\d+)+)\s*=\s*(\d+)\s*", s):
+            parts = [int(x) for x in m[1].split("+")]
+            if Counter(parts) <= counts and sum(parts) == int(m[2]):
+                have[int(m[2]), ""] += 1
+    said = row["says"]
+    shares = [100 * int(a) / int(b) for a, b in re.findall(r"(?<![\w.+−-])(\d+) of (\d+)\b", said.replace(",", ""))
+              if int(b) and (int(a), "") in have and (int(b), "") in have]
+    missing = []
+    for raw, value in values(said):
+        share = value[1] == "%" and any(round(p, len(raw.partition(".")[2])) == float(raw) for p in shares)
+        if value not in have and not share:
+            missing.append(raw)
+    return list(dict.fromkeys(missing))
+
+
+def field_value(s, id, field, verified):
+    """One scalar at a dotted path in a verified JSON file. Never fall back to another field."""
+    m = re.fullmatch(r"([\w.-]+\.json):\s*([\w.-]+)", field)
+    if not m or m[1] in ("run.json", "progress.json"):
+        return ""
+    f = f"results/{id}/{m[1]}"
+    if f not in verified.get(id, {}):
+        return ""
+    try:
+        x = json.loads((s.dir / f).read_text(), parse_float=str, parse_int=str)
+        for k in m[2].split("."):
+            x = x[k]
+        return x if isinstance(x, str) and VALUE.fullmatch(x.strip()) else ""
+    except (OSError, ValueError, TypeError, KeyError):
+        return ""
+
+
+CHANGED = "The saved result has changed or is missing. Restore it to check the claim."
+
+
+def result(s, id, verified=None, legacy=False):
     """The text of a saved result and of what two AIs read in it, for looking up numbers. "" if there is none."""
     if not re.fullmatch(r"r\d+-[\w.-]+", id) or not (s.dir / "results" / id).is_dir():
         return ""
+    files = None if legacy else (s.verified() if verified is None else verified).get(id, {})
     more = s.dir / "results" / f"{id}-read-by-ais"
-    return "\n".join(inwords.read(s.dir / "results" / id) + (inwords.read(more) if more.is_dir() else []))
+    return "\n".join(inwords.read(s.dir / "results" / id, files) + (inwords.read(more, files) if more.is_dir() else []))
 
 
 def record(T, s, job):
@@ -93,6 +162,75 @@ def data_of(s, job):
     return {f for f in re.findall(r"(?<![\w/-])data/[\w./-]+\.\w+", text)}
 
 
+def entries(path, text):
+    """Compare whole entries, independent of order, file name and JSON formatting."""
+    if path.endswith(".json"):
+        rows = json.loads(text)
+        if isinstance(rows, dict):
+            batches = [v for v in rows.values() if isinstance(v, list)]
+            rows = [item for batch in batches for item in batch] if batches else [rows]
+        if not isinstance(rows, list):
+            rows = [rows]
+    elif path.endswith(".jsonl"):
+        rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+    elif path.endswith((".csv", ".tsv")):
+        rows = list(csv.reader(text.splitlines(), delimiter="," if path.endswith(".csv") else "\t", strict=True))
+        if rows and any(x.lower() in ("id", "text", "question", "prompt", "answer", "label") for x in rows[0]):
+            rows.pop(0)
+    elif path.endswith((".txt", ".md")):
+        rows = [line.strip() for line in text.splitlines() if line.strip()]
+    else:
+        return set()
+    return {json.dumps(row, sort_keys=True, ensure_ascii=False) for row in rows}
+
+
+def inputs(s, job):
+    """Use the script and data as they were committed for this test. Unknown is never fresh."""
+    paths, rows, known = set(), set(), True
+    try:
+        ref = job["commit"]
+        files = clean.code_of(s, ref)
+        for f in clean.uses(job["script"], files):
+            if f.endswith((".py", ".sh", ".js")):
+                for path in re.findall(r"(?<![\w/-])data/[\w./-]*", files[f]):
+                    paths.add(path)
+        for path in paths:
+            info = s.git("ls-tree", ref, "--", path).split()
+            if len(info) < 3 or info[1] != "blob":
+                known = False
+                continue
+            rows.add("blob " + info[2])
+            text = files[path] if path in files else s.git("show", f"{ref}:{path}")
+            batch = entries(path, text)
+            rows.update(batch)
+            known &= bool(batch)
+    except (KeyError, ValueError, csv.Error, subprocess.CalledProcessError):
+        known = False
+    return paths, rows, known and bool(rows)
+
+
+def freshness(T, s, job):
+    paths, rows, known = inputs(s, job)
+    unknown = "" if known else job["id"]
+    jobs = s.state["jobs"]
+    at = jobs.index(job)
+    for i, earlier in enumerate(jobs):
+        if earlier["status"] not in T.ENDED or earlier["id"] == job["id"]:
+            continue
+        # Older records only give us the order of the jobs when there is no run time.
+        if earlier.get("ended") and job.get("ended"):
+            if earlier["ended"] >= job["ended"]:
+                continue
+        elif i > at:
+            continue
+        old, seen, sure = inputs(s, earlier)
+        if paths & old or rows & seen:
+            return f"It uses data already used by {earlier['id']}."
+        if not sure:
+            unknown = earlier["id"]
+    return f"Freshness is not known. Trio could not identify all the data of {unknown}." if unknown else ""
+
+
 def plan_fixed(T, s, commit="HEAD"):
     """The round in which the plan got its present form, if two AIs checked that round, else None."""
     if not s.git("ls-tree", commit, "--", PLAN):
@@ -105,13 +243,19 @@ def plan_fixed(T, s, commit="HEAD"):
     return None
 
 
+def checked(v):
+    rows = v.get("checked")
+    return isinstance(rows, list) and any(isinstance(x, str) and x.strip() and x != byhand.ONLY_READ for x in rows)
+
+
 def checkers(rec):
     """How many AIs that did not do the work passed it last."""
     last = (rec.get("audits") or [{}])[-1]
-    return len({a for a, v in last.items() if v.get("verdict") == "pass" and not v.get("by_hand")} - {rec.get("lead"), rec.get("made_by")})
+    return len({a for a, v in last.items() if v.get("verdict") == "pass" and not v.get("by_hand")
+                and (rec.get("rules", 1) < 2 or checked(v) and not v.get("blocking"))} - {rec.get("lead"), rec.get("made_by")})
 
 
-def short_of(T, s, id):
+def short_of(T, s, id, strict=None):
     """Why one test cannot show a claim, in plain words, or "" if it can."""
     job = next((j for j in s.state["jobs"] if j["id"] == id), None)
     if job and s.no_answer(job):
@@ -131,30 +275,87 @@ def short_of(T, s, id):
         return "Its plan was not fixed before the test."
     if now[:3] != then[:3]:
         return "The plan was changed after the test."
-    old = {f for j in s.state["jobs"] if j["id"] != id and s.completed(j) and record(T, s, j).get("rule") in ("first", "small") for f in data_of(s, j)}
+    if strict is None:
+        strict = rec.get("rules", 1) >= 2
+    if strict:
+        return freshness(T, s, job)
+    return old_freshness(T, s, job)
+
+
+def old_freshness(T, s, job):
+    old = {f for j in s.state["jobs"] if j["id"] != job["id"] and s.completed(j)
+           and record(T, s, j).get("rule") in ("first", "small") for f in data_of(s, j)}
     return "It uses data that a first look had already used." if old & data_of(s, job) else ""
 
 
-def judge(T, s, x):
+SUBJECT = r"(?:(?:the|this|a|one|our|that) )?(?:test|run|experiment|pilot|trial|script|r\d+-[\w.-]+)"
+FAILED = re.compile(rf"(?:{SUBJECT} (?:failed|crashed|timed out|ended in failure|stopped with an error)|(?:a )?failure (?:occurred|happened))", re.I)
+UNCLEAR = re.compile(rf"(?:(?:{SUBJECT}|we|it) (?:could not|couldn['’]t|cannot|can['’]t) (?:tell|say|answer|decide|determine)"
+                     rf"(?: (?:whether|if) [^.;!]+| (?:the|its) question)?|(?:{SUBJECT}|the result) (?:was inconclusive|gave no answer)|"
+                     r"no answer(?: yet)?|inconclusive|can['’]t tell)", re.I)
+
+
+def unsuitable(s, job, claim):
+    """Only a statement about the test itself can rest on a failed or inconclusive test."""
+    text = claim.strip().rstrip(".!")
+    if not job:
+        return "There is no record of this test."
+    if s.no_answer(job):
+        if not UNCLEAR.fullmatch(text) or re.search(r"\b(but|however|yet it|therefore)\b", text, re.I):
+            return "This test could not tell. It supports only a claim saying so."
+    elif job["status"] == "failed":
+        if not FAILED.fullmatch(text):
+            return "The test failed. It cannot support a finding about the effect."
+    elif job["status"] != "finished":
+        return "The test has not finished."
+    return ""
+
+
+def judge(T, s, x, rules=None, verified=None):
     """The page with what Trio itself can tell: how far each claim may go, and numbers that it did not find."""
+    rules = s.evidence_rules() if rules is None else rules
+    if verified is None:
+        verified = s.verified() if rules.get("rules", 1) >= 2 else {}
     for c in x["claims"]:
+        strict = view.stricter(rules, c)
         c["said"], c["note"], why = c["state"], "", []
         for e in c["evidence"]:
-            text = result(s, e["test"])
-            e["there"], e["lost"], e["first"] = bool(text), lost(e, text) if text else [], ""
+            field = e.get("field") if strict else ""
+            text = field_value(s, e["test"], field, verified) if field else result(s, e["test"], verified, legacy=not strict)
             job = next((j for j in s.state["jobs"] if j["id"] == e["test"]), None)
+            problem = unsuitable(s, job, c["text"]) if strict else ""
+            if strict and not e["says"]:
+                problem = 'Say what the test found in "says".'
+            if strict and not text:
+                if job and e["test"] not in verified:
+                    problem = CHANGED
+                elif field:
+                    problem = f"No numeric value at {field}."
+                elif job and job["status"] == "failed" and not problem:
+                    text = "The test failed."  # the status itself records this
+                else:
+                    problem = problem or "There is no saved result."
+            e["there"] = bool(text)
+            e["lost"] = (lost if strict else old_lost)(e, text) if text else []
             e["first"] = MARK if job and record(T, s, job).get("rule") in ("first", "small") else ""
+            if problem:
+                e["problem"] = problem
+                c["note"] = c["note"] or problem
             if c["state"] in ("shown", "out"):
-                why.append(short_of(T, s, e["test"]) if text and not e["lost"] else "Its numbers do not stand in the saved result.")
-        good = [e for e in c["evidence"] if e["there"] and not e["lost"]]
-        if c["state"] in ("shown", "out") and (not why or all(why)):
-            c.update(state="first" if good else "idea", note=why[0] if why else "It names no test.")
+                why.append(problem or (short_of(T, s, e["test"], strict) if text and not e["lost"] else "Its numbers do not stand in the saved result."))
+        good = [e for e in c["evidence"] if e["there"] and not e["lost"] and not e.get("problem")]
+        incomplete = (any(why) or len(good) != len(why)) if strict else all(why)
+        if strict and good and (missing := lost({"says": c["text"]}, "\n".join(e["says"] for e in good))):
+            c.update(state="idea", note=c["note"] or "The evidence does not give these numbers in the claim: " + ", ".join(missing) + ".")
+        elif c["state"] in ("shown", "out") and (not why or incomplete):
+            reason = next(filter(None, why), "It names no test." if not why else "The evidence is incomplete.")
+            c.update(state="first" if good else "idea", note=c["note"] or reason)
         elif c["state"] == "first" and not good:
-            c.update(state="idea", note="It names no saved test whose numbers Trio could find.")
+            c.update(state="idea", note=c["note"] or "It names no saved test whose numbers Trio could find.")
     return x
 
 
-def wrong(T, s, text):
+def wrong(T, s, text, rules=None):
     """What is wrong with the page, one line each, for the AI that leads."""
     if text is None:
         return [f"{PAPER} is missing. Write it as your task said, at most 5,000 characters."]
@@ -164,11 +365,13 @@ def wrong(T, s, text):
     if len(text) > TOP:
         out.append(f"{PAPER} has {len(text):,} characters. Shorten it to at most 5,000.")
     out += [f"{PAPER} has nothing in \"{k}\", or it is too long." for k in ("question", "why", "claims", "gaps") if not x[k]]
-    for c in judge(T, s, x)["claims"]:
+    for c in judge(T, s, x, rules)["claims"]:
         if not c["text"]:
             out.append(f"Claim {c['id']} in {PAPER} is empty or has more than 40 words.")
         for e in c["evidence"]:
-            if not e["there"]:
+            if e.get("problem"):
+                out.append(f"Claim {c['id']}, {e['test']}: {e['problem']}")
+            elif not e["there"]:
                 out.append(f"Claim {c['id']} in {PAPER} names the test {e['test'] or 'without a name'}, which has no saved result.")
             elif not e["says"]:
                 out.append(f"\"says\" of {e['test']} under claim {c['id']} is empty or has more than 40 words.")
@@ -267,13 +470,16 @@ def of_round(r):
             "next": found.get("missing") or "", "first": MARK if r.get("rule") == "first" else "", "chart": ""}
 
 
-def of_test(T, s, j):
+def of_test(T, s, j, verified=None):
     """The line for an experiment. Without the words that two AIs agreed on, it is what the script itself wrote."""
-    card, w, no = view.experiment([s.handed_in(j)], j["script"], ""), inwords.show(s, T, j["id"]), s.no_answer(j)
+    verified = s.verified() if verified is None else verified
+    files = verified.get(j["id"], {})
+    card, w, no = view.experiment([s.handed_in(j)], j["script"], ""), inwords.show(s, T, j["id"], verified), s.no_answer(j)
     why = s.declined(j["id"])
-    said = view.answer(T.read_json(s.dir / "results" / j["id"] / "answer.json", None))
+    f = f"results/{j['id']}/answer.json"
+    said = view.answer(T.read_json(s.dir / f, None)) if f in files else ""
     state = "Not run" if why is not None else "Finished" if j["status"] == "finished" else T.UNCLEAR if no else "Failed"
-    chart = next((f for f in j.get("files", {}) if re.fullmatch(r"chart[\w-]*\.json", f.rsplit("/", 1)[-1])), "")
+    chart = next((f for f in files if re.fullmatch(r"chart[\w-]*\.json", f.rsplit("/", 1)[-1])), "")
     return {"id": j["id"], "kind": "Test", "asks": (w or {}).get("question") or card["asks"] or card["what"], "did": card["what"], "state": state,
             "result": (w["answer"].capitalize() + ". " + w["why"]) if w else said or (f"You declined it. {why}".strip() if why is not None else ""),
             "number": "; ".join(f"{b['label']}: {b['count']} of {b['of']}" for b in w["bars"]) if w else "",
@@ -292,8 +498,9 @@ def lines(meta):
     return [x for x in out if isinstance(x, dict) and x.get("id")]
 
 
-def due(T, s, final=False):
+def due(T, s, final=False, verified=None):
     """What belongs into the logbook and is not in it, oldest first: rounds and tests that have ended, and new facts about old lines."""
+    verified = s.verified() if verified is None else verified
     have, out = {}, []
     for x in lines(s.meta):
         have[x["id"]] = x
@@ -305,11 +512,13 @@ def due(T, s, final=False):
                 got["state"] = "Accepted by you"
             out.append((p.stat().st_mtime if got["id"] not in have else time.time(), got))
     for j in s.state["jobs"]:
+        if j["id"] not in verified:
+            continue
         ended = j["status"] in T.ENDED
         if ended or s.declined(j["id"]) is not None:
             run = s.dir / "results" / j["id"] / "run.json"
-            out.append((run.stat().st_mtime if run.exists() and j["id"] not in have else time.time(), of_test(T, s, j) | {
-                "waits": ended and not final and j["status"] == "finished" and not inwords.show(s, T, j["id"])}))
+            out.append((run.stat().st_mtime if run.exists() and j["id"] not in have else time.time(), of_test(T, s, j, verified) | {
+                "waits": ended and not final and j["status"] == "finished" and not inwords.show(s, T, j["id"], verified)}))
     new = []
     for at, x in sorted(out, key=lambda r: r[0]):
         old, waits = have.get(x["id"]), x.pop("waits", False)
@@ -331,13 +540,16 @@ def write(T, s, final=False):
                 f.write(json.dumps(x | ({"later": True} if first else {}), ensure_ascii=False) + "\n")
 
 
-def book(T, s):
+def book(T, s, verified=None):
     """The logbook as the page shows it, newest first, with what has ended and is not written down yet."""
+    verified = s.verified() if verified is None else verified
     rows = lines(s.meta)
     unclear = {j["id"] for j in s.state["jobs"] if s.no_answer(j)}
     for x in rows:
+        if x["kind"] == "Test" and x["id"] not in verified:
+            x.update(result=CHANGED, number="", means="", chart="")
         if x["id"] in unclear:
             x["state"] = T.UNCLEAR
     have = {x["id"] for x in rows}
-    return [*reversed(rows + [x | {"open": x["waits"]} for x in due(T, s)
+    return [*reversed(rows + [x | {"open": x["waits"]} for x in due(T, s, verified=verified)
                               if x["waits"] or x["kind"] == "Test" and x["id"] not in have])]

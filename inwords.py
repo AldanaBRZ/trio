@@ -76,10 +76,12 @@ def numbers(x, files, summed):
     return [f"The number {n} stands in no file of this experiment, and \"from\" does not say how it was added up." for n in lost]
 
 
-def read(folder):
+def read(folder, files=None):
     """The text of what an experiment wrote, for looking up numbers."""
     out = []
     for f in sorted(folder.glob("*")):
+        if files is not None and (str(f.relative_to(folder.parent.parent)) not in files or f.name in ("run.json", "progress.json")):
+            continue
         if f.suffix in (".json", ".md", ".txt") and f.is_file() and not f.is_symlink():
             with f.open(errors="replace") as o:
                 out.append(o.read(LOOK))
@@ -89,6 +91,8 @@ def read(folder):
 def make(T, s, j):
     """Write and check the words for one experiment. What stops an AI stops only this, never the round."""
     id, f, few = j["id"], s.meta / "words" / f"{j['id']}.json", view.few
+    if not s.verified().get(id):
+        return
     told = {"id": id, "script": j["script"], **WORDS}
     old = T.read_json(f, {})
     for turn in range(len(old.get("tries", [])), TRIES):
@@ -103,7 +107,10 @@ def make(T, s, j):
         if not got:
             return  # nothing was written, so it does not count as a try
         x, wrong = tidy(got, few)
-        wrong = wrong or numbers(x, read(s.dir / "results" / id), got.get("from"))
+        files = s.verified().get(id)
+        if not files:
+            return
+        wrong = wrong or numbers(x, read(s.dir / "results" / id, files), got.get("from"))
         if not wrong:
             s.step("wordscheck")
             v = s.each([other], lambda a: s.call(a, s.copy(f"{a}-words", words__json=x | {"from": got.get("from")}, handed_in__json=s.handed_in(j)), CHECK.format(**told), "verdict", rest=False, easy=True)).get(other)
@@ -123,8 +130,10 @@ def make(T, s, j):
             return
 
 
-def show(s, T, id):
+def show(s, T, id, verified=None):
     """The words that passed, or None."""
+    if id not in (s.verified() if verified is None else verified):
+        return None
     x = T.read_json(s.meta / "words" / f"{id}.json", {})
     w = x.get("words") if isinstance(x, dict) else None
     return w | {"by": T.NAMES.get(x.get("by"), ""), "check": T.NAMES.get(x.get("check"), "")} if w and not tidy(w, view.few)[1] else None

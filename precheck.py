@@ -2,7 +2,7 @@
 
 Files that are missing, code that does not parse, the study's own tests, an entry for the person's approval that is
 incomplete or too long, and numbers in it that stand nowhere in the script. No AI is asked. The worker gets the list
-and repairs it once, and the auditors read what is left. Nothing here lets work pass: only an audit does that.
+and repairs it once. Required files, entries and compilation still block after that. Auditors judge the rest.
 The tests are code that an AI wrote, so they run only in the protected area for experiments, without internet and
 without the graphics card. `T` is trio.py."""
 import ast
@@ -36,7 +36,7 @@ def copied(entry, read):
 
 
 def form(summary, files, read):
-    """What is wrong with the entries for approval, one line each. A script without an entry is allowed: a later round can hand it in."""
+    """What is wrong with the entries for approval, one line each."""
     said = summary.get("experiments") if isinstance(summary, dict) else None
     out, rows = [], [x for x in said if isinstance(x, dict)] if isinstance(said, list) else []
     for x in rows:
@@ -68,25 +68,30 @@ def form(summary, files, read):
     return out
 
 
-def parses(files, changed):
+def parses(files, changed, strict=True):
     """Python files of this round that Python cannot read. Nothing is run for this."""
     out = []
     for f in changed:
         if f.endswith(".py") and f in files:
             try:
-                ast.parse(files[f])
+                if strict:
+                    compile(files[f], f, "exec")
+                else:
+                    ast.parse(files[f])
             except (SyntaxError, ValueError) as e:
                 out.append(f"{f} is not valid Python: {getattr(e, 'msg', e)}, line {getattr(e, 'lineno', '?')}.")
     return out
 
 
-def missing(files, there, scripts):
+def missing(files, there, scripts, strict=False):
     """Files of the study that a script handed in names in its own commands, and that are not there."""
     out = []
     for f in scripts:
         for line in files.get(f, "").splitlines():
             line = line.split("#", 1)[0]
-            if "$TRIO_OUT" in line or "TRIO_OUT" in line:
+            if strict:
+                line = re.sub(r">+\s*[^\s;|]+", "", line)  # a file the script creates is not an input
+            elif "TRIO_OUT" in line:
                 continue
             for p in re.findall(r"(?<![\w./$}-])((?:src|jobs|tools|tests|data|lib)/[\w./-]+\.\w+)", line):
                 if p not in there:
@@ -100,7 +105,7 @@ def numbers(summary, files):
     out = []
     said = summary.get("experiments") if isinstance(summary, dict) else None
     for x in said if isinstance(said, list) else []:
-        if not isinstance(x, dict) or x.get("script") not in files:
+        if not isinstance(x, dict) or not isinstance(x.get("script"), str) or x["script"] not in files:
             continue
         text = " ".join(files.get(f, "") for f in clean.uses(x["script"], files) | {f for f in files if f.endswith("DESIGN.md")})
         have = {n.replace(",", "").replace("_", "") for n in re.findall(r"\d[\d,_]*", text)}
@@ -113,8 +118,40 @@ def numbers(summary, files):
 
 OTHER = "/usr/bin/python3"
 
+# Runs inside the same shield as the test. A definition, or even a call of
+# unittest.main() that discovers nothing, is not a test.
+WATCH = """\
+import ast, os, runpy, sys
+from pathlib import Path
 
-def run_tests(T, s, ref, seconds=ALL):
+sys.argv.pop(0)
+file = sys.argv[0]
+sys.path[0] = os.path.abspath(os.path.dirname(file))
+def asserts(node):
+    if isinstance(node, ast.Assert):
+        yield node.lineno
+    elif not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        for child in ast.iter_child_nodes(node):
+            yield from asserts(child)
+
+checks = set(asserts(ast.parse(Path(file).read_bytes())))
+
+def watch(frame, event, arg):
+    code = frame.f_code
+    if code.co_filename != file:
+        return
+    if event == 'call' and (code.co_name.startswith('test') or code.co_name == 'runTest') or event == 'line' and frame.f_lineno in checks:
+        Path(os.environ['TRIO_OUT'], 'ran').touch()
+        sys.settrace(None)
+        return
+    return watch
+
+sys.settrace(watch)
+runpy.run_path(file, run_name='__main__')
+"""
+
+
+def run_tests(T, s, ref, seconds=ALL, strict=True):
     """The study's own tests at a commit, each file on its own: [{"file", "ok": True, False or None, "says", "s"}].
     None: it took too long here, which says nothing about the work."""
     names = [f for f in s.git("ls-tree", "-r", "--name-only", ref, "--", "tests").splitlines() if re.fullmatch(r"tests/test_\w+\.py", f)]
@@ -131,7 +168,7 @@ def run_tests(T, s, ref, seconds=ALL):
             """With the usual Python, and if that fails with the system's own: what an AI used for it is not known, and a
             test that passes with one of them is no fault of the work."""
             got = once(f, "python3")
-            if got["ok"] is False and Path(OTHER).exists() and (again := once(f, OTHER))["ok"]:
+            if got["ok"] is False and not got.get("empty") and Path(OTHER).exists() and (again := once(f, OTHER))["ok"]:
                 return again | {"s": got["s"] + again["s"]}
             return got
 
@@ -144,7 +181,10 @@ def run_tests(T, s, ref, seconds=ALL):
             shutil.copytree(folder, mine)
             out.mkdir(exist_ok=True)
             start = mine / "_trio-test.sh"
-            start.write_text(f"exec nice -n 19 {python} -B {f}\n")
+            if strict:
+                (mine / "_trio-test.py").write_text(WATCH)
+                (out / "ran").unlink(missing_ok=True)
+            start.write_text(f"exec nice -n 19 {python} -B {'_trio-test.py ' if strict else ''}{f}\n")
             p = subprocess.Popen(T.shielded(start.name, mine, out), cwd=mine, env=env | {"TRIO_OUT": str(out)}, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
             try:
@@ -155,6 +195,8 @@ def run_tests(T, s, ref, seconds=ALL):
                 said, ok = "", None
                 p.communicate()
             shutil.rmtree(mine, ignore_errors=True)
+            if strict and (ok or p.returncode == 5 and "Ran 0 tests" in said) and not (out / "ran").is_file():
+                return {"file": f, "ok": False, "empty": True, "says": "Call the test functions or add unittest.main() at the end of the file.", "s": round(time.time() - began)}
             return {"file": f, "ok": ok, "says": "" if ok else said.strip()[-900:], "s": round(time.time() - began)}
         with cf.ThreadPoolExecutor(BESIDE) as pool:
             return list(pool.map(one, names))
@@ -289,14 +331,51 @@ def fitting(rows, about, most):
     return [rows[i] for i in best]
 
 
-def look(T, s, base, ref, summary):
-    """Everything at once: {"wrong": [lines for the worker], "tests": [...]}. Never raises because of the work."""
+def review(T, s, base, ref, summary, strict=True, rules=None):
+    """The checks on a commit that need no execution. Only definite faults go in block."""
     files = clean.code_of(s, ref)
     there = set(s.git("ls-tree", "-r", "--name-only", ref).splitlines())
     changed = s.git("diff", "--name-only", "--diff-filter=AM", base, ref).splitlines()
-    scripts = [f for f in changed if re.fullmatch(r"jobs/[^/]+\.sh", f)]
-    wrong = form(summary, there, lambda f: s.git("show", f"{ref}:{f}") if f in there else "") + parses(files, changed) + missing(files, there, scripts) + numbers(summary, files)
-    wrong += paper.wrong(T, s, s.git("show", f"{ref}:{paper.PAPER}") if paper.PAPER in there else None)
-    tests = run_tests(T, s, ref)
-    wrong += [f"{x['file']} fails when Trio runs it in the protected area, without internet and graphics card:\n{x['says']}" for x in tests if x["ok"] is False]
-    return {"wrong": wrong, "tests": [{"file": x["file"], "result": {True: "passed", False: "failed", None: "too slow here, not judged"}[x["ok"]], "seconds": x["s"]} for x in tests]}
+    scripts = [f for f in changed if re.fullmatch(r"jobs/.+\.sh" if strict else r"jobs/[^/]+\.sh", f)]
+    block = []
+
+    def read(f):
+        if f in there:
+            try:
+                return s.git("show", f"{ref}:{f}")
+            except UnicodeDecodeError:
+                block.append(f"Trio cannot read {f}.")
+        return None
+
+    said = summary.get("experiments") if isinstance(summary, dict) else None
+    entries = [x for x in said if isinstance(x, dict)] if isinstance(said, list) else []
+    named = {str(x.get("script") or "") for x in entries}
+    text = read(paper.PAPER)
+    if strict:
+        if paper.read(text) is None:
+            block.append(f"{paper.PAPER} is missing or unreadable as a JSON object.")
+        block += [f"{f} needs its own entry in experiments." for f in scripts if f not in named]
+        block += [f"The script {f} is missing from jobs/." for f in sorted(named) if f and (f not in there or not re.fullmatch(r"jobs/.+\.sh", f))]
+        scripts = sorted(set(scripts) | (named & there))
+        for x in entries:
+            rule = x.get("rule")
+            if isinstance(rule, dict) and isinstance(f := rule.get("file"), str) and f and f not in there:
+                block.append(f"The rule names a missing file, {f}.")
+        for f in set(scripts) | {f for f in changed if f.endswith(".py")}:
+            if f not in files and (source := read(f)) is not None:
+                files[f] = source
+    faults = parses(files, changed, strict) + missing(files, there, scripts, strict)
+    advice = form(summary, there, read) + numbers(summary, files) + paper.wrong(T, s, text, rules)
+    if strict and isinstance(summary, dict) and summary.get("answer") and not summary.get("answer_test"):
+        advice.append('Name the finished main test in "answer_test" or leave "answer" empty.')
+    return {"wrong": list(dict.fromkeys(block + faults + advice)), "block": list(dict.fromkeys(block + faults)) if strict else []}
+
+
+def look(T, s, base, ref, summary, strict=True, rules=None):
+    report = review(T, s, base, ref, summary, strict, rules)
+    wrong = report["wrong"]
+    tests = run_tests(T, s, ref, strict=strict)
+    wrong += [f"{x['file']} ran no test. {x['says']}" if x.get("empty") else
+              f"{x['file']} fails when Trio runs it in the protected area, without internet and graphics card:\n{x['says']}" for x in tests if x["ok"] is False]
+    return report | {"tests": [{"file": x["file"], "result": "ran no test" if x.get("empty") else
+            {True: "passed", False: "failed", None: "too slow here, not judged"}[x["ok"]], "seconds": x["s"]} for x in tests]}

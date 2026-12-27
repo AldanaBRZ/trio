@@ -2,7 +2,7 @@
 
 Everything here is worked out from what the AIs and trio.py already wrote. When it is not
 clear what something is, it is called by a neutral name instead of guessed at."""
-import datetime as dt, json, os, re, time
+import datetime as dt, hashlib, json, os, re, time
 
 import readers
 
@@ -625,12 +625,26 @@ def told(did):
                          if isinstance(x, dict) and (t := few(x.get("text"), 26))]}
 
 
-def known(rounds, mains, hand):
+def answer_ready(r, mains, old_times=None):
+    """For new rounds the named main test itself must have finished before work began."""
+    began = r.get("began") or 0
+    if r.get("rules", 1) >= 2:
+        test = r.get("answer_test")
+        return isinstance(mains, dict) and isinstance(test, str) and 0 < mains.get(test, 0) < began
+    if old_times is None:
+        old_times = mains.values() if isinstance(mains, dict) else mains
+    return any(t < began for t in old_times)
+
+
+def known(rounds, mains, hand, old_times=None):
     """What the study can say so far. `rounds`: newest first. `mains`: when its main experiments ended.
     `hand`: sentences written afterwards for rounds of an older version. The code decides whether
-    there is an answer: only a round that began after a main experiment and passed can give one."""
+    there is an answer. One accepted by the person alone is provisional."""
     good, hand = [r for r in rounds if r["passed"] or r.get("accepted")], hand if isinstance(hand, dict) else {}
-    answer = next((r["answer"] for r in good if r["answer"] and any(t < (r["began"] or 0) for t in mains)), "")
+    source = next((r for r in good if r["answer"] and answer_ready(r, mains, old_times)), None)
+    answer = source["answer"] if source else ""
+    if source and not source["passed"] and source.get("rules", 1) >= 2:
+        answer = "Provisional (accepted by you). " + answer
     by = next((r for r in good if r["findings"]), None)
     new = {str(x.get("text")) for x in hand.get("findings") or [] if isinstance(x, dict) and x.get("unchecked")}
     rows = [f | {"checked": bool(by) or f["text"] not in new} for f in (by["findings"] if by else told(hand)["findings"])]
@@ -1056,7 +1070,17 @@ def proposal(text):
     return None
 
 
-def stages(brief, recorded, good):
+def evidence_key(entry):
+    """Recognise an unchanged stage or claim even if the page was reordered."""
+    row = {k: v for k, v in entry.items() if k not in ("id", "plain")}
+    return hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
+
+
+def stricter(rec, entry):
+    return rec.get("rules", 1) >= 2 and evidence_key(entry) not in rec.get("inherited", [])
+
+
+def stages(brief, recorded, good, rules=None, results=None, exists=None):
     """The steps of the brief's "Order of work", with the status that stages.json records.
     `good` holds the result files that are still what an experiment wrote: a pilot or a main
     run counts as done only with those. Returns the steps and a note on where they come from."""
@@ -1091,6 +1115,18 @@ def stages(brief, recorded, good):
         measured = re.search(r"\b(pilot|run|experiment)\b", steps[n - 1], re.I)
         if not x["evidence"].strip():
             x["doubt"] = "Recorded as done, but without evidence."
+        elif stricter(rules or {}, e):
+            name = steps[n - 1]
+            main = re.search(r"\bmain\b.*\b(run|test|trial|experiment|study|measurement|evaluation|benchmark)\b", name, re.I)
+            measured = measured or main or re.search(
+                r"\b(measur\w*|evaluat\w*|benchmark\w*|trials?|collect\w*|test(?:s|ing)?|compar\w*|replicat\w*|score|count)\b", name, re.I)
+            matches = [{role for f, role in (results or {}).items() if f == p or f.startswith(p + "/")} for p in paths]
+            if main and not any("main" in roles for roles in matches):
+                x["doubt"] = "This step needs a result file from a finished main test."
+            elif (measured and not paths) or not all(matches):
+                x["doubt"] = "No unchanged result file supports this step."
+            elif not paths and not any(exists(f.rstrip(".")) for f in re.findall(r"[\w./-]+", x["evidence"])):
+                x["doubt"] = "Name a file of the study that shows this step is done."
         elif (measured and not paths) or not all(
                 p in good or any(g.startswith(p + "/") for g in good) for p in paths):
             x["doubt"] = "Recorded as done, but no unchanged result file supports it."

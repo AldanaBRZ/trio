@@ -97,9 +97,9 @@ elif phase == "reply": r = {"replies": [{"review": "R1", "answer": "conceded"}, 
 elif phase == "rescore": r = {"scores": [{"id": p["id"], "score": 9 if p["proposal"]["title"] == "Gamma" else 5, "why": "good evidence"} for p in json.load(open("_trio/discussion.json"))] + [{"id": "P9", "score": 10}, 7, {"id": "P1", "score": 99}]}
 elif "Score 0-10" in task: r = {"reviews": [{"id": p["id"], "score": 5.2 if p["title"] == "Alpha" else 5, "strongest_objection": "o"} for p in json.load(open("_trio/proposals.json"))]}
 elif "Try to break it" in task and (ctl / "audit.json").exists():
-    r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []} | json.loads((ctl / "audit.json").read_text()).get(me, {})
+    r = {"verdict": "pass", "checked": ["read the script"], "blocking": [], "minor": [], "harm": False} | json.loads((ctl / "audit.json").read_text()).get(me, {})
     k = Path("_trio/known.json"); (ctl / f"seen-{me}.json").write_text(k.read_text() if k.exists() else "[]")
-elif "Try to break it" in task and (ctl / "block").exists() and ((ctl / "always").exists() or me == "gemini" and not (ctl / "blocked").exists()): (ctl / "blocked").touch(); r = {"verdict": "block", "checked": ["ran it"], "blocking": ["seed is wrong"], "minor": []}
+elif "Try to break it" in task and (ctl / "block").exists() and ((ctl / "always").exists() or me == "gemini" and not (ctl / "blocked").exists()): (ctl / "blocked").touch(); r = {"verdict": "block", "checked": ["ran it"], "harm": False, "blocking": ["seed is wrong"], "minor": []}
 elif "could run nothing. What it objected to" in task:
     (ctl / "tried").write_text(me); r = {"points": [{"id": x["id"], "holds": "real" in x["text"], "how": "ran it"} for x in json.load(open("_trio/points.json")) if "silent" not in x["text"]]}
 elif "found nothing wrong but the wording" in task:
@@ -108,9 +108,11 @@ elif "found nothing wrong but the wording" in task:
 elif "only for the wording of the sentences" in task:
     ok = json.loads((ctl / "reword").read_text()).get("ok", True); (ctl / "recheck.json").write_text(json.dumps([Path("_trio/changes.diff").read_text(), json.load(open("_trio/wording.json"))]))
     r = {"verdict": "pass" if ok else "block", "sentences": [{"id": x["id"], "ok": ok, "why": "read it"} for x in json.load(open("_trio/wording.json"))], "plain": []}
-elif "Try to break it" in task: r = {"verdict": "pass", "checked": [], "blocking": [], "minor": []}
+elif "Try to break it" in task: r = {"verdict": "pass", "checked": ["read the script"], "blocking": [], "minor": []}
 else:
     Path("PAPER.json").exists() or Path("PAPER.json").write_text(json.dumps({"question": "Is it so?", "why": "It matters.", "claims": [{"text": "It is so.", "state": "idea", "evidence": []}], "gaps": [{"id": "G1", "text": "A first test"}]})); Path("jobs").mkdir(exist_ok=True); Path("jobs/pilot.sh").write_text("# Runs the pilot. One minute.\n# Counts against: a flat line.\necho in $(date +%s%N) $TRIO_OUT >> $FAKE/jobs; while [ -e $FAKE/slow ]; do sleep .1; done; echo out $(date +%s%N) $TRIO_OUT >> $FAKE/jobs\necho 42 > $TRIO_OUT/n\n[ -e $FAKE/unclear ] && . $FAKE/unclear\nif [ -e $FAKE/replies ]; then cp $FAKE/replies $TRIO_OUT/replies.jsonl; fi\necho '" + json.dumps({"title": "C", "series": [{"name": "s", "points": [{"x": 1, "y": 2, "low": 1, "high": 3, "n": 5}]}]}) + "' > $TRIO_OUT/chart.json\necho '{\"answer\": \"It was 42.\"}' > $TRIO_OUT/answer.json\n"); Path("BRIEF.md").write_text("hacked"); r = {"summary": "did it", "plain_summary": "They tried a thing."}
+if "plain_summary" in r and Path("jobs/pilot.sh").exists():
+    r["experiments"] = [{"script": "jobs/pilot.sh", "role": "pilot", "asks": "Does it run?", "what": "Runs the pilot.", "why": "To try it.", "time": "one minute", "uses": "processor", "touches": "nothing", "stop": "ends itself", "outcomes": ["It worked."], "rule": {"file": "jobs/pilot.sh", "text": "# Runs the pilot. One minute."}}]
 if "verdict" in r and (ctl / "advice").exists(): r |= json.loads((ctl / "advice").read_text()).get(me, {})
 if "verdict" in r and (ctl / "earlier").exists() and Path("_trio/problems.json").exists():
     r["earlier"] = json.loads((ctl / "earlier").read_text()).get(me, [])
@@ -1091,7 +1093,7 @@ class ByHand(Base):
         s.each = lambda ais, fn: {}; both = {"gpt": ok, "gemini": app("x")}; self.assertEqual(s.tried(both, rec, o, ""), both)  # nobody could try it, so it blocks
 
     def test_a_wrong_objection_from_the_app_stops_no_round(self):
-        p = self.go(); self.answer("propose", how="usual"); self.answer("critique", how="usual"); self.answer("audit", text='{"verdict": "block", "checked": [], "blocking": ["a wrong one"], "minor": []}'); self.assertEqual(p.wait(40), 0)
+        p = self.go(); self.answer("propose", how="usual"); self.answer("critique", how="usual"); self.answer("audit", text='{"verdict": "block", "checked": ["read the script"], "harm": false, "blocking": ["a wrong one"], "minor": []}'); self.assertEqual(p.wait(40), 0)
         r = json.loads((self.d / ".trio/rounds/001.json").read_text()); a = r["audits"][-1]["gemini"]; self.assertEqual((r["passed"], len(r["audits"]), a["verdict"], a["tried"][0]["holds"]), (True, 1, "pass", False)); self.assertNotEqual((self.ctl / "tried").read_text(), "gemini")
         m, = [m for m in self.s.conversation() if m["kind"] == "tried"]; self.assertEqual(m["body"], [["", "- R1: does not hold. ran it"]])
 
@@ -1197,6 +1199,296 @@ class FileMap(unittest.TestCase):
         self.assertEqual((len(lines), lines[-1]), (600, "14 files omitted."))
 
 
+class Evidence(Base):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(mock.patch.dict(os.environ, self.env))
+        self.enterContext(mock.patch.object(trio, "FEED", None))
+        self.s = trio.Study(self.d)
+        self.rounds = self.s.meta / "rounds"
+        self.rounds.mkdir(exist_ok=True)
+        (self.d / "jobs").mkdir(exist_ok=True)
+
+    def test_empty_audit_gets_one_retry(self):
+        (self.ctl / "audit.json").write_text(json.dumps({"gpt": {"checked": [" "]}, "claude": {"checked": ["read the script"]}}))
+        self.cli("run", "--rounds", "1")
+        r = trio.Study(self.d).last_record()
+        seen = [json.loads(p.read_text()) for p in self.ctl.glob("seen-*-*")]
+        self.assertEqual([x["ai"] for x in seen if "changes.diff" in x["files"]].count("gpt"), 2)
+        self.assertEqual((r["rules"], r["passed"], list(r["audits"][-1])), (2, True, ["claude"]))
+        self.assertIn("one auditor", trio.Page(self.d).rounds(self.s)[0]["audit_note"].lower())
+        r["audits"][-1]["gpt"] = {"verdict": "pass", "checked": []}
+        self.assertEqual(trio.paper.checkers(r), 1)
+        r.pop("rules")
+        self.assertEqual(trio.paper.checkers(r), 2)
+
+    def test_no_auditor_checked_anything(self):
+        (self.ctl / "audit.json").write_text(json.dumps(dict.fromkeys(trio.AIS, {"checked": []})))
+        self.cli("run", "--rounds", "1")
+        r = trio.Study(self.d).last_record()
+        self.assertFalse(r["passed"])
+        self.assertEqual(trio.paper.checkers(r), 0)
+        self.assertIn("auditor", r["stopped"])
+
+    def record(self, n, **more):
+        r = {"rules": 2, "round": n, "began": n * 100, "passed": True, "rule": "full", "lead": "claude",
+             "commit": self.s.head(), "proposals": [{"proposal": {"title": "Count dots"}}], "summary": {},
+             "audits": [dict.fromkeys(("gpt", "gemini"), {"verdict": "pass", "checked": ["read the script"]})]} | more
+        trio.write_json(self.rounds / f"{n:03}.json", r)
+        self.s.state["round"] = n
+        return r
+
+    def result(self, n=1, role="main", status="finished", answer=None, **extra):
+        script, name = f"jobs/dots{n}.sh", f"r{n}-dots"
+        r = self.record(n, summary={"experiments": [{"script": script, "role": role}]})
+        folder = self.d / "results" / name
+        folder.mkdir(parents=True)
+        for f, data in {"answer.json": answer or {"n": 42}, "run.json": {"exit": 0}, **extra}.items():
+            trio.write_json(folder / f, data)
+        j = {"id": name, "status": status, "commit": r["commit"], "script": script,
+             "files": {str(p.relative_to(self.d)): trio.hashlib.sha256(p.read_bytes()).hexdigest() for p in folder.iterdir()}}
+        self.s.state["jobs"].append(j)
+        self.s.save()
+        return j
+
+    def claim(self, text="There were 42.", says="42 dots", state="first", test="r1-dots", also=(), **more):
+        x = {"claims": [{"text": text, "state": state, "evidence": [{"test": test, "says": says, **more}, *also]}]}
+        return trio.paper.judge(trio, self.s, trio.paper.read(json.dumps(x)))["claims"][0]
+
+    def test_precheck_detects_zero_tests(self):
+        folder = self.d / "tests"
+        folder.mkdir(exist_ok=True)
+        scripts = {"none": "def test_something(): assert False", "class": "import unittest\nclass Case(unittest.TestCase):\n def test_it(self): pass",
+                   "case": "import unittest\nclass C(unittest.TestCase):\n def test_ok(self): pass\nunittest.main()", "empty": "import unittest\nunittest.main()", "script": "assert 2 + 2 == 4", "bad": "assert False",
+                   "direct": "def test_one(): pass\ntest_one()", "never": "def test_one(): pass\nif False: test_one()"}
+        for k, code in scripts.items():
+            (folder / f"test_{k}.py").write_text(code + "\n")
+        self.s.commit("checks")
+        with mock.patch.object(trio, "shielded", side_effect=lambda script, *_: ["bash", script]), \
+             mock.patch.object(trio, "surroundings", return_value=(self.env, True)), mock.patch.object(trio.precheck, "BESIDE", 1):
+            report = trio.precheck.look(trio, self.s, "HEAD^", "HEAD", {})
+            slow = trio.precheck.run_tests(trio, self.s, "HEAD", seconds=0)
+        got = {x["file"]: x["result"] for x in report["tests"]}
+        for k in ("none", "class", "empty", "never"):
+            self.assertEqual(got[f"tests/test_{k}.py"], "ran no test", k)
+        self.assertEqual([got[f"tests/test_{k}.py"] for k in ("script", "direct", "case", "bad")], ["passed", "passed", "passed", "failed"])
+        self.assertTrue(all(x["ok"] is None for x in slow))
+        self.assertIn("unittest.main()", " ".join(report["wrong"]))
+
+    def test_objective_errors_exhaust_fixes(self):
+        cfg = self.s.meta / "config.toml"
+        cfg.write_text(re.sub(r"max_fixes = \d+", "max_fixes = 1", cfg.read_text()))
+        (self.ctl / "short").write_text(json.dumps({"experiments": []}))
+        self.cli("run", "--rounds", "1")
+        r = trio.Study(self.d).last_record()
+        self.assertFalse(r["passed"])
+        self.assertIn("jobs/pilot.sh", r["stopped"])
+        self.assertEqual(r["precheck"][-1]["ref"], r["commit"])
+        self.assertEqual(len([s for s in r["steps"] if s["step"] == "fix"]), 1)
+
+    def test_precheck_compiles_and_reads_the_actual_commit(self):
+        (self.d / "PAPER.json").write_bytes(b"\xff")
+        (self.d / "oops.py").write_text("return 5\n")
+        (self.d / "jobs/dots.sh").write_text("python3 src/missing.py > $TRIO_OUT/output.txt\n")
+        self.s.commit("broken")
+        bad = self.s.head()
+        (self.d / "PAPER.json").write_text("{}")
+        (self.d / "oops.py").write_text("print(5)\n")
+        (self.d / "jobs/dots.sh").write_text("echo ok\n")
+        self.s.commit("fixed")
+        def check(ref):
+            return trio.precheck.look(trio, self.s, bad + "^", ref, {"experiments": [{"script": "jobs/dots.sh"}]})
+        for f in ("PAPER.json", "oops.py", "src/missing.py"):
+            self.assertIn(f, str(check(bad)["block"]))
+        report = check("HEAD")
+        self.assertTrue(report["wrong"])
+        self.assertEqual(report["block"], [])
+
+    def test_only_saved_unchanged_results_are_evidence(self):
+        j = self.result(**{"chart.json": {"title": "Dots", "series": [{"name": "a", "points": [{"x": 1, "y": 2}]}]}})
+        f = self.d / "results/r1-dots/answer.json"
+        saved = f.read_bytes()
+        trio.write_json(self.d / "PAPER.json", {"charts": [{"file": "results/r1-dots/chart.json"}]})
+        for change in (lambda: f.write_text('{"answer":"42 false dots"}'), f.unlink):
+            change()
+            self.assertEqual(trio.paper.result(self.s, j["id"]), "")
+            c = self.claim()
+            self.assertEqual(c["state"], "idea")
+            self.assertIn("changed", c["note"])
+            self.assertIsNone(trio.Page(self.d).paper(self.s)["page"]["charts"][0]["chart"])
+            self.assertNotIn("false dots", str(trio.paper.of_test(trio, self.s, j)))
+            f.write_bytes(saved)
+            self.assertEqual(self.claim()["state"], "first")
+        (f.parent / "extra.txt").write_text("109")
+        self.assertNotIn("109", trio.paper.result(self.s, j["id"]))
+
+    def test_inherited_entries_keep_their_rules(self):
+        j = self.result()
+        (self.rounds / "001.json").write_text(json.dumps({k: v for k, v in self.s.last_record().items() if k != "rules"}))
+        (self.d / "BRIEF.md").write_text("## Order of work\n1. Write notes")
+        step = {"step": 1, "name": "Write notes", "status": "done", "evidence": "We did it"}
+        trio.write_json(self.d / "stages.json", [step])
+        claim = {"text": "There were 42.", "state": "first", "evidence": [{"test": j["id"], "says": "42 dots"}]}
+        trio.write_json(self.d / "PAPER.json", {"claims": [claim]})
+        f = self.d / "results/r1-dots/answer.json"
+        f.write_text('{"n":42,"other":3}')
+        self.assertEqual(self.claim()["state"], "first")
+        self.assertTrue(self.s.all_done())
+        self.record(2, **self.s.new_rules())
+        self.assertEqual(self.claim()["state"], "first")
+        self.assertTrue(self.s.all_done())
+        self.assertEqual(self.claim(text="We saw 42.")["state"], "idea")
+        trio.write_json(self.d / "stages.json", [step | {"evidence": "We finished it"}])
+        self.assertFalse(self.s.all_done())
+
+    def test_stages_check_role_and_study_files(self):
+        self.result(role="pilot")
+        main = self.result(2)
+        brief, plan = self.d / "BRIEF.md", self.d / "stages.json"
+        def done(name, evidence):
+            brief.write_text("## Order of work\n1. " + name)
+            trio.write_json(plan, [{"name": name, "step": 1, "status": "done", "evidence": evidence}])
+            return self.s.all_done()
+        self.assertFalse(done("Run main experiment", "results/r1-dots/run.json"))
+        self.assertFalse(done("Main run", "results/r1-dots/answer.json"))
+        self.assertFalse(done("Main run", "results/r2-dots/run.json"))
+        self.assertTrue(done("Main run", "results/r2-dots/answer.json"))
+        main["status"] = "unclear"
+        self.assertFalse(done("Main run", "results/r2-dots/"))
+        for name in ("Measure latency", "Evaluate the model", "Collect observations", "Benchmark"):
+            self.assertFalse(done(name, "BRIEF.md"))
+            self.assertTrue(done(name, "results/r1-dots/answer.json"))
+        self.assertFalse(done("Write notes", "We did it"))
+        self.assertFalse(done("Write notes", "missing.md"))
+        self.assertTrue(done("Write notes", "See BRIEF.md."))
+
+    def test_signed_units_sums_and_claim_text(self):
+        lost = lambda t, raw, *s: trio.paper.lost({"says": t, "sums": s}, raw)
+        self.assertTrue(lost("+42", "-42"))
+        self.assertTrue(lost("−42", "42"))
+        self.assertFalse(lost("fell by 42%", "−42 percent"))
+        self.assertTrue(lost("fell by 42%", "+42%"))
+        self.assertTrue(lost("42%", "42 seconds"))
+        self.assertTrue(lost("42 ms", "42 seconds"))
+        self.assertTrue(lost("42", "21", "21 + 21 = 42"))
+        self.assertFalse(lost("42", "21 21", "21 + 21 = 42"))
+        self.assertFalse(lost("9 of 144, or 6%", "9 144"))
+        self.assertFalse(lost("r12 GPT-2 5-hour", ""))
+        self.result(answer={"gap": {"mean": -42}, "other": 37})
+        self.assertEqual(self.claim("A gap of 88", "-42")["state"], "idea")
+        self.assertEqual(self.claim("Two groups in 2 runs with GPT-2, r12 and a 5-hour gap of −42.", "-42")["state"], "first")
+        self.assertEqual(self.claim("A gap of 37", "37", field="answer.json: gap.mean")["state"], "idea")
+        self.assertEqual(self.claim("A gap of −42", "-42", field="answer.json: gap.mean")["state"], "first")
+
+    def test_failed_and_inconclusive_tests_cannot_show_effects(self):
+        j = self.result(status="failed")
+        self.assertEqual(self.claim()["state"], "idea")
+        self.assertEqual(self.claim("The test failed.", "It failed.")["state"], "first")
+        j["status"] = "unclear"
+        self.assertEqual(self.claim()["state"], "idea")
+        self.assertEqual(self.claim("The test could not tell.", "42 dots, too few.")["state"], "first")
+        self.assertEqual(self.claim("The test could not tell but 42 worked.")["state"], "idea")
+        self.result(2, status="failed", answer={"answer": "Too few dots."},
+                    **{"run.json": {"exit": 3}, "progress.json": {"parts": [{"done": 3, "total": 3}]}})
+        self.assertEqual(self.claim(test="r2-dots", text="The test could not tell.", says="Too few dots.")["state"], "first")
+        self.assertEqual(self.claim(test="r2-dots", text="It helped.", says="Too few dots.")["state"], "idea")
+        self.result(3)
+        j["status"] = "finished"
+        with mock.patch.object(trio.paper, "short_of", side_effect=["", "Only a pilot."]):
+            self.assertEqual(self.claim(state="shown", test="r3-dots", also=[{"test": "r1-dots", "says": "42"}])["state"], "first")
+
+    def test_accepted_answer_needs_its_own_main_and_explicit_harm(self):
+        r = self.record(2, passed=False, accepted=True) | view.told({"answer": "Yes."}) | {"answer_test": "r2-dots"}
+        self.assertFalse(view.known([r], [100], {})["answer"])  # a time without the test id is not enough
+        mains = {"r1-dots": 100, "r2-dots": 250}
+        self.assertEqual(view.known([r], mains, {})["answer"], "")
+        mains["r2-dots"] = 150
+        self.assertIn("provisional", view.known([r], mains, {})["answer"].lower())
+        self.assertEqual(view.known([r | {"passed": True}], mains, {})["answer"], "Yes.")
+        self.assertFalse(view.known([r | {"answer_test": ""}], mains, {})["answer"])
+        no = {"verdict": "block", "blocking": ["dots"], "plain": [{"weight": "detail"}], "checked": ["script"]}
+        rec = {"passed": False, "audits": [{"gpt": no, "gemini": {"verdict": "pass", "checked": ["script"]}}]}
+        self.assertTrue(trio.acceptable(rec))
+        self.assertFalse(trio.acceptable(rec | {"rules": 2}))
+        no["harm"] = False
+        self.assertTrue(trio.acceptable(rec | {"rules": 2}))
+
+    def test_answer_on_page_tracks_the_named_test(self):
+        first = self.result()
+        second = self.result(2)
+        for j, at in ((first, 100), (second, 400)):
+            os.utime(self.d / "results" / j["id"] / "run.json", (at, at))
+        self.record(3, passed=False, accepted=True, summary={"answer": "It helped.", "answer_test": second["id"]})
+        page = trio.Page(self.d)
+        answer = lambda: page.current(self.s, view.Story(), [])["known"]["answer"]
+        self.assertEqual(answer(), "")
+        self.record(5, passed=False, accepted=True, summary={"answer": "It helped.", "answer_test": second["id"]})
+        self.assertIn("Provisional", answer())
+        (self.d / "results/r2-dots/answer.json").unlink()
+        self.assertEqual(answer(), "")
+
+    def test_data_freshness_includes_full_pilots_and_entries(self):
+        (self.d / "PLAN.md").write_text("Count dots.")
+        self.s.commit("plan")
+        self.record(1)
+        for n, data in ((2, '["a","b"]'), (3, '["b","c"]'), (4, '["d"]')):
+            (self.d / "data").mkdir(exist_ok=True)
+            (self.d / f"data/set{n}.json").write_text(data)
+            (self.d / f"jobs/dots{n}.sh").write_text(f"cat data/set{n}.json\n")
+            self.s.commit("data")
+            self.result(n, "pilot" if n == 2 else "main")
+        why = lambda n: trio.paper.short_of(trio, self.s, f"r{n}-dots")
+        self.assertIn("already used", why(3))
+        self.assertEqual(why(4), "")
+        self.assertEqual(self.claim(state="shown", test="r3-dots")["state"], "first")
+        self.assertEqual(self.claim(state="shown", test="r4-dots")["state"], "shown")
+        pilot = self.s.state["jobs"][0]
+        pilot["status"] = "failed"
+        self.assertIn("already used", why(3))
+        pilot["status"] = "waiting"
+        self.assertEqual(why(3), "")
+        pilot.update(status="finished", script="jobs/unknown.sh")
+        self.assertIn("not known", why(3))
+
+    def test_stricter_reads_without_writing(self):
+        (self.d / "tests").mkdir()
+        (self.d / "tests/test_old.py").write_text("def test_old(): assert False")
+        (self.d / "oops.py").write_text("return 3")
+        self.s.commit("examples")
+        self.result(status="failed", answer={"gap": -42})
+        self.result(2)
+        (self.d / "results/r2-dots/answer.json").unlink()
+        self.record(1, rules=1, audits=[{"gpt": {"verdict": "pass", "checked": []}}],
+                    precheck=[{"ref": self.s.head(), "tests": [{"file": "tests/test_old.py", "result": "passed"}]}])
+        for n in (1, 2):
+            f = self.rounds / f"{n:03}.json"
+            trio.write_json(f, {k: v for k, v in trio.read_json(f).items() if k != "rules"})
+        self.record(3, rules=1, passed=False, accepted=True, summary={"answer": "Yes."},
+                    audits=[{"gpt": {"verdict": "pass", "checked": ["script"]},
+                             "gemini": {"verdict": "block", "blocking": ["problem"], "plain": [{"weight": "detail"}]}}])
+        self.s.save()
+        trio.write_json(self.d / "PAPER.json", {"claims": [{"text": "+42 dots", "state": "first", "evidence": [{"test": "r1-dots", "says": "+42"}]}]})
+        (self.d / "BRIEF.md").write_text("## Order of work\n1. Write notes")
+        trio.write_json(self.d / "stages.json", [{"step": 1, "name": "Write notes", "status": "done", "evidence": "done"}])
+        other = self.t / "other"
+        subprocess.run([sys.executable, SRC, "init", other], env=self.env, check=True, capture_output=True)
+        def saved():
+            return {p.relative_to(self.d): p.stat().st_mtime_ns for p in self.d.rglob("*")}
+        before = saved()
+        p = subprocess.run([sys.executable, SRC.parent / "tools/stricter.py", self.d, other], env=self.env, text=True, capture_output=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(saved(), before)
+        for k in (3, 4, 14, 6, 11, 41, 13, 2, 5):
+            self.assertRegex(p.stdout, rf"(?m)^{k}\. ")
+        self.assertRegex(p.stdout, r"3\. .*C1.*42")
+        self.assertRegex(p.stdout, r"14\. .*C1.*failed")
+        self.assertRegex(p.stdout, r"11\. .*round 1.*gpt")
+        for pattern in (r"4\. .*r2-dots", r"6\. .*step 1", r"41\. .*test_old.py", r"13\. .*round 3.*harm", r"2\. .*oops.py", r"5\. .*r2-dots.*not known"):
+            self.assertRegex(p.stdout, pattern)
+        self.assertEqual(p.stdout.count(". nothing"), 9)
+        self.assertIn(str(other), p.stdout)
+
+
 class Loop(Base):
     def test_round_says_why_the_fuller_plan_leads(self):
         s = trio.Study(self.d); s.switch("gemini", False); s.set_option("discuss", False)
@@ -1275,7 +1567,7 @@ class Loop(Base):
         """One round in which every auditor blocks on this sentence only."""
         import trio
         (self.d / "CLAIMS.md").write_text("# Claims\n\nIt catches\nevery leak. Another claim with 5 cases.\n"); (self.d / "a.py").write_text("print(1)\n")
-        (self.ctl / "short").write_text(json.dumps({"short": "Done. It catches every leak.", "experiments": [{"what": "It catches every leak."}]})); (self.ctl / "reword").write_text(json.dumps({"new": new} | more))
+        (self.ctl / "short").write_text(json.dumps({"short": "Done. It catches every leak.", "experiments": [{"script": "jobs/pilot.sh", "what": "It catches every leak."}]})); (self.ctl / "reword").write_text(json.dumps({"new": new} | more))
         self.audits(**dict.fromkeys(trio.AIS, {"verdict": "block", "blocking": ["It promises too much."], "way": "fix", "wording": [{"file": file, "sentence": sentence, "true": "It catches the names it knows."}]}))
         for f in ("recheck.json",): (self.ctl / f).unlink(missing_ok=True)
         c = self.d / ".trio/config.toml"; c.write_text(re.sub(r"max_fixes = \d", "max_fixes = 1", c.read_text())); self.cli("run", "--rounds", "1")
@@ -1285,7 +1577,7 @@ class Loop(Base):
     def test_wording_is_corrected_in_the_same_round(self):
         rec, show, feed, seen = self.worded("It catches the names it knows.")
         self.assertTrue(rec["passed"]); self.assertEqual((len(rec["audits"]), rec["wording"]["ok"], rec["summary"]["short"]), (1, True, "Done. It catches the names it knows."))  # no fix was used up
-        self.assertEqual(rec["summary"]["experiments"], [{"what": "It catches every leak."}]); self.assertTrue(all(p["fixed"] for p in rec["problems"])); self.assertNotIn("is fixing", feed)
+        self.assertEqual(rec["summary"]["experiments"], [{"script": "jobs/pilot.sh", "what": "It catches every leak."}]); self.assertTrue(all(p["fixed"] for p in rec["problems"])); self.assertNotIn("is fixing", feed)
         self.assertEqual(show("a.py"), "print(1)\n"); self.assertIn("every leak", show("CLAIMS.md")); self.assertNotIn("sneaked", seen[0])  # what the lead did in its folder does not count
         self.assertIn("corrects 1 sentence", feed)  # two auditors meant the same one
         self.assertEqual((seen[1][0]["was"], seen[1][0]["now"]), ("It catches every leak.", "It catches the names it knows.")); log = (self.d / "LOG.md").read_text()
@@ -1534,8 +1826,15 @@ class Loop(Base):
 
     def test_a_script_without_a_description_never_asks_for_approval(self):
         say = lambda *names: (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": f"jobs/{x}.sh", "role": "check"} for x in names]})); jobs = lambda: [j["id"] for j in self.state()["jobs"]]
-        say(); self.cli("run", "--rounds", "1"); self.assertEqual((self.state()["round"], jobs()), (1, [])); self.assertIn("not handed in: jobs/pilot.sh", (self.d / ".trio/feed.jsonl").read_text())
-        say("pilot", "missing", "../pilot"); self.cli("run", "--rounds", "1"); self.assertEqual(jobs(), ["r2-pilot"])  # unchanged since then, but described now
+        say(); self.cli("run", "--rounds", "1"); self.assertEqual((self.state()["round"], jobs()), (1, [])); self.assertIn("jobs/pilot.sh", trio.Study(self.d).last_record()["stopped"])
+        say("pilot"); self.cli("run", "--rounds", "1"); self.assertEqual(jobs(), ["r2-pilot"])
+        s = trio.Study(self.d)
+        with mock.patch.object(trio, "say") as said:
+            self.assertEqual(s.handing_in({"summary": {"experiments": []}, "commit": s.head()}, ["jobs/pilot.sh"]), [])
+            self.assertIn("not handed in: jobs/pilot.sh", said.call_args.args[0])
+        say("pilot", "missing", "../pilot")
+        self.assertEqual(s.handing_in(s.last_record() | {"summary": json.loads((self.ctl / "short").read_text())}, ["jobs/pilot.sh"]), ["jobs/pilot.sh"])
+        say("pilot")
         self.cli("run", "--rounds", "1"); self.assertEqual(jobs(), ["r2-pilot"])  # it waits already
         self.cli("approve", "r2-pilot"); self.assertTrue((self.d / "results/r2-pilot/n").exists())
         for part in ("Use neutral material", "a point that the pilot has to check", "Hand in one script"): self.assertIn(part, trio.SMALL_WORK)
@@ -3030,6 +3329,7 @@ with credit_link.ask("audit", "opus") as (data, check):
         self.cli("run", "--rounds", "1"); self.assertEqual(self.look()["receipt"], "Claude, GPT and Gemini have read your last message.")
 
     def test_decline_on_the_page(self):
+        (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh"}]}))  # no details on the card
         self.cli("run", "--rounds", "1"); j = self.look()["jobs"][0]; self.assertEqual({a["by"] for a in j["audits"]}, {"claude", "gpt"})
         self.assertEqual(self.req("POST", "/do", {"do": "decline", "id": "../x"})[0], 400); self.assertEqual(self.req("POST", "/do", {"do": "decline", "id": j["id"], "reason": "no"})[0], 200)
         d = self.look(); self.assertEqual((d["jobs"], d["needs"]), ([], [])); self.assertEqual(json.loads(self.req("GET", "/research")[1])["declined"], [{"id": "r1-pilot", "name": "This test", "kind": "", "reason": "no", "undo": True}])
@@ -3170,6 +3470,7 @@ with credit_link.ask("audit", "opus") as (data, check):
         d2 = self.until(lambda: (x := look()) and all(v["failed"] for v in x.values()) and x); self.assertEqual(d2["gpt"]["rows"], d["gpt"]["rows"])
 
     def test_needs_summary_results_and_integrity(self):
+        (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh"}]}))  # no details on the card
         look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); research = lambda: json.loads(self.req("GET", "/research")[1])
         self.assertEqual((look()["needs"], research()["claims"], research()["loose"], research()["results"], research()["rounds"]), ([], [], False, [], []))
         self.cli("run", "--rounds", "1"); d = look()
@@ -3720,6 +4021,7 @@ class Many(Web):
         self.assertEqual(json.loads(self.req("GET", "/research")[1])["results"][0]["kind"], "Check for the design"); (self.ctl / "slow").touch(); self.do(do="approve", id="r1-pilot"); self.until(lambda: work()[0] == "2 checks: 1 done, 1 running"); (self.ctl / "slow").unlink(); self.until(lambda: work()[0] == "2 checks: 2 done")
 
     def test_many_live_progress(self):
+        (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh"}]}))  # no details on the card
         self.two_jobs(); (self.ctl / "slow").touch(); self.do(do="approve", id="r1-pilot"); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1])
         self.until(lambda: look()["live"] and look()["live"][0].get("none")); self.assertEqual(look()["ended"], [])
         s = self.m.Study(self.d)
@@ -3816,6 +4118,7 @@ class Many(Web):
         self.fast(); (self.ctl / "slow-ai").touch(); p = self.go(self.d, "run", "--rounds", "1"); s = self.until(lambda: (x := self.one("study"))["turn"] and x["story"]["steps"] and x); self.assertEqual(s["story"]["asleep"], []); q = self.go(self.ds[1], "run", "--rounds", "1"); self.until(lambda: self.one("b")["queued"]); q.terminate(); q.wait(); self.assertEqual(p.wait(60), 0); self.assertEqual(self.one("study")["passed"], [True])
 
     def test_many_undo(self):
+        (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh"}]}))  # no details on the card
         self.two_jobs(); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); no = lambda: json.loads(self.req("GET", "/research")[1])["declined"]; self.assertEqual(self.do(do="decline", id="r1-pilot", reason="misclick"), 200); self.assertEqual((look()["jobs"], no()), ([], [{"id": "r1-pilot", "name": "This test", "kind": "", "reason": "misclick", "undo": True}]))
         self.assertEqual(self.do(do="undecline", id="r1-pilot"), 200); self.assertEqual([j["id"] for j in look()["jobs"]], ["r1-pilot"]); self.assertEqual(self.do(do="undecline", id="r1-pilot"), 400); self.assertFalse((self.ctl / "jobs").exists())
         self.assertEqual(self.do(do="decline", id="r1-pilot"), 200); self.cli("run", "--rounds", "1"); self.assertFalse(no()[0]["undo"]); self.assertEqual(self.do(do="undecline", id="r1-pilot"), 400)
