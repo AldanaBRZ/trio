@@ -50,11 +50,12 @@ def fix_chosen(s):
 
 def left_to_do(T, s):
     """The faults and remarks that a pass could still work on, as one text to compare."""
-    new, fix = T.clean.next_ones(s, T.clean.read(s.meta), None, True)
-    return " ".join(sorted(f["id"] for f in new + fix))
+    data = T.clean.read(s.meta)
+    new, fix = T.clean.next_ones(s, data, None, True)
+    return " ".join(sorted([f["id"] for f in new + fix] + ["?" + f["id"] for f in T.later.waiting(s, data)]))
 
 
-def next_(T, order, last, done, skip=()):
+def next_(T, order, last, done, skip=(), only=False, beside=0):
     """What to do now: {"path", "do": "clean" or "fix"} or {"path": None}, with why it rests and which studies ask something.
     order: the paths of all studies. last: the one that it worked on. done: {path: [what was left when it ended, when]}."""
     asks, low, some = [], "", False
@@ -63,19 +64,40 @@ def next_(T, order, last, done, skip=()):
             s = T.Study(path)
         except (SystemExit, OSError, ValueError):
             continue
-        if not s.paused() or s.busy() or path in skip:
+        if not s.paused() or s.busy() or path in skip or only and not T.later.enabled(s):
             continue
+        n = T.night() if only else None
+        if n and path not in n.get("clean", []):
+            continue
+        small = not only or bool(n and n.get("clean_small"))
         rec = s.last_record()
         if rec and not T.kept(rec) and not (s.meta / "open.json").exists():
+            if only:
+                continue
             if not fix_chosen(s):
                 asks.append(path)
                 continue
             do = "fix"
-        elif T.clean.why_not(T, s, small=True):
+        elif T.clean.why_not(T, s, small=small):
             continue
         else:
-            was, do = done.get(path), "clean"
-            if was and was[0] == left_to_do(T, s) and (was[2] != "cut" or time.time() - was[1] < AGAIN):
+            was, do, data = done.get(path), "clean", T.clean.read(s.meta)
+            if was and was[0] == left_to_do(T, s):
+                if was[2] != "cut":
+                    continue
+                last = (data["runs"] or [{}])[-1]
+                wake = s.state["rest"].get("gpt", 0)
+                retry = wake if last.get("mode") and wake > last["t"] else was[1] + AGAIN
+                if time.time() < retry:
+                    continue
+            if T.later.enabled(s) or T.later.waiting(s, data):
+                if T.locked(T.home() / "repairs.lock"):
+                    continue
+                some = True
+                if T.later.enabled(s) and T.later.todo(s, data, small) and T.later.gpt(T, s, beside) or (
+                        T.later.waiting(s, data) and T.later.checker(T, s, beside, True)):
+                    return {"path": path, "do": do, "asks": asks, "why": "", "later": True, "small": small}
+                low = low or f"{s.name} waits for the AIs to have enough left."
                 continue
         some = True
         ais, why = pair(T, s)

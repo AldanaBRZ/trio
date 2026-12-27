@@ -80,6 +80,7 @@ elif "_trio/faults.json lists known faults" in task or "Another AI sorted the kn
     r = {"faults": [{"id": x["id"], "weight": "detail"} | ({"is": "matters", "kind": "", "why": "It can still happen.", "check": "a.py:1"} if first else {"right": True, "why": "looked"}) | say.get(("a " if first else "b ") + x["id"], {}) for x in rows]}
 elif "Repair these faults here" in task:
     say = json.loads((ctl / "repairs").read_text()) if (ctl / "repairs").exists() else {}; rows = json.load(open("_trio/repair.json")); again = "second and last try" in task
+    if len(rows) == 1: say |= say.get(rows[0]["id"], {})
     for k, v in say.get("again" if again and "again" in say else "write", {"src/tool.py": "print(2)\n"}).items(): Path(k).parent.mkdir(parents=True, exist_ok=True); Path(k).write_text(v)
     r = {"short": "Repaired.", "summary": "Changed the tool.", "faults": [{"id": x["id"], "done": x["id"] not in say.get("open", []), "how": "It checks now."} | ({"files": say["files"][x["id"]]} if x["id"] in say.get("files", {}) else {}) for x in rows], "recounts": say.get("recounts", [])}
 elif "Another AI repaired known faults" in task:
@@ -665,6 +666,19 @@ class Loop(Base):
         (self.ctl / "fail-gpt").touch(); self.cli("pitch"); self.assertIn("gpt", self.state()["rest"])
         (self.ctl / "fail-gpt").unlink(); self.cli("on", "gpt"); self.cli("pitch"); self.assertNotIn("gpt", self.state()["rest"])
 
+    def test_one_more_fix_with_gpt_credits(self):
+        s = trio.Study(self.d)
+        week = [{"name": "Week", "left": 2, "resets": None}]
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(trio, "limits_gpt") as read:
+            for balance, expected in ((None, "gemini"), (0, "gemini"), (1.5, "gpt")):
+                read.return_value = (week.copy(), balance, None)
+                trio.readings(["gpt"], 0)
+                self.assertEqual(s.fixer("gpt")[0], expected)
+            self.plan(dict.fromkeys(trio.AIS, 3))
+            self.assertEqual(s.fixer("gpt")[0], "gemini")  # the person's kept share still counts
+            self.plan(dict.fromkeys(trio.AIS, 2))
+            self.assertFalse(trio.later.gpt(trio, s, 0))
+
     def test_closing_stops_the_ais(self):
         for a in ("claude", "gpt", "gemini"): (self.ctl / f"hang-{a}").touch()
         p = self.start("run"); kids = [self.kid(a) for a in ("claude", "gpt", "gemini")]
@@ -741,6 +755,272 @@ class Loop(Base):
 
     def say_(self, **x):
         for k, v in x.items(): (self.ctl / k).write_text(json.dumps(v))
+
+    def alone(self, check=False, small=False, stop=False):
+        s, place = trio.Study(self.d), trio.clean.place
+        def now(T, s, patient, **kw): place(T, s, False, **kw)
+        def call(*args, **kw):
+            out = ask(*args, **kw)
+            if stop and s.phase == "repair": (s.meta / "STOP").touch()
+            return out
+        ask, s.call = s.call, call
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(trio.clean, "place", now), mock.patch.object(trio, "FEED", None), contextlib.redirect_stdout(io.StringIO()):
+            s.lock(settle=False)
+            try: trio.clean.go(trio, s, small=small, check=check)
+            finally: s._lock.close()
+        return trio.Study(self.d)
+
+    def test_alone_waits_on_one_branch(self):
+        s = self.faulty("one", "two", "three", "four"); s.pause(); s.set_option("alone", True)
+        self.say_(sorting={"a r1-K3": {"is": "gone", "kind": "fixed"}, "a r1-K4": {"is": "person", "ask": "Which size?"}},
+                  repairs={"r1-K2": {"write": {"src/other.py": "ok\n"}}})
+        path = self.d / "draft"; path.write_text("by hand"); head, read = s.head(), len(self.calls())
+        before = lambda: (s.head(), s.git("status", "--porcelain"), (self.d / "LOG.md").read_bytes(), (s.meta / "rounds/001.json").read_bytes(), s.state["round"])
+        was = before(); s = self.alone(); self.assertEqual(before(), was); self.assertEqual(s.git("branch", "--show-current").strip(), "main")
+        self.assertEqual((s.meta / "copies/gpt-sort/draft").read_text(), "by hand"); self.assertFalse(s.git("ls-tree", "repairs-to-check", "draft"))
+        self.assertEqual([x["ai"] for x in self.calls()[read:]], ["gpt"] * 3); self.assertEqual(len(trio.clean.open_(s.known())), 4)
+        self.assertEqual(s.git("log", "--reverse", "--format=%s", head + "..repairs-to-check").splitlines(), ["clean-up: r1-K1", "clean-up: r1-K2"])
+        self.assertEqual(s.git("diff", "--name-only", "repairs-to-check^", "repairs-to-check").split(), ["src/other.py"])
+        b = trio.clean.board(trio, s, False); self.assertEqual(b["counts"]["known"]["pending"], 3)
+        self.assertEqual(b["rows"]["r1-K3"]["says"], "GPT says it is gone, waits for the check"); self.assertEqual(s.known()[-1]["ask"], "Which size?")
+        read = len(self.calls()); s = self.alone(); self.assertEqual([f["state"] for f in s.known()], ["fixed", "fixed", "gone", "open"])
+        self.assertEqual(len(self.calls()[read:]), 2); self.assertNotIn("gpt", [x["ai"] for x in self.calls()[read:]])
+        self.assertIn("Clean-up of known faults", (self.d / "LOG.md").read_text()); self.assertFalse((self.d / "a.py").exists())
+        self.assertEqual(((self.d / "src/other.py").read_text(), path.read_text()), ("ok\n", "by hand"))
+
+    def test_alone_switch_off_leaves_the_check_to_the_person(self):
+        s = self.faulty("one"); s.pause()
+        with mock.patch.dict(os.environ, self.env):
+            trio.change_plan(work={"on": True, "tidy": False})
+            page, w = trio.Page(self.d), trio.work()
+            def paused():
+                n = trio.Night()
+                with mock.patch.object(trio.subprocess, "Popen") as start:
+                    n.keep_clean(set(), w)
+                    start.assert_not_called()
+                self.assertFalse(n.kids)
+            paused()
+            page.do({"do": "alone", "on": True}); self.alone()
+            page.do({"do": "alone", "on": False}); paused()
+            read = len(self.calls())
+            self.cli("clean", "--kept", "1")  # already scheduled when the switch went off
+            self.assertEqual(len(self.calls()), read)
+            d = page.research()
+            self.assertEqual((d["cleaning"]["alone"], d["cleaning"]["waiting"]), (False, 1))
+            self.assertEqual(d["board"]["rows"]["r1-K1"]["group"], "pending")
+            with mock.patch.object(page, "start") as start:
+                page.do({"do": "check-repairs"}); self.assertEqual(start.call_args.args[1:], ("clean", "--check"))
+            self.assertEqual(self.alone(check=True).known()[0]["state"], "fixed")
+
+    def test_alone_go_on_keeps_repairs_out_of_the_round(self):
+        s = self.faulty("one"); s.pause(); s.set_option("alone", True); s = self.alone()
+        pending = trio.clean.read(s.meta)["pending"]; ref = pending["r1-K1"]["ref"]
+        page = trio.Page(self.d); page.do({"do": "pause", "on": False})
+        before = set(self.ctl.glob("seen-*-*"))
+        self.audits(); self.cli("run", "--rounds", "1")
+        s = trio.Study(self.d); self.assertTrue(s.last_record()["passed"])
+        self.assertEqual((s.state["round"], s.paused()), (2, False))
+        for p in set(self.ctl.glob("seen-*-*")) - before:
+            self.assertNotIn("src/tool.py", json.loads(p.read_text())["tree"])
+        self.assertFalse(s.git("ls-tree", "round-2", "src/tool.py"))
+        self.assertFalse((self.d / "src/tool.py").exists())
+        self.assertEqual(s.git("rev-parse", "repairs-to-check").strip(), ref)
+        self.assertEqual(trio.clean.read(s.meta)["pending"], pending)
+        with mock.patch.dict(os.environ, self.env):
+            d = page.research()
+            self.assertEqual((d["cleaning"]["waiting"], d["cleaning"]["no_small"]), (1, ""))
+            self.assertEqual(d["board"]["rows"]["r1-K1"]["group"], "pending")
+        s = self.alone(check=True)
+        self.assertEqual((s.known()[0]["state"], s.git("show", "HEAD:src/tool.py")), ("fixed", "print(2)\n"))
+
+    def test_alone_drops_a_repair_fixed_in_the_next_round(self):
+        s = self.faulty("one"); s.pause(); s.set_option("alone", True); self.alone()
+        s.pause(False); (self.ctl / "shelf").touch()  # the round writes its own version of src/tool.py
+        self.audits(**dict.fromkeys(trio.AIS, {"known_now": [{"id": "r1-K1", "fixed": True, "why": "checked"}]}))
+        self.cli("run", "--rounds", "1")
+        s = trio.Study(self.d); self.assertEqual(s.known()[0]["fixed"], 2)
+        head, read = s.head(), len(self.calls())
+        self.assertIn("r1-K1", trio.clean.read(s.meta)["pending"])
+        with mock.patch.dict(os.environ, self.env):
+            page = trio.Page(self.d)
+            page.do({"do": "check-repairs"})
+            self.addCleanup(page.child.kill)
+            self.assertEqual(page.child.wait(15), 0, (s.meta / "run.log").read_text())
+            info = page.research()["cleaning"]
+            self.assertEqual(info["waiting"], 0)
+            self.assertIn("0 waiting for a check", info["last"]["says"])
+        data = trio.clean.read(s.meta)
+        self.assertEqual((s.head(), len(self.calls()), s.git("rev-parse", "repairs-to-check").strip()), (head, read, head))
+        self.assertEqual(s.git("show", "HEAD:src/tool.py"), "print(1)\n")
+        for key in ("pending", "fixed", "tried", "left_by_gpt"):
+            self.assertNotIn("r1-K1", data.get(key, {}))
+        self.assertEqual(trio.clean.board(trio, s, False)["rows"]["r1-K1"]["says"], "Fixed in round 2")
+
+    def test_alone_checks_only_the_repairs_still_needed_after_a_round(self):
+        s = self.faulty("one", "two"); s.pause(); s.set_option("alone", True)
+        self.say_(repairs={"r1-K2": {"write": {"src/other.py": "ok\n"}}})
+        self.alone(); s.pause(False)
+        self.audits(**dict.fromkeys(trio.AIS, {"known_now": [{"id": "r1-K1", "fixed": True, "why": "checked"}]}))
+        self.cli("run", "--rounds", "1")
+        read = len(self.calls()); s = self.alone(check=True)
+        self.assertEqual([x["ai"] for x in self.calls()[read:]], ["claude"])
+        self.assertEqual([f["id"] for f in trio.read_json(s.meta / "copies/claude-recheck/_trio/repair.json")], ["r1-K2"])
+        self.assertNotIn("tool.py", (self.ctl / "repair-diff").read_text())
+        self.assertFalse((self.d / "src/tool.py").exists())
+        self.assertEqual((self.d / "src/other.py").read_text(), "ok\n")
+        data = trio.clean.read(s.meta)
+        self.assertEqual((list(data["fixed"]), data["pending"]), (["r1-K2"], {}))
+        self.assertEqual(s.git("log", "--format=%s", "HEAD..repairs-to-check"), "")
+
+    def test_alone_drops_only_what_no_longer_fits(self):
+        s = self.faulty("one", "two"); s.pause(); s.set_option("alone", True)
+        self.say_(repairs={"r1-K2": {"write": {"src/other.py": "ok\n"}}}); s = self.alone()
+        (self.d / "src").mkdir(); (self.d / "src/tool.py").write_text("by hand\n"); s.commit("edits")
+        s = self.alone(check=True); b = trio.clean.board(trio, s, False)
+        self.assertEqual([f["state"] for f in s.known()], ["open", "fixed"]); self.assertIn("no longer fits", b["rows"]["r1-K1"]["says"])
+        self.assertEqual((self.d / "src/tool.py").read_text(), "by hand\n"); self.assertNotIn("tool.py", (self.ctl / "repair-diff").read_text())
+
+    def test_alone_after_a_stop(self):
+        s = self.faulty("one", "two"); s.pause(); s.set_option("alone", True)
+        self.say_(repairs={"r1-K2": {"write": {"src/other.py": "ok\n"}}})
+        with self.assertRaises(SystemExit): self.alone(stop=True)
+        self.assertEqual(len(trio.clean.read(s.meta)["pending"]), 1); first = s.git("rev-parse", "repairs-to-check").strip()
+        story = view.Story()
+        for event in trio.tail_events(s.meta / "feed.jsonl"): story.add(event)
+        current = story.state(True, list(trio.AIS), dict.fromkeys(trio.AIS, 0))
+        self.assertEqual(current["lead"], "gpt"); self.assertIn("check the work later", current["next"])
+        read = len(self.calls()); self.alone(); self.assertEqual(len(self.calls()) - read, 1)
+        self.assertEqual(s.git("rev-parse", "repairs-to-check^").strip(), first)
+        self.assertEqual(len(trio.clean.read(s.meta)["pending"]), 2); self.assertFalse((s.meta / "clean-now.json").exists())
+
+    def test_alone_keeps_an_experiments_files(self):
+        s = self.faulty("one"); s.pause(); s.set_option("alone", True); job, = s.waiting()
+        script = self.d / job["script"]; script.write_text("python3 count.py\n"); (self.d / "count.py").write_text("old\n"); s.commit("uses it")
+        self.say_(repairs={"write": {job["script"]: "changed", "count.py": "changed", "results/fake": "x", "BRIEF.md": "x", "jobs/new": "x", "ok": "yes"}})
+        s = self.alone(); self.assertEqual(s.git("diff", "--name-only", "HEAD", "repairs-to-check").split(), ["ok"])
+        self.alone(check=True); self.assertEqual((script.read_text(), (self.d / "count.py").read_text()), ("python3 count.py\n", "old\n"))
+
+    def test_alone_switch_and_limits(self):
+        s = self.faulty("one"); page = trio.Page(self.d); choose = lambda on: page.do({"do": "alone", "on": on})
+        with mock.patch.dict(os.environ, self.env):
+            self.assertFalse(page.research()["cleaning"]["alone"]); self.assertRaises(ValueError, choose, True)
+            s.pause(); self.assertRaises(ValueError, choose, "yes"); choose(True)
+            self.assertTrue(trio.Study(self.d).option("alone")); self.assertTrue(page.research()["cleaning"]["alone"])
+            path = str(self.d); pick = lambda: trio.idle.next_(trio, [path], None, {}, only=True)["path"]
+            limits = {a: {"tried": time.time() + 500, "at": time.time(), "rows": [{"name": "Week", "left": 6 if a == "gpt" else 1, "resets": None}]} for a in trio.AIS}
+            trio.write_json(trio.home() / "limits.json", limits); self.plan(dict.fromkeys(trio.AIS, 5))
+            self.assertEqual(pick(), path)
+            with open(trio.home() / "repairs.lock", "a") as lock:
+                self.assertTrue(trio.hold(lock)); self.assertIsNone(pick()); self.alone(); self.assertFalse(trio.clean.read(s.meta)["runs"])
+            self.plan(dict.fromkeys(trio.AIS, 7)); self.assertIsNone(pick()); read = len(self.calls()); self.alone(); self.assertEqual(len(self.calls()), read)
+            self.plan(dict.fromkeys(trio.AIS, 5)); self.alone(); self.assertEqual(page.research()["cleaning"]["waiting"], 1); self.assertIsNone(pick())
+            with mock.patch.object(page, "start") as start:
+                page.do({"do": "check-repairs"}); self.assertEqual(start.call_args.args[1:], ("clean", "--check"))
+            s.pause(False); self.assertFalse(trio.later.enabled(s)); choose(False); self.assertFalse(s.option("alone"))
+
+    def test_alone_zero_week_waits_for_a_reported_limit(self):
+        s = self.faulty("one"); s.pause(); s.set_option("alone", True)
+        reset, path = time.time() + 120, str(self.d)
+        week = {"name": "Week", "left": 0, "resets": reset}
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(trio, "limits_gpt", side_effect=lambda run: ([week], None, None)):
+            trio.readings(["gpt"], 0)
+            done = {}
+            pick = lambda: trio.idle.next_(trio, [path], None, done, only=True)["path"]
+            self.plan(dict.fromkeys(trio.AIS, 1)); self.assertIsNone(pick())
+            self.plan(dict.fromkeys(trio.AIS, 0)); self.assertEqual(pick(), path)
+            read = len(self.calls()); (self.ctl / "fail-gpt").touch()
+            s = self.alone()
+            self.assertEqual(s.state["rest"]["gpt"], reset + 60)
+            self.assertEqual(trio.clean.read(s.meta)["runs"][-1]["why"], "cut")
+            (self.ctl / "fail-gpt").unlink()
+            done[path] = [trio.idle.left_to_do(trio, s), time.time(), "cut"]
+            self.assertIsNone(pick())
+            self.assertEqual([x["ai"] for x in self.calls()[read:]], ["gpt"])
+            now = time.time
+            with mock.patch.object(time, "time", lambda: now() + 181):
+                self.assertEqual(pick(), path)
+                self.assertTrue(trio.later.gpt(trio, s, 1))
+                self.alone()
+                self.assertIn("r1-K1", trio.clean.read(s.meta)["pending"])
+
+    def test_alone_checks_in_order_and_in_eights(self):
+        s = self.faulty(*(str(i) for i in range(10))); s.pause(); s.set_option("alone", True)
+        self.say_(sorting={"a r1-K10": {"weight": "conclusion"}}, repairs={f"r1-K{i}": {"write": {f"{i}.txt": "ok"}} for i in range(1, 11)})
+        s = self.alone(); self.assertEqual(len(trio.clean.read(s.meta)["pending"]), 10)
+        s = self.alone(check=True); seen = [json.loads(p.read_text()) for p in sorted(self.ctl.glob("seen-claude-*"))]
+        checked = [json.loads(x["files"]["repair.json"]) for x in seen if "Another AI repaired known faults" in x["files"]["TASK.md"]]
+        self.assertEqual(([len(b) for b in checked], checked[0][0]["id"]), ([8, 2], "r1-K10"))
+        self.assertTrue(all(f["state"] == "fixed" for f in s.known()))
+
+    def test_alone_tries_once_more_then_leaves_it_open(self):
+        s = self.faulty("one"); s.pause(); s.set_option("alone", True)
+        bad = {"verdict": "block", "blocking": ["The count is still wrong."]}
+        self.say_(repairs={"again": {"src/tool.py": "second try\n"}}, rechecks={"0": bad, "1": bad})
+        s = self.alone(); head, read = s.head(), len(self.calls()); s = self.alone(check=True)
+        self.assertEqual([x["ai"] for x in self.calls()[read:]], ["claude", "gpt", "claude"])
+        self.assertEqual((s.known()[0]["state"], s.head()), ("open", head)); self.assertIn("second try", (self.ctl / "repair-diff").read_text())
+        self.assertEqual(trio.clean.todo(s.known(), trio.clean.read(s.meta)), ([], [])); self.assertFalse(trio.clean.read(s.meta)["pending"])
+
+    def test_alone_checks_the_good_part_again_on_its_own(self):
+        s = self.faulty("one", "two"); s.pause(); s.set_option("alone", True)
+        bad = {"verdict": "block", "blocking": ["Still wrong."], "from": ["r1-K2"]}
+        self.say_(repairs={"r1-K2": {"write": {"bad": "first"}, "again": {"bad": "second"}}}, rechecks={"0": bad, "2": bad})
+        self.alone(); s = self.alone(check=True)
+        self.assertEqual([f["state"] for f in s.known()], ["fixed", "open"]); self.assertFalse((self.d / "bad").exists())
+        self.assertEqual((self.d / "src/tool.py").read_text(), "print(2)\n")
+        self.assertEqual(s.git("log", "--format=%s", "HEAD..repairs-to-check"), "")
+        self.assertEqual(len(list(self.ctl.glob("rechecked-*"))), 3)
+
+    def test_alone_file_needed_after_the_repair(self):
+        s = self.faulty("one"); s.pause(); s.set_option("alone", True)
+        (self.d / "src").mkdir(); (self.d / "src/tool.py").write_text("print(1)\n"); s.commit("tool"); s = self.alone()
+        job, = s.waiting(); (self.d / job["script"]).write_text("python3 src/tool.py\n"); s.commit("now needed")
+        head, read = s.head(), len(self.calls()); s = self.alone(check=True)
+        self.assertEqual((s.head(), len(self.calls()), s.known()[0]["state"]), (head, read, "open"))
+        self.assertFalse(trio.clean.read(s.meta)["pending"]); self.assertEqual((self.d / "src/tool.py").read_text(), "print(1)\n")
+
+    def test_alone_gone_refused_and_small_when_asked(self):
+        self.audits(gpt={"known": ["one"], "minor": ["a stray comma"]}); self.cli("run", "--rounds", "1")
+        s = trio.Study(self.d); s.pause(); s.set_option("alone", True)
+        self.say_(sorting={"a r1-K1": {"is": "gone", "kind": "unused"}, "b r1-K1": {"right": False}})
+        head = s.head(); s = self.alone(); self.assertEqual((s.head(), list(trio.clean.read(s.meta)["pending"])), (head, ["r1-K1"]))
+        read = len(self.calls()); s = self.alone(check=True); self.assertEqual([x["ai"] for x in self.calls()[read:]], ["claude", "gpt", "claude"])
+        self.assertEqual([f["state"] for f in s.known() + s.small()], ["fixed", "open"])
+        self.say_(repairs={"write": {"note": "new"}}); s = self.alone(small=True); self.assertEqual(list(trio.clean.read(s.meta)["pending"]), [s.small()[0]["id"]])
+        s = self.alone(check=True); self.assertEqual(s.small()[0]["state"], "fixed")
+
+    def test_alone_restart_during_merge(self):
+        s = self.faulty("one"); s.pause(); s.set_option("alone", True); self.alone()
+        def cut(T, s, job):
+            s.git("merge", "-q", "--ff-only", job["ref"])
+            raise KeyboardInterrupt
+        with mock.patch.object(trio.later, "finish", cut), self.assertRaises(KeyboardInterrupt): self.alone(check=True)
+        read, head = len(self.calls()), s.head(); s = self.alone(check=True)
+        self.assertEqual((len(self.calls()), s.head(), s.known()[0]["state"]), (read, head, "fixed"))
+        self.assertEqual((self.d / "LOG.md").read_text().count("Clean-up of known faults"), 1)
+        self.assertFalse((s.meta / "clean-merge.json").exists())
+
+    def test_alone_pauses_with_the_plan_and_yields_to_rounds(self):
+        s = self.faulty("one"); s.pause(); s.set_option("alone", True); read = len(self.calls())
+        with mock.patch.dict(os.environ, self.env):
+            trio.change_plan(work={"on": True, "many": 2})
+            def wait(_):
+                trio.change_plan(work={"on": False, "paused_at": time.time()})
+            with mock.patch.object(trio, "queue", return_value=["a round"]), mock.patch.object(trio.clean.time, "sleep", wait), self.assertRaises(SystemExit):
+                self.alone()
+            self.assertEqual((len(self.calls()), trio.at_work(), trio.locked(trio.home() / "repairs.lock")), (read, {}, False))
+            self.assertEqual(trio.clean.read(s.meta)["runs"][-1]["why"], "stop")
+
+    def test_alone_automatic_pass_then_check(self):
+        s = self.faulty("one"); s.pause(); s.set_option("alone", True); head = s.head()
+        with mock.patch.dict(os.environ, self.env):
+            trio.change_plan(work={"on": True}); w = trio.work(); n = trio.Night()
+            def run():
+                n.keep_clean(set(), w)
+                child = n.kids[str(self.d)][0]; self.addCleanup(child.kill)
+                self.assertEqual(child.wait(45), 0, (s.meta / "run.log").read_text()); n.reap()
+            run(); self.assertEqual((s.head(), list(trio.clean.read(s.meta)["pending"])), (head, ["r1-K1"]))
+            n.idle["at"] = 0; run(); self.assertEqual(s.known()[0]["state"], "fixed")
 
     def test_clean_sorts_repairs_and_checks(self):
         s = self.faulty("one", "two", "three", "four", "five"); head = s.head(); read = len(self.calls()); s.want(["r1-K5"], "left")

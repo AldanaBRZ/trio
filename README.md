@@ -67,6 +67,14 @@ remarks** lets it go on with what the auditors called minor, after the known fau
 it on for the studies you choose under "While I'm away". There, one place is kept for it if two or more
 studies work at the same time, so that rounds do not crowd it out. The code is in `clean.py`.
 
+**Let GPT repair now, others check later** is off by default. Switch it on for a paused study and press
+**Clean up this list**, or let GPT use a free place while studies run by themselves.
+Each repair stays on `repairs-to-check` in the study's own repository. Even a fault GPT says is gone
+stays open. Switching the option off or pressing **Go on** leaves the repairs there for checking.
+Press **Check them now**, or let the next clean-up with two available AIs check them. Only what another
+AI passes goes into the study. If a round has already fixed the fault, Trio drops the waiting repair.
+If a repair no longer fits, the list says why.
+
 **Keep fixing rounds that are set aside**, also under "While I'm away" and off by default, gives such a round
 up to two extra fixes, one after another, until the time that you set. The same AI repairs what the auditors
 named and the others check it again. Trio stops with that when an auditor says that harm or lost data is
@@ -338,8 +346,10 @@ stops other programs. An experiment's results go into its study before its next 
 - **A limit in the middle of a round.** When the lead runs out, the round waits for the reset and
   goes on from the same step, also after a restart. Such a round is not a failed one.
 - **The stop rule.** After two failed audits in a row, a study stops and asks how to go on.
-- **Pause**, on each study's card and on its page. A running round goes on to its end, and then nothing starts
-  in that study, also no clean-up, until you press "Go on". What you chose for its next round stays saved.
+- **Pause**, on each study's card and on its page. The current round finishes. Until you press **Go on**,
+  no new round starts, and Pause also stops clean-ups you didn't choose. Even when studies run by themselves,
+  a paused study is cleaned up only if you start a clean-up, turn on **Always clean up one paused study**,
+  or choose **Let GPT repair now, others check later** for it. What you chose for the next round stays saved.
 - **Names.** Each study has a name of its own, apart from its folder. If you leave it empty, a cheaper
   model suggests a topic of two to five words from the question. Until then it is called "New study"
   and the date. Rename and the choice of a picture are in the study's Settings. A name you typed is never replaced.

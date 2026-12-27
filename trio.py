@@ -33,6 +33,7 @@ import clean
 import front
 import idle
 import inwords
+import later
 import paper
 import precheck
 import readers
@@ -1941,7 +1942,7 @@ def crowded(running):
     return ""
 
 
-def tight(ais, times):
+def tight(ais, times, weekly=True):
     """The first AI that has less left than this many rounds take above what is kept, with the numbers.
     Else a text if that is not known, or "" if all have enough."""
     keep, rows, used = plan()["keep"], readings(ais), usage()
@@ -1950,7 +1951,7 @@ def tight(ais, times):
         if not found:
             return f"What {NAMES[a]} has left could not be read."
         for row, kind in (("5-hour", "drops"), ("Week", "week")):
-            if row not in found:
+            if row not in found or kind == "week" and not weekly:
                 continue
             last = took(a, kind, used)
             if not last:
@@ -1990,6 +1991,8 @@ def readings(ais, age=300):
             known[a] = {"tried": got["tried"], **({"at": got["at"], "rows": [r | {"resets": r["resets"] if isinstance(
                 r["resets"], (int, float)) else None} for r in got["rows"]]} if not got["failed"]
                         else {k: known.get(a, {}).get(k) for k in ("at", "rows")})}
+            if a == "gpt" and got.get("balance") is not None:
+                known[a]["balance"] = got["balance"]
         write_json(f, known)
     return {a: known[a]["rows"] for a in ais if known[a].get("rows")
             and time.time() - known[a]["at"] < 3600}
@@ -2494,7 +2497,7 @@ class Night:
     def keep_clean(self, used, w):
         """Always clean up one paused study, if the person wants that. Called when no round could use this place now and none waits."""
         on, _ = idle.wanted(w)
-        if not on:
+        if not on and not w["on"] and not night():
             self.idle = None
             return
         mine = self.idle or {"path": None, "why": "", "asks": [], "done": {}, "at": 0, "do": ""}
@@ -2508,10 +2511,10 @@ class Night:
             with contextlib.suppress(SystemExit, OSError, ValueError):
                 s = Study(mine["path"])
                 run = (clean.read(s.meta)["runs"] or [{}])[-1]
-                if run.get("why") or self.kept_out.get(mine["path"], 0) > time.time():
+                if run.get("why") not in ("prepared", "checked") and (run.get("why") or self.kept_out.get(mine["path"], 0) > time.time()):
                     mine["done"][mine["path"]] = [idle.left_to_do(ME, s), time.time(), run.get("why") or "cut"]
             mine["do"] = ""
-        got = idle.next_(ME, w["order"], mine["path"], mine["done"], self.kids)
+        got = idle.next_(ME, w["order"], mine["path"], mine["done"], self.kids, not on, len(used))
         mine["asks"] = got["asks"]
         if not got["path"]:
             mine.update(why=got["why"], path=None)
@@ -2519,7 +2522,7 @@ class Night:
         s, free = Study(got["path"]), [x for x in LANES if x not in used]
         why = ("A film plan in Trio Studio goes first." if studio_goes_first() else "A round waits for its turn." if queue() else
                "Every place is taken by a round." if len(used) >= w["many"] or not free else crowded(len(used)) or (
-                   "" if len(clean.able(ME, s, len(used), True)) > 1 else "The AIs have only enough left for the rounds of the others."))
+                   "" if got.get("later") or len(clean.able(ME, s, len(used), True)) > 1 else "The AIs have only enough left for the rounds of the others."))
         mine.update(why=why)
         if why:
             return
@@ -2527,7 +2530,8 @@ class Night:
             self.start(got["path"], free[0], ["--kept"])
         else:
             with open(s.meta / "run.log", "w") as log:
-                p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "clean", got["path"], "--small", "--kept", str(w.get("tidy_since") or 1)],
+                small = ["--small"] if got.get("small", True) else []
+                p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "clean", got["path"], *small, "--kept", str(w.get("tidy_since") or 1)],
                                      stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             self.kids[got["path"]], self.lanes[got["path"]] = (p, time.time()), free[0]
             self.tidying.add(got["path"])
@@ -2838,7 +2842,7 @@ class Study:
     def name(self):
         return next((x["name"] for x in studies() if x["path"] == str(self.dir)), self.dir.name)
 
-    def lock(self):
+    def lock(self, settle=True):
         """Only one run, pitch or approve at a time. The lock ends with the program."""
         global FEED
         end = time.time() + 3  # an experiment that hands in its results takes a moment
@@ -2862,7 +2866,8 @@ class Study:
         for j in self.state["jobs"]:  # one that was cut off by closing the program
             if j["status"] == "running":
                 j["status"] = "waiting"
-        self.settle()
+        if settle:
+            self.settle()
 
     def busy(self):
         return locked(self.meta / "lock")
@@ -3022,11 +3027,11 @@ class Study:
         about = (self.dir / "BRIEF.md").read_text(errors="replace") if (self.dir / "BRIEF.md").exists() else ""
         return precheck.fitting(rows, about + " " + given, 30)
 
-    def undo(self, folder, *files, quiet=False):
+    def undo(self, folder, *files, quiet=False, ref="HEAD"):
         """Put these files of an AI's copy back as they are in the study."""
         for f in files:
             p = folder / f
-            had = self.git("show", f"HEAD:{f}") if self.git("ls-tree", "HEAD", f) else None
+            had = self.git("show", f"{ref}:{f}") if self.git("ls-tree", ref, f) else None
             if (p.read_text(errors="replace") if p.exists() else None) != had:
                 if not quiet:
                     say(f"undoing a change to {f}, which routine work may not make")
@@ -3034,20 +3039,20 @@ class Study:
                 if had is not None:
                     p.write_text(had)
 
-    def capture(self, folder, msg):
-        """Commit an AI's folder on top of HEAD without moving HEAD. Returns the commit."""
+    def capture(self, folder, msg, parent="HEAD"):
+        """Commit an AI's folder without moving HEAD. Returns the commit."""
         with tempfile.TemporaryDirectory() as t:
             idx = Path(t) / "i"
-            self.git("read-tree", "HEAD", tree=folder, index=idx)
+            self.git("read-tree", parent, tree=folder, index=idx)
             self.git("add", "-A", tree=folder, index=idx)  # _trio/ is in info/exclude
-            changed = self.git("diff", "--cached", "--name-only", "HEAD", tree=folder,
+            changed = self.git("diff", "--cached", "--name-only", parent, tree=folder,
                                index=idx).splitlines()
             bad = [c for c in changed if c.split("/")[0] in PROTECTED]
             if bad:
                 say(f"undoing changes to protected files: {', '.join(bad[:5])}")
-                self.git("reset", "-q", "HEAD", "--", *bad, tree=folder, index=idx)
+                self.git("reset", "-q", parent, "--", *bad, tree=folder, index=idx)
             tree = self.git("write-tree", tree=folder, index=idx).strip()
-        return self.git("commit-tree", tree, "-p", "HEAD", "-m", msg).strip()
+        return self.git("commit-tree", tree, "-p", parent, "-m", msg).strip()
 
     def log(self, text):
         with open(self.dir / "LOG.md", "a") as f:
@@ -3497,8 +3502,11 @@ class Study:
         """Who repairs the work of `lead` once more, and why: the same AI, or if it is switched off or has little of its
         week left, the one of the two others that has the most. ("", why) if nobody can."""
         off, left = self.is_off(lead), idle.week(ME, [a for a in AIS if not self.is_off(a)])
-        low = not off and (left.get(lead, 100) < 5 or any("its week" in x["text"] for x in too_low([lead])))
-        if not off and not low:
+        low = left.get(lead, 100) < 5
+        if low and lead == "gpt":
+            balance = read_json(home() / "limits.json", {}).get(lead, {}).get("balance")
+            low = balance is None or balance <= 0
+        if not off and not low and not any(x["row"] == "Week" for x in too_low([lead])):
             return lead, f"{NAMES[lead]} repairs, because it did the work."
         others = sorted((a for a in AIS if a != lead and not self.is_off(a)), key=lambda a: -left.get(a, 0))
         if len(others) < 2:  # the one that did the work may check a repair too, but not alone
@@ -3587,7 +3595,7 @@ class Study:
     def option(self, name):
         """Read afresh, so that the switches on the page work during a run."""
         cfg = tomllib.loads((self.meta / "config.toml").read_text())
-        return cfg["loop"].get(name, True)
+        return cfg["loop"].get(name, name != "alone")
 
     def set_option(self, name, on):
         f, value = self.meta / "config.toml", "true" if on else "false"
@@ -3726,13 +3734,16 @@ class Study:
     def head(self):
         return self.git("rev-parse", "HEAD").strip()
 
-    def refit(self, commit):
-        """The same work on top of what the study is now, or None if the two do not fit."""
+    def refit(self, commit, onto="HEAD", single=False):
+        """Fit work onto the study, or just one repair without its neighbours."""
+        base = ["--merge-base=" + commit + "^"] if single else []
         try:
-            tree = self.git("merge-tree", "--write-tree", "HEAD", commit).split()[0]
+            tree = self.git("merge-tree", "--write-tree", *base, onto, commit).split()[0]
         except subprocess.CalledProcessError:
             return None
-        return self.git("commit-tree", tree, "-p", "HEAD", "-m",
+        if single and tree == self.git("rev-parse", onto + "^{tree}").strip():
+            return None
+        return self.git("commit-tree", tree, "-p", onto, "-m",
                         self.git("log", "-1", "--format=%B", commit).strip()).strip()
 
     def renew(self, o):
@@ -4895,7 +4906,7 @@ class Page:
     def mark(self, s):
         """Changes when the page has to read the rounds and results again."""
         files = [s.dir / "CLAIMS.md", s.dir / "BRIEF.md", s.meta / "told.json", s.meta / "roles.json", s.meta / "faults.json", s.meta / "clean.json", s.meta / "clean-now.json",
-                 s.meta / "open.json", s.meta / "next.json", s.meta / "rounds"]
+                 s.meta / "open.json", s.meta / "next.json", s.meta / "rounds", s.meta / "config.toml", s.meta / "paused.json"]
         got = [f.stat().st_mtime_ns if f.exists() else 0 for f in [*files, *sorted((s.meta / "rounds").glob("*.json"))[-50:], *sorted((s.meta / "copies").glob("*-repair/_trio/repaired.txt"))]]
         jobs = [(j["id"], j["status"], s.declined(j["id"]), (s.job_now(j["id"]) or {}).get("status")) for j in s.state["jobs"]]
         return hashlib.sha256(repr((got, jobs, s.busy(), sorted(k for k, _ in s.changed_results(self.digest)))).encode()).hexdigest()[:16]
@@ -5369,12 +5380,14 @@ class Page:
 
     def cleaning(self, s):
         """What the button for the known faults needs: if it can be used now, what it may take, and what came of the last time."""
-        T, story, runs = ME, self.follow(s.meta / "feed.jsonl"), clean.read(s.meta)["runs"]
+        T, story, data = ME, self.follow(s.meta / "feed.jsonl"), clean.read(s.meta)
+        runs = data["runs"]
         last = next((r for r in reversed(runs) if r.get("ended") or r["passes"]), None)
         on = [a for a in AIS if not s.is_off(a)]
         return {"on": s.busy() and story.part.startswith("Clean-up"), "busy": s.busy(), "no": clean.why_not(T, s, digest=self.digest),
+                "alone": s.option("alone") is True, "paused": s.paused(), "waiting": len(later.waiting(s, data)),
                 "no_small": clean.why_not(T, s, digest=self.digest, small=True), "cost_small": clean.cost(T, s, story, s.known(), on, small=True),
-                "cost": clean.cost(T, s, story, s.known(), on), "last": clean.report(last, clean.on_list(s, True), clean.read(s.meta).get("tried")) if last else None}
+                "cost": clean.cost(T, s, story, s.known(), on), "last": clean.report(last, clean.on_list(s, True), data.get("tried")) if last else None}
 
     def start(self, s, *args):
         with self.guard:
@@ -5415,6 +5428,12 @@ class Page:
             byhand.change(s, ME, q)
         elif what in ("discuss", "cheaper"):
             s.set_option(what, bool(q.get("on")))
+        elif what == "alone":
+            if not isinstance(q.get("on"), bool):
+                raise ValueError("That is not one of the answers.")
+            if q["on"] and not s.paused():
+                raise ValueError("Pause this study first.")
+            s.set_option("alone", q["on"])
         elif what == "models" and q.get("ai") in AIS:
             self.choose(s, q)
         elif what == "limits":
@@ -5475,6 +5494,12 @@ class Page:
             s.pause(q["on"])
         elif what == "decline":
             s.decline(str(q.get("id")), str(q.get("reason") or ""))
+        elif what == "check-repairs":
+            if why := clean.why_not(ME, s, digest=self.digest, small=True):
+                raise ValueError(why)
+            if not later.waiting(s, clean.read(s.meta)):
+                raise ValueError("Nothing waits for a check.")
+            self.start(s, "clean", "--check")
         elif what == "clean":
             small = q.get("small") is True
             if why := clean.why_not(ME, s, digest=self.digest, small=small):
@@ -5861,7 +5886,7 @@ class Home:
 
     def set_work(self, q):
         if q["do"] == "work-pause":
-            return change_plan(work=work() | {"on": False, "ended": 0})
+            return change_plan(work=work() | {"on": False, "ended": 0, "paused_at": time.time()})
         paths, w = {x["id"]: x["path"] for x in self.listed()}, work()
         how, size, main = q.get("how", w["how"]), q.get("size", w["size"]), paths.get(q["main"]) if "main" in q else w["main"]
         order = [paths[i] for i in q["order"] if i in paths] if isinstance(q.get("order"), list) else w["order"]
@@ -6574,6 +6599,7 @@ def main():
             p.add_argument("--kept", action="store_true", help=argparse.SUPPRESS)  # a fix that the person chose in a paused study
         if c == "clean":
             p.add_argument("--night", type=float, default=0, help=argparse.SUPPRESS)
+            p.add_argument("--check", action="store_true", help="check the repairs that GPT left")
             p.add_argument("--small", action="store_true", help="also the small remarks")
             p.add_argument("--kept", type=float, default=0, help=argparse.SUPPRESS)  # the paused study that is always cleaned up
         if c in ("approve", "accept", "decline", "say"):
@@ -6607,7 +6633,7 @@ def main():
         return scout()
     s = Study(a.dir) if a.dir else None  # only the page works without one
     if a.cmd in ("run", "accept", "pitch", "clean"):
-        s.lock()
+        s.lock(settle=a.cmd != "clean")
     if a.cmd in ("run", "pitch", "clean", "approve", "ui"):
         for sig in (signal.SIGTERM, signal.SIGHUP):  # closing the terminal counts as Ctrl-C
             signal.signal(sig, signal.default_int_handler)
@@ -6685,7 +6711,7 @@ def main():
         for j in s.waiting():
             say(f"experiment {j['id']} waits for your approval")
     elif a.cmd == "clean":
-        clean.go(ME, s, a.night, a.small, a.kept)
+        clean.go(ME, s, a.night, a.small, a.kept, a.check)
     elif a.cmd == "accept":
         try:
             s.accept(int(a.arg) if a.arg.isdigit() else 0)

@@ -1,0 +1,421 @@
+"""GPT prepares one repair per commit. Only an independent check can move the study on."""
+import tempfile
+import time
+from pathlib import Path
+
+import clean
+
+BRANCH = "refs/heads/repairs-to-check"
+STALE = "The repair no longer fits the study. The files have changed."
+
+
+def enabled(s):
+    return s.paused() and s.option("alone") is True
+
+
+def waiting(s, data):
+    """Include faults fixed since preparation so even the last repair can be discarded at the check."""
+    if not (pending := data.get("pending")):
+        return []
+    rows = [f for f in clean.on_list(s, True) if f["id"] in pending and f["state"] in ("open", "next", "fixed")]
+    return sorted(rows, key=lambda f: clean.WEIGHTS.index(f.get("weight") or "detail"))
+
+
+def todo(s, data, small):
+    new, fix = clean.next_ones(s, data, small=small)
+    return fix + new
+
+
+def gpt(T, s, beside):
+    """For preparing repairs there is no weekly minimum beyond the person's share."""
+    if "gpt" not in s.awake():
+        return False
+    rows = T.readings(["gpt"], 60)
+    week = next((r["left"] for r in rows.get("gpt", []) if r["name"] == "Week"), None)
+    keep = T.plan()["keep"]["gpt"]
+    # At zero the plan may continue on credits. Study.call handles a limit reported by Codex.
+    if keep and (week is None or week <= keep):
+        return False
+    return not T.too_low(["gpt"], rows) and not (
+        beside and T.tight(["gpt"], beside + 1, weekly=False))
+
+
+def checker(T, s, beside, kept, requested=False):
+    """A button needs one checker. An automatic check waits for a pair."""
+    ais = clean.able(T, s, beside, kept)
+    keep = T.plan()["keep"]
+    week = T.idle.week(T, [a for a in ais if a != "gpt"], 60)
+    others = [a for a in ais if a != "gpt" and week.get(a, 0) > keep[a]]
+    if others and (requested or len(others) > 1 or gpt(T, s, beside)):
+        return others[0]
+
+
+def tip(data):
+    return next((x["ref"] for x in reversed(data["pending"].values()) if x.get("ref")), None)
+
+
+def branch(s, data):
+    """clean.json goes first. A restart can finish moving the branch without calling GPT again."""
+    if tip(data) or data.get("branch"):
+        target = tip(data) or s.head()
+        old = s.git("for-each-ref", "--format=%(objectname)", BRANCH).strip()
+        if old != target:
+            if old != data.get("branch", ""):
+                raise clean.Cut("The branch for repairs was changed by hand.")
+            s.git("update-ref", BRANCH, target, old)
+        data["branch"] = target
+
+
+def fit(s, ref, onto):
+    """Replay just this fault. Its neighbours on the branch have no say in the check."""
+    if s.git("rev-parse", ref + "^").strip() == onto:
+        return ref
+    return s.refit(ref, onto, single=True)
+
+
+def leave(data, i, why, failed=False):
+    data["pending"].pop(i, None)
+    data.setdefault("tried", {})[i] = data.setdefault("left_by_gpt", {})[i] = " ".join(str(why).split())[:300]
+    if failed:
+        data["tries"][i] = clean.TRIES
+
+
+def rebuild(s, data, parent):
+    """After a check, keep exactly the repairs still waiting, in their original order."""
+    for i, x in list(data["pending"].items()):
+        if x.get("ref"):
+            if ref := fit(s, x["ref"], parent):
+                parent = x["ref"] = ref
+            else:
+                leave(data, i, STALE)
+
+
+def start(T, s, step, rows, checker=None, again=False):
+    s.step(step)
+    clean.note(T, s, step, ids=[f["id"] for f in rows], lead="gpt", check=[checker] if checker else [], again=again)
+    task = "sorting" if step.startswith("sort") else "repair"
+    T.say(f"clean-up: gpt leads the {task} of {len(rows)} known faults")
+
+
+def current(s, head):
+    """Include edits by hand in the sorting without staging or committing them."""
+    if not s.git("status", "--porcelain"):
+        return head
+    with tempfile.TemporaryDirectory(dir=s.meta) as tmp:
+        idx = Path(tmp) / "index"
+        s.git("read-tree", head, index=idx)
+        s.git("add", "-A", index=idx)
+        return s.git("write-tree", index=idx).strip()
+
+
+def sort(T, s, data, p, rows, ref):
+    start(T, s, "sort", rows)
+    out, _ = clean.ask(T, s, "gpt", "sort", clean.SORT, "faults", ref, faults__json=clean.sort_rows(rows))
+    got = out["faults"] if isinstance(out.get("faults"), list) else []
+    s.talk("sort", "gpt", [], out | {"lines": clean.words(got, lambda r: f"{r.get('is')}, {r.get('weight')}. {r.get('why')}")})
+    by = {x["id"]: x for x in got if isinstance(x, dict) and isinstance(x.get("id"), str)}
+    for f in rows:
+        i = f["id"]
+        if not (x := by.get(i)):
+            continue
+        text = lambda k: " ".join(str(x.get(k) or "").split())[:400]
+        item = {"weight": x["weight"] if x.get("weight") in clean.WEIGHTS else "conclusion", "why": text("why"), "t": time.time()}
+        data["sorted"][i] = item
+        if x.get("is") == "person" and text("ask"):
+            data["person"][i] = item | {"ask": text("ask")}
+            p["person"].append(i)
+        elif x.get("is") == "gone" and text("kind") in clean.KINDS and text("why") and text("check") and f["state"] != "next" and i not in data["gone"]:
+            data["pending"][i] = {"gone": item | {"id": i, "is": "gone", "kind": text("kind"), "check": text("check")}}
+
+
+def repair(T, s, data, f, parent, keep, done):
+    """One copy and one commit, even when two faults name the same file."""
+    i = f["id"]
+    old = data["pending"].get(i, {})
+    again = "retry" in old
+    base = fit(s, old["ref"], parent) if old.get("ref") else parent
+    if not base:
+        return leave(data, i, STALE)
+    start(T, s, "repair", [f], again=again)
+    more = {"audits__json": {"auditor 1": old["retry"]}, "summary__json": old.get("out", {})} if again else {}
+    out, folder = clean.ask(T, s, "gpt", "repair", clean.REPAIR, "faults", base, clean.AGAIN if again else "",
+                            repair__json=clean.repair_rows([f], data), keep__json=keep, finished__json=done, **more)
+    for k in ("faults", "recounts"):
+        out[k] = [x for x in out[k] if isinstance(x, dict)] if isinstance(out.get(k), list) else []
+    out["faults"] = [x for x in out["faults"] if x.get("id") == i]
+    s.talk("repair", "gpt", [], out | {"lines": clean.words(out["faults"], lambda x: x.get("how", ""))})
+    clean.tidy(s, folder, keep, s.git("ls-tree", "-r", "--name-only", parent).splitlines(), parent)
+    row = out["faults"][0] if len(out["faults"]) == 1 else {}
+    if row.get("done") is True:
+        ref = s.capture(folder, f"clean-up: {i}", parent)
+        files = changed(s, parent, ref)
+        if files and not protected(T, files, keep):
+            row["files"] = files
+            data.get("left_by_gpt", {}).pop(i, None)
+            data["pending"][i] = {"ref": ref, "out": out, "again": again}
+            return
+    leave(data, i, row.get("how") if row.get("done") is False and row.get("how") else "GPT left no repair.", again)
+    if not again:
+        data["tries"][i] = data["tries"].get(i, 0) + 1
+
+
+def protected(T, files, keep):
+    return any(f in keep or f.split("/")[0] in (*T.PROTECTED, "stages.json", ".trio", "_trio") for f in files)
+
+
+def changed(s, base, ref):
+    return s.git("diff", "--no-renames", "--name-only", "-z", base, ref).split("\0")[:-1]
+
+
+def summary(items):
+    return {"summary": "\n".join(str(x["out"].get("summary") or "") for x in items),
+            **{k: [r for x in items for r in x["out"][k]] for k in ("faults", "recounts")}}
+
+
+def check(T, s, data, run, p, rows, checker, keep, done):
+    """Check a batch on today's study. Only merge the exact tree that passed."""
+    pending, head = data["pending"], s.head()
+    ref = head
+    gone = "gone" in pending[rows[0]["id"]]
+    batch = []
+    for f in rows[:clean.BATCH]:
+        i = f["id"]
+        x = pending[i]
+        if ("gone" in x) != gone or "retry" in x:
+            break
+        if not gone:
+            new = fit(s, x["ref"], ref)
+            if not new or protected(T, changed(s, ref, new), keep):
+                leave(data, i, STALE if not new else "This repair would change a file that has to stay as it is.")
+                continue
+            ref = new
+        batch.append(f)
+    if not batch:
+        rebuild(s, data, head)
+        return head
+    ids = [f["id"] for f in batch]
+    items = [pending[i] for i in ids]
+    start(T, s, "sortcheck" if gone else "recheck", batch, checker)
+    out = None
+    if gone:
+        said = [x["gone"] for x in items]
+        r, _ = clean.ask(T, s, checker, "sortcheck", clean.SORTCHECK, "faults", faults__json=clean.sort_rows(batch), sorted__json=said)
+        got = r["faults"] if isinstance(r.get("faults"), list) else []
+        s.talk("sortcheck", checker, ["gpt"], {"lines": clean.words(got, lambda x: x.get("why", ""))})
+        closed, _, matters = clean.verdicts(batch, said, got, "gpt", checker, time.time())
+        data["sorted"].update(matters)
+        for f in clean.on_list(s, True):
+            if f["state"] != "open":
+                closed.pop(f["id"], None)
+        data["gone"].update(closed)
+        p["gone"] = list(closed)
+        bad = set(ids) - closed.keys()
+    else:
+        out = summary(items)
+        r = clean.recheck(T, s, checker, "gpt", ref, out, clean.repair_rows(batch, data), done)
+        clean.add_known(s, data, run, p, {checker: r})
+        bad = {i for i in ids if [x.get("fixed") is True for x in r["faults"] if x.get("id") == i] != [True]}
+        if r.get("blocking") or r["verdict"] != "pass":
+            named = {i for i in ids if isinstance(r.get("from"), list) and i in r["from"]}
+            bad.update(named or (ids if r.get("blocking") or not bad else []))
+        if own := clean.missing_counts(s, out["recounts"], ref, changed(s, "HEAD", ref), done):
+            bad, r = set(ids), {"blocking": own}
+        if bad:
+            ref = head  # check the others again on their own
+        else:
+            p["fixed"], p["recounts"] = ids, clean.recounts(out, done)
+            for i in ids:
+                how = pending[i]["out"]["faults"][0].get("how")
+                data["fixed"][i] = {"by": "gpt", "checked": checker, "how": " ".join(str(how or "").split())[:300], "t": time.time()}
+    for i in p["gone"] + p["fixed"]:
+        del pending[i]
+    for i in bad:
+        if pending[i].get("again"):
+            why = next((x.get("why") for x in r.get("faults", []) if x.get("id") == i and x.get("fixed") is not True), "")
+            leave(data, i, why or next(iter(r.get("blocking") or []), "The second repair did not pass."), True)
+        else:
+            pending[i]["retry"] = r
+    if p["fixed"] or p["gone"]:
+        if s.head() != head or s.git("status", "--porcelain") or not set(p["fixed"] + p["gone"]) <= {f["id"] for f in clean.open_(clean.on_list(s, True))}:
+            raise clean.Cut("The study changed during the check.")
+        clean.note(T, s, "finish")
+        ref = with_log(T, s, ref, p, batch, out)
+    rebuild(s, data, ref)
+    if ref != head:
+        p["end"] = time.time()
+        job = {"base": head, "ref": ref, "data": data}
+        T.write_json(s.meta / "clean-merge.json", job)
+        finish(T, s, job)
+    return ref
+
+
+def with_log(T, s, ref, p, rows, out):
+    """Put the log after the checked repairs, so one fast-forward takes both."""
+    names = {f["id"]: f["text"] or f["full"][:300] for f in rows}
+    with tempfile.TemporaryDirectory(dir=s.meta) as tmp:
+        folder, idx = Path(tmp), Path(tmp) / "index"
+        (folder / "LOG.md").write_text(s.git("show", "HEAD:LOG.md") + clean.log_text(T, p, names, out).rstrip() + "\n\n")
+        s.git("read-tree", ref, tree=folder, index=idx)
+        s.git("add", "LOG.md", tree=folder, index=idx)
+        tree = s.git("write-tree", tree=folder, index=idx).strip()
+    return s.git("commit-tree", tree, "-p", ref, "-m", "clean-up: log").strip()
+
+
+def save(T, s, data):
+    T.write_json(s.meta / "clean.json", data)
+    old = data.get("branch")
+    branch(s, data)
+    if old != data.get("branch"):
+        T.write_json(s.meta / "clean.json", data)
+
+
+def finish(T, s, job):
+    """A stop on either side of the merge must not cost a second check or a second log entry."""
+    if s.head() == job["base"]:
+        s.check_results()
+        s.git("merge", "-q", "--ff-only", job["ref"])
+    if s.head() != job["ref"]:
+        if s.git("merge-base", "HEAD", job["ref"]).strip() != job["ref"]:
+            (s.meta / "clean-merge.json").unlink()  # the study moved, so check afresh
+            return
+    data = job["data"]
+    if not data["pending"]:
+        data["runs"][-1].update(why="checked", ended=time.time())
+    save(T, s, data)
+    (s.meta / "clean-merge.json").unlink()
+
+
+def go(T, s, night, small, kept, requested):
+    with open(T.home() / "repairs.lock", "a") as lock:
+        if not T.hold(lock):
+            return T.say("clean-up: another study is preparing or checking repairs.")
+        try:
+            if s.git("branch", "--show-current").strip() == "repairs-to-check":
+                return T.say("clean-up: the study is on the branch for repairs.")
+            if job := T.read_json(s.meta / "clean-merge.json"):
+                finish(T, s, job)
+            data = clean.read(s.meta)
+            last = (data["runs"] or [{}])[-1]
+            resume = last.get("mode") == "alone" and last.get("why") in ("stop", "cut", "")
+            small = small or bool(resume and last.get("small"))
+            if why := clean.why_not(T, s, small=small):
+                return T.say(f"clean-up: nothing to do. {why}")
+            pending = data.setdefault("pending", {})
+            rows = waiting(s, data)
+            if fixed := [f["id"] for f in rows if f["state"] == "fixed"]:
+                for i in fixed:
+                    del pending[i]
+                rebuild(s, data, s.head())
+                save(T, s, data)
+                rows = waiting(s, data)
+                if not rows and requested:
+                    return
+            alone = not requested and enabled(s) and todo(s, data, small) and (not rows or resume or not checker(T, s, len(T.at_work()), kept))
+            if not alone and not rows:
+                return T.say("clean-up: nothing waits for a check.")
+            if not data.get("branch") and not tip(data) and s.git("for-each-ref", "--format=%(objectname)", BRANCH):
+                return T.say("clean-up: the branch for repairs is already in use.")
+            s.check_results()
+            run = clean.started(T, s, small=small)
+            ids = [f["id"] for f in (clean.open_(clean.on_list(s, small)) if alone else rows) if not alone or f["id"] not in pending]
+            run.update(mode="alone" if alone else "check", night=night, kept=kept, ids=ids, start=len(ids))
+            title = "Clean-up with GPT alone" if alone else "Clean-up, checking GPT's work"
+            s.part, s.deaf, s.cleaning = f"{title}, {T.now()}", True, run
+            data["runs"] = data["runs"][-19:] + [run]
+            clean.seconds(T, seed=True)
+            work(T, s, data, run, requested)
+        except (clean.Cut, T.Unavailable) as e:
+            T.say(f"clean-up: cut off. {e}")
+        finally:
+            clean.note(T, s)
+
+
+def work(T, s, data, run, requested):
+    """Give the place back between steps. Keep each finished answer before looking for a stop."""
+    pending, alone, seen = data["pending"], run["mode"] == "alone", set()
+    kept, small = run["kept"], run["small"]
+    head, paused, active = None, s.paused(), T.work()["on"]
+    read_at = None
+
+    def ready(beside):
+        w = T.work()
+        if (paused and not s.paused() or alone and not enabled(s)
+                or kept and (not T.in_force() or not T.idle.wanted(w)[0] and not enabled(s))
+                or active and not w["on"] or w.get("paused_at", 0) > run["t"]):
+            raise SystemExit(0)
+        if repair_now:
+            if gpt(T, s, beside):
+                return ["gpt"]
+            raise clean.Cut("GPT has too little left.")
+        if other := checker(T, s, beside, kept, requested):
+            return [other]
+        raise clean.Cut("No other AI can check the repairs now.")
+
+    try:
+        save(T, s, data)
+        while True:
+            s.check_stop()
+            if alone:
+                rows = [f for f in todo(s, data, small) if f["id"] in run["ids"] and f["id"] not in seen]
+            else:
+                rows = waiting(s, data)
+            if not rows:
+                break
+            f, i = rows[0], rows[0]["id"]
+            repair_now = alone or "retry" in pending[i]
+            clean.place(T, s, head is None and not run["night"], ready=ready)
+            try:
+                beside = len(T.at_work()) - 1
+                who, = ready(beside)
+                if head is None:
+                    if not alone:
+                        s.settle()
+                        s.commit("edits by hand")
+                    head = s.head()
+                if head != read_at:
+                    read_at, files = head, clean.code_of(s)
+                    live = current(s, head) if alone else head
+                    keep, done = clean.kept_files(s, files), clean.finished(s, files)
+                    if live != head:
+                        keep = sorted(set(keep) | set(clean.kept_files(s, clean.code_of(s, live))))
+                s.check_results()
+                before, began = T.readings([who]), time.time()
+                if s.head() != head:
+                    raise clean.Cut("The study changed while the clean-up ran.")
+                p = {"t": began, "fixed": [], "gone": [], "person": [], "added": [], "recounts": [], "back": ""}
+                run["passes"].append(p)
+                if alone:
+                    if i not in data["sorted"] and i not in data["gone"]:
+                        batch = rows[:clean.BATCH]
+                        sort(T, s, data, p, batch, live)
+                        seen.update(x["id"] for x in batch if x["id"] not in data["sorted"])
+                    else:
+                        repair(T, s, data, f, tip(data) or head, keep, done)
+                        seen.add(i)
+                elif repair_now:
+                    repair(T, s, data, f, head, keep, done)
+                    rebuild(s, data, head)
+                else:
+                    head = check(T, s, data, run, p, rows, who, keep, done)
+                p["end"] = time.time()
+                save(T, s, data)
+                s.save()
+                s.note_drops(before, began, beside > 0, clean=True)
+            finally:
+                s.line.leave()
+            s.check_stop()
+            if (kept or run["night"]) and (not alone or len(seen) >= clean.BATCH):
+                break
+        run["why"] = "prepared" if alone else "checked"
+    except (clean.Cut, T.Unavailable, SystemExit) as e:
+        data = clean.read(s.meta)  # only finished steps count
+        run = data["runs"][-1]
+        run.update(why="stop" if isinstance(e, SystemExit) else "cut", reason=str(e)[:300] if not isinstance(e, SystemExit) else "")
+        s.save()
+        raise
+    finally:
+        if run["why"]:
+            run["waiting"] = {i: clean.waits(x) for i, x in data["pending"].items() if i in run["ids"]}
+            run["ended"] = time.time()
+            save(T, s, data)
+    T.say(f"clean-up: finished. {clean.report(run, clean.on_list(s, True))['says']}")

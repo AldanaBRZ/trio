@@ -326,7 +326,8 @@ class Story:
         order = [k for k, _ in STEPS]
         shown = STEPS
         if self.part.startswith("Clean-up"):
-            shown, order = CLEAN, [k for k, _ in CLEAN]
+            shown = [(k, label) for k, label in CLEAN if k not in ("sortcheck", "recheck")] if self.part.startswith("Clean-up with GPT alone") else CLEAN
+            order = [k for k, _ in shown]
         if self.fix_of:  # the fix comes first here, and there is only one
             shown = [(k, dict(STEPS)[k]) for k in ("fix", "audit", "done")]
             order = [k for k, _ in shown]
@@ -469,6 +470,9 @@ class Story:
                     f"It goes on from this step at about {m[2]}. Nothing is lost.")
         if self.waiting:
             return "They are waiting. " + self.waiting[0].upper() + self.waiting[1:] + ".", ""
+        if self.part.startswith("Clean-up with GPT alone") and self.phase in ("sort", "repair"):
+            return ("GPT looks at which faults still matter." if self.phase == "sort" else "GPT prepares a repair in a copy.",
+                    "Another AI will check the work later. The study stays as it is.")
         return {
             "sort": (f"{lead} goes through the known faults and says which ones still matter.", "Then another AI checks that."),
             "sortcheck": (f"{who} {'is' if len(working) < 2 else 'are'} checking which known faults still matter.", "Then the ones that do are repaired."),
