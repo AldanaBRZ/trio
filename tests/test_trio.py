@@ -4394,7 +4394,7 @@ class Many(Web):
         m, now = self.m, time.time(); u = m.home() / "usage.jsonl"; add = lambda t, w: u.open("a").write(json.dumps({"t": t, "week": {"gemini": w}, "drops": {"gemini": 3 * w}}) + "\n")
         for w in (8, 9, 8): add(now - 500, w)
         self.assertEqual((m.took("gemini", "week", m.usage()), m.usual_drop("gemini")), ([8, 8, 9], 24)); f = m.home() / "limits.json"
-        def old(left, resets): f.write_text(json.dumps({"gemini": {"tried": 1, "at": 1, "rows": [{"name": "Week", "left": left, "resets": resets}]}})); (m.home() / "renewed.json").unlink(missing_ok=True); left = next(r["left"] for r in m.readings(["gemini"])["gemini"] if r["name"] == "Week"); return left, (m.home() / "renewed.json").exists()
+        def old(left, resets): (m.home() / "renewed.json").unlink(missing_ok=True); f.write_text(json.dumps({"gemini": {"tried": 1, "at": 1, "rows": [{"name": "Week", "left": left, "resets": resets}]}})); left = next(r["left"] for r in m.readings(["gemini"])["gemini"] if r["name"] == "Week"); return left, (m.home() / "renewed.json").exists()
         left = old(1, now + 9000)[0]; self.assertTrue(old(left - 10, now + 9000)[1]); self.assertFalse(old(left - 3, now + 9000)[1]); self.assertFalse(old(left - 10, now - 5)[1])  # it only started its new week
         old(left - 10, now + 9000); self.assertEqual(m.usual_drop("gemini"), 24); add(time.time() + 1, 2); self.assertEqual((m.took("gemini", "week", m.usage()), m.usual_drop("gemini")), ([2], 6))
 
