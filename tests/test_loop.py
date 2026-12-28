@@ -288,6 +288,10 @@ class Worker(unittest.TestCase):
     def control(self, do, **over):
         return self.s.do(dict(id=self.ident, round=self.run_id, do=do) | over)
 
+    def test_name_after_a_line_break(self):
+        d = {"brief": {"title": "Rain", "brief": "A walk"}}
+        self.assertEqual(loop.unsigned(d, {"plan": ["Signed by\nClaude", 3]}), {"plan": ["Signed by\n[anonymous]", 3]})
+
     def result(self):
         self.s.thread.join(90)  # only a very busy computer needs more than a second
         self.assertIsNone(self.s.active)

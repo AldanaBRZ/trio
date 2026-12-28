@@ -22,8 +22,8 @@ def js(code):
 
 # A few elements for the two reserve controls. The button can already have focus at click time.
 RESERVE = """
-const x={keep:20,ai:"gpt",name:"GPT",rows:[],rounds:null}, last={left:[x]}, same={}, document={};
-let editing="", elements=[];
+const x={keep:20,usual:20,until:null,exceptions:[],ai:"gpt",name:"GPT",rows:[],rounds:null}, last={left:[x]}, same={}, document={};
+const unsaved={}; let editing="", elements=[];
 const named=e=>e, look=async()=>{}, el=(tag,text,cls,...kids)=>{
   const e={tag,textContent:text,cls,kids,dataset:{},setAttribute(){},reportValidity:()=>true,select(){},
     replaceChildren(...xs){this.kids=xs;},focus(){document.activeElement=this;}};
@@ -120,7 +120,7 @@ if(!mark.textContent.includes("✓") || note.kids.length || x.keep!==41 || attem
         self.assertIn("Try again", quick)
         self.assertIn("e.message", quick)
         js(RESERVE + """
-let keeping="gpt", kept=null, attempts=0, lastHome={plan:{keep:{gpt:20}}};
+let keeping="gpt", kept=null, attempts=0, lastHome={plan:{keep:{gpt:20},usual:{gpt:20},until:null,exceptions:[]}};
 const NAMES={gpt:"GPT"}, hear=()=>{}, setTimeout=()=>{}, quickCard=()=>{},
  api=async(path,q)=>{if(q.keep.gpt!==30)throw Error("Wrong value"); if(++attempts===1)throw Error("Full");};
 """ + part(PAGE, "async function keep(", "function quickCard(") + """

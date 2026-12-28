@@ -1083,7 +1083,7 @@ const resetAt = t => { if (!t) return ""; if (typeof t === "string") return "res
 async function keep(a, v, was) {
   await api("/do", {do: "plan", ai: a, keep: {[a]: v}});
   lastHome.plan.usual[a] = v; if (!lastHome.plan.until) lastHome.plan.keep[a] = v; keeping = "";
-  kept = was === undefined ? null : {a, was};
+  kept = was === undefined ? null : {a, was, now: v};
   if (kept) {
     hear(`Saved. You ${lastHome.plan.until ? "usually " : ""}keep ${v}% of ${NAMES[a]}.`); const mine = kept;
     setTimeout(() => { mine.old = true; same.quick = ""; quickCard(lastHome); }, 2000);
@@ -1115,6 +1115,7 @@ function quickCard(d) {
   lastHome = d; const xs = d.studies.filter(s => s.on), fable = d.studies.some(s => s.fable), read = Object.keys(NAMES).map(a => d.limits[a].now && d.limits[a].now.at).filter(Boolean), mins = read.length ? Math.floor((Date.now() / 1000 - Math.min(...read)) / 60) : null;
   put("quickread", Object.keys(NAMES).some(a => d.limits[a].reading) ? "reading..." : mins === null ? "not read yet" : mins < 1 ? "read just now" : `read ${mins} min ago`);
   if (changed("quickmore", Object.keys(NAMES).map(a => allLimits(a, d.limits[a].now && {...d.limits[a].now, rows: []}, d.limits[a].reading).map(x => x.outerHTML)))) $("quickmore").replaceChildren(...Object.keys(NAMES).map(a => el("div", null, "left " + a, el("b", NAMES[a]), ...allLimits(a, d.limits[a].now && {...d.limits[a].now, rows: []}, d.limits[a].reading))));
+  if (kept && d.plan.usual[kept.a] !== kept.now) kept = null;  // changed elsewhere, so Undo would undo that
   if (keeping && $("quick").querySelector("[data-edit]") || !changed("quick", [d.limits, d.plan.keep, d.plan.usual, d.plan.until, d.plan.exceptions, xs.map(s => s.on), fable, keeping, kept])) return;
   const at = document.activeElement, was = $("quickais").contains(at) ? [at.dataset.keep, at.dataset.sw] : null;
   $("quickais").replaceChildren(...Object.keys(NAMES).map(a => {

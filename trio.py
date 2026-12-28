@@ -1067,6 +1067,8 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
                     raise Unavailable(got["error"][-300:])
                 prompt, session = ASK, None  # could not go back to it: start the step again
                 continue
+            if studio_loop and not got["reply"].strip():
+                raise Unavailable("ended without an answer")  # it may have arrived, so nobody asks again
             out = last_json(got["reply"])
             if out and need in out:
                 return out
@@ -2687,7 +2689,7 @@ class Night:
         start, whole = lengths(s)
         if runs := s.running():
             job, i = runs[0]
-            rec = read_json(s.meta / "rounds" / f"{(re.match(r'r(\d+)-', job['id']) or [0, '0'])[1]:0>3}.json", {})
+            rec = read_json(s.meta / "rounds" / f"{(re.match('r([0-9]+)-', job['id']) or [0, '0'])[1]:0>3}.json", {})
             card = view.experiment((rec.get("summary") or {}).get("experiments"), job["script"], "") or {}
             longest = minutes(card.get("time"))
             left = longest * 60 - (time.time() - i["at"]) if longest else 0
@@ -3544,6 +3546,8 @@ class Study:
 
     def exhausted(self, rows):
         """Only an empty five-hour window, never a small remainder or a weekly limit."""
+        if any(r["name"] == "Week" and r["left"] is not None and not can_spend(r) for r in rows.get("claude", [])):
+            return False
         return any(r["name"] == "5-hour" and r["left"] == 0 and
                    (not r.get("resets") or r["resets"] > time.time()) for r in rows.get("claude", []))
 
@@ -3712,9 +3716,9 @@ class Study:
         return [a for a in AIS if not self.is_off(a) and a not in self.state.get("out", [])
                 and self.state["rest"].get(a, 0) <= time.time()]
 
-    def spare(self, ai):
+    def spare(self, ai, gone=()):
         """Whether a round can do without this AI: two others are there, and it does not lead half of one. Only reads."""
-        others = [a for a in AIS if a != ai and not self.is_off(a) and a not in self.state.get("out", [])
+        others = [a for a in AIS if a != ai and a not in gone and not self.is_off(a) and a not in self.state.get("out", [])
                   and self.state["rest"].get(a, 0) <= time.time()]
         return len(others) > 1 and (read_json(self.meta / "open.json", None) or {}).get("lead") != ai
 
@@ -3837,7 +3841,9 @@ class Study:
 
         def ready():
             said = read_json(once, {})
-            if out := [a for a in self.awake() if said.get(a) == "leave"]:
+            out, on = [a for a in self.awake() if said.get(a) == "leave"], self.awake()
+            out = out[:max(0, len(on) - 2)]  # two have to stay, also if both were left out at the same moment
+            if out:
                 self.state["out"] = self.state.get("out", []) + out
                 self.save()
                 say(f"{' and '.join(NAMES[a] for a in out)} is left out of this round")
@@ -3859,7 +3865,8 @@ class Study:
                 awake = self.awake()
                 if len(awake) >= 2 and set(awake) <= set(team):
                     break  # an AI waking up during the check needs its limits checked too
-            low[:] = [x for x in limits if x["ai"] in awake and
+            # The page must not bring back the empty window that the credit pays for.
+            low[:] = [x | {"credit": True} if self.wait_for_plan and x["ai"] == "claude" else x for x in limits if x["ai"] in awake and
                       (not can_spend(x) or said.get(f"{x['ai']} {x['row']}") != "use")]
             if low != read_json(f, []):
                 write_json(f, low)
@@ -5851,7 +5858,8 @@ class Page:
         for ai in dict.fromkeys(x["ai"] for x in waits if can_spend(x)):
             if ai not in rows:
                 continue
-            hard = [x for x in too_low([ai], rows) if not can_spend(x)]
+            paid = any(x["ai"] == ai and x.get("credit") for x in waits)
+            hard = [x for x in too_low([ai], rows) if not can_spend(x) and not (paid and x["row"] == "5-hour")]
             if hard:
                 waits = [x for x in waits if x["ai"] != ai] + hard
         return waits
@@ -5904,7 +5912,8 @@ class Page:
                          {"how": "next", "name": "A round of the next study", "time": self.costs(s, story)["round"], "takes": takes(on),
                           "what": "This study stays as it is."}]}
         c = s.choice_made()
-        held = next((i for i in runs if i["status"] == "waiting"), None)
+        # A test that waits for the card counts before one that waits for the processor.
+        held = min((i for i in runs if i["status"] == "waiting"), key=lambda i: bool(i.get("cpu")), default=None)
         waiting_card = " ".join(self.view.card_wait(held)) if held else ""
         waits = bool(runs or st["limit"]) or busy and st["now"].startswith("This study waits")
         return {"ready": ready, "can_work": s.can_work(ready, bool(close)), "waiting_card": waiting_card, "waiting_cpu": bool(held and held.get("cpu")),
@@ -6491,7 +6500,8 @@ class Page:
             if what == "spend":
                 allow(q["ai"], q["row"])
             else:
-                if q["how"] == "leave" and not s.spare(q["ai"]):
+                gone = [a for a, how in read_json(s.meta / "once.json", {}).items() if how == "leave" and a != q["ai"]]
+                if q["how"] == "leave" and not s.spare(q["ai"], gone):
                     raise ValueError("This round cannot do without it.")
                 write_json(s.meta / "once.json", read_json(s.meta / "once.json", {})
                            | {q["ai"] if q["how"] == "leave" else f"{q['ai']} {q['row']}": q["how"]})
@@ -6703,7 +6713,9 @@ class Home:
                 waits.append(s["name"])
             if s["name"] == who:
                 for p in s.get("live", []):
-                    if p.get("state") != "stuck" and not p.get("cpu"):
+                    if p.get("cpu"):
+                        continue
+                    if p.get("state") != "stuck":
                         ends.append(p.get("end") or p.get("told") or 0)
                     far = f"{p['done']} of {p['total']} {p.get('unit') or ''}".strip() if p.get("total") else ""
         if not who and time.time() - self.card_seen[0] > 20:

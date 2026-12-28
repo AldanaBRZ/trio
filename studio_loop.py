@@ -326,7 +326,11 @@ class FilmLoop:
         elapsed = finished[-1].get("elapsed", d["elapsed"])
         average = (elapsed - d.get("prior_elapsed", 0)) / len(finished)
         gone = d["elapsed"] + max(0, time.time() - d["since"]) - elapsed
-        return dict(step=done + 1, of=total, done=round(done / total, 3),
+        share = round(done / total, 3)
+        if getattr(self, "shown", ("",))[0] != d["run"]:
+            self.shown = d["run"], 0
+        self.shown = d["run"], max(self.shown[1], share)  # a lost answer adds steps, but the bar never goes back
+        return dict(step=done + 1, of=total, done=self.shown[1],
                     end=round(time.time() + (total - done) * average - min(gone, average * .9)))
 
     def carry_usage(self, d):

@@ -413,11 +413,37 @@ class Records(unittest.TestCase):
                     rows["claude"] = [row(0), row(60 if name == "5-hour" else 1, "Week")]
                     def wait(ready, why):
                         self.assertEqual(bool(ready()), starts)
-                        self.assertEqual("0%" in why(), not enough)
+                        self.assertEqual("0%" in why(), not starts)
                     with mock.patch.object(T.credit_link, "channel", True), mock.patch.object(self.s, "credit_ready", return_value=enough), \
                             mock.patch.object(T, "readings", return_value=rows), mock.patch.object(self.s, "hold", wait):
                         self.s.budget()
-                    self.assertEqual(self.s.wait_for_plan, enough)
+                    self.assertEqual(self.s.wait_for_plan, starts)
+
+    def test_credit_keeps_the_week_as_the_question(self):
+        (self.root / "credit.sqlite3").touch()
+        T.change_plan(keep=dict.fromkeys(T.AIS, 20))
+        now = time.time()
+        rows = {a: [row(0 if a == "claude" else 60), row(5 if a == "claude" else 60, "Week")] for a in T.AIS}
+        T.write_json(self.root / "limits.json", {a: {"tried": now, "at": now, "rows": r} for a, r in rows.items()})
+        seen = []
+        def wait(ready, why):
+            self.assertFalse(ready())
+            page = T.Page(self.s.dir)
+            seen.extend(x["row"] for x in page.waits(self.s))
+        with mock.patch.object(T.credit_link, "channel", True), mock.patch.object(self.s, "credit_ready", return_value=True), \
+                mock.patch.object(T, "readings", return_value=rows), mock.patch.object(self.s, "hold", wait):
+            self.s.budget()
+        self.assertEqual(seen, ["Week"])
+
+    def test_two_ais_always_stay(self):
+        rows = {a: [row(60 if a == "claude" else 0)] for a in T.AIS}
+        T.write_json(self.s.meta / "once.json", {"gpt": "leave", "gemini": "leave"})
+        with mock.patch.object(T, "readings", return_value=rows), mock.patch.object(self.s, "hold", lambda ready, why: self.assertFalse(ready())):
+            self.s.budget()
+        self.assertEqual(len(self.s.awake()), 2)
+        self.s.state["out"] = []
+        self.assertTrue(self.s.spare("gpt"))
+        self.assertFalse(self.s.spare("gpt", ["gemini"]))
 
     def test_scout_rejects_stale_exception(self):
         h, now = T.Home(None), time.time()

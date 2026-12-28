@@ -121,8 +121,8 @@ project deletes no film. The projects are in `studio/projects.json` in Trio's ho
 Studio uses the models that you last chose under Settings, or those in `CONFIG` in `trio.py`.
 Claude planning needs Claude Code 2.1.248 or later for restricted mode. The two workspaces share a
 login and your saved reserves, and otherwise stay apart: a film is not a study, and "Stop all" in
-Research does not stop it. Studio never starts an overnight plan, experiment, paid media API call or
-purchase.
+Research does not stop it. Studio never starts an overnight plan or an experiment, and it buys
+nothing by itself. A paid picture or clip is made only when you order it yourself.
 
 If a research round works when you press "Plan with Trio", you choose: work beside it now, if every AI
 has enough left for both, or wait until the round ends. A plan that waits goes before the next research
@@ -134,8 +134,8 @@ plan is shown as stopped.
 Use personal subscription sign-ins. Turn off usage credits
 in Claude, automatic reload in ChatGPT and AI credit overages in Antigravity.
 Studio requires confirmation before each round. Before planning and again before review, each AI
-needs more than 20% of every limit that its plan reports, or more than your saved reserve if that is
-higher. A limit that a plan does not have is left out, but at least one must have been read. So a plan
+needs more than 20% of every limit that its plan reports, and of its week more than your saved reserve if
+that is higher. A limit that a plan does not have is left out, but at least one must have been read. So a plan
 stops before it could use paid credits, also if you have some. An AI that has less, or whose reading
 failed, is left out and named, if two others can work. Drafts that have already returned remain available.
 Trio cannot verify every provider-side setting or predict how much one request
@@ -234,5 +234,5 @@ finished clip once it is here. Google makes clips in 16:9 and 9:16, from 3 to 15
 
 Films and saved rounds live under `studio/` inside `TRIO_HOME` (by default
 `.home/studio/`). They stay out of Research's study list, library and scout.
-Only the written brief and cut go into planning tasks. Reviewers receive the
-brief and other plans. The limits of the tools' sandboxes in [safety.md](safety.md) apply here too.
+The written brief, the details that all films of a project share and the cut go into planning tasks. Reviewers
+receive the brief and other plans, and in the film loop also stills and measurements of the pieces. The limits of the tools' sandboxes in [safety.md](safety.md) apply here too.

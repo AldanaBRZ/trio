@@ -19,7 +19,8 @@ Running rounds keep going. The key stays with the page.
   alone, including a claim that a fault is gone. These checks need no part of Claude's five hours
   or week. GPT still makes any further repair and never checks its own work.
 - **Research steps** uses credit only when Claude's five hours are used up, for proposals,
-  critiques, replies, scoring again and audits.
+  critiques, replies, scoring again and audits. A round can also start on it then. At 1% or less
+  of Claude's week, Trio waits instead.
 
 Paid web search is disabled. Other steps use the plan. If credit cannot be used, Trio says so
 and uses an available plan or waits. Home shows the amount used beside Claude's plan.
@@ -34,7 +35,7 @@ and excludes Claude Code. The docs do not confirm how an individual relayed SDK 
 Other apps can spend the same credit. Purchased funds or invoicing can take over. Disable auto-reload
 and check your workspace limit. Trio counts only its own requests in `credit.sqlite3` in Trio's home.
 At the start of each step it sets aside $3, or 25% above the most expensive previous step
-of that kind. Before each request it checks that the maximum charge fits alongside other steps.
+of that kind. The tiny question sets aside only what it can cost at most. Before each request it checks that the maximum charge fits alongside other steps.
 For plain text it allows one input token per byte sent plus 32,768 for what the service adds,
 up to the full context. For other content it allows the full context. It prices all that input
 as one-hour cache writes and allows for the maximum output requested. An interrupted request

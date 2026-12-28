@@ -217,7 +217,8 @@ the page opens it directly.
 
 At first one study works at a time, one round each: when a round ends, the next study that you started
 takes over. You can let two to six work at the same time instead. A study that waits for you, or for a plan limit, does not hold up the others.
-Approved experiments run beside that, one after another, because they share the graphics card.
+Approved experiments run beside that, one after another, because they share the graphics card. Only a test that
+needs just the processor can run beside them, as described above.
 If another program is using the card, the experiment waits and the page says so. Trio never
 stops other programs. An experiment's results go into its study before its next round.
 
@@ -227,7 +228,8 @@ You keep a part of each week for yourself, 20% unless you change it. Trio also w
 takes more than is left of a 5-hour limit. When an AI is low, "Needs you" asks: leave it out of this round,
 use it for this round, or let all studies and the scout use that limit down to 1%. Home shows when such an
 exception ends and lets you take it back. It lasts until the reset, or five hours if the reset time is unknown.
-At 1% or less of either limit, Trio waits.
+At 1% or less of either limit, Trio waits. The one exception is a [Claude credit](claude-credit.md) while only
+Claude's five hours are used up.
 
 If Trio cannot read what is left of a plan, it waits and tries again after 15 seconds, then less and less
 often, up to every five minutes. Look at "Needs you" if that goes on.
