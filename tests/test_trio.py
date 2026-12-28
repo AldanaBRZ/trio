@@ -4014,7 +4014,8 @@ class Many(Web):
         b = self.go(self.ds[1], "run", "--rounds", "1"); self.until(lambda: self.one("b")["needs"]); post = lambda name, x: self.assertEqual(self.req("POST", "/do", {"study": self.ids[name], **{k: v for k, v in x.items() if k != "label"}})[0], 200)
         post("b", n[0]["ask"][1]); self.assertEqual(b.wait(60), 0); self.assertNotIn("gpt", {c["ai"] for c in self.calls()}); self.assertIsNone(a.poll())
         s = self.m.Study(self.ds[1]); self.assertFalse(s.is_off("gpt")); self.assertEqual(s.state["out"], ["gpt"]); b = self.go(self.ds[1], "run", "--rounds", "1"); self.until(lambda: any("ask" in x for x in self.one("b")["needs"])); self.assertNotIn("out", self.m.Study(self.ds[1]).state)  # it asks again
-        post("b", n[0]["ask"][0]); self.assertEqual(b.wait(60), 0); self.assertIn("gpt", {c["ai"] for c in self.calls()}); self.assertFalse((self.ds[1] / ".trio/once.json").exists()); self.assertIsNone(a.poll())
+        self.assertEqual(self.req("POST", "/do", {"study": self.ids["b"], "do": "once", "ai": "gpt", "row": "Week", "how": "use", "round": 0})[0], 400)  # the button of the round before
+        post("b", next(x for x in self.one("b")["needs"] if "ask" in x)["ask"][0]); self.assertEqual(b.wait(60), 0); self.assertIn("gpt", {c["ai"] for c in self.calls()}); self.assertFalse((self.ds[1] / ".trio/once.json").exists()); self.assertIsNone(a.poll())
         self.assertEqual(self.req("POST", "/do", {"study": self.ids["b"], "do": "once", "ai": "gpt", "row": "Week", "how": "use"})[0], 400); self.m.write_json(self.ds[0] / ".trio/open.json", {"lead": "gpt"}); self.assertFalse(self.m.Study(self.ds[0]).spare("gpt")); (self.ds[0] / ".trio/open.json").unlink()
         post("study", n[0]["ask"][2]); self.assertEqual(a.wait(60), 0); self.assertIn("gpt", {c["ai"] for c in self.calls()}); self.assertFalse((self.ds[0] / ".trio/waits.json").exists()); self.at(self.ds[2], "run", "--rounds", "1")  # it holds for all, until the reset
 

@@ -189,7 +189,7 @@ function reserve(x, inline = false) {
     i.readOnly = true; note.replaceChildren(); mark.textContent = "% …";
     try {
       await api("/do", {do: "plan", ai: x.ai, keep: {[x.ai]: +i.value}});
-      i.defaultValue = i.value; mark.textContent = "% ✓"; delete unsaved[x.ai];
+      i.defaultValue = i.value; mark.textContent = "% ✓"; if (!inline) delete unsaved[x.ai];
       { const y = last.left.find(y => y.ai === x.ai); y.usual = +i.value; if (!y.until) y.keep = y.usual; }
       if (inline) close();
       look().catch(() => {});

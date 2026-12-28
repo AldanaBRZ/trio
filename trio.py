@@ -2298,15 +2298,23 @@ def exceptions():
     return out
 
 
-def allow(ai, name, rows=None, paid=False):
-    """paid: the credit covers the empty five hours, so that only the week is in question."""
+def same_window(a, b):
+    """Whether two reset times mean the same window. They can differ by some minutes from one reading to the next."""
+    return abs(a - b) < 3600 if a and b else not a and not b
+
+
+def allow(ai, name, rows=None, paid=False, **seen):
+    """paid: the credit covers the empty five hours, so that only the week is in question.
+    seen: resets=..., the window that the person was asked about. A yes does not carry over to a newer one."""
     if rows is None:
         rows = readings([ai]).get(ai, [])
     row = next((r for r in rows if r["name"] == name), None)
     empty = any(r["name"] in ("Week", "5-hour") and r["left"] is not None and not can_spend(r)
-                and not (paid and r["name"] == "5-hour") for r in rows)
+                and not (paid and r["name"] == "5-hour" and r["left"] == 0) for r in rows)
     if empty or not row or not can_spend(row) or row["resets"] and row["resets"] <= time.time():
         raise ValueError("This needs a current reading above 1%.")
+    if seen and not same_window(seen["resets"], row["resets"]):
+        raise ValueError("This limit has been reset since. Look at what is left now.")
     f = home() / "spend.json"
     with workspace_lock(f.with_suffix(".lock")):
         write_json(f, read_json(f, {}) | {f"{ai} {name}": {"resets": row["resets"], "at": time.time()}})
@@ -3841,12 +3849,15 @@ class Study:
 
     def budget(self):
         """Before a round: is enough left of every plan? If not, the person decides."""
-        low, f, once = [], self.meta / "waits.json", self.meta / "once.json"
+        low, f, once, lock = [], self.meta / "waits.json", self.meta / "once.json", self.meta / "once.lock"
         if not (self.meta / "open.json").exists() and self.state.pop("out", None):
             self.save()  # an AI was left out of the last round only
 
         def ready():
-            said = read_json(once, {})
+            with workspace_lock(lock):
+                said = read_json(once, {})
+            if said.get("round", self.state["round"]) != self.state["round"]:
+                said = {}  # left over from a run that was cut off
             out, on = [a for a in self.awake() if said.get(a) == "leave"], self.awake()
             out = out[:max(0, len(on) - 2)]  # two have to stay, also if both were left out at the same moment
             if out:
@@ -3880,8 +3891,9 @@ class Study:
         try:
             self.hold(ready, lambda: "waiting, because " + "; ".join(x["text"] for x in low))
         finally:
-            f.unlink(missing_ok=True)
-            once.unlink(missing_ok=True)  # the answer was for one round
+            with workspace_lock(lock):  # an answer that comes now finds no question any more
+                f.unlink(missing_ok=True)
+                once.unlink(missing_ok=True)  # the answer was for one round
 
     def rest_until(self, ai, error):
         """When to try this AI again after it failed."""
@@ -6114,7 +6126,7 @@ class Page:
                 card = bool(NEEDS_CARD.search(uses))
                 out.append((i.get("progress") or {}) | {"id": j["id"], "at": i["at"], "cpu": bool(i.get("cpu")), "about": self.view.test_name(e),
                                                        "memory": i.get("memory"), "uses_card": card if uses else None})
-        return out
+        return sorted(out, key=lambda x: x["cpu"])  # the page's title shows the first one: the card before the processor
 
     def ran(self, s, id, verified=None):
         """When an experiment ended, and in one sentence why it failed, if it did."""
@@ -6278,8 +6290,10 @@ class Page:
                 continue  # another limit of this AI is empty, so "use it" cannot help
             name, till = NAMES[x["ai"]], f" until {when(x['resets'])}" if x["resets"] else ""
             decision = self.about_low(s, x, on)
+            # Each answer says which window or round it was for, so that a late one cannot count for the next.
             actions = [{"label": w["name"], "ai": x["ai"], "row": x["row"]} | (
-                {"do": "spend"} if w["how"] == "until" else {"do": "once", "how": w["how"]}) for w in decision["ways"]]
+                {"do": "spend", "resets": x["resets"]} if w["how"] == "until" else
+                {"do": "once", "how": w["how"], "round": s.state["round"]}) for w in decision["ways"]]
             if actions:
                 out.append({"short": f"{name} is low. Choose if this round uses it." if can_spend(x) else f"Wait{till} or leave {name} out.",
                             "text": x["text"] + ", so this study waits" + till + "." + until(x | {"resets": None}, self.limits),
@@ -6498,20 +6512,31 @@ class Page:
         elif what == "switch" and q.get("ai") in AIS:
             s.switch(q["ai"], bool(q.get("on")))
         elif what in ("spend", "once") and q.get("ai") in AIS and (what == "spend" or q.get("how") in ("use", "leave")):
-            waits = self.waits(s)
-            if not any((x["ai"], x["row"]) == (q["ai"], q.get("row")) for x in waits):
-                raise ValueError("The study does not wait for that any more.")
-            if (what == "spend" or q["how"] == "use") and any(x["ai"] == q["ai"] and not can_spend(x) for x in waits):
-                raise ValueError("This needs a reading above 1%.")
+            def asked():
+                waits = self.waits(s)
+                if not any((x["ai"], x["row"]) == (q["ai"], q.get("row")) for x in waits):
+                    raise ValueError("The study does not wait for that any more.")
+                if (what == "spend" or q["how"] == "use") and any(x["ai"] == q["ai"] and not can_spend(x) for x in waits):
+                    raise ValueError("This needs a reading above 1%.")
+                return waits
             if what == "spend":
-                allow(q["ai"], q["row"], paid=any(x["ai"] == q["ai"] and x.get("credit") for x in waits))
+                waits, resets = asked(), q.get("resets", "")
+                if resets is not None and (isinstance(resets, bool) or not isinstance(resets, (int, float))):
+                    raise ValueError("Reload the page, then choose again.")
+                allow(q["ai"], q["row"], paid=any(x["ai"] == q["ai"] and x.get("credit") for x in waits), resets=resets)
             else:
                 f = s.meta / "once.json"
-                with workspace_lock(s.meta / "once.lock"):
+                with workspace_lock(s.meta / "once.lock"):  # the round takes and clears the answers under the same lock
+                    asked()
+                    now_ = read_json(s.meta / "state.json", s.state)["round"]
+                    if q.get("round") != now_:
+                        raise ValueError("That was for another round. Look at what this one asks.")
                     said = read_json(f, {})
+                    if said.get("round", now_) != now_:
+                        said = {}
                     if q["how"] == "leave" and not s.spare(q["ai"], [a for a, how in said.items() if how == "leave" and a != q["ai"]]):
                         raise ValueError("This round cannot do without it.")
-                    write_json(f, said | {q["ai"] if q["how"] == "leave" else f"{q['ai']} {q['row']}": q["how"]})
+                    write_json(f, said | {"round": now_} | {q["ai"] if q["how"] == "leave" else f"{q['ai']} {q['row']}": q["how"]})
         elif what == "byhand":
             byhand.take(s, ME, q)
         elif what == "byhand-set":

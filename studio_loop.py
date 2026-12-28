@@ -133,6 +133,7 @@ class FilmLoop:
         if d.get("since"):
             d["elapsed"] += max(0, now - d["since"])
             d["since"] = now
+            self.progress()  # so that the furthest point of the bar is on disk too
         write(self.path(d["id"], d["run"]), d)
 
     def control(self, q):

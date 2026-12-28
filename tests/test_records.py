@@ -458,6 +458,39 @@ class Records(unittest.TestCase):
         h.set_plan({"ai": "gpt", "keep": {"gpt": 20}, "was": 40})
         self.assertEqual(T.plan()["keep"]["gpt"], 20)
 
+    def test_yes_does_not_carry_over(self):
+        now = time.time()
+        old, new = now + 600, now + 7 * 86400
+        with self.assertRaisesRegex(ValueError, "reset since"):
+            T.allow("gpt", "Week", [row(100, "Week") | {"resets": new}], resets=old)
+        with self.assertRaisesRegex(ValueError, "reset since"):
+            T.allow("gpt", "Week", [row(100, "Week") | {"resets": new}], resets=None)
+        self.assertFalse((self.root / "spend.json").exists())
+        T.allow("gpt", "Week", [row(5, "Week") | {"resets": old + 60}], resets=old)
+        self.assertTrue((self.root / "spend.json").exists())
+        with self.assertRaises(ValueError):  # a little is left of the five hours, so the credit does not pay
+            T.allow("claude", "Week", [row(.5), row(5, "Week") | {"resets": new}], paid=True, resets=new)
+
+    def test_answer_is_for_one_round(self):
+        low = {"ai": "gpt", "row": "Week", "left": 5, "resets": None, "text": "Low"}
+        waits, once = self.s.meta / "waits.json", self.s.meta / "once.json"
+        q = {"do": "once", "ai": "gpt", "row": "Week", "how": "use"}
+        T.write_json(waits, [low])
+        now = self.s.state["round"]
+        for bad in ({}, {"round": now + 1}, {"round": now - 1}):
+            with self.assertRaisesRegex(ValueError, "another round"):
+                self.page.do(q | bad)
+        self.page.do(q | {"round": now})
+        self.assertEqual(T.read_json(once, {}), {"round": now, "gpt Week": "use"})
+        rows = {a: [row(5 if a == "gpt" else 60, "Week")] for a in T.AIS}
+        got = []
+        with mock.patch.object(T, "readings", return_value=rows), mock.patch.object(self.s, "hold", lambda ready, why: got.append(ready())):
+            self.s.budget()
+            self.assertRaises(ValueError, self.page.do, q | {"round": now})  # a second tap after the question is gone
+            T.write_json(once, {"round": now - 1, "gpt Week": "use"})
+            self.s.budget()
+        self.assertEqual(got, [True, False])
+
     def test_two_ais_always_stay(self):
         rows = {a: [row(60 if a == "claude" else 0)] for a in T.AIS}
         T.write_json(self.s.meta / "once.json", {"gpt": "leave", "gemini": "leave"})
