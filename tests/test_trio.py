@@ -3744,7 +3744,7 @@ with credit_link.ask("audit", "opus") as (data, check):
 
     def test_limits(self):
         look = lambda: {a["name"]: a["limits"] for a in json.loads(self.req("GET", "/look?from=-1")[1])["ais"]}
-        d = self.until(lambda: (x := look()) and all(v and v.get("rows") for v in x.values()) and x)
+        d = self.until(lambda: (x := look()) and all(v and v.get("rows") for v in x.values()) and x["gpt"].get("resets") and x)
         rows = lambda a: [(r["name"], r["left"] if r["left"] is None else round(r["left"])) for r in d[a]["rows"]]
         self.assertEqual(rows("claude"), [("5-hour", 70), ("Week", 60), ("Week, Fable", 25)])
         self.assertEqual(rows("gpt"), [("5-hour", None), ("Week", 30)]); self.assertEqual(d["gpt"]["balance"], 12000); self.assertEqual(d["gpt"]["resets"], {"count": 3, "expire": [1800050000, 1800100000, None]}); self.assertIsNone(d["claude"]["resets"])
@@ -4394,7 +4394,10 @@ class Many(Web):
         m, now = self.m, time.time(); u = m.home() / "usage.jsonl"; add = lambda t, w: u.open("a").write(json.dumps({"t": t, "week": {"gemini": w}, "drops": {"gemini": 3 * w}}) + "\n")
         for w in (8, 9, 8): add(now - 500, w)
         self.assertEqual((m.took("gemini", "week", m.usage()), m.usual_drop("gemini")), ([8, 8, 9], 24)); f = m.home() / "limits.json"
-        def old(left, resets): (m.home() / "renewed.json").unlink(missing_ok=True); f.write_text(json.dumps({"gemini": {"tried": 1, "at": 1, "rows": [{"name": "Week", "left": left, "resets": resets}]}})); left = next(r["left"] for r in m.readings(["gemini"])["gemini"] if r["name"] == "Week"); return left, (m.home() / "renewed.json").exists()
+        def old(left, resets):
+            with m.workspace_lock(f.with_suffix(".lock")):  # the page reads and saves at the same time
+                (m.home() / "renewed.json").unlink(missing_ok=True); f.write_text(json.dumps({"gemini": {"tried": 1, "at": 1, "rows": [{"name": "Week", "left": left, "resets": resets}]}}))
+            left = next(r["left"] for r in m.readings(["gemini"])["gemini"] if r["name"] == "Week"); return left, (m.home() / "renewed.json").exists()
         left = old(1, now + 9000)[0]; self.assertTrue(old(left - 10, now + 9000)[1]); self.assertFalse(old(left - 3, now + 9000)[1]); self.assertFalse(old(left - 10, now - 5)[1])  # it only started its new week
         old(left - 10, now + 9000); self.assertEqual(m.usual_drop("gemini"), 24); add(time.time() + 1, 2); self.assertEqual((m.took("gemini", "week", m.usage()), m.usual_drop("gemini")), ([2], 6))
 

@@ -475,6 +475,17 @@ class Records(unittest.TestCase):
         self.assertFalse(self.s.exhausted({"claude": rows}))
         rows = T.current_rows(T.save_limits({"claude": {"tried": now + 1, "failed": False, "rows": [zero, week]}})["claude"])
         self.assertTrue(self.s.exhausted({"claude": rows}))
+        # Two reports that began at the same moment are still two reports.
+        f.unlink()
+        for part in ([zero], [week]):
+            got = T.save_limits({"claude": {"tried": now, "failed": False, "rows": part}})["claude"]
+        self.assertFalse(self.s.exhausted({"claude": T.current_rows(got)}))
+        # The hour of the old number ends between two reports: the week stays readable.
+        T.write_json(f, {"claude": {"tried": now - 3599, "at": now - 3599, "rows": [zero, week]}})
+        got = T.save_limits({"claude": {"tried": now, "failed": False, "rows": [week]}})["claude"]
+        for later, five in ((0, 0), (2, None), (3000, None)):
+            self.assertEqual({r["name"]: r["left"] for r in T.current_rows(got, now + later)}, {"5-hour": five, "Week": 60})
+        self.assertEqual(T.current_rows(got, now + 3601), [])
 
     def test_waiting_study_always_gives_up_its_turn(self):
         line = self.s.line = mock.Mock(held=True)

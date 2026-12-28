@@ -2206,40 +2206,41 @@ def save_limits(found):
                 rows[name] = r | {"resets": r["resets"] if isinstance(r["resets"], (int, float)) else None}
                 if r["left"] is not None:
                     times[name] = start
-            week = any(r["name"] == "Week" and r["left"] is not None for r in fresh)
-            if latest and week and "5-hour" in times and start - times["5-hour"] >= 3600:
-                # The week is reported, the five hours have not been for an hour: that limit may be gone. Forget its old number.
-                rows["5-hour"], _ = {"name": "5-hour", "left": None, "resets": None}, times.pop("5-hour")
             merged = {"rows": list(rows.values()), "windows": times}
             if not latest:
                 # A late result can still be the newest reading of one window.
                 known[a] = prev | merged
                 continue
             current = any(r["name"] in ("5-hour", "Week") and r["left"] is not None for r in fresh)
-            stale = any(start - times[k] >= 3600 for k in ("5-hour", "Week") if k in rows and rows[k]["left"] is not None)
+            stale = not current_rows(merged | {"at": start}, start)
             if not current or stale:
                 failures = prev.get("failures", 0) + 1
                 again = time.time() + min(300, 15 * 2 ** min(5, failures - 1))
                 # Older programs test the age of 'at' before using 'rows'.
                 known[a] = merged | {"tried": start, "at": 0, "failures": failures, "again": again}
                 continue
-            known[a] = merged | {"tried": start, "at": start}
+            known[a] = merged | {"tried": start, "at": start, "last": [r["name"] for r in fresh if r["left"] is not None]}
             if a == "gpt" and got.get("balance") is not None:
                 known[a]["balance"] = got["balance"]
         write_json(f, known)
         return known
 
 
-def current_rows(x):
+def current_rows(x, now_=None):
     """Never use yesterday's remaining capacity after a failed or partial refresh."""
-    if x.get("failed") or x.get("failures") or time.time() - (x.get("at") or 0) >= 3600:
+    now_ = now_ or time.time()
+    if x.get("failed") or x.get("failures") or now_ - (x.get("at") or 0) >= 3600:
         return []
     rows = x.get("rows") or []
     age = lambda r: x.get("windows", {}).get(r["name"], x.get("at") or 0)
+    known = lambda name: next((r for r in rows if r["name"] == name and r["left"] is not None), None)
+    if (week := known("Week")) and now_ - age(week) < 3600 and (five := known("5-hour")) and now_ - age(five) >= 3600:
+        # The week is reported, the five hours have not been for an hour: that limit may be gone. Forget its old number.
+        rows = [r | {"left": None, "resets": None} if r is five else r for r in rows]
     times = [age(r) for r in rows if r["left"] is not None and r["name"] in ("5-hour", "Week")]
-    if not times or time.time() - min(times) >= 3600:
+    if not times or now_ - min(times) >= 3600:
         return []
-    return [r | {"old": True} if r["left"] is not None and age(r) < x["at"] else r for r in rows]  # old: not in the last report
+    return [r | {"old": True} if r["left"] is not None and (age(r) < x["at"] or r["name"] not in x.get("last", [r["name"]])) else r for r in rows]  # old: not in the last report
 
 
 def readings(ais, age=300):
