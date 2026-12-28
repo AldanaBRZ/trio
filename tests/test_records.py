@@ -486,6 +486,11 @@ class Records(unittest.TestCase):
         for later, five in ((0, 0), (2, None), (3000, None)):
             self.assertEqual({r["name"]: r["left"] for r in T.current_rows(got, now + later)}, {"5-hour": five, "Week": 60})
         self.assertEqual(T.current_rows(got, now + 3601), [])
+        # The page shows the same as the rounds go by.
+        T.write_json(f, {"claude": got | {"tried": now - 2, "at": now - 2, "again": now + 60, "windows": {"Week": now - 2, "5-hour": now - 3601}}})
+        lim = T.Limits()
+        lim.refresh("claude")
+        self.assertEqual({r["name"]: r["left"] for r in lim.last["claude"]["rows"]}, {"5-hour": None, "Week": 60})
 
     def test_waiting_study_always_gives_up_its_turn(self):
         line = self.s.line = mock.Mock(held=True)
