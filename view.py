@@ -860,7 +860,7 @@ def test_name(e):
     return cut(re.split(r"(?<=[.?!])\s", " ".join(long.split()))[0], 200) or "This test"  # its first sentence
 
 
-def experiment(handed_in, script, about):
+def experiment(handed_in, script, about, on=None):
     """What the person needs to decide on an experiment. Without the short fields it is the start
     of the script's own description, and nothing is made up for the rest."""
     mine = entry(handed_in, script)
@@ -876,7 +876,7 @@ def experiment(handed_in, script, about):
             out["outcomes"].append({"text": t, "name": few(x.get("name"), 6)})
     out["full"] = all(out.values()) and len(out["outcomes"]) == len(said)
     out["asks"], out["internet"], out["reads"] = asks(mine), net or ("It does not say what for." if mine.get("internet") else ""), more if isinstance(more, list) else []
-    out["reading"] = readers.about(mine.get("reading"), {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini"})
+    out["reading"] = readers.about(mine.get("reading"), {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini"}, on)
     if not out["what"]:
         text, line = re.sub(r"\A[A-Z ,]{8,}:?\n|\*\*|`", "", about), ""
         text = " ".join(text.split("\n\n")[0].split())

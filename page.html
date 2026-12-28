@@ -944,6 +944,7 @@ function approval(j, yes, no, box) {
   const li = xs => el("ul", null, "", ...xs), top = brief(j)[0], faultsOf = () => li(j.known.map(f => el("li", null, "", f.text, ...(f.when ? [el("small", " Matters when: " + f.when)] : []), ...(f.aside ? [el("small", " (from a round that was set aside, not checked again)")] : []))));
   const means = all.length && all.some(x => !know.includes(x)) ? fold("What the result would mean", all.length, li(all.map(x => el("li", x)))) : null, see = el("button", `See the ${all.length} possible results`, "quiet"); see.onclick = () => { means.open = true; means.scrollIntoView({block: "center"}); means.querySelector("summary").focus({preventScroll: true}); };
   return el("section", null, "sum deal", el("h2", title), ...(j.first ? [el("p", null, "", el("span", "First look, checked by one AI. Not proof.", "pill mid"), )] : []), ...(j.first && j.known.length ? [fold(`${count(j.known.length, "known fault")} in its script could affect the result`, 0, faultsOf())] : []), ...(why && !late ? [el("p", why)] : []), el("p", line, "says"),
+    ...(k.loading ? [el("p", k.loading)] : []),
     ...(k.reading ? [el("p", k.reading)] : []),
     el("div", null, "two", choice2(yes, "It starts on your PC now."), choice2(no, "The study goes on without this answer.")), box,
     three([["How long", [time]], ["What it uses", uses], ["What you'll know after it", know.length ? know : all.length ? [see] : ["The AIs did not say"]]]),

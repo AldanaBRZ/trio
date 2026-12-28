@@ -130,7 +130,7 @@ def write(path, data):
     tmp = path.with_suffix("." + secrets.token_hex(8) + ".tmp")
     try:
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(path)
+        temporary.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

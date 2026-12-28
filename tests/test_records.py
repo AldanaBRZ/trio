@@ -10,6 +10,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import temporary
+import studio
 import trio as T
 import view
 
@@ -85,13 +86,67 @@ class Records(unittest.TestCase):
             if path == f:
                 seen.append(("read", T.locked(lock)))
             return read(path, *args, **kw)
-        def check_write(path, *args):
+        def check_write(path, *args, **kw):
             if path == f:
                 seen.append(("write", T.locked(lock)))
-            return write(path, *args)
+            return write(path, *args, **kw)
         with mock.patch.object(Path, "read_text", check_read), mock.patch.object(T, "write_text", check_write):
             edit()
         self.assertEqual(seen, [("read", True), ("write", True)])
+
+    def test_windows_drive(self):
+        mounts = self.root / "self/mountinfo"
+        mounts.parent.mkdir()
+        target = self.root / "data.json"
+        dev = self.root.stat().st_dev
+        device = f"{os.major(dev)}:{os.minor(dev)}"
+        with mock.patch.multiple(T.memory, PROC=self.root, wsl=lambda: True):
+            self.assertFalse(temporary.windows_drive(target))
+            for fs, windows in (("9p C: rw,aname=drvfs;path=C:", True), ("drvfs D: rw", True),
+                                ("ext4 /dev/test rw", False), ("9p shared rw", False)):
+                mounts.write_text(f"1 0 99:99 / /mnt/c rw - drvfs C: rw\n2 1 {device} / /other rw - {fs}\n")
+                self.assertEqual(temporary.windows_drive(target), windows)
+
+    def test_windows_replace(self):
+        path, replace = self.root / "answer.json", Path.replace
+        for write in (studio.write, T.write_json):
+            with self.subTest(writer=write):
+                path.write_text("{}")
+                tried = []
+                def busy(tmp, target):
+                    self.assertEqual(target.read_text(), "{}")
+                    self.assertEqual(json.loads(tmp.read_text()), {"answer": "blue"})
+                    tried.append(tmp)
+                    if len(tried) < 3:
+                        raise PermissionError
+                    return replace(tmp, target)
+                with mock.patch.object(temporary, "windows_drive", return_value=True), \
+                        mock.patch.object(Path, "replace", busy), mock.patch.object(time, "sleep") as sleep:
+                    write(path, {"answer": "blue"})
+                self.assertEqual((len(set(tried)), sleep.call_count), (1, 2))
+                self.assertEqual(T.read_json(path), {"answer": "blue"})
+                self.assertFalse(tried[0].exists())
+
+    def test_replace_stops(self):
+        path = self.root / "record.json"
+        path.write_text("{}")
+        for write in (studio.write, T.write_json):
+            for windows, error in ((True, PermissionError), (False, PermissionError), (True, FileNotFoundError)):
+                with self.subTest(writer=write, windows=windows, error=error):
+                    delays = []
+                    with mock.patch.object(temporary, "windows_drive", return_value=windows), \
+                            mock.patch.object(Path, "replace", side_effect=error) as replace, \
+                            mock.patch.object(time, "monotonic", lambda: sum(delays)), mock.patch.object(time, "sleep", delays.append):
+                        self.assertRaises(error, write, path, {"new": 1})
+                    self.assertEqual(path.read_text(), "{}")
+                    if windows and error is PermissionError:
+                        self.assertAlmostEqual(sum(delays), 1)
+                        self.assertLessEqual(max(delays), .1)
+                    else:
+                        replace.assert_called_once()
+                        self.assertFalse(delays)
+                    if write == studio.write:
+                        self.assertFalse(list(self.root.glob("*.tmp")))
 
     def test_option_lock(self):
         self.check_locked(self.s.meta / "config.toml", lambda: self.s.set_option("discuss", False))
@@ -172,6 +227,72 @@ class Records(unittest.TestCase):
         s.take_in(s.state["jobs"][0], info)
         self.assertEqual((new / "LOG.md").read_text().count("## Experiment r1-seed:"), 1)
         self.assertEqual((s.head(), T.Study(new).state["jobs"][0]["status"]), (head, "finished"))
+
+    def waiting_job(self, **fields):
+        job = {"id": "r1-count", "script": "jobs/count.sh", "commit": "abc", "status": "waiting"}
+        self.s.state["jobs"] = [job]
+        self.s.save()
+        (self.s.meta / "rounds").mkdir()
+        entry = {"script": job["script"], **fields}
+        T.write_json(self.s.meta / "rounds/001.json", {"round": 1, "summary": {"experiments": [entry]}, "audits": [], "passed": True})
+        self.enterContext(mock.patch.object(self.page.limits, "refresh"))
+        self.enterContext(mock.patch.object(T.Study, "git", return_value=""))
+        return job
+
+    def test_loading_hint(self):
+        # Scale the model and free memory down together.
+        model = self.root / "tiny model.gguf"
+        model.write_bytes(b"x" * 9000)
+        self.enterContext(mock.patch.object(T.memory, "LARGE", 1000))
+        job = self.waiting_job(uses=f'GPU, 30 GB, "{model}"')
+        self.enterContext(mock.patch.dict(T.MEMORY, at=time.time(), gb=1000 / 1e9))
+        def card():
+            return self.page.look(-1)["jobs"][0]["card"].get("loading", "")
+        with mock.patch.object(T, "free_memory", side_effect=AssertionError("waited on the page")), \
+                mock.patch.object(T.threading, "Thread") as thread:
+            hint = card()
+            self.assertIn("10 minutes", hint)
+            for gb in (None, 8500 / 1e9, 9000 / 1e9, 12000 / 1e9):
+                T.MEMORY["gb"] = gb
+                self.assertFalse(card())
+            thread.assert_not_called()
+            T.MEMORY.update(at=time.time() - 61, gb=1000 / 1e9)
+            self.assertFalse(card())
+            thread.return_value.start.assert_called_once()
+        info = self.run_waiting_job(job)
+        self.assertEqual((self.s.job_output(job["id"], info) / "output.log").read_text().splitlines(), [hint])
+
+    def run_waiting_job(self, job, replies=0):
+        def launch(*args, stdout, **kwargs):
+            if replies:
+                out = Path(stdout.name).parent / self.reading["file"]
+                out.write_text("".join(json.dumps({"id": i, "text": "sky"}) + "\n" for i in range(replies)))
+            return mock.Mock(pid=1234, wait=lambda **kw: 0)
+        with mock.patch.object(T, "FEED", None), mock.patch.object(T, "free_memory", return_value=1000 / 1e9), \
+                mock.patch.object(T, "card_in_use", return_value=""), mock.patch.object(T, "card_unseen", return_value=""), \
+                mock.patch.object(T, "surroundings", return_value=({}, True)), mock.patch.object(self.s, "copy", return_value=self.d), \
+                mock.patch.object(T.memory, "wsl", return_value=False), mock.patch.object(T.os, "killpg"), \
+                mock.patch.object(T, "shielded"), mock.patch.object(self.s, "busy", return_value=True), \
+                mock.patch.object(T.subprocess, "Popen", side_effect=launch) as run:
+            self.s.run_job(job, self.s.approval(job)["request"])
+            run.assert_called_once()
+        info = self.s.job_now(job["id"])
+        self.assertEqual(info["status"], "finished")
+        return info
+
+    def test_only_named_model_files(self):
+        self.enterContext(mock.patch.object(T.memory, "LARGE", 1000))
+        model, data = self.root / "one.safetensors", self.root / "answers.json"
+        data.write_bytes(b"x" * 12000)
+        with mock.patch.object(T, "free_memory", return_value=1000 / 1e9) as free:
+            entry = {"reads": [str(model), str(data), str(self.root)], "uses": "A 9 GB model"}
+            self.assertFalse(T.loading_hint(entry, self.d))
+            model.write_bytes(b"x" * 9000)
+            self.assertFalse(T.loading_hint(entry | {"reads": [str(self.root)]}, self.d))
+            free.assert_not_called()
+            self.assertTrue(T.loading_hint(entry, self.d))
+            free.return_value = None
+            self.assertFalse(T.loading_hint(entry, self.d))
 
     def test_processor_line(self):
         # A made-up cgroup. Never touch the machine's controllers, drivers or programs.
@@ -700,6 +821,52 @@ class Records(unittest.TestCase):
                 mock.patch.object(T.precheck, "run_tests", return_value=[]):
             report = T.precheck.look(T, self.s, "base", "ink", {"experiments": [entry]})
         self.assertIn("switched on", str(report["block"]))
+
+    def test_readers_on_the_card_and_after_approval(self):
+        job = self.waiting_job(reading=self.reading | {"readers": ["Claude", "GPT"]})
+        def card():
+            return self.page.look(-1)["jobs"][0]["card"]["reading"]
+        self.assertIn("Claude and GPT", card())
+        self.s.switch("claude", False)
+        line = card()
+        self.assertIn("Only GPT", line)
+        self.assertIn("wait", line)
+        self.assertIn(self.reading["question"], line)
+        self.assertNotRegex(line, "Claude|Gemini")
+        self.s.switch("gpt", False)
+        self.assertIn("Neither reader", card())
+        self.assertNotRegex(card(), "Claude|GPT|Gemini")
+        self.s.switch("gpt", True)
+        info = self.run_waiting_job(job, replies=1)
+        self.s.take_in(job, info)
+        # Even if the round changes after approval, Gemini was never asked.
+        rec = self.s.job_record(job)
+        rec["summary"]["experiments"][0]["reading"]["readers"] = ["gemini", "gpt"]
+        T.write_json(self.s.meta / "rounds/001.json", rec)
+        s = T.Study(self.d)
+        with mock.patch.object(s, "one_reading", return_value=({"0": "blue"}, "made-up")) as ask, \
+                mock.patch.object(T, "too_low", return_value=[]), mock.patch.object(T.time, "sleep", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                s.read_replies()
+            ask.assert_not_called()
+            self.assertIn("Claude is switched off", T.say.call_args.args[0])
+            s.switch("claude", True)
+            s.read_replies()
+            self.assertCountEqual([c.args[0] for c in ask.call_args_list], ["claude", "gpt"])
+
+    def test_switch_between_reader_batches(self):
+        job = self.waiting_job(reading=self.reading | {"most": 25, "readers": ["claude", "gpt"]})
+        self.s.take_in(job, self.run_waiting_job(job, replies=25))
+        def first(ai, plan, ids, texts):
+            self.s.switch("gpt", False)
+            return dict.fromkeys(ids, "blue"), "made-up"
+        with mock.patch.object(self.s, "one_reading", side_effect=first) as ask, \
+                mock.patch.object(self.s, "each", lambda ais, fn: [fn(a) for a in ais]), \
+                mock.patch.object(T, "too_low", return_value=[]), mock.patch.object(T.time, "sleep", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                self.s.read_replies()
+            ask.assert_called_once()
+            self.assertIn("GPT is switched off", T.say.call_args.args[0])
 
     def test_approved_readers(self):
         j = {"id": "r1-clue", "status": "finished", "script": "jobs/clue.sh", "files": {"results/r1-clue/ideas.jsonl": "ok"}}

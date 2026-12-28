@@ -76,14 +76,24 @@ def requests(n):
     return -(-n // EACH)
 
 
-def about(x, names):
+def about(x, names, on=None):
     """What the person reads before approving."""
     p, bad = plan(x)
     if not p:
         return "It asks for a reading by two AIs that cannot take place." if bad else ""
-    n, (a, b) = requests(p["most"]), (names[r] for r in p.get("readers", ORIGINAL))
-    return (f"After it has run, {a} and {b} each read up to {p['most']} of its replies, separately, and answer: \"{p['question']}\" "
-            f"({' / '.join(p['answers'])}). That takes up to {2 * n} requests: {n} from your plan for {a} and {n} from your plan for {b}. "
+    # Never choose again from today's switches. Older cards always asked for ORIGINAL.
+    ready = [names[a] for a in p.get("readers", ORIGINAL) if on is None or a in on]
+    n = requests(p["most"])
+    if len(ready) == 2:
+        a, b = ready
+        who = f"After it has run, {a} and {b}"
+        cost = f"{n} from your plan for {a} and {n} from your plan for {b}"
+    else:
+        now = f"Only {ready[0]} is switched on" if ready else "Neither reader is switched on"
+        who = f"{now} for this reading. It will wait until both requested readers are on. Then they"
+        cost = f"{n} from each reader's plan"
+    return (f"{who} each read up to {p['most']} of its replies, separately, and answer: \"{p['question']}\" "
+            f"({' / '.join(p['answers'])}). That takes up to {2 * n} requests: {cost}. "
             f"A request without a usable answer is sent again, at most {TRIES - 1} times. Where the two differ, the reply stays \"{OPEN}\". "
             "The result says that it was read by AIs.")
 

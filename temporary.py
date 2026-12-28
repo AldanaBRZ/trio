@@ -11,6 +11,8 @@ import stat
 import tempfile
 import time
 
+import memory
+
 ROOT = Path(__file__).resolve().parent
 TEST_HOME = ROOT / "tests/.trio"
 MARKER = ".trio-owner"
@@ -18,6 +20,36 @@ DAY = 86400
 DIRECTORY = os.O_DIRECTORY | os.O_NOFOLLOW
 FILE = os.O_NOFOLLOW | os.O_NONBLOCK
 WARNING = "Trio could not verify some temporary files and left them alone."
+
+
+def windows_drive(path):
+    """Match the destination directory's device, including drives mounted away from /mnt."""
+    if memory.wsl():
+        with contextlib.suppress(OSError, ValueError):
+            dev = path.parent.stat().st_dev
+            device = f"{os.major(dev)}:{os.minor(dev)}"
+            for line in (memory.PROC / "self/mountinfo").read_text(errors="replace").splitlines():
+                mount, _, fs = line.partition(" - ")
+                if mount.split()[2:3] == [device]:
+                    return fs.startswith("drvfs ") or fs.startswith("9p ") and "aname=drvfs" in fs
+    return False
+
+
+def replace(tmp, path):
+    """Windows can deny a replacement while another program has the old file open."""
+    end = None
+    for attempt in range(21):
+        try:
+            return tmp.replace(path)
+        except PermissionError:
+            if end is None:
+                if not windows_drive(path):
+                    raise
+                end = time.monotonic() + 1
+            left = end - time.monotonic()
+            if left <= 0 or attempt == 20:
+                raise
+            time.sleep(min(.05, left))
 
 
 def home_path():

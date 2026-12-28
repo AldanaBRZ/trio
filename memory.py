@@ -53,6 +53,20 @@ def named(entry, folder):
                 yield folder / Path(quoted or plain.rstrip(",.)")).expanduser()
 
 
+def model_size(entry, folder):
+    """Bytes in the largest named model, without adding up files that may load in turn."""
+    size = 0
+    for p in named(entry, folder):
+        if p.suffix.lower() not in (".gguf", ".ggml", ".safetensors", ".onnx", ".pt", ".pth", ".ckpt") and not (
+                p.suffix.lower() == ".bin" and "model" in p.stem.lower()):
+            continue
+        with contextlib.suppress(OSError, ValueError):
+            s = p.stat()
+            if stat.S_ISREG(s.st_mode) and s.st_size > LARGE:
+                size = max(size, s.st_size)
+    return size
+
+
 def processes(pid):
     """Follow children of the script, including those started by a worker thread."""
     todo, seen = [PROC / str(pid)], set()

@@ -1599,14 +1599,17 @@ def home():
     return d
 
 
-def write_text(f, text, folder=None):
+def write_text(f, text, folder=None, *, retry=False):
     tmp = (folder or f.parent) / f"{f.name}.{os.getpid()}.{threading.get_ident()}.tmp"
     tmp.write_text(text)
-    tmp.replace(f)
+    if retry:
+        temporary.replace(tmp, f)
+    else:
+        tmp.replace(f)
 
 
 def write_json(f, data):
-    write_text(f, json.dumps(data, indent=1))
+    write_text(f, json.dumps(data, indent=1), retry=True)
 
 
 def read_json(f, other=None):
@@ -2113,11 +2116,13 @@ def room(ais, running=1, main_next=False, what=""):
 
 
 CROWD, FREE = 4, 3  # up to so many studies need no look at this PC; more only with so many GB of memory free
+MEMORY = {"at": 0, "gb": None}
+MEMORY_AGE = 60
 
 
-def free_memory(seen={"at": 0, "gb": None}, fresh=False):
+def free_memory(seen=MEMORY, fresh=False):
     """GB of memory that this PC has free: what Windows says, else Linux. None if it cannot be read."""
-    if fresh or time.time() > seen["at"] + 60:
+    if fresh or time.time() > seen["at"] + MEMORY_AGE:
         seen.update(at=time.time(), gb=None)
         with contextlib.suppress(OSError, ValueError, StopIteration, subprocess.SubprocessError):
             if exe := shutil.which("powershell.exe"):  # Linux in Windows sees only its own part
@@ -2127,6 +2132,19 @@ def free_memory(seen={"at": 0, "gb": None}, fresh=False):
             else:
                 seen["gb"] = int(next(x for x in Path("/proc/meminfo").read_text().splitlines() if x.startswith("MemAvailable")).split()[1]) / 1e6
     return seen["gb"]
+
+
+def loading_hint(asked, folder, *, preview=False):
+    """The page can use the last minute's reading, but must never wait for PowerShell."""
+    with contextlib.suppress(OSError, ValueError, RuntimeError):
+        if size := memory.model_size(asked, folder):
+            if preview and time.time() > MEMORY["at"] + MEMORY_AGE:
+                threading.Thread(target=free_memory, daemon=True).start()
+                return ""
+            gb = MEMORY["gb"] if preview else free_memory()
+            if gb is not None and 0 <= gb < .8 * size / 1e9:
+                return "Loading the model may take 10 minutes longer with little memory free, so try closing large programs."
+    return ""
 
 
 def crowded(running):
@@ -4908,7 +4926,8 @@ class Study:
             lock.close()
             sys.exit(f"{id} has already started")
         attempt = secrets.token_hex(16)
-        info = {"status": "waiting", "attempt": attempt}
+        # A later edit to the round must not choose different readers for these replies.
+        info = {"status": "waiting", "attempt": attempt, "approved_reading": readers.plan(asked.get("reading"))[0]}
         out, go = self.job_output(id, info), d / f"{id}.go"
         go.unlink(missing_ok=True)
         lock.truncate(0)
@@ -4971,6 +4990,8 @@ class Study:
                 # The WSL cache watcher tracks the card and the last experiment that used it.
                 watch = contextlib.nullcontext() if cpu else memory.experiment(ME, self.meta, folder, asked)
                 with open(out / "output.log", "w") as f, watch as cache:
+                    if hint := loading_hint(asked, folder):
+                        print(hint, file=f, flush=True)
                     start = time.time()
                     p = subprocess.Popen(cmd, cwd=folder, env=env, stdout=f,
                                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -5067,10 +5088,15 @@ class Study:
     def completed(self, j):
         return j["status"] == "finished" or self.no_answer(j)
 
+    def reading_plan(self, j):
+        if "approved_reading" in j:
+            return readers.plan(j["approved_reading"])[0]
+        return readers.plan(self.handed_in(j).get("reading"))[0]  # earlier approvals
+
     def read_replies(self):
         """What two AIs have to read of the experiments that have ended, before the AIs plan with it."""
         for j in self.state["jobs"]:
-            if self.completed(j) and not j.get("reading") and (p := readers.plan(self.handed_in(j).get("reading"))[0]):
+            if self.completed(j) and not j.get("reading") and (p := self.reading_plan(j)):
                 self.read_job(j, p)
 
     def put_in_words(self):
@@ -5120,7 +5146,7 @@ class Study:
 
         def read(a):
             for n, ids in left(a):
-                if now_["sent"][a].get(n, 0) >= readers.TRIES:
+                if any(self.is_off(r) for r in pair) or now_["sent"][a].get(n, 0) >= readers.TRIES:
                     return
                 with guard:
                     now_["sent"][a][n] = now_["sent"][a].get(n, 0) + 1
@@ -5138,12 +5164,15 @@ class Study:
                         now_["got"][a].update(got)
                         now_["models"][a] = model
                     write_json(f, now_)
-        say(f"experiment {id}: {' and '.join(both)} read {len(texts)} replies, separately")
+        announced = False
         while any(left(a) for a in pair):
             self.check_stop()
             if spent():
                 return failed(f"{NAMES[spent()[0]]} gave no usable answer in {readers.TRIES} tries, and one reader alone is not enough.")
             self.hold(lambda: not self.cannot_read(pair), lambda: f"experiment {id}: two AIs have to read its replies. Waiting, because {self.cannot_read(pair)}")
+            if not announced:
+                say(f"experiment {id}: {' and '.join(both)} read {len(texts)} replies, separately")
+                announced = True
             self.each([a for a in pair if left(a)], read)
         self.keep_reading(j, readers.compare(p, {a: now_["got"][a] for a in pair}, long, over, NAMES, now_["models"],
                                              sum(sum(x.values()) for x in now_["sent"].values())))
@@ -5154,6 +5183,9 @@ class Study:
         with temporary.directory(area="reading") as t:
             (Path(t) / "_trio").mkdir()
             own, private = str(Path(t).resolve()), [str(self.dir), str(home()), str(home().parent), str(studies_folder())]
+            pair = p.get("readers", readers.ORIGINAL)
+            if ai not in pair or any(self.is_off(r) for r in pair):
+                raise SwitchedOff("Both approved readers must be switched on.")
             try:
                 out = ask_ai(ai, cfg, Path(t), readers.task(p, [texts[i] for i in ids]), "readings", self.cfg["loop"]["step_minutes"],
                              lambda _: ("off", "") if self.is_off(ai) else None, used, rules=readers.RULES,
@@ -5251,6 +5283,8 @@ class Study:
                 with contextlib.suppress(OSError):
                     out.parent.rmdir()
         j["status"], j["files"] = info["status"], info["files"]
+        if "approved_reading" in info:
+            j["approved_reading"] = info["approved_reading"]
         if self.job_record(j).get("rules", 1) >= 2 and (to / "run.json").is_file():
             j["ended"] = (to / "run.json").stat().st_mtime
         none = self.no_answer(j)
@@ -5790,6 +5824,7 @@ class Page:
             self.limits.refresh(a, 20 if ended else 300)
         s.card_rounds = self.rounds(s)
         runs, roles = s.active_jobs(), self.roles(s)
+        on = [a for a in AIS if not s.is_off(a)]
         jobs, waiting = [], [(j, i) for j, i in runs] + [(j, None) for j in s.waiting()]
         for j, i in waiting:
             shown = {"id": j["id"], "name": roles[j["id"]]["name"], "script": j["script"],
@@ -5809,11 +5844,13 @@ class Page:
             text = s.git("show", f"{j['commit']}:{j['script']}")
             about = re.match(r"(?:#!.*\n)?\s*((?:#.*\n?)+)", text)
             words = re.sub(r"(?m)^#+ ?", "", about[1]).strip() if about else ""
-            card = self.view.experiment([asked], j["script"], words)
+            card = self.view.experiment([asked], j["script"], words, on)
             card.pop("reads")
             card["can"], card["cannot"] = approval["can"], approval["cannot"]
             card["time"] = str(asked.get("time") or "")
             card["uses"] = str(asked.get("uses") or "")
+            if not i and (hint := loading_hint(asked, s.dir, preview=True)):
+                card["loading"] = hint
             if cpu := approval.get("cpu"):
                 card["cpu"] = f"No GPU devices. Limited to {cpu['cores']:g} CPU cores and {cpu['bytes'] / 2**20:g} MiB of memory."
             r = self.checks(rec["audits"][-1] if rec["audits"] else {}) | {"round": rec["round"], "accepted": rec.get("accepted")}
@@ -5823,7 +5860,6 @@ class Page:
                          "rule": precheck.copied(asked, lambda f: s.git("show", f"{j['commit']}:{f}") if s.git("ls-tree", j["commit"], "--", f) else ""),
                          "most": in_words(most), "decision": None if i else self.about_job(s, card, r, in_words(most)),
                          "audits": r["audits"], "files": s.git("show", "--stat", "--format=", j["commit"])})
-        on = [a for a in AIS if not s.is_off(a)]
         rest = {a: max(0, round((s.state["rest"].get(a, 0) - time.time()) / 60))
                 if not (s.meta / f"wake-{a}").exists() else 0 for a in AIS}
         story = self.follow(feed_file)
@@ -6276,8 +6312,7 @@ class Page:
         for j in s.state["jobs"] if off else []:
             if j.get("script") and not j.get("reading") and (s.completed(j) or
                     j["status"] in ("waiting", "running") and s.declined(j["id"]) is None):
-                p, _ = readers.plan(s.handed_in(j).get("reading"))
-                if p:
+                if p := s.reading_plan(j):
                     for a in p.get("readers", readers.ORIGINAL):
                         if a in off:
                             text = f"{NAMES[a]} is switched off. Switch it on to read replies for {j['id']}. Both named readers are needed."
@@ -8117,7 +8152,8 @@ def main():
             state = ("declined" if s.declined(j["id"]) is not None else
                      "running" if i.get("live") else UNCLEAR if s.no_answer(j) else j["status"])
             print(f"{state:9} {j['id']}  {j['script']} at {j['commit'][:8]}")
-            if about := readers.about(s.handed_in(j).get("reading"), NAMES):
+            on = [a for a in AIS if not s.is_off(a)] if state == "waiting" else None
+            if about := readers.about(s.handed_in(j).get("reading"), NAMES, on):
                 print(about)
     elif a.cmd == "status":
         print(f"{s.state['round']} rounds done, {len(s.waiting())} experiments waiting")
