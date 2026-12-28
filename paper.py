@@ -173,7 +173,7 @@ def entries(path, text):
         if not isinstance(rows, list):
             rows = [rows]
     elif path.endswith(".jsonl"):
-        rows = list(jsonl.values(text.splitlines()))
+        rows = list(jsonl.values(text.split("\n")))
     elif path.endswith((".csv", ".tsv")):
         rows = list(csv.reader(text.splitlines(), delimiter="," if path.endswith(".csv") else "\t", strict=True))
         if rows and any(x.lower() in ("id", "text", "question", "prompt", "answer", "label") for x in rows[0]):

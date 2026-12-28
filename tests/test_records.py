@@ -498,6 +498,11 @@ class Records(unittest.TestCase):
         self.assertIn("GPT and Claude", card["reading"])
         self.assertIn("GPT and Gemini", T.readers.about(self.reading, T.NAMES))
 
+    def test_rare_line_breaks_stay_inside_a_reply(self):
+        said = "one\u2028two\u2029three\x85four\x0bfive"
+        text = "".join(json.dumps({"id": i, "text": said}, ensure_ascii=False) + end for i, end in (("a", "\r\n"), ("b", "\n")))
+        self.assertEqual(T.readers.load(text, 5), ({"a": said, "b": said}, [], 0))
+
     def test_old_approval_keeps_both_readers(self):
         j = {"id": "r1-old", "script": "jobs/old.sh", "status": "finished"}
         self.s.state["jobs"] = [j]

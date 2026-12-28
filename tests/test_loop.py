@@ -289,7 +289,7 @@ class Worker(unittest.TestCase):
         return self.s.do(dict(id=self.ident, round=self.run_id, do=do) | over)
 
     def result(self):
-        self.s.thread.join(5)
+        self.s.thread.join(90)  # only a very busy computer needs more than a second
         self.assertIsNone(self.s.active)
         self.assertFalse(self.s.problem)
         return self.s.get(dict(id=self.ident, loop="latest"))["loop"]

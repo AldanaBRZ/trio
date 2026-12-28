@@ -91,7 +91,8 @@ def about(x, names):
 def load(text, most):
     """The replies in the file, as ({id: text}, ids that are too long, how many were left out). ValueError if it does not fit."""
     out, long, over = {}, [], 0
-    for i, d in enumerate(jsonl.values(text.splitlines())):
+    # Not splitlines: it also cuts at rare line breaks that JSON may hold inside a reply.
+    for i, d in enumerate(jsonl.values(text.split("\n"))):
         if not isinstance(d, dict) or not isinstance(d.get("id"), (str, int)) or isinstance(d.get("id"), bool) or not isinstance(d.get("text"), str):
             raise ValueError(f"entry {i + 1} has no \"id\" and \"text\"")
         id = str(d["id"])
