@@ -552,7 +552,8 @@ class CreditSteps(Base):
         self.s = trio.Study(self.d)
         self.s.step("propose")
         self.folder = self.s.copy("claude-propose")
-        self.rows = {"claude": [{"name": "5-hour", "left": 0, "resets": time.time() + 500}]}
+        self.rows = {"claude": [{"name": "5-hour", "left": 0, "resets": time.time() + 500},
+                                {"name": "Week", "left": 90, "resets": None}]}
 
     def pending(self, repair=False):
         s = self.s
@@ -783,7 +784,6 @@ class CreditSteps(Base):
     def test_budget_keeps_week_and_small_remainders(self):
         for a in ("gpt", "gemini"):
             self.rows[a] = [{"name": "5-hour", "left": 80, "resets": None}]
-        self.rows["claude"].append({"name": "Week", "left": 90, "resets": None})
         def blocked():
             def hold(ready, why):
                 return "" if ready() else why()
