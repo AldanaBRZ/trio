@@ -31,6 +31,7 @@ import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
 import app as trio_app
 import byhand
+from children import environment, hide_proxies
 import claude_step
 import clean
 import credit
@@ -45,6 +46,7 @@ import memory
 import paper
 import precheck
 import readers
+import temporary
 import workspaces
 
 CONFIG = """\
@@ -644,6 +646,7 @@ This step was judged to be routine. Do not change CLAIMS.md or stages.json. If i
 need a design choice or judgement after all, do not make it: say so in open_problems."""
 
 AIS = ("claude", "gpt", "gemini")
+# These and any other unlisted settings must stay out of every inherited environment.
 KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY",
         "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_API_KEY", "GEMINI_ACCESS_TOKEN",
         "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "GOOGLE_APPLICATION_CREDENTIALS",
@@ -787,32 +790,27 @@ def nests():
         inner = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid", "--unshare-net", "--", "true"]
         try:
             NESTS.append(subprocess.run(["bwrap", "--dev-bind", "/", "/", "--tmpfs", "/var/tmp", "--", shutil.which("bwrap") or "bwrap", *inner],
-                                        capture_output=True, timeout=20).returncode == 0)
+                                        env=environment("scene"), capture_output=True, timeout=20).returncode == 0)
         except (OSError, subprocess.SubprocessError):
             NESTS.append(False)
     return NESTS[0]
 
 
 @contextlib.contextmanager
-def own_scratch(folder, env):
+def own_scratch(folder, env, ai):
     """A scratch folder for one step of one AI, gone afterwards. Gives the start of its command and the folder for
     its last answer. Studies work beside each other, so one must never find or change what another one put there."""
-    base = home() / "scratch"
-    base.mkdir(parents=True, exist_ok=True)
-    for old in base.iterdir():  # left behind when Trio was cut off
-        with contextlib.suppress(OSError):
-            if time.time() - old.stat().st_mtime > 3 * 86400:
-                shutil.rmtree(old, ignore_errors=True)
-    with tempfile.TemporaryDirectory(dir=base, ignore_cleanup_errors=True) as t:
+    with temporary.directory(area="scratch") as t:
         tmp, last = Path(t).resolve() / "tmp", Path(t).resolve() / "last"
         tmp.mkdir()
         last.mkdir()
-        for k in ("TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"):
+        names = ("TMPDIR", "TMP", "TEMP") + (("CLAUDE_CODE_TMPDIR",) if ai == "claude" else ())
+        for k in names:
             env.pop(k, None)
         if nests():
             yield scratch_space(tmp, Path(folder).resolve(), last), last
         else:  # the next best: only the usual place is another one
-            env |= {k: str(tmp) for k in ("TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR")}
+            env |= {k: str(tmp) for k in names}
             yield [], last
 
 
@@ -935,7 +933,7 @@ def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None, starter=None, 
             try:
                 if starter:
                     line = line.replace(starter["ticket"], "[removed]")
-                d = json.loads(line)
+                d = json.loads(hide_proxies(line, env))
                 if take and isinstance(d, dict):
                     take(d)
                 add_tokens(got, d)
@@ -978,10 +976,10 @@ def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None, starter=None, 
             end_group(p, signal.SIGINT) or end_group(p, signal.SIGKILL)  # also ends what the AI started
         reader.join(10)
         if ai == "gpt":
-            got["reply"] = last.read_text() if last.exists() else ""
+            got["reply"] = hide_proxies(last.read_text(), env) if last.exists() else ""
         if p.returncode and not got["error"]:
             err.seek(0)
-            got["error"] = err.read().strip()[-300:] or "failed"
+            got["error"] = hide_proxies(err.read(), env).strip()[-300:] or "failed"
     return got, cut
 
 
@@ -1013,14 +1011,13 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
     poll() may return ("off", "") to stop it, or ("nudge", text) to tell it something."""
     todo = folder / "_trio" / "TASK.md"
     todo.write_text((RULES if rules is None else rules) + "\n# Your task\n" + task + "\n")
-    env = {k: v for k, v in os.environ.items() if k not in KEYS}
+    env = environment("credit" if paid else ai)
     prompt, session, tries = ASK, None, 0
-    with own_scratch(folder, env) as (inside, tmp):
+    with own_scratch(folder, env, ai) as (inside, tmp):
         if paid:
             if not inside or ai != "claude" or rules is not None:
                 raise credit.Refused("Trio cannot protect a Claude credit step here.")
             inside = inside[:-1] + ["--unshare-pid", "--proc", "/proc", "--die-with-parent", "--"]
-            env = {k: v for k, v in env.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_", "PYTHON"))}
             ticket, stopped = paid
         last = tmp / "last.txt"
         while tries < (1 if rules is not None or paid else 2):
@@ -1446,8 +1443,7 @@ def terminal():
 def surroundings(out):
     """What an experiment finds set: as in a terminal, without keys and without ways to programs outside."""
     found = terminal()
-    env = {k: v for k, v in (found or os.environ).items() if k not in KEYS and not re.search(
-        r"(KEY|TOKEN|SECRET|PASSWORD|SOCK|INTEROP)$|^(DBUS_|DOCKER_|WAYLAND_|PULSE_|DISPLAY$)", k)}
+    env = environment("experiment", found or os.environ)
     path = [p for p in env.get("PATH", "").split(":") if p and not p.startswith("/mnt/")]
     path += [p for p in (str(Path.home() / ".local/bin"), CARD_TOOLS, "/usr/local/bin", "/usr/bin", "/bin") if os.path.isdir(p)]
     return env | {"PATH": ":".join(dict.fromkeys(path)), "TRIO_OUT": str(out)}, bool(found)
@@ -1598,7 +1594,7 @@ def go_on_text(how, n, words="", old=None):
 
 def home():
     """Where Trio keeps what belongs to all studies: the list of them, and who is next."""
-    d = Path(os.environ.get("TRIO_HOME") or HERE / ".home")
+    d = temporary.home_path()
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -1731,7 +1727,7 @@ def small_step(s, task, need, use, files=()):
     for a in helpers(s):
         began, used = time.time(), {}
         try:
-            with tempfile.TemporaryDirectory() as d:
+            with temporary.directory() as d:
                 (Path(d) / "_trio").mkdir()
                 for name, data in files:
                     write_json(Path(d) / "_trio" / name, data)
@@ -2233,6 +2229,7 @@ def current_rows(x, now_=None):
         return []
     rows = x.get("rows") or []
     age = lambda r: x.get("windows", {}).get(r["name"], x.get("at") or 0)
+    rows = [r | {"left": None, "resets": None} if r["name"].startswith("Week, ") and now_ - age(r) >= 3600 else r for r in rows]
     known = lambda name: next((r for r in rows if r["name"] == name and r["left"] is not None), None)
     if (week := known("Week")) and now_ - age(week) < 3600 and (five := known("5-hour")) and now_ - age(five) >= 3600:
         # The week is reported, the five hours have not been for an hour: that limit may be gone. Forget its old number.
@@ -3408,14 +3405,15 @@ class Study:
         if self.git("status", "--porcelain"):
             self.git("commit", "-q", "-m", msg)
 
-    def copy(self, name, ref="HEAD", bare=False, **files):
+    def copy(self, name, ref="HEAD", bare=False, into=None, **files):
         """A throwaway copy of the study at `ref`, plus the files for this step. bare: nothing but the study."""
-        d = self.meta / "copies" / name
-        shutil.rmtree(d, ignore_errors=True)
+        d = (into or self.meta / "copies") / name
+        if into is None:  # named round workspaces can be reopened after a restart
+            shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
         if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", ref):
             ref = self.git("rev-parse", "--verify", ref).strip()
-        with tempfile.TemporaryDirectory() as t:
+        with temporary.directory() as t:
             self.git("read-tree", ref, tree=d, index=Path(t) / "i")
             self.git("checkout-index", "-a", "-f", tree=d, index=Path(t) / "i")
         if bare:
@@ -3466,7 +3464,7 @@ class Study:
 
     def capture(self, folder, msg, parent="HEAD"):
         """Commit an AI's folder without moving HEAD. Returns the commit."""
-        with tempfile.TemporaryDirectory() as t:
+        with temporary.directory() as t:
             idx = Path(t) / "i"
             self.git("read-tree", parent, tree=folder, index=idx)
             self.git("add", "-A", tree=folder, index=idx)  # _trio/ is in info/exclude
@@ -3519,7 +3517,7 @@ class Study:
             saved.extend(log[start:end])
             parts.extend([log[at:start], f"Older entries in LOG.archive.md (bytes {first} through {len(saved)}).\n".encode()])
             at = end
-        with tempfile.TemporaryDirectory(dir=self.meta) as tmp:
+        with temporary.directory() as tmp:
             folder, idx, head = Path(tmp), Path(tmp) / "index", self.head()
             (folder / f.name).write_bytes(b"".join(parts) + log[at:])
             (folder / old.name).write_bytes(saved)
@@ -4963,27 +4961,28 @@ class Study:
             if self.declined(id) is not None:  # the person said no at the last moment
                 return
             out.mkdir(parents=True)
-            folder = self.copy(f"job-{attempt}", job["commit"])
-            say(f"experiment {id}: running")
-            env, same = surroundings(out)
-            if not same:
-                say(f"experiment {id}: the settings of your terminal could not be read, so it gets those that Trio has")
-            cmd = shielded(job["script"], folder, out, approval["can"], bool(asked.get("internet")), not cpu)
-            # The WSL cache watcher tracks the card and the last experiment that used it.
-            watch = contextlib.nullcontext() if cpu else memory.experiment(ME, self.meta, folder, asked)
-            with open(out / "output.log", "w") as f, watch as cache:
-                start = time.time()
-                p = subprocess.Popen(cmd, cwd=folder, env=env, stdout=f,
-                                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                     start_new_session=True,
-                                     # Hold both until the protected area is gone, even after a kill.
-                                     pass_fds=(lock.fileno(), line.held.fileno()))
-                try:
-                    code = self.follow_job(p, out, start, note, most, asked, cache, rec.get("rule") == "first", cpu=bool(cpu))
-                finally:
-                    with contextlib.suppress(ProcessLookupError):
-                        os.killpg(p.pid, 9)  # also what the script left behind
-                    p.wait()
+            with temporary.directory(area="jobs") as tmp:
+                folder = self.copy(f"job-{attempt}", job["commit"], into=tmp)
+                say(f"experiment {id}: running")
+                env, same = surroundings(out)
+                if not same:
+                    say(f"experiment {id}: the settings of your terminal could not be read, so it gets those that Trio has")
+                cmd = shielded(job["script"], folder, out, approval["can"], bool(asked.get("internet")), not cpu)
+                # The WSL cache watcher tracks the card and the last experiment that used it.
+                watch = contextlib.nullcontext() if cpu else memory.experiment(ME, self.meta, folder, asked)
+                with open(out / "output.log", "w") as f, watch as cache:
+                    start = time.time()
+                    p = subprocess.Popen(cmd, cwd=folder, env=env, stdout=f,
+                                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                         start_new_session=True,
+                                         # Hold both until the protected area is gone, even after a kill.
+                                         pass_fds=(lock.fileno(), line.held.fileno()))
+                    try:
+                        code = self.follow_job(p, out, start, note, most, asked, cache, rec.get("rule") == "first", cpu=bool(cpu))
+                    finally:
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(p.pid, 9)  # also what the script left behind
+                        p.wait()
             for x in sorted(out.rglob("*"), reverse=True):
                 if x.is_symlink() or not (x.is_file() or x.is_dir()):
                     x.unlink()  # only files count as output: a link or a pipe could lead somewhere else
@@ -5003,7 +5002,6 @@ class Study:
             say(f"experiment {id}: " + (UNCLEAR if info["status"] == "unclear" else info["status"]))
         finally:
             line.leave()
-            shutil.rmtree(self.meta / "copies" / f"job-{attempt}", ignore_errors=True)
             if not done:  # it can be started again, from the beginning
                 (d / f"{id}.json").unlink(missing_ok=True)
                 shutil.rmtree(out, ignore_errors=True)
@@ -5153,8 +5151,7 @@ class Study:
     def one_reading(self, ai, p, ids, texts):
         """One request to one reader, in an empty folder of its own. No message of the person's and no note on the study goes with it."""
         cfg, used, began, looked = self.choice(ai), {}, time.time(), []
-        (home() / "reading").mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=home() / "reading") as t:
+        with temporary.directory(area="reading") as t:
             (Path(t) / "_trio").mkdir()
             own, private = str(Path(t).resolve()), [str(self.dir), str(home()), str(home().parent), str(studies_folder())]
             try:
@@ -5453,9 +5450,10 @@ def find_buckets(x):
 @contextlib.contextmanager
 def codex_server():
     """Codex's own server for apps. Gives a function that asks it something; no model turns."""
+    env = environment("gpt")
     p = subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, text=True,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd="/",
-                         env={k: v for k, v in os.environ.items() if k not in KEYS})
+                         env=env)
     timer = threading.Timer(40, p.kill)
     timer.start()
     n = 0
@@ -5466,7 +5464,7 @@ def codex_server():
         p.stdin.write(json.dumps({"id": n, "method": method, "params": params}) + "\n")
         p.stdin.flush()
         for line in p.stdout:
-            d = json.loads(line)
+            d = json.loads(hide_proxies(line, env))
             if d.get("id") == n:
                 return d["result"]
         raise ValueError("no answer")
@@ -5572,7 +5570,8 @@ class Limits:
                 if failed:  # then the last known numbers stay beside the warning, but none that is over an hour old
                     young = lambda r: time.time() - saved.get("windows", {}).get(r["name"], saved.get("at") or 0) < 3600
                     usable = [r if r["left"] is None or young(r) else r | {"left": None, "resets": None} for r in saved.get("rows") or []]
-                resets = report.get("resets") if report and report["tried"] == saved["tried"] and not failed else last.get("resets")
+                # Free resets belong to the page's report. A newer runner only supersedes the shared limits.
+                resets = report.get("resets") if report and not report["failed"] and not failed else last.get("resets")
                 self.last[ai] = saved | {"rows": usable, "resets": resets, "failed": failed,
                                          "warning": missing_limit(ai, saved) + "." if failed else ""}
 
@@ -5606,11 +5605,11 @@ class Limits:
     def fetch(self, ai):
         """Keep the raw result private until the page merges it with other processes' readings."""
         def run(cmd):
-            with tempfile.TemporaryDirectory() as t:
-                return subprocess.run(cmd, cwd=t, text=True, capture_output=True, timeout=40,
-                                      stdin=subprocess.DEVNULL, check=True, env={
-                                          k: v for k, v in os.environ.items()
-                                          if k not in KEYS}).stdout
+            with temporary.directory() as t:
+                env = environment(ai)
+                result = subprocess.run(cmd, cwd=t, text=True, capture_output=True, timeout=40,
+                                        stdin=subprocess.DEVNULL, check=True, env=env)
+                return hide_proxies(result.stdout, env)
         if time.time() - self.listed.get(ai, 0) > 3600:
             try:
                 self.models[ai] = {"claude": models_claude, "gpt": models_gpt,
@@ -5922,7 +5921,7 @@ class Page:
         x = next((x for x in waits if not can_spend(x)), waits[0])
         if x.get("row") in ("unknown", "usage"):
             return x["text"] + "."
-        rows = (self.limits.last.get(x["ai"]) or {}).get("rows") or []
+        rows = current_rows(self.limits.last.get(x["ai"]) or {})
         t = x.get("resets") or next((r.get("resets") for r in rows if r["name"] == x.get("row")), None)
         end = when(t) if isinstance(t, (int, float)) and t > time.time() else t if isinstance(t, str) else ""
         return f"Waits for {NAMES[x['ai']]}'s limit" + (f", until about {end}." if end else ".")
@@ -7397,8 +7396,8 @@ def studio_call(ai, folder, prompt, stop, apps=()):
     """One request for a picture or a sound, sent once and with little thinking. Returns the lines that the
     tool reported. They stay in memory. An error says nothing about its cause: that text can hold a link."""
     events, began, cfg = [], time.time(), studio_models()[ai] | {"effort": "low"}
-    env = {k: v for k, v in os.environ.items() if k not in KEYS}
-    with tempfile.TemporaryDirectory() as tmp:
+    env = environment(ai)
+    with temporary.directory() as tmp:
         last = Path(tmp) / "last.txt"
         try:
             cmd = command(ai, cfg, last, prompt, planning=True, apps=apps)
@@ -7490,10 +7489,10 @@ def studio_budget(team, *, weeks=None):
     not report is left out, but at least one must be there. Each needs more than what the person keeps, and
     more than 20%, so that a plan ends before the included use does and never runs into paid credits."""
     out = {}
-    env = {k: v for k, v in os.environ.items() if k not in KEYS}
+    env = environment("claude")
     if "claude" in team:
         try:
-            with tempfile.TemporaryDirectory() as d:
+            with temporary.directory() as d:
                 got = subprocess.run(["claude", "auth", "status"], cwd=d, capture_output=True, env=env,
                                      stdin=subprocess.DEVNULL, check=True, timeout=20)
             if json.loads(got.stdout).get("authMethod") != "claude.ai":
@@ -7546,6 +7545,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
     page survives a refresh; every request for data also needs the key inside the page.
     Both are only ever in memory: the AIs can read files here. `handed` is what an earlier
     version of this program passed on when it loaded this one."""
+    temporary.sweep(say)
     house, links = Home(path), set()
     page = house.page() if path else None
     key, ticket = handed["secrets"] if handed else (secrets.token_urlsafe(32),
@@ -7935,7 +7935,7 @@ def doctor():
             print(f"missing  {tool} ({why})")
     cfg = tomllib.loads(CONFIG)["ai"]
     for ai in AIS:
-        with tempfile.TemporaryDirectory() as t:
+        with temporary.directory() as t:
             (Path(t) / "_trio").mkdir()
             try:
                 ask_ai(ai, cfg[ai], Path(t), 'Create hello.txt containing hi, by running a '

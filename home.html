@@ -227,7 +227,9 @@ function plan(x) {
     return el("p", null, "", e.text, " ", b);
   });
   const rows = x.rows.map(r => { const i = el("i"), u = x.keep > 0 && r.name === "Week" && el("u"), bar = el("span", null, "bar", i, u), low = r.left < Math.max(20, u ? x.keep : 0); i.style.width = r.left + "%"; if (u) { u.style.left = `min(${x.keep}%, 100% - 2px)`; u.title = "What you keep"; } return el("div", null, "lim" + (low ? " low" : ""), el("span", r.name), bar, el("b", (low ? "Low: " : "") + r.left + "%"), el("small", !r.resets || r.resets < Date.now() / 1000 ? "" : typeof r.resets === "string" ? "Full again " + r.resets : `Full again ${day(r.resets) === day(Date.now() / 1000) ? "at " : ""}${when(r.resets)}`)); });
-  return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine), away, ...exceptions, ...(rows.length ? rows : [el("p", x.warning || (x.reading ? "Reading what is left..." : "What is left: not reported"), "dim")]), x.rounds !== null && el("p", x.rounds ? `Runs out first: enough for about ${x.rounds} more ${x.rounds === 1 ? "round" : "rounds"}` : "Runs out first: not enough for another round", "what"), x.credit && el("p", x.credit, "dim"));
+  return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine), away, ...exceptions, ...(rows.length ? rows : [el("p", x.warning || (x.reading ? "Reading what is left..." : "What is left: not reported"), "dim")]),
+    ...(x.previous || []).map(r => el("p", `Old · ${r.name} ${r.left}% left · read at ${clock(r.read)}`, "dim")),
+    x.rounds !== null && el("p", x.rounds ? `Runs out first: enough for about ${x.rounds} more ${x.rounds === 1 ? "round" : "rounds"}` : "Runs out first: not enough for another round", "what"), x.credit && el("p", x.credit, "dim"));
 }
 function needButton(x) {
   if (!x.retry) return link(x.button, "b main", x.path, x);

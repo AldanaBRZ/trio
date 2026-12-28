@@ -10,7 +10,7 @@ import re
 import secrets
 import shutil
 import subprocess
-import tempfile
+import temporary
 import time
 
 import draft
@@ -126,7 +126,7 @@ def facts(data, name, kind):
     out = media.video(data) if kind == "clip" else {"kind": end}
     if kind != "clip" and end == "wav":
         return media.sound(data, 900), data
-    with tempfile.TemporaryDirectory(prefix="trio-hand-", ignore_cleanup_errors=True) as tmp:
+    with temporary.directory(prefix="trio-hand-") as tmp:
         tmp = Path(tmp)
         (tmp / f"in.{end}").write_bytes(data)
         try:

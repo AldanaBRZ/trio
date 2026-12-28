@@ -3,7 +3,6 @@ from collections import Counter
 import contextlib
 import json
 import os
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -13,6 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import temporary
 import loop
 import studio
 
@@ -226,10 +226,8 @@ class Process(unittest.TestCase):
 
 class Worker(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=ROOT)
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        env = patch.dict(os.environ, TRIO_HOME=tmp.name)
+        self.root = self.enterContext(temporary.directory(area="local", tests=True))
+        env = patch.dict(os.environ, TRIO_HOME=str(self.root))
         env.start()
         self.addCleanup(env.stop)
         self.calls, self.budgets, self.turns, self.dirs = [], [], [], []

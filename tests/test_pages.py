@@ -1,10 +1,11 @@
 """Offline checks for what the three pages say and do. No server or real studies."""
-import fcntl, json, os, shutil, subprocess, sys, tempfile, unittest
+import fcntl, json, os, shutil, subprocess, sys, unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import temporary
 import front, trio
 
 HOME, PAGE, STUDIO = [(ROOT / f).read_text() for f in ("home.html", "page.html", "studio.html")]
@@ -36,7 +37,7 @@ const draw=(id,seen,make)=>{elements=[];make();};
 
 class Pages(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=ROOT)))
+        self.root = self.enterContext(temporary.directory(area="local", tests=True))
         self.enterContext(mock.patch.dict(os.environ, TRIO_HOME=str(self.root)))
         self.enterContext(mock.patch.object(trio, "readings", return_value={}))
         self.enterContext(mock.patch.object(trio, "subprocess", spec=[]))
@@ -67,6 +68,55 @@ class Pages(unittest.TestCase):
         self.assertRegex(PAGE, r"header\{[^}]*position:relative")
         self.assertNotIn("#settings{position:relative}", PAGE)
         self.assertRegex(PAGE, r"#settings>div\{[^}]*right:0;[^}]*max-width:100%")
+
+    def test_last_reading_beside_warning(self):
+        js(RESERVE + part(HOME, "function plan(x)", "function needButton(") + """
+const clock=t=>"time"+t;
+const card=JSON.stringify(plan({...x,warning:"Try again",previous:[{name:"Week",left:13,read:41}]}));
+for(const word of ["Try again","Old","13%","time41"])if(!card.includes(word))throw Error(word);
+if(card.includes("Low:")||card.includes("Runs out"))throw Error("Treated as current");
+""")
+        js(RESERVE + part(PAGE, "const usableLimits =", "function limits(") + """
+const clockAt=t=>"time"+t, a="gpt", fable=true, failed={failed:true,warning:"Try again",at:0,
+ windows:{Week:41,"5-hour":81},rows:[{name:"Week",left:0},{name:"5-hour",left:40},{name:"other",left:null}]};
+if(usableLimits(failed).length)throw Error("Used a failed reading");
+function quick(x) {
+""" + part(PAGE, "    const visible = (x?.rows", '    return el("section", null, a, kid') + """
+ return rows;
+}
+for(const rows of [allLimits(a,failed),quick(failed)]) {
+ const words=JSON.stringify(rows);
+ for(const word of ["Try again","Old","0%","40%","time41","time81"])if(!words.includes(word))throw Error(word);
+ if(words.includes("other")||words.includes("Low:"))throw Error("Not an old reading");
+}
+""")
+
+    def test_night_ignores_failed_readings(self):
+        js(part(PAGE, "const usableLimits =", "// everything that is known") + """
+const boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.kids=kids;}},
+ put=(id,t)=>$(id).text=t, el=(tag,text,cls,...kids)=>({tag,text,kids,dataset:{}}),
+ NAMES={gpt:"GPT",claude:"Claude"}, who=a=>NAMES[a], showParts=()=>{}, nightRows=()=>{}, nightFaults=()=>{},
+ local=String, hm=String, nightOf=()=>({n:{}}), changed=(id,x)=>{
+   const key=JSON.stringify(x);if(key===seen)return false;seen=key;return true;
+ };
+let homeData, nightMore=false, seen;
+const Date=class extends globalThis.Date {getHours(){return 12;} static now(){return 1000000;}};
+""" + part(PAGE, "let order = [], nightMade", "function nightRows(")
+            + part(PAGE, "function nightCard(", '$("nightform").onsubmit') + """
+const row=(left,resets)=>({name:"Week",left,resets});
+const d={studies:[],needs:[],plan:{keep:{gpt:5,claude:4}},work:{on:false},
+ night:{log:[],plan:{studies:[],left:{gpt:[row(82)],claude:[row(35)]}}},
+ limits:{gpt:{now:{rows:[row(73,2400)]}},claude:{now:{rows:[row(32,3600)]}}}};
+nightCard(d);
+if($("nightend").value!=="2400"||!JSON.stringify($("nightnow")).includes("73% now"))throw Error("Missed GPT");
+d.limits.gpt.now.failed=true;
+nightCard(d);
+const report=JSON.stringify($("nightnow"));
+if(report.includes("73% now")||!report.includes("32% now")||$("nightend").value!=="3600")throw Error("Used failed reading");
+$("nightend").value="5000";$("nightend").oninput();d.limits.gpt.now.failed=false;
+nightCard(d);
+if($("nightend").value!=="5000"||$("nightendnote").text)throw Error("Replaced a manual time");
+""")
 
     def test_open_reserve(self):  # 43
         draw = part(HOME, "function draw1()", "async function look()")

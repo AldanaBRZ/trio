@@ -12,6 +12,7 @@ import signal
 import subprocess
 import time
 from types import SimpleNamespace
+from children import environment
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "pc"
 TOOLS = {"comfyui": "ComfyUI", "chatterbox": "Chatterbox", "kokoro": "Kokoro", "whisper": "faster-whisper", "acestep": "ACE-Step", "blender": "Blender", "remotion": "Remotion"}
@@ -83,7 +84,7 @@ class Program:
         self.name, self.windows = TOOLS[tool], exe.suffix == ".exe"
         cache.mkdir(parents=True, exist_ok=True)
         self.alive()
-        env = {k: v for k, v in os.environ.items() if not re.search("KEY|TOKEN|SECRET|PASSWORD", k.upper())}
+        env = environment("media")
         with open(folder / "log.txt", "wb") as log:
             self.p = subprocess.Popen([exe, "-B", "-u", *(self.path(x) for x in (SCRIPTS / f"run_{tool}.py", folder, Path(place), cache))],
                                       cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, pass_fds=fds)
@@ -91,7 +92,7 @@ class Program:
     def path(self, p):
         if not self.windows:
             return str(p)
-        return subprocess.run(["wslpath", "-w", str(p)], capture_output=True, text=True, check=True, timeout=20).stdout.strip()
+        return subprocess.run(["wslpath", "-w", str(p)], env=environment("media"), capture_output=True, text=True, check=True, timeout=20).stdout.strip()
 
     def alive(self):
         self.beat += 1

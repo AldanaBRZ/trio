@@ -3,22 +3,20 @@ import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 import time
 import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import temporary
 import trio as T
 import view
 
 
 class Records(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=ROOT)
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = self.enterContext(temporary.directory(area="local", tests=True))
         self.enterContext(mock.patch.dict(os.environ, TRIO_HOME=str(self.root), HOME=str(self.root), GIT_TEMPLATE_DIR=str(self.root / "empty")))
         (self.root / "empty").mkdir()
         self.enterContext(mock.patch.object(T, "say"))
@@ -298,14 +296,31 @@ class Records(unittest.TestCase):
             T.save_limits(result(now, 0))
             limits.refresh(ai, 300)  # a page poll while its own older request is still in flight
             self.assertEqual(limits.last[ai]["rows"][0]["left"], 0)
-            return result(now - 10, 90)[ai]
+            return result(now - 10, 90)[ai] | {"resets": {"count": 2, "expire": [now + 600, None]}}
         limits.fetch.side_effect = late
         with mock.patch.object(T.threading, "Thread", side_effect=lambda target, args=(), **kw: mock.Mock(start=lambda: target(*args))):
             limits.refresh("gpt")
         self.assertEqual(limits.last["gpt"]["rows"][0]["left"], 0)
+        limits.refresh("gpt", 300)
+        self.assertEqual(limits.last["gpt"]["resets"], {"count": 2, "expire": [now + 600, None]})
+        self.assertNotIn("resets", T.read_json(self.root / "limits.json")["gpt"])
+
+    def test_week_only_for_one_model(self):
+        now, name = time.time(), "Week, Fable"
+        def report(at, *rows):
+            return T.save_limits({"claude": {"tried": at, "failed": False, "rows": list(rows)}})["claude"]
+        report(now - 3599, row(5, name, now + 9999), row(70, "Week"))
+        saved = report(now, row(60, "Week"))
+        def numbers(at):
+            return {r["name"]: (r["left"], r["resets"]) for r in T.current_rows(saved, at)}
+        self.assertEqual(numbers(now)[name], (5, now + 9999))
+        self.assertEqual(numbers(now + 1), {name: (None, None), "Week": (60, None)})
+        saved = report(now + 10, row(55, "Week"), row(3, name))
+        self.assertEqual(numbers(now + 10)[name], (3, None))
 
     def test_failed_reading_on_home(self):
         h, now = T.Home(None), time.time()
+        T.save_limits({"gpt": {"tried": now - 120, "failed": False, "rows": [row(4, "Week")]}})
         T.save_limits({"gpt": {"tried": now - 60, "failed": False, "rows": [row(85)]}})
         T.save_limits({"gpt": {"tried": now, "failed": True}})
         h.limits.refresh("gpt")
@@ -314,6 +329,14 @@ class Records(unittest.TestCase):
         gpt = next(x for x in T.front.left(look, {}, T.NAMES) if x["ai"] == "gpt")
         self.assertFalse(gpt["rows"])
         self.assertIn("try again", gpt["warning"])
+        self.assertEqual(gpt["previous"], [{"name": "Week", "left": 4, "read": now - 120},
+                                            {"name": "5 hours", "left": 85, "read": now - 60}])
+        self.assertFalse(h.rows()["gpt"])
+        self.assertFalse(T.round_cost(h.limits.last))
+        h.limits.going.add("gpt")  # a refresh is pending as one number ages out
+        with mock.patch.object(T.time, "time", return_value=now + 3480):
+            h.limits.refresh("gpt")
+            self.assertEqual([r["left"] for r in h.limits.last["gpt"]["rows"]], [None, 85])
 
     def test_stale_scout_reading(self):
         h, past = T.Home(None), time.time() - 4000
@@ -706,6 +729,11 @@ class Records(unittest.TestCase):
         self.assertIn("{reading}", T.RULES)
         self.assertIn('"readers"', T.WORK)
 
+    def copy_study(self, name, ref, bare, into):
+        mine = into / name
+        mine.mkdir()
+        return mine
+
     def test_counting_precheck(self):
         entry = {"script": "jobs/ink.sh", "reading": self.reading | {"readers": ["claude", "gpt"]},
                  "count": ["python3", "count.py", "{reading}"]}
@@ -725,10 +753,8 @@ class Records(unittest.TestCase):
             self.assertFalse(kw.get("internet"))
             self.assertFalse(kw["gpu"])
             return ["protected", *argv]
-        mine = self.s.meta / "copies/ink"
-        mine.mkdir(parents=True)
         with mock.patch.object(T.precheck, "review", return_value={"wrong": [], "block": []}), \
-                mock.patch.object(T.precheck, "run_tests", return_value=[]), mock.patch.object(self.s, "copy", return_value=mine), \
+                mock.patch.object(T.precheck, "run_tests", return_value=[]), mock.patch.object(self.s, "copy", side_effect=self.copy_study), \
                 mock.patch.object(T, "surroundings", return_value=({}, False)), mock.patch.object(T, "shielded", side_effect=protected), \
                 mock.patch.object(T.subprocess, "Popen", side_effect=run) as call:
             report = T.precheck.look(T, self.s, "base", "ink", {"experiments": [entry]})
@@ -736,7 +762,7 @@ class Records(unittest.TestCase):
             for k in ("block", "wrong"):
                 self.assertIn("Counter failed", str(report[k]))
                 self.assertLess(len(str(report[k])), 1300)
-            self.assertFalse(mine.exists())
+            self.assertFalse(call.call_args.kwargs["cwd"].exists())
 
     def test_library_append(self):
         f = self.root / "library.jsonl"
@@ -872,13 +898,11 @@ class Records(unittest.TestCase):
             self.assertEqual((argv[0], kw), ("counter", {"gpu": False}))
             return [sys.executable, "-I", "-B", "-c",
                     'import json,sys; x=json.load(open(sys.argv[1])); assert x["replies"]==4 and x["readings"][0]["GPT"]=="red"', argv[1]]
-        mine = self.s.meta / "copies/ink"
-        mine.mkdir(parents=True)
         with mock.patch.object(T, "surroundings", return_value=({}, False)), mock.patch.object(T, "shielded", side_effect=probe), \
                 mock.patch.object(T.precheck, "review", return_value={"wrong": [], "block": []}), \
-                mock.patch.object(T.precheck, "run_tests", return_value=[]), mock.patch.object(self.s, "copy", return_value=mine) as copy:
+                mock.patch.object(T.precheck, "run_tests", return_value=[]), mock.patch.object(self.s, "copy", side_effect=self.copy_study) as copy:
             report = T.precheck.look(T, self.s, "base", "ink", {"experiments": [entry]})
-            copy.assert_called_once_with("trio-count", "ink", bare=True)
+            copy.assert_called_once_with("trio-count", "ink", bare=True, into=mock.ANY)
             self.assertEqual(report["block"], [])
             entry["count"] = ["counter", "missing"]
             self.assertIn("{reading}", str(T.precheck.look(T, self.s, "base", "ink", {"experiments": [entry]})["block"]))

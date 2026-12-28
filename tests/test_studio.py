@@ -13,7 +13,6 @@ import shutil
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
@@ -23,6 +22,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import temporary
 import media
 import draft
 import hand
@@ -40,9 +40,7 @@ def film(title="A film"):
 
 class StudioTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = self.enterContext(temporary.directory(tests=True))
         self.calls = []
         self.checks = []
         self.traffic = {"working": [], "beside": ""}
@@ -256,10 +254,8 @@ class Integration(unittest.TestCase):
     def setUp(self):
         import trio
         self.t = trio
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        env = patch.dict(os.environ, TRIO_HOME=tmp.name)
+        self.root = self.enterContext(temporary.directory(tests=True))
+        env = patch.dict(os.environ, TRIO_HOME=str(self.root))
         env.start()
         self.addCleanup(env.stop)
 
@@ -524,9 +520,7 @@ class Makers(unittest.TestCase):
     LINK = "https://files1.oaiusercontent.com/raw?sig=SECRET-LINK"
 
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp, self.sent, self.no, self.gate = Path(tmp.name), [], {}, None
+        self.tmp, self.sent, self.no, self.gate = self.enterContext(temporary.directory(tests=True)), [], {}, None
         env = patch.dict(os.environ, CODEX_HOME=str(self.tmp / "codex"))
         env.start(); self.addCleanup(env.stop)
         self.wav, self.jpg = self.tone(), b"\xff\xd8\xff\xe0\0\4ab\xff\xc0\0\x0b\x08" + struct.pack(">HH", 756, 1344) + b"\1\1\x11\0" + b"\xff\xd9"
@@ -581,7 +575,7 @@ class Makers(unittest.TestCase):
         with patch.object(draft, "ffmpeg", ff), patch.object(media, "even", lambda data: (b"even", "Louder.")): x = s.put(q | {"name": "rain.mp3"}, b"mp3")["made"]; m = s.put(q | {"shot": "", "name": "song.m4a"}, b"m4a")["made"]
         self.assertEqual((x["makes"], x["kind"], x["seconds"], x["even"]), ("sound", "mp3", 12.0, True)); self.assertEqual((m["makes"], m["kind"], m["even"]), ("music", "m4a", False)); self.assertEqual([s.get({"id": f["id"], "media": x["id"], **o}) for o in ({}, {"original": "1"})], [(b"even", "audio/mpeg"), (b"mp3", "audio/mpeg")]); self.assertEqual(draft.music(f | {"cut": f["cut"] | {"music": "New words"}}, have())["id"], m["id"])
         got = []; seen = lambda args, folder, check, limit=900: (got.append((args, (folder / args[args.index("-/filter_complex") + 1]).read_text() if "-/filter_complex" in args else "")), '{"input_i": "-20"}')[1]
-        with patch.object(draft, "ffmpeg", seen), tempfile.TemporaryDirectory() as tmp: draft.join(f, have(), "en", False, Path(tmp), lambda e: b"x", lambda: None)
+        with patch.object(draft, "ffmpeg", seen), temporary.directory(tests=True) as tmp: draft.join(f, have(), "en", False, Path(tmp), lambda e: b"x", lambda: None)
         self.assertRegex(got[0][1], r"\[0:a\]aresample.*\[o0\]"); self.assertRegex(got[-1][1], r"\[0:v\]setpts=1\.0000\*PTS")
         for bad in ({"name": "x.exe"}, {"name": "x"}, {"name": ""}, {"name": "x.mp4", "shot": ""}, {"name": "x.png", "shot": "b" * 16}, {"name": "x.png", "shot": None}, {"name": "x.png", "id": "../x"}, {"name": "x.png"}):
             with self.assertRaises(ValueError): s.put(q | bad, b"nothing")
@@ -1204,15 +1198,17 @@ note("closed " + script)
         bin = self.tmp / "bin"
         bin.mkdir()
         (bin / "codex").write_text(f"#!{sys.executable}\nimport json,os,sys\n"
-            "json.dump([sys.argv[1:], os.getcwd(), [k for k in os.environ if k.endswith('API_KEY')]], open(os.environ['SEEN'], 'a')); open(os.environ['SEEN'], 'a').write('\\n')\n"
+            "from pathlib import Path\nseen = Path(__file__).parent.parent / 'seen'\n"
+            "json.dump([sys.argv[1:], os.getcwd(), [k for k in os.environ if k.endswith('API_KEY')]], open(seen, 'a')); open(seen, 'a').write('\\n')\n"
             "print(json.dumps({'type': 'thread.started', 'thread_id': 't'})); print('no json'); print('3')\n"
-            "sys.exit('SECRET-LINK' if os.environ.get('BREAK') else 0)\n")
+            "sys.exit('SECRET-LINK' if seen.with_name('break').exists() else 0)\n")
         (bin / "codex").chmod(0o755)
         seen, work = self.tmp / "seen", self.tmp / "work"
         work.mkdir()
-        with patch.dict(os.environ, PATH=f"{bin}:{os.environ['PATH']}", SEEN=str(seen), OPENAI_API_KEY="x", TRIO_HOME=str(self.tmp / "home")):
+        with patch.dict(os.environ, PATH=f"{bin}:{os.environ['PATH']}", OPENAI_API_KEY="x", TRIO_HOME=str(self.tmp / "home")):
             events = trio.studio_call("gpt", work, "P", lambda: False, ("connector_x",))
-            with patch.dict(os.environ, BREAK="1"), self.assertRaises(trio.Unavailable) as e:
+            (self.tmp / "break").touch()
+            with self.assertRaises(trio.Unavailable) as e:
                 trio.studio_call("gpt", work, "P", lambda: False)
         self.assertNotIn("SECRET", str(e.exception))
         self.assertEqual([x["type"] for x in events], ["thread.started"])

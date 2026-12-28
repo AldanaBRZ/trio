@@ -137,13 +137,21 @@ def left(look, plans, names, credit=None):
     out = []
     for a in names:
         x = look["limits"][a]["now"] or {}
-        rows = [{"name": UNIT.get(r["name"], r["name"].replace("Week, ", "Week, only ")), "left": round(r["left"]), "resets": r["resets"]}
-                for r in x.get("rows") or [] if not x.get("failed") and r["left"] is not None and (r["name"] in ("5-hour", "Week") or fable and "fable" in r["name"].lower())]
+        rows, previous = [], []
+        for r in x.get("rows") or []:
+            name = r["name"]
+            if r["left"] is None or not (name in ("5-hour", "Week") or fable and "fable" in name.lower()):
+                continue
+            item = {"name": UNIT.get(name, name.replace("Week, ", "Week, only ")), "left": round(r["left"])}
+            if x.get("failed"):
+                previous.append(item | {"read": x.get("windows", {}).get(name, x.get("at"))})
+            else:
+                rows.append(item | {"resets": r["resets"]})
         out.append({"ai": a, "name": names[a], "plan": plans.get(a, ""), "keep": look["plan"]["keep"][a], "rows": rows,
                     "usual": look["plan"]["usual"][a], "until": look["plan"]["until"],
                     "exceptions": [e for e in look["plan"]["exceptions"] if e["ai"] == a],
                     "read": x.get("at"), "reading": look["limits"][a]["reading"], "warning": x.get("warning"),
-                    "rounds": cost[0]["rounds"] if cost and cost[0]["ai"] == a else None})
+                    "previous": previous, "rounds": cost[0]["rounds"] if not x.get("failed") and cost and cost[0]["ai"] == a else None})
         if a == "claude" and credit and (credit["on"] or credit["used"]):
             day = dt.date.fromisoformat(credit["expires"])
             used = "less than $0.01" if 0 < credit["used"] < .005 else f"${credit['used']:.2f}"

@@ -5,7 +5,7 @@ import fcntl
 from pathlib import Path
 import re
 import secrets
-import tempfile
+import temporary
 import threading
 import time
 
@@ -427,7 +427,7 @@ class FilmLoop:
                 if failed or "words" in order or step[0] != "words" and order["id"] in self.entries():
                     return []
                 return [step]
-            with tempfile.TemporaryDirectory(prefix="trio-pc-", ignore_cleanup_errors=True) as tmp:
+            with temporary.directory(prefix="trio-pc-") as tmp:
                 s.open(film, tool, Path(tmp), left, failed, [order])
         finally:
             s.line.leave()
@@ -542,7 +542,7 @@ class FilmLoop:
         if "seconds" in entry:
             info["seconds"] = entry["seconds"]
         viewers = [a for a in loop.team(d) if d["authors"][a] in ("claude", "gpt")]
-        with tempfile.TemporaryDirectory(prefix="trio-watch-") as tmp:
+        with temporary.directory(prefix="trio-watch-") as tmp:
             folder = Path(tmp)
             data, mime = s.file(s.folder(d["id"]), entry["id"], False)
             name = "in." + ("mp3" if mime == "audio/mpeg" else entry["kind"])

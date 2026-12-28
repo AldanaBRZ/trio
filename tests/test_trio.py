@@ -1,5 +1,5 @@
 """Tests with stand-ins for claude, codex and agy. Run: python3 tests/test_trio.py"""
-import contextlib, ast, fcntl, io, http.client, importlib.util, json, os, re, shutil, signal, socket, subprocess, sys, tempfile
+import contextlib, ast, fcntl, io, http.client, importlib.util, json, os, re, shutil, signal, socket, subprocess, sys
 import threading, time, types, unittest
 from pathlib import Path
 from unittest import mock
@@ -7,6 +7,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parent / "trio.py"
 sys.path.insert(0, str(HERE.parent))
+import temporary
 sys.dont_write_bytecode = True
 import trio
 import credit, credit_book, credit_link
@@ -16,7 +17,7 @@ FAKE = r'''#!/usr/bin/env python3
 import json, os, subprocess, sys, time
 from pathlib import Path
 me = {"claude": "claude", "codex": "gpt", "agy": "gemini"}[Path(sys.argv[0]).name]
-a, ctl = sys.argv, Path(os.environ["FAKE"])
+a, ctl = sys.argv, Path(__file__).parent.parent / "ctl"
 if (ctl / "nolimits").exists() and ("/usage" in a or "usage" in a or "app-server" in a): sys.exit(1)
 if a[1:3] == ["auth", "status"]: print(json.dumps({"planTier": "max_5x"})); sys.exit()
 if "/usage" in a: print(json.dumps({"result": "x\n\nCurrent session: 30% used · 90m of 5h · resets Jan 5, 4:20pm (America/New_York)\nCurrent week (all models): 40% used · resets Jan 8, 3pm (America/New_York)\nCurrent week (Fable): 75% used\n"})); sys.exit()
@@ -141,8 +142,7 @@ def alive(pid):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        self.t = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.t, True)
+        self.t = self.enterContext(temporary.directory(tests=True))
         (self.t / "bin").mkdir(); (self.t / "ctl").mkdir()
         for n in ("claude", "codex", "agy"):
             (self.t / "bin" / n).write_text(FAKE); (self.t / "bin" / n).chmod(0o755)
@@ -183,8 +183,7 @@ class Base(unittest.TestCase):
 class Credit(unittest.TestCase):
     """The real book and HTTP handler with in-memory connections on both sides."""
     def setUp(self):
-        self.home = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.home)
+        self.home = self.enterContext(temporary.directory(tests=True))
         self.secret = trio.secrets.token_hex(25)
         self.month = trio.dt.date.today() + trio.dt.timedelta(days=10)
         self.settings = {"expires": str(self.month), "key": self.secret, "research": True}
@@ -884,7 +883,7 @@ class Apart(Base):
 
     def test_scratch_is_new_and_apart_for_every_step(self):
         mark = Path("/tmp") / f"trio-mark-{os.getpid()}"; mark.write_text("theirs"); self.addCleanup(mark.unlink, True); own = "d=${TMPDIR:-/tmp}; "
-        sh = own + f"ls -A $d /var/tmp /dev/shm > seen; [ -e {mark} ] && echo theirs >> seen; echo mine > $d/old; ls $FAKE/../home/scratch > others; echo \"T=$TMPDIR\" >> seen; exit 3"
+        sh = own + f"ls -A $d /var/tmp /dev/shm > seen; [ -e {mark} ] && echo theirs >> seen; echo mine > $d/old; ls {self.t}/home/scratch > others; echo \"T=$TMPDIR\" >> seen; exit 3"
         (self.t / "home/scratch/other/tmp").mkdir(parents=True); (self.t / "home/scratch/other/tmp/x").write_text("keep")
         a, b = self.step("one", sh, TMPDIR="/somewhere"), self.step("two", sh); self.assertEqual((a / "seen").read_text(), (b / "seen").read_text()); self.assertNotIn("old", (b / "seen").read_text())
         for x in ("theirs", "somewhere"): self.assertNotIn(x, (a / "seen").read_text())
@@ -892,7 +891,7 @@ class Apart(Base):
 
     def test_scratch_is_also_at_its_real_place(self):
         """Codex looks up in mountinfo where /tmp comes from, and its own sandbox makes folders there. Without that place, GPT could not run a command."""
-        sh = """real=$(awk '$5 == "/tmp" {print $4}' /proc/self/mountinfo | tail -1); b=$(cd $FAKE/../home/scratch && pwd); own=$b/$(basename $(dirname $real))/tmp
+        sh = """real=$(awk '$5 == "/tmp" {print $4}' /proc/self/mountinfo | tail -1); b=$(cd "$(dirname "$0")"/../home/scratch && pwd); own=$b/$(basename $(dirname $real))/tmp
 echo hi > /tmp/x; cat $own/x > seen; bwrap --dev-bind / / --ro-bind / / --bind /tmp /tmp --bind $own $own --dir $own/codex-daemon -- touch $own/codex-daemon/y && ls /tmp/codex-daemon >> seen; ls $b | wc -l >> seen; exit 3"""
         (self.t / "home/scratch/other/tmp").mkdir(parents=True); self.assertTrue(trio.nests()); d = self.step("one", sh, ai="gpt"); self.assertEqual((d / "seen").read_text().split(), ["hi", "y", "1"])
 
@@ -924,7 +923,7 @@ echo hi > /tmp/x; cat $own/x > seen; bwrap --dev-bind / / --ro-bind / / --bind /
             with mock.patch.dict(os.environ, {"HOME": str(h), "SHELL": "/bin/bash"} | more): got.append(trio.surroundings(Path("/o")))
         self.assertEqual(got[0], got[1]); e, same = got[0]; self.assertTrue(same); self.assertEqual((e["LD_LIBRARY_PATH"], e["TRIO_OUT"], e["PATH"].split(":")[0]), ("/opt/cuda", "/o", "/opt/mine")); self.assertNotIn("/mnt", e["PATH"]); self.assertIn(str(h / ".local/bin"), e["PATH"])
         for k in ("MY_TOKEN", "ODD", "PWD"): self.assertNotIn(k, e)
-        with mock.patch.object(trio, "terminal", lambda: {}), mock.patch.dict(os.environ, {"ODD": "1", "X_TOKEN": "2"}): e, same = trio.surroundings(Path("/o")); self.assertEqual((same, e["ODD"], "X_TOKEN" in e), (False, "1", False))
+        with mock.patch.object(trio, "terminal", lambda: {}), mock.patch.dict(os.environ, {"ODD": "1", "X_TOKEN": "2"}): e, same = trio.surroundings(Path("/o")); self.assertEqual((same, "ODD" in e, "X_TOKEN" in e), (False, False, False))
 
     def test_card_that_cannot_be_checked_is_said(self):
         self.cli("run", "--rounds", "1"); (self.t / "bin/nvidia-smi").write_text("#!/bin/sh\nexit 9\n"); say = self.cli("approve", "r1-pilot"); self.assertIn("could not check whether the graphics card is free, because the tool nvidia-smi gave no answer", say)
@@ -934,7 +933,7 @@ echo hi > /tmp/x; cat $own/x > seen; bwrap --dev-bind / / --ro-bind / / --bind /
 class Memory(unittest.TestCase):
     """A small model and a stand-in for the script's part of /proc."""
     def setUp(self):
-        self.t = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.t = self.enterContext(temporary.directory(tests=True))
         self.proc, self.meta = self.t / "proc", self.t / ".trio"
         self.proc.mkdir(); self.meta.mkdir()
         self.enterContext(mock.patch.dict(os.environ, TRIO_HOME=str(self.t)))
@@ -985,7 +984,17 @@ class Memory(unittest.TestCase):
         self.assertEqual([x[0] for x in self.calls], [other.stat().st_ino])
         (p / "smaps").unlink()
         with contextlib.redirect_stdout(io.StringIO()) as log: memory.release(memory.files([self.model]))
-        self.assertEqual(len(self.calls), 1); self.assertIn("FileNotFoundError", log.getvalue())
+        self.assertEqual(len(self.calls), 1); self.assertEqual(log.getvalue(), "")
+
+    def test_gone_or_private_processes_are_quiet(self):
+        self.process(2, kids="3")
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            memory.sample(2)
+            for error in (PermissionError(), ProcessLookupError()):
+                with mock.patch.object(memory, "mappings", side_effect=error):
+                    memory.sample(2)
+                    memory.resident({})
+        self.assertEqual(log.getvalue(), "")
 
     def test_before_after_and_next_time(self):
         other = self.file("other")
@@ -1075,7 +1084,7 @@ class Memory(unittest.TestCase):
 
     def test_job_gives_back_memory_even_if_it_failed(self):
         s = trio.Study.__new__(trio.Study); s.dir, s.meta, s.cfg = self.t, self.meta, {"jobs": {"hours": 1}}
-        s.copy, s.busy = lambda *a: self.t, lambda: True
+        s.copy, s.busy = lambda *a, **kw: self.t, lambda: True
         s.approval = lambda j, request: {"record": {}, "asked": {"reads": [str(self.model)]}, "most": 60, "can": [str(self.model)]}
         self.enterContext(mock.patch.multiple(trio, FEED=None, say=mock.Mock(), card_in_use=lambda limit: "", card_unseen=lambda: "",
                                               surroundings=lambda out: ({}, True), shielded=lambda *a: []))
@@ -1179,9 +1188,7 @@ class ByHand(Base):
 
 class FileMap(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.folder = Path(tmp.name)
+        self.folder = self.enterContext(temporary.directory(tests=True))
 
     def files(self, name, count, suffix=".csv"):
         d = self.folder / name

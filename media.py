@@ -6,6 +6,7 @@ import shutil
 import struct
 import subprocess
 import wave
+from children import environment
 
 MOST = {"scene": 300_000, "picture": 20_000_000, "sound": 40_000_000, "voice": 40_000_000, "music": 100_000_000, "clip": 200_000_000, "film": 1_000_000_000}
 TYPES = {"png": "image/png", "jpg": "image/jpeg", "wav": "audio/wav", "mp3": "audio/mpeg", "m4a": "audio/mp4", "mp4": "video/mp4", "json": "application/json"}
@@ -71,13 +72,13 @@ def even(data, find=shutil.which, run=subprocess.run):
         return None, "Not made louder: ffmpeg was not found."
     base = [ff, "-hide_banner", "-nostats", "-f", "wav", "-i", "pipe:0"]
     try:
-        got = run([*base, "-af", "loudnorm=print_format=json", "-f", "null", "-"], input=data, capture_output=True, timeout=60, check=True)
+        got = run([*base, "-af", "loudnorm=print_format=json", "-f", "null", "-"], input=data, env=environment("media"), capture_output=True, timeout=60, check=True)
         now = float(json.loads(re.findall(rb"\{[^{}]*\}", got.stderr)[-1])["input_i"])
         if not now > -70:  # also when it is no number
             return None, "Almost silent, so it was left as it is."
         more = max(-LIFT, min(LIFT, LOUD - now))
         got = run([*base, "-af", f"volume={more:.1f}dB,alimiter=limit={10 ** (PEAK / 20):.3f}:level=false", "-map_metadata", "-1",
-                   "-ar", "48000", "-b:a", "192k", "-f", "mp3", "pipe:1"], input=data, capture_output=True, timeout=60, check=True)
+                   "-ar", "48000", "-b:a", "192k", "-f", "mp3", "pipe:1"], input=data, env=environment("media"), capture_output=True, timeout=60, check=True)
         if len(got.stdout) < 500:
             raise ValueError
         return got.stdout, f"{'Louder' if more >= 0 else 'Quieter'} by {abs(more):.0f} dB, so that all sounds are alike."

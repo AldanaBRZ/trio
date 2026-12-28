@@ -12,11 +12,13 @@ def wsl():
 
 
 @contextlib.contextmanager
-def careful():
+def careful(*, process=False):
     """A missing file or a failed check must never stop an experiment."""
     try:
         yield
     except Exception as e:
+        if isinstance(e, ProcessLookupError) or process and isinstance(e, (FileNotFoundError, PermissionError)):
+            return  # the process ended, or its files are private
         with contextlib.suppress(Exception):
             why = " ".join((getattr(e, "strerror", "") or "").split())[:80]
             print(f"Giving memory back: {type(e).__name__} {why}".rstrip(), flush=True)
@@ -30,7 +32,7 @@ def files(names):
     """By device and inode, so two names for the same file count once."""
     found = {}
     for p in set(names):
-        with careful(), contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        with careful(process=p.is_relative_to(PROC)), contextlib.suppress(FileNotFoundError, NotADirectoryError):
             s = p.stat()
             if large(s):
                 found[s.st_dev, s.st_ino] = str(p.resolve())
@@ -61,7 +63,7 @@ def processes(pid):
         seen.add(p)
         yield p
         for task in (p / "task").glob("[0-9]*"):
-            with careful():
+            with careful(process=True):
                 todo.extend(PROC / n for n in (task / "children").read_text().split() if n.isdigit())
 
 
@@ -81,15 +83,15 @@ def sample(pid):
     """Files seen now, and signs that the script is still reading them."""
     found, reading = {}, {}
     for p in processes(pid):
-        with careful():
+        with careful(process=True):
             args = (p / "cmdline").read_bytes().split(b"\0")
             names = (x.partition(b"=")[2] if x.startswith(b"-") else x for x in args)
             found.update(files(p / "cwd" / os.fsdecode(x) for x in names if x))
         paths = {}
-        with careful():
+        with careful(process=True):
             paths.update(mappings(p))
         for fd in (p / "fd").glob("[0-9]*"):
-            with careful():
+            with careful(process=True):
                 if (path := fd.readlink()).is_absolute():
                     s = fd.stat()
                     if large(s):
@@ -97,7 +99,7 @@ def sample(pid):
         if opened := {k: v for k, v in files(map(Path, paths.values())).items() if k in paths}:
             found.update(opened)
             reading[p] = None
-            with careful():
+            with careful(process=True):
                 counters = [x for x in (p / "io").read_text().splitlines() if x.startswith(("rchar:", "read_bytes:"))]
                 if counters:
                     reading[p] = set(opened), counters
@@ -108,7 +110,7 @@ def resident(targets):
     """Other programs can veto a file, but never add one. Count only its own mappings."""
     keep = set()
     for p in PROC.glob("[0-9]*"):
-        with careful():
+        with careful(process=True):
             if p.stat().st_uid != os.getuid():
                 continue
             mapped = {key for key, _ in mappings(p) if key in targets} - keep

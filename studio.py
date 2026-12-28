@@ -14,7 +14,7 @@ import re
 import secrets
 import shutil
 import subprocess
-import tempfile
+import temporary
 import threading
 import time
 
@@ -837,7 +837,7 @@ class Studio:
         if self.cancel.is_set():
             raise InterruptedError()
         # A fresh directory for every author and critic. Only review tasks can bring still frames.
-        with tempfile.TemporaryDirectory(prefix="trio-studio-") as tmp:
+        with temporary.directory(prefix="trio-studio-") as tmp:
             folder = Path(tmp)
             (folder / "_trio").mkdir()
             rules, extra = RULES, {}
@@ -895,7 +895,7 @@ class Studio:
                 else:
                     self.queue()
                 try:
-                    with tempfile.TemporaryDirectory(prefix="trio-pc-", ignore_cleanup_errors=True) as tmp:
+                    with temporary.directory(prefix="trio-pc-") as tmp:
                         self.open(film, tool, Path(tmp), left, failed, orders)
                 finally:
                     self.line.leave()
@@ -1081,7 +1081,7 @@ class Studio:
     def finish(self, film, run, job, failed):
         ident, began = film["id"], time.time()
         folder = self.folder(ident)
-        with tempfile.TemporaryDirectory(prefix="trio-join-", ignore_cleanup_errors=True) as tmp:
+        with temporary.directory(prefix="trio-join-") as tmp:
             name, notes = draft.join(film, job["selected"] if "selected" in job else self.media(folder), job["lang"], job["move"], Path(tmp),
                                      lambda x: self.file(folder, x["id"], False)[0],
                                      self.loop.check if film.get("loop") else self.check)
@@ -1144,7 +1144,7 @@ class Studio:
             if m.AI and not self.active.get("loop") and (no := (self.budget([m.AI]) or {}).get(m.AI)):
                 return no
             shot = next((s for s in film["cut"]["shots"] if s.get("id") == entry["shot"]), None) if entry["shot"] else {"id": "", "seconds": film["seconds"]}
-            with tempfile.TemporaryDirectory(prefix="trio-maker-") as tmp:
+            with temporary.directory(prefix="trio-maker-") as tmp:
                 def call(prompt, apps=()):
                     nonlocal sent
                     if sent:

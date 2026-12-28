@@ -18,6 +18,7 @@ from pathlib import Path
 import clean
 import paper
 import readers
+import temporary
 import view
 
 EACH, ALL, BESIDE = 240, 420, 3  # seconds for one test file and for all, and how many run at once
@@ -174,11 +175,8 @@ def run_tests(T, s, ref, seconds=ALL, strict=True):
     names = [f for f in s.git("ls-tree", "-r", "--name-only", ref, "--", "tests").splitlines() if re.fullmatch(r"tests/test_\w+\.py", f)]
     if not names or not shutil.which("bwrap"):
         return []
-    folder, end = s.copy("trio-check", ref, bare=True), time.time() + seconds
-    try:
-        t = s.meta / "copies" / "trio-check-run"  # always the same one, so that a cut run leaves nothing that stays
-        shutil.rmtree(t, ignore_errors=True)
-        t.mkdir()
+    with temporary.directory(area="jobs") as t:
+        folder, end = s.copy("trio-check", ref, bare=True, into=t), time.time() + seconds
         env = T.surroundings(t)[0] | {"CUDA_VISIBLE_DEVICES": "", "PYTHONDONTWRITEBYTECODE": "1"}
 
         def one(f):
@@ -219,9 +217,6 @@ def run_tests(T, s, ref, seconds=ALL, strict=True):
             return {"file": f, "ok": ok, "says": "" if ok else said.strip()[-900:], "s": round(time.time() - began)}
         with cf.ThreadPoolExecutor(BESIDE) as pool:
             return list(pool.map(one, names))
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-        shutil.rmtree(s.meta / "copies" / "trio-check-run", ignore_errors=True)
 
 
 LARGE = 150  # changed lines after which one more look at the whole work comes before the person is asked
@@ -402,10 +397,11 @@ def count(T, s, ref, p, argv):
     answers = {str(i): a for i, a in enumerate([*p["answers"], readers.OPEN], 1)}
     by = {a: answers for a in p["readers"]}
     sample = readers.compare(p, by, [], 0, T.NAMES, dict.fromkeys(by, "example"), 2)
-    mine = s.copy("trio-count", ref, bare=True)
     try:
-        with tempfile.TemporaryDirectory(dir=mine.parent) as tmp:
-            out = Path(tmp)
+        with temporary.directory(area="jobs") as tmp:
+            mine = s.copy("trio-count", ref, bare=True, into=tmp)
+            out = tmp / "out"
+            out.mkdir()
             path = out / "reading.json"
             T.write_json(path, sample)
             args = [str(path) if x == "{reading}" else x for x in argv]
@@ -427,8 +423,6 @@ def count(T, s, ref, p, argv):
                 return why + "\n" + "\n".join(lines[-8:])[-900:]
     except OSError as e:
         return f"Trio could not check the counter in the protected area. {e}"
-    finally:
-        shutil.rmtree(mine, ignore_errors=True)
 
 
 def look(T, s, base, ref, summary, strict=True, rules=None):

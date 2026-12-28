@@ -16,6 +16,7 @@ import signal
 import subprocess
 import time
 from types import SimpleNamespace
+from children import environment
 
 PC = Path(__file__).resolve().parent.parent / "pc"
 TOOLS = {"blender": "Blender", "remotion": "Remotion"}
@@ -190,7 +191,7 @@ class Program:
         (film / FILE[self.tool]).write_text(job["code"])
         (film / "job.json").write_text(json.dumps({k: v for k, v in job.items() if k not in ("code", "to")}))
         limit, said = limit if job["clip"] else 600, None
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+        env = environment("scene")
         p = subprocess.Popen(["prlimit", "--fsize=1000000000", *sealed(self.place, film, self.tool)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         try:
             end = time.monotonic() + limit

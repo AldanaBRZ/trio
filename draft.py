@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import subprocess
+from children import environment
 
 from makers import MAKERS, pc
 
@@ -132,8 +133,9 @@ def ffmpeg(args, folder, check, limit=900):
     exe = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
     if not exe:
         raise ValueError("FFmpeg was not found on this computer, so nothing could be joined.")
-    p = subprocess.Popen([exe, "-hide_banner", "-nostats", "-y", *args], cwd=folder, stdin=subprocess.PIPE,
-                         stdout=subprocess.DEVNULL, stderr=open(folder / "ffmpeg.txt", "wb"))
+    with open(folder / "ffmpeg.txt", "wb") as log:
+        p = subprocess.Popen([exe, "-hide_banner", "-nostats", "-y", *args], cwd=folder, env=environment("media"),
+                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
     try:
         for _ in range(int(limit * 2)):
             try:
@@ -152,6 +154,7 @@ def ffmpeg(args, folder, check, limit=900):
             except (OSError, subprocess.TimeoutExpired):
                 p.kill()
                 p.wait()
+        p.stdin.close()
 
 
 def join(film, media, lang, move, folder, load, check):

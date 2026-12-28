@@ -4,12 +4,12 @@ import json
 from pathlib import Path
 import shutil
 import struct
-import tempfile
 import unittest
 from unittest.mock import patch
 import wave
 
 import test_loop
+import temporary
 import draft
 import loop
 import media
@@ -470,7 +470,7 @@ class Join(unittest.TestCase):
         film = test_loop.film() | {"loop": True}
         film["cut"]["shots"] = [dict(id="f"*16, seconds=1, shot="Sky", fx="", voice="")]
         film["cut"]["music"] = "Silence"
-        with tempfile.TemporaryDirectory(dir=test_loop.ROOT) as tmp:
+        with temporary.directory(area="local", tests=True) as tmp:
             path = Path(tmp)
             name, notes = draft.join(film, [], "en", True, path, self.fail, lambda: None)
             self.assertIn("title card", notes[0])

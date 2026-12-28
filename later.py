@@ -1,6 +1,6 @@
 """GPT prepares one repair per commit. Only an independent check can move the study on."""
 import re
-import tempfile
+import temporary
 import time
 from pathlib import Path
 
@@ -111,7 +111,7 @@ def current(s, head):
     """Include edits by hand in the sorting without staging or committing them."""
     if not s.git("status", "--porcelain"):
         return head
-    with tempfile.TemporaryDirectory(dir=s.meta) as tmp:
+    with temporary.directory() as tmp:
         idx = Path(tmp) / "index"
         s.git("read-tree", head, index=idx)
         s.git("add", "-A", index=idx)
@@ -167,7 +167,7 @@ def separate(s, parent, ref, ids, out, files):
     if len(by) != len(ids) or not all(isinstance(f, str) for f in paths) or sorted(paths) != sorted(files):
         return
     pending = {}
-    with tempfile.TemporaryDirectory(dir=s.meta) as tmp:
+    with temporary.directory() as tmp:
         idx = Path(tmp) / "index"
         s.git("read-tree", parent, index=idx)
         for i in ids:
@@ -328,7 +328,7 @@ def check(T, s, data, run, p, rows, checker, keep, done, paid=False):
 def with_log(T, s, ref, p, rows, out):
     """Put the log after the checked repairs, so one fast-forward takes both."""
     names = {f["id"]: f["text"] or f["full"][:300] for f in rows}
-    with tempfile.TemporaryDirectory(dir=s.meta) as tmp:
+    with temporary.directory() as tmp:
         folder, idx = Path(tmp), Path(tmp) / "index"
         log = s.git("show", "HEAD:LOG.md") if s.git("ls-tree", "HEAD", "LOG.md") else ""
         (folder / "LOG.md").write_text(log + clean.log_text(T, p, names, out).rstrip() + "\n\n")

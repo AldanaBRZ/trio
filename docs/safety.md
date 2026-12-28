@@ -3,9 +3,8 @@
 - **Each step of an AI has a /tmp of its own**, also /var/tmp and /dev/shm. It is empty at first and gone
   afterwards, so studies that work beside each other cannot change each other's scratch files. If a sandbox
   does not work inside another one on your system, only the usual scratch folder is a separate one.
-- **An experiment gets the surroundings of your terminal**, including the search paths and
-  settings that your shell loads. Trio filters keys and tokens by variable name, so it can miss
-  secrets under other names. Its `run.json` holds the paths. If Trio cannot
+- **An experiment gets selected settings from your terminal**, including search paths and
+  settings for Python and the graphics card. Its `run.json` holds the paths. If Trio cannot
   check whether the graphics card is free, it says so.
 - **The approval shows the estimate and when Trio ends the test.** Trio allows 2 minutes
   beyond a stated maximum. For an estimate it allows twice that long, at least 10 minutes.
@@ -28,6 +27,8 @@
 - **The page listens on 127.0.0.1 only** and needs a one-time link and a key that is kept in
   memory. It has not been reviewed by a security expert.
 - Instructions hidden in a web page or a file can mislead an AI. The audit may not notice.
-- **Keys.** Trio removes environment variables that hold API keys before it starts the tools. Also check saved
+- **Keys.** Trio passes only listed environment variables to the tools. The AIs get their own
+  configuration paths and the system proxy, which can include a password. Experiments and local
+  media programs get neither. Also check saved
   credentials and paid overage settings in the providers' own tools. Environment filtering alone cannot enforce a
   billing ceiling.

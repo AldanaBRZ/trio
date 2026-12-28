@@ -323,9 +323,11 @@ function models(a, c, x) {
 }
 
 const open = a => { try { return localStorage.getItem("limits-" + a) === "all"; } catch { return cols[a].all; } };
+const usableLimits = x => x && !x.failed && x.rows || [];
 // everything that is known about one plan. With keep: the part that the person keeps, as a line on the bar
 function allLimits(name, d, reading, keep) {
-  if (d?.warning) return [el("small", d.warning)];
+  if (d?.failed || d?.warning) return [el("small", d.warning || "What is left could not be read."), ...(d.rows || []).filter(r => r.left !== null).map(r =>
+    el("p", `Old · ${r.name} ${Math.round(r.left)}% left · read at ${clockAt(d.windows?.[r.name] || d.at)}`, "dim"))];
   const out = [];
   for (const r of d && d.rows || []) {
     const row = el("div"), known = r.left !== null; row.append(el("span", r.name));
@@ -355,7 +357,7 @@ function allLimits(name, d, reading, keep) {
   return out;
 }
 function limits(name, c, d, reading) {
-  const out = allLimits(name, d, reading), all = open(name), known = (d && d.rows || []).filter(r => r.left !== null).sort((x, y) => x.left - y.left), box = [];
+  const out = allLimits(name, d, reading), all = open(name), known = usableLimits(d).filter(r => r.left !== null).sort((x, y) => x.left - y.left), box = [];
   if (d?.warning || all || !known.length) box.push(...out); else {
     const [r, ...others] = known, row = el("div", null, "line" + (r.left < 20 ? " low" : "")), p = el("progress"), low = others.filter(x => x.left < 20), soon = d.resets && d.resets.expire.filter(t => t && t * 1000 - Date.now() < 86400000) || [];
     p.max = 100; p.value = r.left; p.setAttribute("aria-label", r.name + " left"); row.append(el("span", r.name), p, el("b", (r.left < 20 ? "Low: " : "") + Math.round(r.left) + "% left")); box.push(row);
@@ -440,7 +442,7 @@ function top(d) {
     const bits = [el("b", x.text)]; if (x.since) bits.push(el("small", "for " + ago(x.since) + (x.doing ? ". Last: " + x.doing : "")));
     if (x.total) { const p = el("progress"); p.max = x.total; p.value = x.done; p.setAttribute("aria-label", "Its own to-do list"); bits.push(p, el("small", `${x.done} of ${x.total} on its own list done` + (x.task ? ". Now: " + x.task : ""))); }
     else if (x.task) bits.push(el("small", " Now: " + x.task));
-    { const low = (a.limits && a.limits.rows || []).some(r => r.left !== null && r.left < 20 && ["5-hour", "Week"].includes(r.name)); if (changed("low" + a.name, low)) c.ld.open = low; }
+    { const show = !!a.limits?.warning || usableLimits(a.limits).some(r => r.left !== null && r.left < 20 && ["5-hour", "Week"].includes(r.name)); if (changed("low" + a.name, show)) c.ld.open = show; }
     if (changed("d" + a.name, bits.map(b => b.outerHTML))) c.doing.replaceChildren(...bits);
     limits(a.name, c, a.limits && a.limits.rows ? {...a.limits, rows: a.limits.rows.filter(r => !/fable/i.test(r.name) || /fable/i.test(a.using + a.using_easy))} : a.limits, a.reading);
   }
@@ -1133,13 +1135,14 @@ function quickCard(d) {
     else { const b = el("button", `${d.plan.until ? "Usually keep" : "Keep"} ${k}%`); b.dataset.keep = a; b.setAttribute("aria-label", `Keep ${k}% of ${NAMES[a]} for yourself. Change it`); b.onclick = () => { if (!keeping) { keeping = a; same.quick = ""; quickCard(lastHome); } const i = $("quick").querySelector("[data-edit]"); i.focus(); i.select(); }; top.append(b); }
     sw.type = "checkbox"; sw.setAttribute("role", "switch"); sw.dataset.sw = a; sw.setAttribute("aria-label", `${NAMES[a]} works in all studies`); sw.checked = n > 0 && !some; sw.indeterminate = some; sw.disabled = !xs.length;
     sw.onchange = async () => { const on = sw.checked; if (!on && d.studies.some(s => s.turn) && !await ask(`Switch off ${NAMES[a]} in all studies?`, ["If it is working now, its present step is lost."], "Switch off")) { sw.checked = true; return; } same.quick = ""; act({do: "switch-all", ai: a, on}); }; top.append(sw);
-    const rows = (x && !x.failed && x.rows || []).filter(r => r.left !== null && (!/fable/i.test(r.name) || fable)).map(r => { const v = Math.round(r.left), main = r.name === "Week", low = v < Math.max(20, main ? effective : 0), i = el("i"), bar = el("span", null, "bar", i); i.style.width = v + "%"; if (main && effective > 0) { const u = el("u"); u.style.left = `min(${effective}%, 100% - 2px)`; bar.append(u); } return el("div", null, "lim" + (low ? " low" : ""), el("span", r.name === "5-hour" ? "5 hours" : r.name.replace("Week, ", "")), bar, el("b", (low ? "Low: " : "") + v + "%"), el("small", resetAt(r.resets))); });
+    const visible = (x?.rows || []).filter(r => r.left !== null && (!/fable/i.test(r.name) || fable));
+    const rows = x?.failed || x?.warning ? allLimits(a, {...x, rows: visible}) : visible.map(r => { const v = Math.round(r.left), main = r.name === "Week", low = v < Math.max(20, main ? effective : 0), i = el("i"), bar = el("span", null, "bar", i); i.style.width = v + "%"; if (main && effective > 0) { const u = el("u"); u.style.left = `min(${effective}%, 100% - 2px)`; bar.append(u); } return el("div", null, "lim" + (low ? " low" : ""), el("span", r.name === "5-hour" ? "5 hours" : r.name.replace("Week, ", "")), bar, el("b", (low ? "Low: " : "") + v + "%"), el("small", resetAt(r.resets))); });
     return el("section", null, a, kid, el("div", null, "", top, ...(rows.length ? rows : [el("small", x?.warning || (d.limits[a].reading ? "Reading what is left..." : "What is left: not reported"))])));
   }));
   if (was) { const e = was[0] ? $("quick").querySelector(`[data-keep=${was[0]}]`) : was[1] ? $("quick").querySelector(`[data-sw=${was[1]}]`) : null; if (e) e.focus({preventScroll: true}); }
 }
 function limitsPill(d) {
-  const out = []; for (const a in NAMES) { const x = d.limits[a].now, rows = (x && !x.failed && x.rows || []).filter(r => r.left !== null && ["5-hour", "Week"].includes(r.name)).sort((p, q) => p.left - q.left)[0], v = rows ? Math.round(rows.left) : null, low = v !== null && v < Math.max(20, d.plan.keep[a]), g = svg("svg", {class: "ring", viewBox: "0 0 22 22", "aria-hidden": "true"}), c = 2 * Math.PI * 9;
+  const out = []; for (const a in NAMES) { const x = d.limits[a].now, rows = usableLimits(x).filter(r => r.left !== null && ["5-hour", "Week"].includes(r.name)).sort((p, q) => p.left - q.left)[0], v = rows ? Math.round(rows.left) : null, low = v !== null && v < Math.max(20, d.plan.keep[a]), g = svg("svg", {class: "ring", viewBox: "0 0 22 22", "aria-hidden": "true"}), c = 2 * Math.PI * 9;
     g.append(svg("circle", {class: "bg", cx: 11, cy: 11, r: 9})); if (v) g.append(svg("circle", {class: "fg", cx: 11, cy: 11, r: 9, "stroke-dasharray": `${c * v / 100} ${c}`})); out.push(el("span", null, a, g, el("span", `${NAMES[a]} ${v === null ? "not read" : v + "%"}${low ? ", low" : ""}${v !== null && x.at && Date.now() / 1000 - x.at > 1800 ? `, at ${clockAt(x.at)}` : ""}`, low ? "low" : ""))); }
   if (changed("pill", out.map(x => x.outerHTML))) { $("hlimits").replaceChildren(...out); $("hlimits").setAttribute("aria-label", "What is left: " + out.map(x => x.textContent).join(", ") + "."); }
 }
@@ -1316,7 +1319,7 @@ function groupNeeds(rows) {
 function homeView(d) {
   homeWork = d.work; sinceCard(d);
   queueMicrotask(() => liveHome(d)); for (const s of d.studies) if (s.ended) hasEnded(s.id, s.name, s.ended, !document.hidden); d.studies.forEach(s => { s.live = s.live || []; });
-  limitsPill(d); quickCard(d); if (!changed("home", {...d, limits: null, studies: d.studies.map(s => ({...s, live: s.live.map(p => p.id), story: s.story && {...s.story, since: 0, ais: Object.entries(s.story.ais).map(([a, x]) => [a, !!x.since, x.does])}}))}) && !(waits && !still())) { if (d.scout.busy) scoutCard(d.scout); return; } if ($("needs").nextElementSibling !== $("home")) $("home").before($("needs")); $("update").hidden = !d.update;
+  limitsPill(d); quickCard(d); nightCard(d); if (!changed("home", {...d, limits: null, studies: d.studies.map(s => ({...s, live: s.live.map(p => p.id), story: s.story && {...s.story, since: 0, ais: Object.entries(s.story.ais).map(([a, x]) => [a, !!x.since, x.does])}}))}) && !(waits && !still())) { if (d.scout.busy) scoutCard(d.scout); return; } if ($("needs").nextElementSibling !== $("home")) $("home").before($("needs")); $("update").hidden = !d.update;
   const needs = d.needs, w = d.work, main = w.how === "one" ? d.studies.find(s => s.id === w.main && !s.missing) : null, next = upNext(d), stopped = w.ended && !w.on;
   $("needs").classList.toggle("some", needs.length > 0 || stopped); $("needs").hidden = !needs.length && !stopped; put("needshead", "Needs you"); const total = needs.length + stopped; put("hneeds", total ? count(total, "thing needs you", "things need you") : "✓ Nothing needs you"); $("hneeds").classList.toggle("some", total > 0);
   trioTitle("Research", total);
@@ -1330,7 +1333,7 @@ function homeView(d) {
     return show;
   };
   listNeeds();
-  homeStudies = d.studies; homeCost = d.cost; fixedLine(d); place(d); nowCard(d); howCard(d); tidyCard(d); tiles(d); nightCard(d); scoutCard(d.scout); shelf(d.library);
+  homeStudies = d.studies; homeCost = d.cost; fixedLine(d); place(d); nowCard(d); howCard(d); tidyCard(d); tiles(d); scoutCard(d.scout); shelf(d.library);
   if (knew !== null) for (const n of needs) if (!knew.has(n.id + n.text) && canNotify && Notification.permission === "granted" && document.hidden) new Notification("Trio: " + n.name, {body: n.text}); knew = new Set(needs.map(n => n.id + n.text));
   const at = document.activeElement && document.activeElement.dataset.study, held = document.activeElement && document.activeElement.dataset.hold; const low = d.studies.filter(s => !placed.has(s.id)), inLine = s => { const i = d.work.line.indexOf(s.id); return i < 0 ? 999 : i; }, rest = low.filter(s => s !== main).sort((a, b) => inLine(a) - inLine(b)); mainCard(low.includes(main) ? main : null, next); put("othershead", rest.length < d.studies.length ? "Other studies" : "Studies"); $("others2").hidden = !rest.length && ![...backs.values()].some(x => x.off);
   steady(() => $("studies").replaceChildren(...[...backs.values()].filter(x => x.off).map(x => x.line), ...rest.map(s => { const [text, cls] = status(s, next), c = el("section", null, "card study" + (s.turn ? " on" : ""), pic(s), el("div", null, "", el("h2", s.name), el("div", null, "row", el("p", text, "stat " + cls), ...(s.missing ? [] : [hold(s)])), ...anyway(s)));
@@ -1418,7 +1421,8 @@ function shelves(xs) {
 $("readnow").onclick = () => act({do: "limits-now"});
 // the time that the person is away: a plan before, what happens during, a report after
 const hm = t => new Date(t * 1000).toLocaleString("en-GB", {weekday: "short", hour: "2-digit", minute: "2-digit"}), local = t => { const d = new Date(t * 1000); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
-let order = [], nightMade = false;
+let order = [], nightMade = false, suggestedEnd = "";
+$("nightend").oninput = () => { suggestedEnd = null; put("nightendnote", ""); };
 function nightRows(d) {
   const off = new Set([...$("nightlist").querySelectorAll("input:not(:checked)")].map(i => i.value)), ok = d.studies.filter(s => !s.missing && !s.paused); order = d.work.order.filter(i => ok.some(s => s.id === i));
   const paused = d.studies.filter(s => !s.missing && s.paused);
@@ -1458,7 +1462,8 @@ for (const [id, v] of [["nightold", "report"], ["nightnew", "new"]]) $(id).oncli
 function nightCard(d) {
   const old = nightOf(); homeData = d;
   const n = d.night, p = n.plan, names = Object.fromEntries(d.studies.map(s => [s.id, s.name])), work = d.studies.filter(s => s.busy && s.working).map(s => s.name);
-  if (!changed("night", [n, d.work.on, d.needs, d.studies.map(s => [s.id, s.name, s.needs, s.missing, s.paused, s.busy, s.working, s.faults]), d.plan.keep])) return;
+  const fresh = Object.fromEntries(Object.entries(d.limits).map(([a, x]) => [a, usableLimits(x.now)]));
+  if (!changed("night", [n, fresh, d.work.on, d.needs, d.studies.map(s => [s.id, s.name, s.needs, s.missing, s.paused, s.busy, s.working, s.faults]), d.plan.keep])) return;
   if (old.n.on && !n.on && p) nightView = "report";
   showParts(); $("nightmark").hidden = !n.on; $("nightmark").className = "pill good"; put("nightmark", n.on ? "● On until " + hm(p.until) : "");
   put("nightsays", n.on ? (work.length ? "Working now: " + work.join(" and ") + "." : "No round runs at the moment.") : "Rounds start one after another while you sleep or are out, also after each reset, until a time that you choose.");
@@ -1477,7 +1482,7 @@ function nightCard(d) {
     if (p.fix) { const given = log.filter(x => x.fix || x.nofix || x.unfix); more.push(el("h4", "Extra fixes"), given.length ? ul(...given.map(x => x.fix ? `${x.name}, round ${x.fix}, ${hm(x.t)}: extra fix ${x.nth} of 2` : x.nofix ? `${x.name}, round ${x.nofix}: waits for your choice. ${x.why}` : `${x.name}, round ${x.unfix}: the fix had not begun when the time was over, so the choice is yours.`)) : el("p", n.on ? "None yet. A round that is set aside gets up to two." : "None was needed.", "dim")); }
     if ((p.clean || []).length) more.push(el("h4", "Known faults"), ...p.clean.flatMap(i => [el("p", null, "", el("b", names[i] || "A study")), ...tidied((n.tidied || {})[i] || {none: "Nothing was done yet."})]));
     if (out.length) more.push(el("h4", "Left out"), ul(...out.map(x => `${x.name}: ${x.out} was left out from ${hm(x.t)} until ${hm(x.until)}, because ${x.why}.`)));
-    if (!n.on) { const left = Object.entries(p.left || {}).flatMap(([a, rows]) => rows.filter(r => r.left !== null).map(r => { const x = d.limits[a].now && d.limits[a].now.rows.find(y => y.name === r.name); return x && x.left !== null ? `${who(a)}, ${r.name}: ${Math.round(r.left)}% before, ${Math.round(x.left)}% now` : ""; })).filter(Boolean); if (left.length) more.push(el("h4", "What is left"), ul(...left)); }
+    if (!n.on) { const left = Object.entries(p.left || {}).flatMap(([a, rows]) => rows.filter(r => r.left !== null).map(r => { const x = fresh[a]?.find(y => y.name === r.name); return x && x.left !== null ? `${who(a)}, ${r.name}: ${Math.round(r.left)}% before, ${Math.round(x.left)}% now` : ""; })).filter(Boolean); if (left.length) more.push(el("h4", "What is left"), ul(...left)); }
     if (more.length) { const x = el("details", null, "more", el("summary", "Details"), ...more); x.id = "nightdetails"; x.open = nightMore; x.ontoggle = () => { nightMore = x.open; }; box.push(x); }
     if (n.on) {
       const keep = d.work.on, label = keep ? "Keep rounds going" : "Stop after this step", b = stopper(keep ? "End time away and keep rounds going" : "End time away and stop after this step");
@@ -1490,9 +1495,14 @@ function nightCard(d) {
   }
   $("nightnow").replaceChildren(...box);
   if (n.on) { nightMade = false; return; }
-  if (!nightMade) { nightMade = true; const h = new Date(), late = h.getHours() >= 18 || h.getHours() < 5, eight = new Date(h); eight.setHours(8, 0, 0, 0); if (eight <= h) eight.setDate(eight.getDate() + 1);
-    const [next, whose] = Object.keys(NAMES).flatMap(a => (d.limits[a].now && d.limits[a].now.rows || []).filter(r => ["5-hour", "Week"].includes(r.name) && r.resets > Date.now() / 1000 + 900).map(r => [r.resets, a])).sort((p, q) => p[0] - q[0])[0] || [0, ""];
-    $("nightend").value = local(late || !next ? eight / 1000 : Math.ceil(next / 60) * 60); put("nightendnote", late || !next ? "" : `This is the next reset, ${who(whose)}'s.`); $("nightkeep").replaceChildren(...Object.keys(NAMES).map(a => { const i = el("input"); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = d.plan.keep[a]; i.dataset.ai = a; return el("label", null, "", el("span", who(a) + ", down to"), el("span", null, "row", i, "%")); })); }
+  if (!nightMade || $("nightend").value === suggestedEnd) {
+    const h = new Date(), late = h.getHours() >= 18 || h.getHours() < 5, eight = new Date(h); eight.setHours(8, 0, 0, 0); if (eight <= h) eight.setDate(eight.getDate() + 1);
+    const [next, whose] = Object.keys(NAMES).flatMap(a => fresh[a].filter(r => r.left !== null && ["5-hour", "Week"].includes(r.name) && r.resets > Date.now() / 1000 + 900).map(r => [r.resets, a])).sort((p, q) => p[0] - q[0])[0] || [0, ""];
+    suggestedEnd = local(late || !next ? eight / 1000 : Math.ceil(next / 60) * 60);
+    $("nightend").value = suggestedEnd;
+    put("nightendnote", late || !next ? "" : `This is the next reset, ${who(whose)}'s.`);
+  }
+  if (!nightMade) { nightMade = true; $("nightkeep").replaceChildren(...Object.keys(NAMES).map(a => { const i = el("input"); i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = d.plan.keep[a]; i.dataset.ai = a; return el("label", null, "", el("span", who(a) + ", down to"), el("span", null, "row", i, "%")); })); }
   nightRows(d);
   nightFaults(d);
   const todo = d.studies.flatMap(s => s.needs.map(q => `${s.name}: ${q.text}`)), w = n.windows; if (w && w.due) todo.push("Windows wants to restart. Do that first, or it may cut off a round."); else if (w && w.hours) todo.push(`Windows may restart by itself between ${w.hours[1]}:00 and ${w.hours[0]}:00 if an update arrives. Then the plan goes on when you open Trio.`); todo.push(n.awake ? "Leave the PC on and the Trio window open. The plan keeps the PC awake." : "Leave the PC on, see that it does not go to sleep, and keep the Trio window open."); $("nightbefore").replaceChildren(...todo.map(x => el("li", x)));

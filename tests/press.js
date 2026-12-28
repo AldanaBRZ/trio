@@ -1,6 +1,6 @@
 // Presses the buttons of the Gemini app box in a real browser: node press.js CHROME LINK STUDY FOLDER
-const {spawn} = require("child_process"), fs = require("fs"), os = require("os"), path = require("path"), [, , chrome, link, study, out] = process.argv, sleep = n => new Promise(r => setTimeout(r, n));
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "press-")), run = spawn(chrome, ["--no-sandbox", "--remote-debugging-port=0", "--user-data-dir=" + home, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE trio.localhost, EXCLUDE 127.0.0.1", "about:blank"]);
+const {spawn} = require("child_process"), fs = require("fs"), path = require("path"), [, , chrome, link, study, out] = process.argv, sleep = n => new Promise(r => setTimeout(r, n));
+const home = fs.mkdtempSync(path.join(path.dirname(out), "press-")), run = spawn(chrome, ["--no-sandbox", "--remote-debugging-port=0", "--user-data-dir=" + home, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE trio.localhost, EXCLUDE 127.0.0.1", "about:blank"]);
 let log = ""; run.stderr.on("data", d => log += d);
 (async () => {
   let m; for (let i = 0; i < 80 && !(m = log.match(/127\.0\.0\.1:(\d+)/)); i++) await sleep(250);
