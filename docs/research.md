@@ -239,7 +239,7 @@ often, up to every five minutes. Look at "Needs you" if that goes on.
 Choose **One study**, **Take turns** or **In batches**. Press **Start** for automatic rounds.
 
 In **One study**, the study marked **Main** goes first when several need the AIs or the graphics card.
-Use **Make this the main study** on its card or page. Running rounds, pauses, shares and order stay as they are.
+Use **Make main** on its card or **Make this the main study** on its page. Running rounds, pauses, shares and order stay as they are.
 **No main study** gives each study a turn in the saved order.
 
 The others may work while the main study waits for a test or for you. When it finishes its last stage,
