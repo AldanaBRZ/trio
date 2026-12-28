@@ -1727,7 +1727,7 @@ $("pitch").onclick = () => act({do: "pitch"}); const howMany = () => Math.min(50
 $("run").onclick = () => { if (last && last.gaps && !confirm("The brief is not filled in yet: it still has empty parts from the template. Start anyway?")) return; act({do: "run", rounds: howMany()}); };
 function runNote(d) {
   const n = howMany(); put("run", n === 1 ? "Run 1 round" : `Run ${n} rounds in a row`); if (!changed("runnote", [d.gaps, d.turn, d.ready])) return;
-  $("run").title = "In a round they agree on one step, do it, and check it. Experiments still wait for your approval."; const kids = []; if (d.turn) kids.push(el("b", ` ${d.turn} has the turn now, so this study starts when that round has ended.`));
+  $("run").title = "In a round they agree on one step, do it, and check it. Experiments still wait for your approval."; const kids = []; if (d.turn && !d.paused) kids.push(el("b", ` ${d.turn} has the turn now, so this study starts when that round has ended.`));
   if (d.gaps && d.ready) { const b = el("button", "The brief is not filled in yet", "all"); b.onclick = () => openTab("Brief"); kids.push(" ", b); } $("runnote").replaceChildren(...kids); $("runnote").classList.toggle("none", !kids.length);
 }
 $("rounds").oninput = () => last && runNote(last);
