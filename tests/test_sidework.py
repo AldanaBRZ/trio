@@ -73,7 +73,20 @@ class Beside(unittest.TestCase):
         self.assertTrue(sidework.shown(x)["whole"])
         with self.assertRaises(ValueError):
             sidework.stop(trio, x["id"])
+        (sidework.folder(trio) / f"{x['id']}.stop").touch()
         self.assertEqual(p.wait(20), 0)
+        self.assertEqual(sidework.entries(trio)[0]["state"], "done")
+
+    def test_a_stop_before_the_start_starts_nothing(self):
+        f, write = self.root / "ran", trio.write_json
+
+        def early(path, data):
+            write(path, data)
+            Path(path).with_suffix(".stop").touch()
+        with mock.patch.object(trio, "write_json", early):
+            self.assertEqual(self.run_it(f"open({str(f)!r}, 'w')"), 130)
+        self.assertFalse(f.exists())
+        self.assertEqual(sidework.entries(trio)[0]["state"], "stopped")
 
     def wait(self, ready, secs=15):
         end = time.time() + secs
@@ -116,7 +129,7 @@ class Beside(unittest.TestCase):
 
     def test_work_that_a_launcher_leaves_behind_still_runs_and_can_be_stopped(self):
         f, code = self.worker()
-        p = self.begin("Rain", "Check", "--who", "pc", "--minutes", "5", code=f"import subprocess,sys; subprocess.Popen([sys.executable, '-c', {code!r}])")
+        p = self.begin("Rain", "Check", "--who", "pc", "--minutes", "5", code=f"import subprocess,sys; subprocess.Popen([sys.executable, '-c', {code!r}], start_new_session=True)")
         self.wait(f.exists)
         time.sleep(.6)
         x, = sidework.entries(trio)
@@ -139,8 +152,13 @@ class Beside(unittest.TestCase):
     def test_a_pipe_holds_nothing_up(self):
         os.mkfifo(self.root / "rows")
         os.mkfifo(sidework.folder(trio) / "9-9.json")
+        os.mkfifo(sidework.folder(trio) / "8-8.lock")
+        (sidework.folder(trio) / "7-7.json").mkdir()
         self.assertEqual(self.run_it("pass", count=self.root / "rows", result=self.root / "rows", file=self.root / "rows"), 0)
         self.assertEqual([(x["state"], x["result"]) for x in sidework.entries(trio)], [("done", "Finished.")])
+        n = len(os.listdir("/proc/self/fd"))
+        sidework.entries(trio)
+        self.assertEqual(len(os.listdir("/proc/self/fd")), n)
 
     def test_a_link_made_later_shows_no_other_file(self):
         (self.root / "other.txt").write_text("private")

@@ -15,23 +15,55 @@ LARGEST = 400_000  # bytes of a result that the page shows
 TEXT = (".md", ".txt", ".json", ".jsonl", ".csv", ".log")
 
 
-# Holds the lock together with the runner. If the runner is killed, it ends the command first, so an entry never
-# closes while its work goes on. A command that must not be cut off, such as an install, runs to its end.
-WATCH = """import os, signal, sys, time
-group = sys.stdin.readline().strip()
-if group and not sys.stdin.readline():
-    group, end = int(group), time.time() + 10
+# Starts the command and holds the lock together with the runner. Whatever the command leaves running, also in a
+# session of its own, becomes a child of this program, which ends only after the last of them. When the runner asks
+# for a stop or is gone, it ends them all, except a command that must not be cut off, such as an install.
+KEEPER = """import ctypes, os, select, signal, subprocess, sys, time
+ask, whole, cmd = int(sys.argv[1]), sys.argv[2] == "whole", sys.argv[3:]
+ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
+
+def below():
+    parents = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                parents[int(pid)] = int(f.read().rpartition(")")[2].split()[1])
+        except (OSError, IndexError):
+            pass
+    found, new = set(), {os.getpid()}
+    while new:
+        new = {p for p, up in parents.items() if up in new} - found
+        found |= new
+    return found
+
+def tell(sig):
+    for pid in below():
+        try:
+            os.kill(pid, sig)
+        except ProcessLookupError:
+            pass
+
+try:
+    first = subprocess.Popen(cmd, start_new_session=True).pid
+except OSError as e:
+    sys.exit(str(e))
+code, end = 1, None
+while True:
     try:
-        if sys.argv[1] == "whole":
-            end = float("inf")
-        else:
-            os.killpg(group, signal.SIGTERM)
-        while time.time() < end:
-            os.killpg(group, 0)
-            time.sleep(.1)
-        os.killpg(group, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+        pid, how = os.waitpid(-1, os.WNOHANG)
+    except ChildProcessError:
+        break
+    if pid:
+        if pid == first:
+            code = os.waitstatus_to_exitcode(how)
+        continue
+    if not whole and not end and select.select([ask], [], [], 0)[0]:
+        tell(signal.SIGTERM)
+        end = time.time() + 10
+    if end and time.time() > end:
+        tell(signal.SIGKILL)
+    time.sleep(.1)
+sys.exit(code if code >= 0 else 128 - code)
 """
 
 
@@ -60,10 +92,26 @@ def place(T, where):
 def regular(f, named=True):
     """An ordinary file, opened for reading. Never a pipe, which could wait for ever, and never a link: a file that
     an entry names must still be at that place."""
-    with os.fdopen(os.open(f, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC), "rb") as x:
-        if not stat.S_ISREG(os.fstat(x.fileno()).st_mode) or named and os.readlink(f"/proc/self/fd/{x.fileno()}") != str(f):
+    fd = os.open(f, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode) or named and os.readlink(f"/proc/self/fd/{fd}") != str(f):
             raise OSError("This is not the file that the entry names.")
-        yield x
+        with os.fdopen(fd, "rb", closefd=False) as x:
+            yield x
+    finally:
+        os.close(fd)
+
+
+def held(f):
+    """Whether a running program holds this lock."""
+    try:
+        with regular(f, named=False) as x:
+            fcntl.flock(x, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        pass
+    return False
 
 
 def full(f):
@@ -123,17 +171,6 @@ def surroundings(who, id):
     return env | {k: os.environ[k] for k in ("TRIO_HOME",) if k in os.environ} | {ENTRY: id}
 
 
-def alive(p):
-    """Whether the command or anything that it left running still works."""
-    if p.poll() is None:
-        return True
-    try:
-        os.killpg(p.pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-
-
 def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=None, file=None, whole=False):
     """Write the entry, run the command, close the entry. Returns the command's exit code."""
     where, what = place(T, where), one_line(what)
@@ -145,45 +182,41 @@ def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=
     id = f"{time.time_ns()}-{os.getpid()}"
     stopped, asked = [], d / f"{id}.stop"
     old = {s: signal.signal(s, (lambda *_: None) if whole else (lambda *_: stopped.append(1))) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
-    p, watch, code = None, None, 1
+    p, code, far, looked = None, 1, 0, 0
+    ask, tell = os.pipe()
     try:
         with open(d / f"{id}.lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             T.write_json(d / f"{id}.json", {"id": id, "where": where, "what": what, "who": who, "began": now, "until": now + minutes * 60,
                                              "total": max(0, total), "done": 0, "unit": one_line(unit, 30), "state": "running", "pid": os.getpid(),
                                              "ended": None, "result": "", "whole": whole, "file": str(file or "")})
-            try:
-                watch = subprocess.Popen([sys.executable, "-I", "-c", WATCH, "whole" if whole else ""], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL, pass_fds=[lock.fileno()], start_new_session=True, env={}, cwd="/")
-                p = subprocess.Popen(cmd, env=surroundings(who, id), start_new_session=True)
-                watch.stdin.write(f"{p.pid}\n".encode())
-                watch.stdin.flush()
-                far, looked = 0, 0
-                while alive(p):
-                    if stopped or asked.exists():
-                        stopped.append(1)
-                        T.end_group(p, signal.SIGTERM) or T.end_group(p, signal.SIGKILL)
-                        break
-                    if count and time.time() - looked > 5:
-                        looked = time.time()
-                        if (n := lines(count)) != far:
-                            far = n
-                            with contextlib.suppress(OSError, ValueError):
-                                change(T, id, lambda _: {"done": n})
-                    time.sleep(.3)
-                code = p.wait()
-            except OSError as e:
-                print(e, file=sys.stderr)
+            wants = lambda: not whole and bool(stopped or asked.exists())
+            if not wants():
+                p = subprocess.Popen([sys.executable, "-I", "-c", KEEPER, str(ask), "whole" if whole else "", *map(str, cmd)], env=surroundings(who, id),
+                                     pass_fds=[ask, lock.fileno()], start_new_session=True)
+            while p and p.poll() is None and not wants():
+                if count and time.time() - looked > 5:
+                    looked = time.time()
+                    if (n := lines(count)) != far:
+                        far = n
+                        with contextlib.suppress(OSError, ValueError):
+                            change(T, id, lambda _: {"done": n})
+                time.sleep(.3)
+            if wants() and not (p and p.poll() is not None):
+                stopped.append(1)
+                os.write(tell, b"stop")
+            else:
+                stopped.clear()  # it had ended before the wish came
+            code = p.wait() if p else 130
             said, far = first_words(result), {"done": lines(count)} if count else {}
             state = "stopped" if stopped else "failed" if code else "done"
             said = said or {"stopped": "Stopped before the end.", "failed": "Ended with an error.", "done": "Finished."}[state]
             change(T, id, lambda x: far | {"state": state, "ended": time.time(), "result": x.get("result") or said})
     finally:
-        if p and alive(p):
-            T.end_group(p, signal.SIGKILL)
-        if watch:
-            with contextlib.suppress(BrokenPipeError):
-                watch.communicate(b"ended\n")
+        os.close(tell)  # the keeper takes this for a stop
+        os.close(ask)
+        if p:
+            p.wait()
         for s, h in old.items():
             signal.signal(s, h)
         (d / f"{id}.lock").unlink(missing_ok=True)
@@ -209,11 +242,11 @@ def stop(T, id):
 def one(T, id):
     """One entry. Work whose program is gone broke off, whatever its entry says."""
     f = folder(T) / f"{valid(id)}.json"
-    held = T.locked(f.with_suffix(".lock"))
+    works = held(f.with_suffix(".lock"))
     x = read(f)  # after the look at the lock: the runner writes the end before it lets go
     if not x:
         return None
-    if x["state"] == "running" and not held:
+    if x["state"] == "running" and not works:
         with contextlib.suppress(OSError):
             x["ended"] = f.stat().st_mtime
         x |= {"state": "failed", "result": x.get("result") or "Broke off. Its program is gone."}
@@ -224,8 +257,8 @@ def entries(T):
     """Newest first: all that run, and the latest ones that have ended."""
     d, age = folder(T), lambda id: (len(id.partition("-")[0]), id)
     names = [m.groups() for x in os.scandir(d) if (m := re.fullmatch(r"([0-9]+-[0-9]+)\.(json|lock)", x.name))]
-    ids = {id for id, kind in names if kind == "lock" and T.locked(d / f"{id}.lock")}
-    ids.update(heapq.nlargest(KEPT, (id for id, kind in names if kind == "json"), key=age))
+    ids = {id for id, kind in names if kind == "lock" and held(d / f"{id}.lock")}
+    ids |= set(heapq.nlargest(KEPT, (id for id, kind in names if kind == "json" and id not in ids), key=age))
     return [x for id in sorted(ids, key=age, reverse=True) if (x := one(T, id))]
 
 
