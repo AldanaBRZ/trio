@@ -1,0 +1,250 @@
+"""Work beside the rounds: trials, checks, repairs, downloads, installs. Each piece has one entry that says what
+it is, who does it and until when. `trio.py beside` writes the entry, runs the command and closes the entry, so
+nobody has to remember it. A held lock proves that the work goes on, so an entry cannot stay on "running"."""
+import datetime as dt, fcntl, json, os, re, signal, subprocess, sys, time
+from pathlib import Path
+
+WHO = {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini", "card": "The graphics card", "pc": "This PC", "download": "A download"}
+WHERE = {"trio": "Trio itself", "studio": "Studio"}
+MARK = "TRIO_STEP"  # run_cli puts it into the environment of every AI it starts
+ENTRY = "TRIO_BESIDE"  # the entry that a command belongs to
+STATES = ("running", "done", "failed", "stopped")
+KEPT = 200  # finished entries that the pages read
+LARGEST = 400_000  # bytes of a result that the page shows
+TEXT = (".md", ".txt", ".json", ".jsonl", ".csv", ".log")
+
+
+def folder(T):
+    d = T.home() / "beside"
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def one_line(text, most=200):
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= most else text[:most - 1].rstrip() + "…"
+
+
+def place(T, where):
+    """Trio itself, Studio, or a study by its name, id or folder."""
+    if where in WHERE:
+        return where
+    for x in T.studies():
+        if where in (x["name"], T.study_id(x["path"]), x["path"]) or str(Path(where).expanduser().resolve()) == x["path"]:
+            return x["path"]
+    raise ValueError(f"Trio knows no study called {where}. Use its name, or trio, or studio.")
+
+
+def read(f):
+    try:
+        x = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return None
+    ok = isinstance(x, dict) and x.get("state") in STATES and isinstance(x.get("began"), (int, float)) and isinstance(x.get("what"), str)
+    return x if ok and isinstance(x.get("who"), list) and isinstance(x.get("where"), str) else None
+
+
+def change(T, id, **new):
+    """The runner and the command that it runs can both write, so one waits for the other."""
+    if not re.fullmatch(r"[0-9]+-[0-9]+", str(id)):
+        raise ValueError("There is no such entry.")
+    d = folder(T)
+    with open(d / "write.lock", "a") as x:
+        fcntl.flock(x, fcntl.LOCK_EX)
+        old = read(d / f"{id}.json")
+        if not old:
+            raise ValueError("There is no such entry.")
+        T.write_json(d / f"{id}.json", old | new)
+
+
+def lines(f):
+    try:
+        with open(f, "rb") as x:
+            return sum(1 for line in x if line.strip())
+    except OSError:
+        return 0
+
+
+def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=None, file=None, whole=False):
+    """Write the entry, run the command, close the entry. Returns the command's exit code."""
+    where, what = place(T, where), one_line(what)
+    who = list(dict.fromkeys(w.strip() for w in who.split(",")))
+    if not what or not cmd or not all(w in WHO for w in who) or not 0 < minutes <= 24 * 60:
+        raise ValueError("Say what it is, who does it (" + ", ".join(WHO) + "), how many minutes it takes, and the command after --.")
+    d, now = folder(T), time.time()
+    id = f"{time.time_ns()}-{os.getpid()}"
+    stopped = []
+    old = {s: signal.signal(s, lambda *_: stopped.append(1)) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+    p, code = None, 1
+    try:
+        with open(d / f"{id}.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            T.write_json(d / f"{id}.json", {"id": id, "where": where, "what": what, "who": who, "began": now, "until": now + minutes * 60,
+                                             "total": max(0, total), "done": 0, "unit": one_line(unit, 30), "state": "running", "pid": os.getpid(),
+                                             "ended": None, "result": "", "whole": whole, "file": str(Path(file).expanduser().resolve()) if file else ""})
+            try:
+                p = subprocess.Popen(cmd, env=os.environ | {ENTRY: id}, start_new_session=True)
+                far, looked = 0, 0
+                while p.poll() is None:
+                    if stopped:
+                        T.end_group(p, signal.SIGTERM) or T.end_group(p, signal.SIGKILL)
+                        break
+                    if count and time.time() - looked > 5:
+                        looked = time.time()
+                        if (n := lines(count)) != far:
+                            far = n
+                            change(T, id, done=n)
+                    time.sleep(.3)
+                code = p.wait()
+            except OSError as e:
+                print(e, file=sys.stderr)
+            entry = read(d / f"{id}.json") or {}
+            said = entry.get("result") or (one_line(Path(result).read_text(errors="replace")) if result and Path(result).is_file() else "")
+            state = "stopped" if stopped else "failed" if code else "done"
+            change(T, id, state=state, ended=time.time(), **({"done": lines(count)} if count else {}),
+                   result=said or {"stopped": "Stopped before the end.", "failed": "Ended with an error.", "done": "Finished."}[state])
+    finally:
+        if p and p.poll() is None:
+            T.end_group(p, signal.SIGKILL)
+        for s, h in old.items():
+            signal.signal(s, h)
+        (d / f"{id}.lock").unlink(missing_ok=True)
+    return 130 if stopped else code
+
+
+def note(T, id, text, file=None):
+    """The result in one sentence. The command can say it while it runs, or somebody can add it afterwards."""
+    change(T, id or os.environ.get(ENTRY, ""), result=one_line(text), **({"file": str(Path(file).expanduser().resolve())} if file else {}))
+
+
+def stop(T, id):
+    e = next((x for x in entries(T) if x["id"] == id and x["state"] == "running"), None)
+    if not e:
+        raise ValueError("That work is not running any more.")
+    if e.get("whole"):
+        raise ValueError("This must run to its end, or it leaves things half done.")
+    os.kill(e["pid"], signal.SIGTERM)
+
+
+def entries(T):
+    """Newest first. Work whose program is gone broke off, whatever its entry says."""
+    out = []
+    files = sorted((T.home() / "beside").glob("*-*.json"), reverse=True)
+    for f in files[:KEPT]:
+        lock = f.with_suffix(".lock")
+        held = T.locked(lock)
+        x = read(f)  # after the look at the lock: the runner writes the end before it lets go
+        if not x:
+            continue
+        if x["state"] == "running" and not held:
+            x |= {"state": "failed", "ended": f.stat().st_mtime, "result": x.get("result") or "Broke off. Its program is gone."}
+        out.append(x | {"id": f.stem})
+    return out
+
+
+def shown(x, now=None):
+    """What a page gets. The place of the result stays here: the page asks for it by the entry's id."""
+    now, total, done = now or time.time(), x.get("total") or 0, x.get("done") or 0
+    return {"id": x["id"], "what": x["what"], "who": [w for w in x["who"] if w in WHO], "names": " and ".join(WHO[w] for w in x["who"] if w in WHO),
+            "began": x["began"], "until": x.get("until"), "late": x["state"] == "running" and (x.get("until") or 0) < now,
+            "total": total, "done": min(done, total) if total else done, "unit": x.get("unit") or "",
+            "whole": x.get("whole") is True, "state": x["state"], "ended": x.get("ended"), "result": x.get("result") or "",
+            "file": Path(x["file"]).name if x.get("file") and Path(x["file"]).suffix in TEXT and Path(x["file"]).is_file() else ""}
+
+
+def text(T, id):
+    """The result of one entry, as plain text. Only a file that an entry names can be read."""
+    x = next((x for x in entries(T) if x["id"] == id), None)
+    if not x or not shown(x)["file"]:
+        raise ValueError("This work left no text to show.")
+    with open(x["file"], "rb") as f:
+        b = f.read(LARGEST + 1)
+    return {"name": Path(x["file"]).name, "what": x["what"], "text": b[:LARGEST].decode("utf-8", "replace") + ("\n\n(The rest is not shown here.)" if len(b) > LARGEST else "")}
+
+
+def view(T, ids):
+    """For the pages: what runs and what has ended, by study, and what runs without an entry."""
+    out = {"live": [], "past": [], "unknown": unknown(T)}
+    for x in entries(T):
+        home = {"at": ids[x["where"]][0], "name": ids[x["where"]][1]} if x["where"] in ids else {"at": "", "name": WHERE.get(x["where"], "A study that is not in the list")}
+        out["live" if x["state"] == "running" else "past"].append(shown(x) | home | {"key": x["where"] if x["where"] in WHERE else home["at"]})
+    out["live"].sort(key=lambda x: x["until"] or 0)
+    return out
+
+
+def says(x):
+    """One line for a small row."""
+    far = f" · {x['done']} of {x['total']} {x['unit']}".rstrip() if x["total"] else ""
+    return x["what"] + far
+
+
+# ---------------------------------------------------------------- what runs without an entry
+
+def process(pid, proc=Path("/proc")):
+    """The parent, the command and the start of a process. None if it is gone or belongs to somebody else."""
+    try:
+        stat = (proc / str(pid) / "stat").read_text()
+        rest = stat[stat.rindex(")") + 2:].split()
+        cmd = (proc / str(pid) / "cmdline").read_bytes().decode("utf-8", "replace").split("\0")[:-1]
+        return int(rest[1]), cmd, int(rest[19])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def marked(pid, proc=Path("/proc")):
+    """Which AI Trio started here. Nothing else of the environment is kept: it can hold secrets."""
+    try:
+        for x in (proc / str(pid) / "environ").read_bytes().split(b"\0"):
+            if x.startswith(MARK.encode() + b"="):
+                return x.partition(b"=")[2].decode("ascii", "replace")
+    except OSError:
+        pass
+    return ""
+
+
+def ours(cmd, here):
+    """Whether this command is one of Trio's own programs. A round, the page and an entry all are."""
+    for x in cmd[1:8]:
+        if x.endswith(".py"):
+            try:
+                return Path(x).is_absolute() and Path(x).resolve().parent == here
+            except OSError:
+                return False
+    return False
+
+
+def unknown(T, proc=Path("/proc"), seen={"at": 0, "got": []}):
+    """AI steps whose start leads back to none of Trio's programs: a script that forgot its entry, or a step
+    that its program left behind. Trio cannot see work in a browser, or downloads without an entry."""
+    if proc == Path("/proc") and time.time() - seen["at"] < 15:
+        return seen["got"]
+    out, here = [], Path(T.HERE).resolve()
+    with_mark = {int(d.name): a for d in proc.glob("[0-9]*") if (a := marked(d.name, proc))}
+    for pid, ai in with_mark.items():
+        p = process(pid, proc)
+        if not p or p[0] in with_mark or ai not in WHO:
+            continue
+        up, known, script = p[0], False, ""
+        for _ in range(40):
+            q = process(up, proc) if up > 1 else None
+            if not q:
+                break
+            if ours(q[1], here):
+                known = True
+                break
+            script = script or next((Path(x).name for x in q[1][1:8] if x.endswith(".py")), "")
+            up = q[0]
+        if not known:
+            out.append({"ai": ai, "names": WHO[ai], "by": one_line(script, 60), "began": started(p[2], proc)})
+    out.sort(key=lambda x: x["began"] or 0)
+    if proc == Path("/proc"):
+        seen.update(at=time.time(), got=out)
+    return out
+
+
+def started(ticks, proc=Path("/proc")):
+    try:
+        boot = next(int(x.split()[1]) for x in (proc / "stat").read_text().splitlines() if x.startswith("btime "))
+        return boot + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, StopIteration, ValueError):
+        return None

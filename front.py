@@ -1,6 +1,7 @@
 """What the first page shows: a card for each mode, what is left of each plan, what happened last, and
 this PC. Nothing is worked out here that another page works out too: it only chooses and shortens."""
 import datetime as dt, time
+import sidework
 
 NOW = {"propose": "new ideas", "critique": "the ideas are criticised", "reply": "answers to the critics", "rescore": "last scores",
        "work": "{lead} does the work", "audit": "the work is checked", "fix": "{lead} repairs the work",
@@ -89,12 +90,24 @@ def signal(story, experiment):
     return None
 
 
+def extra_row(xs, at, name, color, now):
+    """Work beside the rounds, in the same shape as a round."""
+    x = xs[0]
+    return {"name": name, "color": color, "star": False, "now": f"{x['names']}: {sidework.says(x)}" + (f", and {len(xs) - 1} more" if len(xs) > 1 else ""),
+            "until": x["until"] if x["until"] and x["until"] > now else None, "at": at, "paused": False, "go": "",
+            "signal": {"done": x["done"], "total": x["total"]} if x["total"] else None, "active": True}
+
+
 def research(look, names, now=None):
     """The studies: what each one that works does now, what needs the person, and what is new."""
     now, w = now or time.time(), look["work"]
     here = [s for s in look["studies"] if not s.get("missing") and not s.get("ending")]
     main, rows, quiet = w["main"] if w["how"] == "one" else None, [], []
     for s in here:
+        extra = s.get("beside") or []
+        if extra and not (s["working"] or s["turn"]):
+            rows.append(extra_row(extra, s["id"], s["name"], s["color"], now) | {"star": s["id"] == main, "paused": bool(s.get("paused"))})
+            continue
         if (s.get("paused") or s["id"] == main) and not (s["working"] or s["turn"] or s.get("waiting_card")):
             quiet.append({"at": s["id"], "name": s["name"], "color": s["color"], "now": s["now"],
                           "star": s["id"] == main, "quiet": True, "paused": bool(s.get("paused"))})
@@ -127,11 +140,21 @@ def research(look, names, now=None):
                     f"{s['now']} {s['next']}" if s.get("waits") else "Resumes automatically")
         if s.get("paused") and not s["turn"]:
             says = s["now"]
+        if extra:
+            says += f". Also: {sidework.says(extra[0])}"
         rows.append({"name": s["name"], "color": s["color"], "star": s["id"] == main, "now": says,
                      "until": end if end and end > now else None, "at": s["id"], "paused": bool(s.get("paused")), "go": "Experiments" if s.get("waiting_card") else "",
                      "signal": meter, "active": bool(meter or s["turn"] and t.get("who") or tests)})
     n = sum(r["active"] for r in rows)
     rows.sort(key=lambda r: not r["star"])
+    more = look.get("beside") or {"live": [], "unknown": []}
+    known = {s["id"] for s in here}
+    for key in dict.fromkeys(x["key"] for x in more["live"] if x["key"] not in known):
+        xs = [x for x in more["live"] if x["key"] == key]
+        rows.append(extra_row(xs, "all", xs[0]["name"], 0, now) | {"other": True})
+    for x in more["unknown"]:
+        rows.append({"name": "Something is running that Trio doesn’t know", "color": 0, "star": False, "now": x["names"] + (f", started by {x['by']}" if x["by"] else ""),
+                     "until": None, "at": "all", "paused": False, "go": "", "signal": None, "active": True, "other": True})
     return {"says": f"{n} {'study' if n == 1 else 'studies'} working" if n else f"{len(here)} {'study' if len(here) == 1 else 'studies'}",
             "no_main": w["how"] == "one" and not main,
             "rows": rows, "quiet": quiet, "idle": "" if rows else "Nothing is running. " + (look.get("idle") or idle(here, w)), "at": "all", "new": {"text": "New study", "at": "all", "go": "new"},

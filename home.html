@@ -133,9 +133,11 @@ function greet() {
 function welcome(d) {
   greet();
   const card = d.modes.find(c => c.key === "research"), n = d.needs.length;
-  const running = card.rows.filter(r => r.active).length, waiting = card.rows.length - running;
+  const mine = card.rows.filter(r => !r.other), other = card.rows.length - mine.length;
+  const running = mine.filter(r => r.active).length, waiting = mine.length - running;
   const status = [running && (running === 1 ? "1 study running" : running + " studies running"),
     waiting && (waiting === 1 ? "1 study waiting" : waiting + " studies waiting"),
+    other && (other === 1 ? "1 other task" : other + " other tasks"),
     ...d.modes.filter(c => c.bar).map(c => c.name + " · " + c.says),
     n && (n === 1 ? "1 item needs you" : n + " items need you")].filter(Boolean);
   const text = status.length ? status.join(" · ") : card.says + " · No active work";
@@ -160,7 +162,9 @@ function mode(c) {
     el("div", null, "", el("h2", studies ? "Studies" : c.name), !studies && el("small", c.says)), open));
   box.dataset.mode = c.key;
   box.setAttribute("aria-label", c.name);
-  for (const r of c.rows.concat(c.quiet || [])) box.append(rowLink(c, r));
+  const other = c.rows.filter(r => r.other);
+  for (const r of c.rows.filter(r => !r.other).concat(c.quiet || [])) box.append(rowLink(c, r));
+  if (other.length) box.append(el("h3", "Outside the studies"), ...other.map(r => rowLink(c, r)));
   const f = c.film; if (f) box.append(el("div", null, "film", ...f.pictures.map(p => picture(f.at, p)), el("div", null, "", el("b", f.name), el("br"), el("small", `${f.seconds} seconds` + (f.shots ? `, ${f.shots} shots` : "") + (c.bar ? "" : `. Last changed ${when(f.when)}`)))));
   if (c.bar) { const b = c.bar, i = el("i"), stop = named(el("button", "Stop", "stop"), "stop"), says = el("p"); i.id = "filmbar"; says.id = "filmsays"; stop.onclick = async () => { if (await ask("Stop this?", "What is made already stays.", "Stop it")) act("/api/" + c.key, {do: "stop", id: b.at, round: b.round}); }; const track = el("span", null, "bar", i);
     track.setAttribute("role", "progressbar"); track.setAttribute("aria-label", "Studio progress");

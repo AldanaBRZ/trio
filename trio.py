@@ -32,6 +32,7 @@ import getpass, http.server, json, math, os, re, secrets, shlex, shutil, signal,
 import stat, tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
 import app as trio_app
+import sidework
 import byhand
 from children import environment, hide_proxies
 import claude_step
@@ -951,7 +952,7 @@ def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None, starter=None, 
             stdin = files.enter_context(tempfile.TemporaryFile("w+", encoding="utf-8"))
             stdin.write(input_text)
             stdin.seek(0)
-        p = subprocess.Popen(cmd, cwd=folder, env=env, text=True, errors="replace",
+        p = subprocess.Popen(cmd, cwd=folder, env=env | {sidework.MARK: ai}, text=True, errors="replace",
                              stdin=stdin, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL if starter else err,
                              start_new_session=True)
@@ -7088,7 +7089,7 @@ class Page:
 
 OPEN = ("new", "kept")  # the scout's ideas that still wait for the person
 CLOSED = "closed. Unfinished steps start again next time"
-HOUSE = ("make-main", "models-all", "revoke", "plan-name", "tidy", "work", "work-pause", "anyway", "stop-all", "switch-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
+HOUSE = ("make-main", "models-all", "revoke", "plan-name", "tidy", "work", "work-pause", "anyway", "stop-all", "stop-beside", "switch-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
          "scout", "drop-idea", "keep-idea", "undo-idea", "idea-study", "look-now", "scout-say",
          "scout-now", "scout-stop", "pc", "library-out", "library-in")
 
@@ -7165,11 +7166,21 @@ class Home:
             w["ended"] = any(s["id"] == w["main"] and s["close"] for s in here)
         allowed = [s for s in here if w["how"] != "one" or not w["main"] or w["others"] or s["id"] == w["main"]]
         w["active"] = w["on"] and w["works"] and any(not s["paused"] or s["busy"] for s in allowed)
-        return {"studies": cards, "endings": endings, "idle": front.idle(here, w), "needs": front.needs(here),
+        extra = self.beside(listed)
+        for s in cards:
+            s["beside"] = [x for x in extra["live"] if x["key"] == s["id"]]
+        return {"studies": cards, "endings": endings, "beside": extra, "idle": front.idle(here, w), "needs": front.needs(here),
                 "limits": {a: {"now": self.limits.last.get(a), "reading": a in self.limits.going} for a in AIS},
                 "plan": self.plan(), "work": w, "night": night_, "library": self.library(), "scout": self.scout(),
                 "cost": {"time": step_times(self.times()[0], True, 2)["round"], "takes": takes(AIS)},
                 "update": version() != self.version}
+
+    def beside(self, listed=None):
+        """Work outside the rounds. A fault in here must not take the rest of the page with it."""
+        try:
+            return sidework.view(ME, {x["path"]: (x["id"], x["name"]) for x in listed or self.listed()})
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            return {"live": [], "past": [], "unknown": [], "trouble": f"The work beside the rounds cannot be shown: {type(e).__name__}."}
 
     def front(self, apps):
         """The first page. Each mode gives its own card, in the same shape, so a new mode is one more entry."""
@@ -7662,6 +7673,8 @@ class Home:
                     s = Study(x["path"])
                     if s.busy():
                         write_text(s.meta / "STOP", "")
+        elif q["do"] == "stop-beside":
+            sidework.stop(ME, q.get("id"))
         elif q["do"] == "icon":
             x = next((x for x in self.listed() if x["id"] == q.get("id")), None)
             if not x or q.get("icon") not in ICONS:
@@ -8061,11 +8074,15 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     return self.send(200, house.choices() if "settings" in q else house.front(apps))
                 if url.path == "/credit":
                     return self.send(200, house.credit_state())
+                if url.path == "/beside":
+                    return self.send(200, sidework.text(ME, q.get("id")))
                 if url.path == "/brief":
                     return self.send(200, {"text": house.brief(q.get("idea"))})
                 page = house.page(q.get("study"))
                 if url.path == "/look":
-                    return self.send(200, page.look(int(q.get("from", -1))))
+                    extra = house.beside()
+                    mine = {k: [x for x in extra[k] if x["key"] == q.get("study")] for k in ("live", "past")}
+                    return self.send(200, page.look(int(q.get("from", -1))) | {"beside": mine})
                 if url.path == "/talk":
                     return self.send(200, {"messages": page.study().conversation()[-400:]})
                 if url.path == "/byhand":  # the file for the Gemini app
@@ -8393,6 +8410,22 @@ def main():
     sub.add_parser("doctor")
     sub.add_parser("scout").add_argument("--weekly", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("shorten")
+    extra = sub.add_parser("beside", help="run a command that is not a round, and show it on the pages")
+    extra.add_argument("where", help="a study, or trio, or studio")
+    extra.add_argument("what", help="what it is, in plain words")
+    extra.add_argument("--who", required=True, help="with commas between them: " + ", ".join(sidework.WHO))
+    extra.add_argument("--minutes", type=float, required=True, help="how long it takes")
+    extra.add_argument("--total", type=int, default=0)
+    extra.add_argument("--unit", default="", help="what is counted, such as questions")
+    extra.add_argument("--count", help="a file that gets one line for each finished piece")
+    extra.add_argument("--result", help="a file with the result in one sentence")
+    extra.add_argument("--file", help="the file to read afterwards")
+    extra.add_argument("--whole", action="store_true", help="the page cannot stop it, such as an install")
+    extra.add_argument("command", nargs="+", help="after --")
+    result = sub.add_parser("beside-result", help="say the result of such work in one sentence")
+    result.add_argument("text")
+    result.add_argument("--id", default="", help="not needed inside the command itself")
+    result.add_argument("--file")
     report = sub.add_parser("usage", help="compare step costs before and since a local date")
     report.add_argument("dir", nargs="?", help="one study (default: all studies)")
     report.add_argument("day", type=dt.date.fromisoformat, metavar="YYYY-MM-DD")
@@ -8445,6 +8478,13 @@ def main():
         credit_link.inherit(a.credit_fd)
     if a.cmd == "doctor":
         return doctor()
+    if a.cmd in ("beside", "beside-result"):
+        try:
+            if a.cmd == "beside-result":
+                return sidework.note(ME, a.id, a.text, a.file)
+            return sidework.run(ME, a.where, a.what, a.who, a.minutes, a.command, a.total, a.unit, a.count, a.result, a.file, a.whole)
+        except ValueError as e:
+            sys.exit(str(e))
     if a.cmd == "usage":
         return usage_table(a.day, str(Path(a.dir).expanduser().resolve()) if a.dir else None, a.ai)
     if a.cmd == "init":
