@@ -2200,7 +2200,7 @@ def save_limits(found):
                 asked = times.get(name, 0) if name in prev.get("windows", {}) or not was or was["left"] is None else previous
                 if start < asked or was and r["left"] is None:
                     continue
-                if start > previous and name == "Week" and was and was["left"] is not None and r["left"] > was["left"] + 5 and (was["resets"] or 0) > time.time():
+                if latest and start > asked and name == "Week" and was and was["left"] is not None and r["left"] > was["left"] + 5 and (was["resets"] or 0) > time.time():
                     renewed = home() / "renewed.json"
                     write_json(renewed, read_json(renewed, {}) | {a: time.time()})
                 rows[name] = r | {"resets": r["resets"] if isinstance(r["resets"], (int, float)) else None}
@@ -5570,7 +5570,7 @@ class Limits:
                 usable = current_rows(saved)  # the page must show what the rounds go by
                 failed = not usable
                 resets = report.get("resets") if report and report["tried"] == saved["tried"] and not failed else last.get("resets")
-                self.last[ai] = saved | {"rows": usable or saved.get("rows"), "resets": resets, "failed": failed,
+                self.last[ai] = saved | {"rows": usable, "resets": resets, "failed": failed,
                                          "warning": missing_limit(ai, saved) + "." if failed else ""}
 
         def update():
