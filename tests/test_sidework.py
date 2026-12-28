@@ -129,6 +129,13 @@ class Beside(unittest.TestCase):
                          self.root, dict(os.environ), 1, f, lambda _: None, seen.append)
         self.assertEqual(seen[0]["result"], "claude")
 
+    def test_the_top_line_of_a_study_agrees(self):
+        trio.init(self.study, None); s = trio.Study(self.study); s.pause()
+        look = trio.Page(self.study).look(-1)
+        self.assertEqual(look["story"]["now"], "Nothing planned")
+        self.assertEqual(sidework.head(look, [])["story"], look["story"])
+        self.assertEqual(sidework.head(look, [{"id": "1"}])["story"]["now"], "Working beside the rounds")
+
     def test_a_paused_study_with_such_work_counts_as_working(self):
         x = {"id": "1-1", "what": "Try ten lists", "who": ["gpt"], "names": "GPT", "began": 1, "until": 99, "late": False, "total": 12, "done": 9, "unit": "lists"}
         s = {"id": "a", "name": "Rain", "color": 1, "paused": True, "working": False, "turn": "", "live": [], "story": None, "needs": [], "now": "Paused", "next": "", "events": [], "beside": [x]}

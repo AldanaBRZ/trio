@@ -8082,7 +8082,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                 if url.path == "/look":
                     extra = house.beside()
                     mine = {k: [x for x in extra[k] if x["key"] == q.get("study")] for k in ("live", "past")}
-                    return self.send(200, page.look(int(q.get("from", -1))) | {"beside": mine})
+                    return self.send(200, sidework.head(page.look(int(q.get("from", -1))), mine["live"]) | {"beside": mine})
                 if url.path == "/talk":
                     return self.send(200, {"messages": page.study().conversation()[-400:]})
                 if url.path == "/byhand":  # the file for the Gemini app

@@ -178,6 +178,14 @@ def says(x):
     return x["what"] + far
 
 
+def head(look, live):
+    """A study's page never says "Nothing planned" while such work runs for it."""
+    story = look.get("story") or {}
+    if live and story.get("now") == "Nothing planned":
+        look = look | {"story": story | {"now": "Working beside the rounds"}}
+    return look
+
+
 # ---------------------------------------------------------------- what runs without an entry
 
 def process(pid, proc=Path("/proc")):
