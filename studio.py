@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 
+import app
 import draft
 import hand
 import media
@@ -229,8 +230,18 @@ class Studio:
                 name = " ".join(text(q, "name", 80, True).split()) if "name" in q or what == "project-new" else was["name"]
                 if any(p["name"].casefold() == name.casefold() for i, p in x["projects"].items() if i != ident):
                     raise ValueError("Another project has this name.")
-                x["projects"][ident] = was | {"name": name} | ({"same": alike(q["same"])} if "same" in q else {})
+                same = was["same"].copy()
+                if "same" in q:
+                    base, edits = alike(q.get("base", {})), alike(q["same"])
+                    for k, value in edits.items():
+                        if k in q["same"] and value != base[k]:
+                            if same[k] not in (base[k], value):
+                                raise app.EditConflict(f"Another tab changed {k}. The saved value is “{same[k]}”.", {k: same[k]})
+                            same[k] = value
+                x["projects"][ident] = was | {"name": name, "same": same}
         self.arranged(x)
+        if what == "project-save" and "same" in q:
+            return {"id": ident, "same": same}
         return {"id": ident}
 
     def into(self, x, film, project):

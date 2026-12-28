@@ -39,6 +39,13 @@ const trioTitle = (() => {
 </script>"""
 
 
+class EditConflict(ValueError):
+    """Return the saved value so the person can compare it with their draft."""
+    def __init__(self, message, current):
+        super().__init__(message)
+        self.current = current
+
+
 def dress(page):
     """A page with Trio's icon, manifest and start picture."""
     if page.count("</head>") != 1 or not re.search(r"<body[^>]*>", page):

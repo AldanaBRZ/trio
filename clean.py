@@ -345,14 +345,10 @@ def seconds(T, seed=False):
         for x in T.studies():
             at, last, cut = None, 0, False
             try:
-                lines = (T.Path(x["path"]) / ".trio/feed.jsonl").read_text(errors="replace").splitlines()
+                lines = T.jsonl.records(T.Path(x["path"]) / ".trio/feed.jsonl")
             except OSError:
                 continue
-            for line in lines + ['{"step": "end", "t": 0}']:
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
+            for e in lines + [{"step": "end", "t": 0}]:
                 if e.get("step"):
                     if at and not cut and 5 < last - at[1] < 7200:
                         out[at[0]].append(round(last - at[1]))

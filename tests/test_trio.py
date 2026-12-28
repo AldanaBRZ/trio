@@ -781,6 +781,8 @@ class CreditSteps(Base):
         self.assertTrue(all(c["argv"][1] == "-p" for c in self.calls()))
 
     def test_budget_keeps_week_and_small_remainders(self):
+        for a in ("gpt", "gemini"):
+            self.rows[a] = [{"name": "5-hour", "left": 80, "resets": None}]
         def blocked():
             def hold(ready, why):
                 return "" if ready() else why()
@@ -790,8 +792,11 @@ class CreditSteps(Base):
             return messages[0]
         with mock.patch.object(credit_link, "channel", True), mock.patch.object(trio, "usual_drop", return_value=8), mock.patch.object(
                 self.s, "credit_ready", return_value=True) as ready, mock.patch.object(trio, "readings", return_value=self.rows), mock.patch.object(trio, "say"):
+            self.assertIn("5-hour", blocked())  # even available credit cannot start a round at zero
+            self.assertFalse(self.s.wait_for_plan)
+            ready.assert_not_called()
+            self.rows["claude"][0]["left"] = 80
             self.assertEqual(blocked(), "")
-            self.assertTrue(self.s.wait_for_plan)
             self.plan({"claude": 20, "gpt": 0, "gemini": 0})
             self.rows["claude"].append({"name": "Week", "left": 1, "resets": None})
             self.assertIn("week", blocked())
@@ -2517,8 +2522,16 @@ class Loop(Base):
             done = {}
             pick = lambda: trio.idle.next_(trio, [path], None, done, only=True)["path"]
             self.plan(dict.fromkeys(trio.AIS, 1)); self.assertIsNone(pick())
-            self.plan(dict.fromkeys(trio.AIS, 0)); self.assertEqual(pick(), path)
-            read = len(self.calls()); (self.ctl / "fail-gpt").touch()
+            self.plan(dict.fromkeys(trio.AIS, 0)); self.assertIsNone(pick())
+            read = len(self.calls())
+            self.alone()
+            self.assertEqual(len(self.calls()), read)
+            # Enough at the start, then a limit reported by the tool in the middle.
+            week["left"] = 20
+            trio.readings(["gpt"], 0)
+            self.assertEqual(pick(), path)
+            week["left"] = 0
+            (self.ctl / "fail-gpt").touch()
             s = self.alone()
             self.assertEqual(s.state["rest"]["gpt"], reset + 60)
             self.assertEqual(trio.clean.read(s.meta)["runs"][-1]["why"], "cut")
@@ -2527,6 +2540,7 @@ class Loop(Base):
             self.assertIsNone(pick())
             self.assertEqual([x["ai"] for x in self.calls()[read:]], ["gpt"])
             now = time.time
+            week["left"] = 100
             with mock.patch.object(time, "time", lambda: now() + 181):
                 self.assertEqual(pick(), path)
                 self.assertTrue(trio.later.gpt(trio, s, 1))
@@ -3579,7 +3593,8 @@ with credit_link.ask("audit", "opus") as (data, check):
         time.sleep(0.1); self.req("POST", "/do", q); x = look()["gpt"]; self.assertEqual((x["using"], x["refused"]), ("gpt-6.1-terra", {}))  # choosing again tries it again
 
     def test_brief_switch_say(self):
-        self.assertEqual(self.req("POST", "/do", {"do": "brief", "text": "new q"})[0], 200); self.assertEqual((self.d / "BRIEF.md").read_text(), "new q")
+        version = json.loads(self.req("GET", "/doc?name=BRIEF")[1])["version"]
+        self.assertEqual(self.req("POST", "/do", {"do": "brief", "text": "new q", "version": version})[0], 200); self.assertEqual((self.d / "BRIEF.md").read_text(), "new q")
         self.req("POST", "/do", {"do": "switch", "ai": "gpt", "on": False}); self.req("POST", "/do", {"do": "say", "to": "gpt", "text": "hey"})
         d = json.loads(self.req("GET", "/look?from=-1")[1]); self.assertFalse(d["ais"][1]["on"]); self.assertEqual(d["events"][-1]["items"], [{"say": "hey"}])
         self.assertEqual(json.loads(self.req("GET", f"/look?from={d['next']}")[1])["events"], [])
@@ -4076,7 +4091,19 @@ class Many(Web):
         m.allow("claude", "5-hour"); self.assertEqual(m.too_low(["claude"]), [])
 
     def test_many_unread_limits_are_told(self):
-        self.fast(); (self.ctl / "nolimits").touch(); self.at(self.d, "run", "--rounds", "1"); self.assertIn("what is left of Claude and Gemini and GPT could not be read, so the part that you keep was not checked", self.feed(self.d))
+        self.fast()
+        (self.ctl / "nolimits").touch()
+        self.until(lambda: all(not x["reading"] for x in self.home()["limits"].values()))
+        (self.t / "home/limits.json").unlink(missing_ok=True)  # discard readings from opening Home
+        p = self.go(self.d, "run", "--rounds", "1")
+        self.until(lambda: (self.d / ".trio/waits.json").exists() and "could not be read" in self.feed(self.d))
+        self.assertIn("could not be read", self.one("study")["limit"])
+        for name in ("Claude", "Gemini", "GPT"):
+            self.assertIn(f"What {name} has left could not be read", self.feed(self.d))
+        self.assertEqual(self.state_of(self.d)["round"], 0)
+        (self.ctl / "nolimits").unlink()
+        self.assertEqual(p.wait(60), 0)
+        self.assertEqual(self.state_of(self.d)["round"], 1)
 
     def test_many_library(self):
         self.fast(); (self.ctl / "shelf").touch(); (self.ctl / "block").touch(); a, b = self.ds[:2]; (b / "BRIEF.md").write_text("Do checks and a counter of the alpha kind find a wrong seed?"); self.at(a, "run", "--rounds", "1"); lib = self.home()["library"]

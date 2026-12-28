@@ -847,10 +847,10 @@ def asks(e):
 
 
 def card_wait(x):
-    """The supervisor still holds this approved test while it waits for the graphics card."""
-    name, why = x.get("name", "This test"), x.get("why")
-    return ("The test is waiting for the graphics card." if name == "This test" else f"{name} Waiting for the graphics card.",
-            (why[0].upper() + why[1:] + ". " if why else "") + "It starts by itself when the card is free.")
+    """The supervisor still holds this approved test while it waits for the graphics card or the processor."""
+    name, why, what = x.get("name", "This test"), x.get("why"), "the processor" if x.get("cpu") else "the graphics card"
+    return (f"The test is waiting for {what}." if name == "This test" else f"{name} Waiting for {what}.",
+            (why[0].upper() + why[1:] + ". " if why else "") + f"It starts by itself when {what if x.get('cpu') else 'the card'} is free.")
 
 
 def test_name(e):

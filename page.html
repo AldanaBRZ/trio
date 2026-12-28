@@ -183,7 +183,7 @@ body.loading>:not(#loading):not(#alert){display:none!important}.lost #hneeds{dis
 <div id="t-Map"></div>
 <div id="t-Experiments"><div id="jobs"></div><div id="results"></div></div>
 <div id="t-Pitches"><div id="pitches"></div></div>
-<div id="t-Brief"><div class="row"><button id="briefedit">Edit</button><span id="saved" role="status"></span></div><div id="briefshow"></div><div id="briefbox" hidden><textarea aria-label="Research brief" id="brieftext"></textarea><p><button id="save" class="main">Save brief</button> <button id="briefback">Cancel</button></p></div></div>
+<div id="t-Brief"><div class="row"><button id="briefedit" disabled>Edit</button><span id="saved" role="status"></span></div><div id="briefshow"></div><div id="briefbox" hidden><div id="conflict" hidden><h3>Currently saved</h3><pre id="briefcurrent"></pre><h3>Your draft</h3></div><textarea aria-label="Research brief" id="brieftext"></textarea><p><button id="save" class="main">Save brief</button> <button id="briefback">Cancel</button></p></div></div>
 <div id="t-Details"><h3>Folder</h3><p id="folder"></p><details class="more"><summary>What trio.py did, line by line</summary><pre id="progress"></pre></details><details class="more"><summary>What was done in each round (LOG.md)</summary><div id="log"></div></details><details class="more"><summary>What the study claims so far (CLAIMS.md)</summary><div id="claimstext"></div></details></div>
 </div>
 <button id="sayopen" class="st main" aria-expanded="false" aria-controls="say">Tell them something</button>
@@ -206,12 +206,12 @@ const ago = t => { const m = Math.max(0, Math.floor((Date.now() / 1000 - t) / 60
 const clock = t => typeof t === "string" ? t : new Date(t * 1000).toLocaleString([], {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
 const long = (text, n = 320) => { if (text.length <= n) return el("p", text); const d = el("details", null, "more"), s = el("summary", text.slice(0, n).trimEnd() + "… (show all)"); d.append(s, el("p", text)); d.ontoggle = () => s.textContent = d.open ? "Show less" : text.slice(0, n).trimEnd() + "… (show all)"; return d; };
 const TABS = {Conversation: "Conversation", Map: "Research map", Experiments: "Experiments", Pitches: "Pitches", Brief: "Brief", Details: "Details"};
-let study = location.hash.slice(1), many = false, next = -1, tab = "", mine = {}, briefDirty = false, last = null, cols = {}, lost = false;
+let study = location.hash.slice(1), many = false, next = -1, tab = "", mine = {}, briefDirty = false, briefVersion = "", last = null, cols = {}, lost = false;
 
 async function api(path, body) {
   if (study && study !== "all") { if (body) body = {study, ...body}; else path += (path.includes("?") ? "&" : "?") + "study=" + encodeURIComponent(study); }
   const r = await fetch(path, {method: body ? "POST" : "GET", headers: {"X-Trio-Key": KEY}, body: body && JSON.stringify(body)});
-  const d = await r.json(); if (!r.ok) throw Object.assign(Error(d.error), {code: r.status}); return d;
+  const d = await r.json(); if (!r.ok) throw Object.assign(Error(d.error), {code: r.status, current: d.current}); return d;
 }
 function problem(text) { put("alert", text); $("alert").hidden = !text; }
 const born = b => { b.dataset.born = performance.now(); };
@@ -325,6 +325,7 @@ function models(a, c, x) {
 const open = a => { try { return localStorage.getItem("limits-" + a) === "all"; } catch { return cols[a].all; } };
 // everything that is known about one plan. With keep: the part that the person keeps, as a line on the bar
 function allLimits(name, d, reading, keep) {
+  if (d?.warning) return [el("small", d.warning)];
   const out = [];
   for (const r of d && d.rows || []) {
     const row = el("div"), known = r.left !== null; row.append(el("span", r.name));
@@ -355,7 +356,7 @@ function allLimits(name, d, reading, keep) {
 }
 function limits(name, c, d, reading) {
   const out = allLimits(name, d, reading), all = open(name), known = (d && d.rows || []).filter(r => r.left !== null).sort((x, y) => x.left - y.left), box = [];
-  if (all || !known.length) box.push(...out); else {
+  if (d?.warning || all || !known.length) box.push(...out); else {
     const [r, ...others] = known, row = el("div", null, "line" + (r.left < 20 ? " low" : "")), p = el("progress"), low = others.filter(x => x.left < 20), soon = d.resets && d.resets.expire.filter(t => t && t * 1000 - Date.now() < 86400000) || [];
     p.max = 100; p.value = r.left; p.setAttribute("aria-label", r.name + " left"); row.append(el("span", r.name), p, el("b", (r.left < 20 ? "Low: " : "") + Math.round(r.left) + "% left")); box.push(row);
     if (low.length) box.push(el("span", "Also low: " + low.map(x => `${x.name} ${Math.round(x.left)}%`).join(", "), "alert")); if (soon.length) box.push(el("span", `Free reset expires ${clock(Math.min(...soon))}`, "alert"));
@@ -529,7 +530,14 @@ async function show() {
     if (t === "Conversation") talk((await api("/talk")).messages);
     if (t === "Pitches") doc("pitches", (await api("/doc?name=PITCHES")).text, "No pitches yet.");
     if (t === "Details") { doc("log", (await api("/doc?name=LOG")).text, "Nothing yet."); doc("claimstext", (await api("/doc?name=CLAIMS")).text, "Nothing yet."); }
-    if (t === "Brief" && !briefDirty) { const d = await api("/doc?name=BRIEF"); if (!briefDirty && $("brieftext").value !== d.text) $("brieftext").value = d.text; if (changed("briefshow", d.text)) $("briefshow").replaceChildren(...parts("briefshow", d.text)); }
+    if (t === "Brief" && $("briefbox").hidden) {
+      const d = await api("/doc?name=BRIEF");
+      if (!$("briefbox").hidden) return;
+      briefVersion = d.version;
+      $("briefedit").disabled = false;
+      if ($("brieftext").value !== d.text) $("brieftext").value = d.text;
+      if (changed("briefshow", d.text)) $("briefshow").replaceChildren(...parts("briefshow", d.text));
+    }
     return true;
   } catch (e) { if (first) noAnswer(e); else if (!lost) problem(e.message); }
 }
@@ -805,7 +813,7 @@ const kind = x => x.kind ? [el("span", x.kind, "pill plain")] : [], smallNote = 
 function going(j) {
   if (j.run.orphan) return el("section", null, "sum", el("h2", j.name), el("p", "Trio lost touch with this test. Waiting for the card to be free."));
   const on = j.run.status === "running", c = el("section", null, "sum", el("div", null, "row", el("h2", j.name), ...kind(j), el("span", on ? "● Running now" : "Approved, waiting", "pill mid")));
-  c.append(el("p", on ? "It runs on your PC since " + clock(j.run.at) + "." + (j.run.unseen ? ` Trio could not check whether the graphics card was free, because ${j.run.unseen}.` : "") + " Its results go into the study before the next round." : (j.run.why ? j.run.why[0].toUpperCase() + j.run.why.slice(1) + ". " : "") + "It starts by itself when the graphics card is free."));
+  c.append(el("p", on ? "It runs on your PC since " + clock(j.run.at) + "." + (j.run.unseen ? ` Trio could not check whether the graphics card was free, because ${j.run.unseen}.` : "") + " Its results go into the study before the next round." : (j.run.why ? j.run.why[0].toUpperCase() + j.run.why.slice(1) + ". " : "") + (j.run.cpu ? "It starts after the other processor-only test." : "It starts by itself when the graphics card is free.")));
   const stop = stopper(on ? "Stop it" : "Take back the approval"), row = el("div", null, "row endrow", stop); stop.onclick = async () => { if (!on || await ask(`Stop this test?`, ["What it has computed so far is lost. You can approve it again later."], "Stop it", "Let it run")) act({do: "stop-job", id: j.id}); };
   if (!on && j.run.other) { const b = el("button", "Start it anyway", "go"); b.onclick = () => { if (confirm("Start it while another program uses the graphics card? Both can become slow, or run out of memory.")) act({do: "go-job", id: j.id, attempt: j.run.attempt}); }; row.prepend(b); }
   if (on) { const l = el("div", null, "live"); l.dataset.job = j.id; c.append(l); }
@@ -864,7 +872,7 @@ function hasEnded(id, name, xs, quiet) {
 }
 function jobs(xs) {
   const open = xs.filter(j => !j.run).length; put("tab-Experiments", "Experiments" + (open ? ` (${open} waiting)` : "")); if (!changed("jobs", xs)) return;
-  $("jobs").replaceChildren(...xs.map(j => { if (j.run) return going(j); const b = el("button", "Approve and run", "main"); b.onclick = () => { if (confirm(`${j.name}\nRun this test on your PC now?\n\nIt runs in the protected area that is described here, and it can use the graphics card.`)) act({do: "approve", id: j.id, request: j.request}); };
+  $("jobs").replaceChildren(...xs.map(j => { if (j.run) return going(j); const b = el("button", "Approve and run", "main"); b.onclick = () => { if (confirm(`${j.name}\nRun this test on your PC now?\n\nIt runs in the protected area described here. ${j.card.cpu || "It can use the graphics card."}`)) act({do: "approve", id: j.id, request: j.request}); };
     const no = stopper("Don't run it"), why = el("textarea"), box = el("div", null, "no"), sure = stopper("Decline it", "stop sure"), back = el("button", "Cancel"), lab = el("label", "Why not? Optional, the AIs read it in the next round.", "", why); box.hidden = true; box.append(lab, el("div", null, "row", sure, back));
     no.onclick = () => { box.hidden = false; why.focus(); }; back.onclick = () => { box.hidden = true; no.focus(); }; sure.onclick = () => act({do: "decline", id: j.id, reason: why.value});
     if (j.error) return el("section", null, "sum", el("h2", j.name), el("p", j.error), no, box, fold("The script", 0, el("pre", j.text)));
@@ -926,7 +934,7 @@ const SHORT = {first: "One question, one short test, early.", fix: "They repair 
 const three = xs => el("div", null, "three", ...xs.filter(x => x[1].length).map(([k, v]) => el("div", null, "", el("small", k), ...v.map(x => x instanceof Node ? x : el("span", x)))));
 const choice2 = (b, what) => el("div", null, "", b, el("small", what));
 function approval(j, yes, no, box) {
-  const k = j.card, d = j.decision, weak = sameOnce(d.weak || []), uses = [k.uses || "Hardware not stated", k.internet ? "Uses the internet" : "No internet", ...k.can];
+  const k = j.card, d = j.decision, weak = sameOnce(d.weak || []), uses = [k.cpu || k.uses || "Hardware not stated", k.internet ? "Uses the internet" : "No internet", ...k.can];
   const title = j.name, reason = k.why || (k.asks ? k.what : ""), why = lengthOf([reason]) <= 25 ? reason : "", line = adviceLine(d.advice, j.audits, {run: "run it", skip: "don't run it"}), time = d.ways[0].time;
   const all = k.outcomes.map(x => x.text), fixed = [line, "Approve and run Don't run it It starts on your PC now. The study goes on without this answer. How long What it uses What you'll know after it What could go wrong What the result would mean More about it", time, uses[0]];
   const room = 92 - lengthOf([title, why, ...fixed]), two = all.slice(0, 2), know = two.every(x => lengthOf([x]) <= 22) ? two : [], late = know.length && lengthOf([know.join(" ")]) > room;  // one of several outcomes alone would mislead
@@ -934,12 +942,13 @@ function approval(j, yes, no, box) {
   const li = xs => el("ul", null, "", ...xs), top = brief(j)[0], faultsOf = () => li(j.known.map(f => el("li", null, "", f.text, ...(f.when ? [el("small", " Matters when: " + f.when)] : []), ...(f.aside ? [el("small", " (from a round that was set aside, not checked again)")] : []))));
   const means = all.length && all.some(x => !know.includes(x)) ? fold("What the result would mean", all.length, li(all.map(x => el("li", x)))) : null, see = el("button", `See the ${all.length} possible results`, "quiet"); see.onclick = () => { means.open = true; means.scrollIntoView({block: "center"}); means.querySelector("summary").focus({preventScroll: true}); };
   return el("section", null, "sum deal", el("h2", title), ...(j.first ? [el("p", null, "", el("span", "First look, checked by one AI. Not proof.", "pill mid"), )] : []), ...(j.first && j.known.length ? [fold(`${count(j.known.length, "known fault")} in its script could affect the result`, 0, faultsOf())] : []), ...(why && !late ? [el("p", why)] : []), el("p", line, "says"),
+    ...(k.reading ? [el("p", k.reading)] : []),
     el("div", null, "two", choice2(yes, "It starts on your PC now."), choice2(no, "The study goes on without this answer.")), box,
     three([["How long", [time]], ["What it uses", uses], ["What you'll know after it", know.length ? know : all.length ? [see] : ["The AIs did not say"]]]),
     ...(weak.length || d.advice.why ? [fold("What could go wrong", weak.length, ...(weak.length ? [said3(weak)] : []), el("p", d.advice.why))] : []),
     ...(means ? [means] : []),
     ...(j.rule ? [fold("The script's own rule for this, word for word", 0, el("pre", j.rule.text), el("small", "From " + j.rule.file))] : []),
-    fold("Details", 0, ...(reason && (!why || late) ? [el("p", reason)] : []), ...(k.reading ? [el("h4", "How the replies are judged"), el("p", "After the run, two AIs read replies separately, by one fixed question."), fold("The exact question and the number of requests", 0, el("p", k.reading))] : []),
+    fold("Details", 0, ...(reason && (!why || late) ? [el("p", reason)] : []),
     el("h4", "What it may touch, and how it stops"), shield(k), ...top,
     ...(j.known.length && !j.first ? [el("h4", `Known faults in its script (${j.known.length})`), faultsOf()] : []),
     ...(remarks.length ? [el("h4", `What the checkers noted (${remarks.length})`), li(remarks)] : []),
@@ -1073,10 +1082,10 @@ let keeping = "", kept = null, lastHome = null;
 const resetAt = t => { if (!t) return ""; if (typeof t === "string") return "resets " + t; const d = new Date(t * 1000), n = new Date(); return "resets " + (d.toDateString() === n.toDateString() ? clockAt(t) : d - n < 6 * 864e5 ? d.toLocaleDateString("en-GB", {weekday: "short"}) + " " + clockAt(t) : d.toLocaleDateString("en-GB", {day: "numeric", month: "short"})); };
 async function keep(a, v, was) {
   await api("/do", {do: "plan", ai: a, keep: {[a]: v}});
-  lastHome.plan.keep[a] = v; keeping = "";
+  lastHome.plan.usual[a] = v; if (!lastHome.plan.until) lastHome.plan.keep[a] = v; keeping = "";
   kept = was === undefined ? null : {a, was};
   if (kept) {
-    hear(`Saved. You keep ${v}% of ${NAMES[a]}.`); const mine = kept;
+    hear(`Saved. You ${lastHome.plan.until ? "usually " : ""}keep ${v}% of ${NAMES[a]}.`); const mine = kept;
     setTimeout(() => { mine.old = true; same.quick = ""; quickCard(lastHome); }, 2000);
     setTimeout(() => { if (kept === mine) { kept = null; same.quick = ""; quickCard(lastHome); } }, 10000);
   }
@@ -1106,24 +1115,30 @@ function quickCard(d) {
   lastHome = d; const xs = d.studies.filter(s => s.on), fable = d.studies.some(s => s.fable), read = Object.keys(NAMES).map(a => d.limits[a].now && d.limits[a].now.at).filter(Boolean), mins = read.length ? Math.floor((Date.now() / 1000 - Math.min(...read)) / 60) : null;
   put("quickread", Object.keys(NAMES).some(a => d.limits[a].reading) ? "reading..." : mins === null ? "not read yet" : mins < 1 ? "read just now" : `read ${mins} min ago`);
   if (changed("quickmore", Object.keys(NAMES).map(a => allLimits(a, d.limits[a].now && {...d.limits[a].now, rows: []}, d.limits[a].reading).map(x => x.outerHTML)))) $("quickmore").replaceChildren(...Object.keys(NAMES).map(a => el("div", null, "left " + a, el("b", NAMES[a]), ...allLimits(a, d.limits[a].now && {...d.limits[a].now, rows: []}, d.limits[a].reading))));
-  if (keeping && $("quick").querySelector("[data-edit]") || !changed("quick", [d.limits, d.plan.keep, xs.map(s => s.on), fable, keeping, kept])) return;
+  if (keeping && $("quick").querySelector("[data-edit]") || !changed("quick", [d.limits, d.plan.keep, d.plan.usual, d.plan.until, d.plan.exceptions, xs.map(s => s.on), fable, keeping, kept])) return;
   const at = document.activeElement, was = $("quickais").contains(at) ? [at.dataset.keep, at.dataset.sw] : null;
   $("quickais").replaceChildren(...Object.keys(NAMES).map(a => {
-    const x = d.limits[a].now, k = d.plan.keep[a], n = xs.filter(s => s.on.includes(a)).length, some = n > 0 && n < xs.length, sw = el("input", null, "sw"), kid = svg("svg", {class: "kid", viewBox: "-30 -32 60 62", "aria-hidden": "true"}), top = el("div", null, "nm", el("b", NAMES[a]));
+    const x = d.limits[a].now, k = d.plan.usual[a], effective = d.plan.keep[a], n = xs.filter(s => s.on.includes(a)).length, some = n > 0 && n < xs.length, sw = el("input", null, "sw"), kid = svg("svg", {class: "kid", viewBox: "-30 -32 60 62", "aria-hidden": "true"}), top = el("div", null, "nm", el("b", NAMES[a]));
     kid.append(person(a, [0, 0], n ? "" : "asleep", [0, 0])); kid.querySelectorAll("text").forEach(t => t.remove());
     if (some) top.append(el("span", `on in ${n} of ${xs.length} studies`, "some"));
     if (kept && !keeping && kept.a === a) { if (!kept.old) top.append(el("span", "Saved", "good")); const u = el("button", "Undo", "quiet"); u.onclick = () => keep(a, kept.was).catch(e => problem(e.message)); top.append(u); }
+    if (d.plan.until) top.append(el("small", `While away you keep ${effective}% until ${clock(d.plan.until)}. Edits change your usual share.`));
+    for (const e of d.plan.exceptions.filter(x => x.ai === a)) {
+      const b = el("button", "Take it back");
+      b.onclick = () => act({do: "revoke", ai: a, row: e.row});
+      top.append(el("small", e.text), b);
+    }
     if (keeping === a) top.append(quickReserve(a, k));
-    else { const b = el("button", `Keep ${k}%`); b.dataset.keep = a; b.setAttribute("aria-label", `Keep ${k}% of ${NAMES[a]} for yourself. Change it`); b.onclick = () => { if (!keeping) { keeping = a; same.quick = ""; quickCard(lastHome); } const i = $("quick").querySelector("[data-edit]"); i.focus(); i.select(); }; top.append(b); }
+    else { const b = el("button", `${d.plan.until ? "Usually keep" : "Keep"} ${k}%`); b.dataset.keep = a; b.setAttribute("aria-label", `Keep ${k}% of ${NAMES[a]} for yourself. Change it`); b.onclick = () => { if (!keeping) { keeping = a; same.quick = ""; quickCard(lastHome); } const i = $("quick").querySelector("[data-edit]"); i.focus(); i.select(); }; top.append(b); }
     sw.type = "checkbox"; sw.setAttribute("role", "switch"); sw.dataset.sw = a; sw.setAttribute("aria-label", `${NAMES[a]} works in all studies`); sw.checked = n > 0 && !some; sw.indeterminate = some; sw.disabled = !xs.length;
     sw.onchange = async () => { const on = sw.checked; if (!on && d.studies.some(s => s.turn) && !await ask(`Switch off ${NAMES[a]} in all studies?`, ["If it is working now, its present step is lost."], "Switch off")) { sw.checked = true; return; } same.quick = ""; act({do: "switch-all", ai: a, on}); }; top.append(sw);
-    const rows = (x && x.rows || []).filter(r => r.left !== null && (!/fable/i.test(r.name) || fable)).map(r => { const v = Math.round(r.left), main = ["5-hour", "Week"].includes(r.name), low = v < Math.max(20, main ? k : 0), i = el("i"), bar = el("span", null, "bar", i); i.style.width = v + "%"; if (main && k > 0) { const u = el("u"); u.style.left = `min(${k}%, 100% - 2px)`; bar.append(u); } return el("div", null, "lim" + (low ? " low" : ""), el("span", r.name === "5-hour" ? "5 hours" : r.name.replace("Week, ", "")), bar, el("b", (low ? "Low: " : "") + v + "%"), el("small", resetAt(r.resets))); });
-    return el("section", null, a, kid, el("div", null, "", top, ...(rows.length ? rows : [el("small", d.limits[a].reading ? "Reading what is left..." : "What is left: not reported")])));
+    const rows = (x && !x.failed && x.rows || []).filter(r => r.left !== null && (!/fable/i.test(r.name) || fable)).map(r => { const v = Math.round(r.left), main = r.name === "Week", low = v < Math.max(20, main ? effective : 0), i = el("i"), bar = el("span", null, "bar", i); i.style.width = v + "%"; if (main && effective > 0) { const u = el("u"); u.style.left = `min(${effective}%, 100% - 2px)`; bar.append(u); } return el("div", null, "lim" + (low ? " low" : ""), el("span", r.name === "5-hour" ? "5 hours" : r.name.replace("Week, ", "")), bar, el("b", (low ? "Low: " : "") + v + "%"), el("small", resetAt(r.resets))); });
+    return el("section", null, a, kid, el("div", null, "", top, ...(rows.length ? rows : [el("small", x?.warning || (d.limits[a].reading ? "Reading what is left..." : "What is left: not reported"))])));
   }));
   if (was) { const e = was[0] ? $("quick").querySelector(`[data-keep=${was[0]}]`) : was[1] ? $("quick").querySelector(`[data-sw=${was[1]}]`) : null; if (e) e.focus({preventScroll: true}); }
 }
 function limitsPill(d) {
-  const out = []; for (const a in NAMES) { const x = d.limits[a].now, rows = (x && x.rows || []).filter(r => r.left !== null && ["5-hour", "Week"].includes(r.name)).sort((p, q) => p.left - q.left)[0], v = rows ? Math.round(rows.left) : null, low = v !== null && v < Math.max(20, d.plan.keep[a]), g = svg("svg", {class: "ring", viewBox: "0 0 22 22", "aria-hidden": "true"}), c = 2 * Math.PI * 9;
+  const out = []; for (const a in NAMES) { const x = d.limits[a].now, rows = (x && !x.failed && x.rows || []).filter(r => r.left !== null && ["5-hour", "Week"].includes(r.name)).sort((p, q) => p.left - q.left)[0], v = rows ? Math.round(rows.left) : null, low = v !== null && v < Math.max(20, d.plan.keep[a]), g = svg("svg", {class: "ring", viewBox: "0 0 22 22", "aria-hidden": "true"}), c = 2 * Math.PI * 9;
     g.append(svg("circle", {class: "bg", cx: 11, cy: 11, r: 9})); if (v) g.append(svg("circle", {class: "fg", cx: 11, cy: 11, r: 9, "stroke-dasharray": `${c * v / 100} ${c}`})); out.push(el("span", null, a, g, el("span", `${NAMES[a]} ${v === null ? "not read" : v + "%"}${low ? ", low" : ""}${v !== null && x.at && Date.now() / 1000 - x.at > 1800 ? `, at ${clockAt(x.at)}` : ""}`, low ? "low" : ""))); }
   if (changed("pill", out.map(x => x.outerHTML))) { $("hlimits").replaceChildren(...out); $("hlimits").setAttribute("aria-label", "What is left: " + out.map(x => x.textContent).join(", ") + "."); }
 }
@@ -1368,7 +1383,8 @@ function scoutCard(p, show) {
   const line = (a, x) => now.out[a] ? "left out: " + now.out[a] + "." : ({working: x.doing || "starting", done: "done", stopped: "stopped", unavailable: "could not answer"}[x.state] || "not started") + (x.state ? `. ${count(x.searches, "search", "searches")}, ${count(x.pages, "page")}` : "");
   $("scoutais").replaceChildren(...(on ? [...Object.entries(p.ais).map(([a, x]) => el("p", null, "", el("b", who(a) + ": "), line(a, x))), el("p", quiet ? `⚠ Nothing has happened for ${ago(seen)}. You can stop it and look again.` : `Last sign of life ${ago(seen)} ago.`, quiet ? "bad" : "dim")] : []));
   const ais = [...new Set(p.ask.map(x => x.ai))], openLow = !!$("scoutask").querySelector("details[open]"), low = ais.map(ai => { const xs = p.ask.filter(x => x.ai === ai), n = who(ai), said = xs.every(x => x.said === xs[0].said) ? xs[0].said : "", btn = (label, how) => { const b = el("button", label); b.onclick = async () => { for (const x of xs) await act({do: "scout-say", ai, row: x.row, how}); }; return b; };
-    return said ? el("div", null, "row", el("p", said === "use" ? `${n} is used in the next look, although it is low.` : `${n} is left out this time.`), btn("Change", "ask")) : el("div", null, "no", ...xs.map(x => el("p", x.text)), wayList([{name: "Use " + n, what: "One short step with its cheaper model. How much of the limit that takes is not measured."}, {name: `Leave ${n} out this time`, what: "Only the others look, so there may be fewer ideas."}, {name: `Use ${n} down to 1% until it resets`, what: "It is used, and Trio does not ask again until the reset."}]), later({meanwhile: "the scout goes ahead without " + n + "."}), el("div", null, "row", btn("Use " + n, "use"), btn(`Leave ${n} out this time`, "leave"), btn(`Use ${n} down to 1% until it resets`, "until"))); });
+    if (xs.some(x => !(x.left > 1))) return el("div", null, "no", ...xs.map(x => el("p", x.text)), el("p", `The scout goes ahead without ${n}.`));
+    return said ? el("div", null, "row", el("p", said === "use" ? `${n} is used in the next look, although it is low.` : `${n} is left out this time.`), btn("Change", "ask")) : el("div", null, "no", ...xs.map(x => el("p", x.text)), wayList([{name: "Use " + n, what: "One short step with its cheaper model. How much of the limit that takes is not measured."}, {name: `Leave ${n} out this time`, what: "Only the others look, so there may be fewer ideas."}, {name: `Use ${n} down to 1% until it resets`, what: "This applies to all studies and the scout. Take it back on Home."}]), later({meanwhile: "the scout goes ahead without " + n + "."}), el("div", null, "row", btn("Use " + n, "use"), btn(`Leave ${n} out this time`, "leave"), btn(`Use ${n} down to 1% until it resets`, "until"))); });
   if (low.length && !p.busy) { const d = el("details", null, "more", el("summary", "Before the next look: " + ais.map(who).join(" and ") + (ais.length > 1 ? " are" : " is") + " low"), ...low); d.open = openLow; low.splice(0, low.length, d); }
   if (waits && now) { const b = el("button", "Start it now anyway", "go"); b.onclick = () => { if (confirm("Search now, beside the round? If the plans run out, the round can be cut off.")) act({do: "scout-now"}); }; low.push(b); } $("scoutask").replaceChildren(...low);
   const had = new Set([...$("ideas").querySelectorAll("details.idea")].map(d => d.dataset.id)), open = new Set([...$("ideas").querySelectorAll("details.idea[open]")].map(d => d.dataset.id)), keptOpen = !!$("ideas").querySelector("details.kept[open]"), card = (i, n) => ideaCard(i, show ? i.id === show : had.has(i.id) ? open.has(i.id) : n === 0 && !had.size);
@@ -1528,8 +1544,22 @@ $("sayopen").onclick = () => openSay(true); $("sayshut").onclick = () => openSay
 $("text").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("say").requestSubmit(); } };
 $("brieftext").oninput = () => { briefDirty = true; $("saved").textContent = "Not saved yet"; };
 addEventListener("beforeunload", e => { if (briefDirty) e.preventDefault(); });
-$("save").onclick = async () => { if (await act({do: "brief", text: $("brieftext").value})) { briefDirty = false; editing(false); $("saved").textContent = "Saved. They use it from the next round or pitch."; show(); } };
-const editing = on => { $("briefbox").hidden = !on; $("briefshow").hidden = $("briefedit").hidden = on; };
+$("save").onclick = async () => {
+  const text = $("brieftext").value;
+  $("save").disabled = $("briefback").disabled = $("brieftext").readOnly = true;
+  try {
+    await api("/do", {do: "brief", text, version: briefVersion});
+    briefDirty = false; editing(false); $("saved").textContent = "Saved. They use it from the next round or pitch."; show();
+  } catch (e) {
+    $("saved").textContent = e.message;
+    if (e.current) {
+      briefDirty = true; briefVersion = e.current.version;
+      $("briefcurrent").textContent = e.current.text; $("conflict").hidden = false;
+      $("save").textContent = "Replace saved brief with my draft";
+    }
+  } finally { $("save").disabled = $("briefback").disabled = $("brieftext").readOnly = false; }
+};
+const editing = on => { $("briefbox").hidden = !on; $("briefshow").hidden = $("briefedit").hidden = on; $("conflict").hidden = true; $("save").textContent = "Save brief"; };
 $("briefedit").onclick = () => { editing(true); $("saved").textContent = ""; $("brieftext").focus(); }; $("briefback").onclick = () => { if (briefDirty && !confirm("Leave without saving your changes?")) return; briefDirty = false; $("saved").textContent = ""; editing(false); show(); $("briefedit").focus(); };
 addEventListener("click", e => { if (!e.composedPath().includes($("settings"))) $("settings").open = false; });
 $("setshut").onclick = () => { $("settings").open = false; $("settings").firstElementChild.focus(); };

@@ -11,11 +11,13 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
 import clean
 import paper
+import readers
 import view
 
 EACH, ALL, BESIDE = 240, 420, 3  # seconds for one test file and for all, and how many run at once
@@ -392,9 +394,59 @@ def review(T, s, base, ref, summary, strict=True, rules=None):
     return {"wrong": list(dict.fromkeys(block + faults + advice)), "block": list(dict.fromkeys(block + faults)) if strict else []}
 
 
+def count(T, s, ref, p, argv):
+    """Try a counting command once on the very same format Trio will write after approval."""
+    if (not p or not isinstance(argv, list) or not argv or not argv[0] or argv[0] == "{reading}"
+            or not all(isinstance(x, str) and "\0" not in x for x in argv) or argv.count("{reading}") != 1):
+        return 'Give "count" as a list of arguments with "{reading}" once, alongside a valid "reading".'
+    answers = {str(i): a for i, a in enumerate([*p["answers"], readers.OPEN], 1)}
+    by = {a: answers for a in p["readers"]}
+    sample = readers.compare(p, by, [], 0, T.NAMES, dict.fromkeys(by, "example"), 2)
+    mine = s.copy("trio-count", ref, bare=True)
+    try:
+        with tempfile.TemporaryDirectory(dir=mine.parent) as tmp:
+            out = Path(tmp)
+            path = out / "reading.json"
+            T.write_json(path, sample)
+            args = [str(path) if x == "{reading}" else x for x in argv]
+            env = T.surroundings(out)[0] | {"CUDA_VISIBLE_DEVICES": "", "PYTHONDONTWRITEBYTECODE": "1"}
+            cmd = T.shielded(args, mine, out, gpu=False)
+            with tempfile.TemporaryFile(dir=mine.parent) as log:
+                proc = subprocess.Popen(cmd, cwd=mine, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                        stderr=subprocess.STDOUT, start_new_session=True)
+                try:
+                    if proc.wait(timeout=EACH) == 0:
+                        return
+                    why = f"Counting stopped with exit {proc.returncode}."
+                except subprocess.TimeoutExpired:
+                    T.end_group(proc, T.signal.SIGKILL)
+                    proc.wait()
+                    why = "Counting timed out."
+                log.seek(max(0, log.seek(0, 2) - 4096))
+                lines = log.read(4096).decode(errors="replace").strip().splitlines()
+                return why + "\n" + "\n".join(lines[-8:])[-900:]
+    except OSError as e:
+        return f"Trio could not check the counter in the protected area. {e}"
+    finally:
+        shutil.rmtree(mine, ignore_errors=True)
+
+
 def look(T, s, base, ref, summary, strict=True, rules=None):
     report = review(T, s, base, ref, summary, strict, rules)
     wrong = report["wrong"]
+    said = summary.get("experiments") if isinstance(summary, dict) else None
+    for x in said if isinstance(said, list) else []:
+        if not isinstance(x, dict) or not (x.get("reading") or "count" in x):
+            continue
+        p, bad = readers.plan(x.get("reading"), [a for a in T.AIS if not s.is_off(a)])
+        if p:
+            x["reading"]["readers"] = p["readers"]  # freeze the pair before the audit and approval
+        if not bad and "count" in x:
+            bad = count(T, s, ref, p, x["count"])
+        if bad:
+            reason = f"{x.get('script')} cannot use its reading. {bad}"
+            wrong.append(reason)
+            report["block"].append(reason)
     tests = run_tests(T, s, ref, strict=strict)
     wrong += [f"{x['file']} ran no test. {x['says']}" if x.get("empty") else
               f"{x['file']} fails when Trio runs it in the protected area, without internet and graphics card:\n{x['says']}" for x in tests if x["ok"] is False]

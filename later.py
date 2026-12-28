@@ -34,7 +34,6 @@ def gpt(T, s, beside):
     rows = T.readings(["gpt"], 60)
     week = next((r["left"] for r in rows.get("gpt", []) if r["name"] == "Week"), None)
     keep = T.plan()["keep"]["gpt"]
-    # At zero the plan may continue on credits. Study.call handles a limit reported by Codex.
     if keep and (week is None or week <= keep):
         return False
     return not clean.low(T, ["gpt"], rows) and not (

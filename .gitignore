@@ -22,6 +22,7 @@ results/
 reference/
 *.log
 *.jsonl
+*.jsonl.damaged*
 STOP
 
 # Saved older versions

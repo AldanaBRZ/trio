@@ -4,8 +4,10 @@ The question is part of what the auditors check and the person approves before t
 there, so nobody can change it once replies exist. Trio alone keeps the key, compares the two readings and writes them
 down. A reading is never made up from one reader."""
 import json, re, secrets
+import jsonl
 
-READERS = ("gpt", "gemini")
+ORIGINAL = ("gpt", "gemini")  # old approvals have no readers field
+ORDER = (*ORIGINAL, "claude")
 EACH = 20          # replies in one request
 MOST = 200         # replies in one reading
 LONG = 20_000      # characters in one reply. A longer one is not sent, because a cut could hide what is asked for
@@ -33,7 +35,7 @@ That was the last text. Judge all {n} of them. End with only this JSON, with one
 {{"readings": [{{"id": "T1", "answer": "one of the possible answers, exactly as written above"}}]}}"""
 
 
-def plan(x):
+def plan(x, on=None):
     """What an experiment asks to have read, as (plan, what is wrong with it). (None, "") if it asks for nothing."""
     if x in (None, "", {}, False):
         return None, ""
@@ -50,16 +52,21 @@ def plan(x):
         bad.append(f"\"answers\" needs 2 to 5 different short answers, without \"{OPEN}\", which Trio adds")
     if isinstance(most, bool) or not isinstance(most, int) or not 1 <= most <= MOST:
         bad.append(f"\"most\" is not a number from 1 to {MOST}")
+    pair = x.get("readers", [a for a in ORDER if on is None or a in on][:2])
+    if not isinstance(pair, list) or len(pair) != 2 or pair[0] == pair[1] or any(
+            a not in ORDER or on is not None and a not in on for a in pair):
+        bad.append('"readers" needs two different AIs switched on in this study')
     if bad:
         return None, ", and ".join(bad)
-    return {"file": file, "question": " ".join(question.split()), "answers": [a.strip() for a in answers], "most": most}, ""
+    return {"file": file, "question": " ".join(question.split()), "answers": [a.strip() for a in answers], "most": most,
+            **({"readers": pair} if on is not None or "readers" in x else {})}, ""
 
 
-def wrong(summary):
+def wrong(summary, on=None):
     """What is wrong with the readings that a round hands in, one line each."""
     said = summary.get("experiments") if isinstance(summary, dict) else None
     return [f"Trio found: the entry of {x.get('script')} asks for a reading that cannot take place, because {bad}."
-            for x in (said if isinstance(said, list) else []) if isinstance(x, dict) and (bad := plan(x.get("reading"))[1])]
+            for x in (said if isinstance(said, list) else []) if isinstance(x, dict) and (bad := plan(x.get("reading"), on)[1])]
 
 
 def requests(n):
@@ -72,7 +79,7 @@ def about(x, names):
     p, bad = plan(x)
     if not p:
         return "It asks for a reading by two AIs that cannot take place." if bad else ""
-    n, (a, b) = requests(p["most"]), (names[r] for r in READERS)
+    n, (a, b) = requests(p["most"]), (names[r] for r in p.get("readers", ORIGINAL))
     return (f"After it has run, {a} and {b} each read up to {p['most']} of its replies, separately, and answer: \"{p['question']}\" "
             f"({' / '.join(p['answers'])}). That takes up to {2 * n} requests: {n} from your plan for {a} and {n} from your plan for {b}. "
             f"A request without a usable answer is sent again, at most {TRIES - 1} times. Where the two differ, the reply stays \"{OPEN}\". "
@@ -82,8 +89,7 @@ def about(x, names):
 def load(text, most):
     """The replies in the file, as ({id: text}, ids that are too long, how many were left out). ValueError if it does not fit."""
     out, long, over = {}, [], 0
-    for i, line in enumerate(x for x in text.splitlines() if x.strip()):
-        d = json.loads(line)
+    for i, d in enumerate(jsonl.values(text.splitlines())):
         if not isinstance(d, dict) or not isinstance(d.get("id"), (str, int)) or isinstance(d.get("id"), bool) or not isinstance(d.get("text"), str):
             raise ValueError(f"entry {i + 1} has no \"id\" and \"text\"")
         id = str(d["id"])

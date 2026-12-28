@@ -175,17 +175,17 @@ function progress(d) { const b = d.modes.map(c => c.bar).find(Boolean); if (!b |
   $("filmbar").style.width = value + "%"; $("filmbar").parentNode.setAttribute("aria-valuenow", value); const t = (b.of ? `Step ${b.number} of ${b.of}: ${b.step[0].toLowerCase()}${b.step.slice(1)}.` : b.step + ".") + (b.end ? ` Ready at about ${five(b.end)}.` : ""); if ($("filmsays").textContent !== t) $("filmsays").textContent = t; }
 function reserve(x, inline = false) {
   const i = named(el("input"), "keep" + x.ai), mark = el("span", "%"), note = el("small", null, "saveError");
-  i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = x.keep;
+  i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = x.usual;
   i.setAttribute("aria-label", `Keep for yourself, ${x.name}, percent`); note.setAttribute("role", "alert");
   const close = () => { editing = ""; same.left = ""; draw1(); };
   const save = async () => {
     if (i.readOnly || inline && editing !== x.ai || !i.reportValidity()) return;
-    if (inline && +i.value === last.left.find(y => y.ai === x.ai).keep) return close();
+    if (inline && +i.value === last.left.find(y => y.ai === x.ai).usual) return close();
     i.readOnly = true; note.replaceChildren(); mark.textContent = "% …";
     try {
       await api("/do", {do: "plan", ai: x.ai, keep: {[x.ai]: +i.value}});
       i.defaultValue = i.value; mark.textContent = "% ✓";
-      last.left.find(y => y.ai === x.ai).keep = +i.value;
+      { const y = last.left.find(y => y.ai === x.ai); y.usual = +i.value; if (!y.until) y.keep = y.usual; }
       if (inline) close();
       look().catch(() => {});
     } catch (e) {
@@ -195,27 +195,33 @@ function reserve(x, inline = false) {
   };
   i.oninput = () => { mark.textContent = "%"; note.replaceChildren(); };
   i.onblur = () => { if (!note.childElementCount && (inline || i.value !== i.defaultValue)) save(); };
-  i.defaultValue = x.keep;
+  i.defaultValue = x.usual;
   i.onkeydown = e => {
     if (e.key === "Enter") { e.preventDefault(); save(); }
     if (inline && e.key === "Escape" && !i.readOnly) { e.preventDefault(); close(); }
   };
-  return inline ? el("div", null, "reserve", el("label", null, "", "Keep", i, mark), note)
+  return inline ? el("div", null, "reserve", el("label", null, "", x.until ? "Usually keep" : "Keep", i, mark), note)
     : el("div", null, "pick", el("span", x.name), i, mark, note);
 }
 function plan(x) {
   let mine;
   if (editing === x.ai) mine = reserve(x, true);
   else {
-    mine = named(el("button", `You keep ${x.keep}%`, "quiet"), "keep" + x.ai);
-    mine.setAttribute("aria-label", `You keep ${x.keep}% of ${x.name}. Change it`);
+    mine = named(el("button", `${x.until ? "Usually keep" : "You keep"} ${x.usual}%`, "quiet"), "keep" + x.ai);
+    mine.setAttribute("aria-label", `${x.until ? "You usually keep" : "You keep"} ${x.usual}% of ${x.name}. Change it`);
     mine.onclick = () => {
       if (!editing) { editing = x.ai; draw1(); }
       const i = $("left").querySelector("input"); i.focus(); i.select();
     };
   }
+  const away = x.until && el("p", `While away you keep ${x.keep}% until ${when(x.until)}. Editing changes your usual share.`);
+  const exceptions = x.exceptions.map(e => {
+    const b = el("button", "Take it back");
+    b.onclick = () => act("/do", {do: "revoke", ai: e.ai, row: e.row});
+    return el("p", null, "", e.text, " ", b);
+  });
   const rows = x.rows.map(r => { const i = el("i"), u = x.keep > 0 && r.name === "Week" && el("u"), bar = el("span", null, "bar", i, u), low = r.left < Math.max(20, u ? x.keep : 0); i.style.width = r.left + "%"; if (u) { u.style.left = `min(${x.keep}%, 100% - 2px)`; u.title = "What you keep"; } return el("div", null, "lim" + (low ? " low" : ""), el("span", r.name), bar, el("b", (low ? "Low: " : "") + r.left + "%"), el("small", !r.resets || r.resets < Date.now() / 1000 ? "" : typeof r.resets === "string" ? "Full again " + r.resets : `Full again ${day(r.resets) === day(Date.now() / 1000) ? "at " : ""}${when(r.resets)}`)); });
-  return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine), ...(rows.length ? rows : [el("p", x.reading ? "Reading what is left..." : "What is left: not reported", "dim")]), x.rounds !== null && el("p", x.rounds ? `Runs out first: enough for about ${x.rounds} more ${x.rounds === 1 ? "round" : "rounds"}` : "Runs out first: not enough for another round", "what"), x.credit && el("p", x.credit, "dim"));
+  return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine), away, ...exceptions, ...(rows.length ? rows : [el("p", x.warning || (x.reading ? "Reading what is left..." : "What is left: not reported"), "dim")]), x.rounds !== null && el("p", x.rounds ? `Runs out first: enough for about ${x.rounds} more ${x.rounds === 1 ? "round" : "rounds"}` : "Runs out first: not enough for another round", "what"), x.credit && el("p", x.credit, "dim"));
 }
 function needButton(x) {
   if (!x.retry) return link(x.button, "b main", x.path, x);
@@ -343,7 +349,7 @@ async function settings() {
     };
     models.append(el("label", null, "pick", el("span", NAMES[a]), s), report);
   }
-  const mine = el("section", null, "", el("h3", "What you keep for yourself"), el("small", "This counts for the week. Below it, Trio asks you before it goes on. The 5-hour limit is used in full, because it is soon full again."));
+  const mine = el("section", null, "", el("h3", "What you keep for yourself"), el("small", "This counts for the week. Below it, Trio asks you before it goes on. While away, your temporary shares apply. The 5-hour limit is used down to 1%, because it is soon full again."));
   for (const x of last.left) mine.append(reserve(x));
   for (const a in NAMES) if (c[a].asks) { const i = el("input"), s = el("span"); i.maxLength = 30; i.value = last.left.find(x => x.ai === a).plan; i.placeholder = "for example Pro"; i.onchange = async () => { if (await act("/do", {do: "plan-name", ai: a, name: i.value})) s.textContent = "✓"; }; mine.append(el("small", `${NAMES[a]}'s tool does not say the name of your plan. You can write it here.`), el("label", null, "pick", el("span", NAMES[a]), i, s)); }
   const tools = el("section", null, "", el("h3", "Connected"), el("ul", null, "", ...last.pc.tools.map(x => el("li", x.name + (x.plan ? ", on your plan" : x.ready ? ", on this PC" : ", not found"), x.ready ? "yes" : "no"))));

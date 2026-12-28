@@ -138,9 +138,11 @@ def left(look, plans, names, credit=None):
     for a in names:
         x = look["limits"][a]["now"] or {}
         rows = [{"name": UNIT.get(r["name"], r["name"].replace("Week, ", "Week, only ")), "left": round(r["left"]), "resets": r["resets"]}
-                for r in x.get("rows") or [] if r["left"] is not None and (r["name"] in ("5-hour", "Week") or fable and "fable" in r["name"].lower())]
+                for r in x.get("rows") or [] if not x.get("failed") and r["left"] is not None and (r["name"] in ("5-hour", "Week") or fable and "fable" in r["name"].lower())]
         out.append({"ai": a, "name": names[a], "plan": plans.get(a, ""), "keep": look["plan"]["keep"][a], "rows": rows,
-                    "read": x.get("at"), "reading": look["limits"][a]["reading"],
+                    "usual": look["plan"]["usual"][a], "until": look["plan"]["until"],
+                    "exceptions": [e for e in look["plan"]["exceptions"] if e["ai"] == a],
+                    "read": x.get("at"), "reading": look["limits"][a]["reading"], "warning": x.get("warning"),
                     "rounds": cost[0]["rounds"] if cost and cost[0]["ai"] == a else None})
         if a == "claude" and credit and (credit["on"] or credit["used"]):
             day = dt.date.fromisoformat(credit["expires"])

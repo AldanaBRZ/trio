@@ -9,6 +9,7 @@ from collections import Counter
 from decimal import Decimal
 import csv
 import json
+import jsonl
 import subprocess
 import re
 import time
@@ -172,7 +173,7 @@ def entries(path, text):
         if not isinstance(rows, list):
             rows = [rows]
     elif path.endswith(".jsonl"):
-        rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+        rows = list(jsonl.values(text.splitlines()))
     elif path.endswith((".csv", ".tsv")):
         rows = list(csv.reader(text.splitlines(), delimiter="," if path.endswith(".csv") else "\t", strict=True))
         if rows and any(x.lower() in ("id", "text", "question", "prompt", "answer", "label") for x in rows[0]):
@@ -488,14 +489,7 @@ def of_test(T, s, j, verified=None):
 
 
 def lines(meta):
-    out = []
-    f = meta / "logbook.jsonl"
-    for x in f.read_text().splitlines() if f.exists() else []:
-        try:
-            out.append(json.loads(x))
-        except ValueError:
-            continue  # a line that was cut off
-    return [x for x in out if isinstance(x, dict) and x.get("id")]
+    return [x for x in jsonl.records(meta / "logbook.jsonl") if x.get("id")]
 
 
 def due(T, s, final=False, verified=None):
@@ -533,11 +527,9 @@ def write(T, s, final=False):
     """Adds what is due. Called only by the one that works on the study, so two never write at once."""
     first = not (s.meta / "logbook.jsonl").exists()
     rows = [x for x in due(T, s, final) if not x["waits"]]
-    if rows:
-        with open(s.meta / "logbook.jsonl", "a") as f:
-            for x in rows:
-                x.pop("waits")
-                f.write(json.dumps(x | ({"later": True} if first else {}), ensure_ascii=False) + "\n")
+    for x in rows:
+        x.pop("waits")
+        jsonl.append(s.meta / "logbook.jsonl", x | ({"later": True} if first else {}))
 
 
 def book(T, s, verified=None):

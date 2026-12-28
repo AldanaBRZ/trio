@@ -192,7 +192,7 @@ async function request(data=null, query={}) {
   const r = await fetch("/api/studio?" + new URLSearchParams(query), {
     method:data ? "POST":"GET", headers:{"X-Trio-Key": KEY}, body:data ? JSON.stringify(data):undefined
   });
-  const reply = await r.json(); if (!r.ok) throw Error(reply.error || "Request failed.");
+  const reply = await r.json(); if (!r.ok) throw Object.assign(Error(reply.error || "Request failed."), {current: reply.current});
   return reply;
 }
 const fail = e => message(e.message || "Unable to complete that action.",true);
@@ -220,7 +220,7 @@ function confirmAction(title,detail,action,guard=false,stop=false,traffic=null,w
     dialog.showModal(); $("keep").focus();
   });
 }
-let view="", here="", lastShelf="", sameOf=null;
+let view="", here="", lastShelf="", sameOf=null, sameBase=null;
 let saved=null, dirty=false, busy=false, state={films:[],active:null}, current="brief";
 let shots=[], removed=null, navigation=0, requestNo=0, roundNo=0, lastActive="", lastMake=null, lastDraft="", lastDoing="", lastList="";
 const ident=()=>[...crypto.getRandomValues(new Uint8Array(8))].map(x=>x.toString(16).padStart(2,"0")).join("");
@@ -689,7 +689,7 @@ function shelf(){
     box.replaceChildren(...(films.length>9&&!wide.has(here)?films.slice(0,6):films).map(f=>card(f.title,[f.format+"  ·  "+f.seconds+" s","Changed "+day(f.updated)],()=>openFilm(f.id).catch(fail),[doingNow([f]),f.plans?"New plans to compare":""])));
     if(films.length>9){const b=button(wide.has(here)?"Show only 6":"Show all "+films.length+" films",()=>{wide.has(here)?wide.delete(here):wide.add(here);lastShelf="";shelf();},"allfilms");wide.has(here)?box.prepend(b):box.append(b);}
     if(!films.length)box.append(make("p","No film here yet.","muted"));
-    if(p&&here&&sameOf!==here){sameOf=here;for(const k of SAMES)$("same-"+k).value=p.same[k];$("sameSave").disabled=true;$("sameSaid").textContent="";$("samebox").open=false;}
+    if(p&&here&&sameOf!==here){sameOf=here;sameBase=p.same;for(const k of SAMES)$("same-"+k).value=p.same[k];$("sameSave").disabled=true;$("sameSaid").textContent="";$("samebox").open=false;}
     if(p?.same)$("sameshort").textContent=Object.values(p.same).some(Boolean)?"":"Empty";
   }
   if(at>=0)box.children[at]?.focus({preventScroll:true});
@@ -709,12 +709,32 @@ $("newProject").onclick=async()=>{const name=await askName("New project");if(!na
 $("rename").onclick=async()=>{const name=await askName("Rename this project",project(here).name);if(!name)return;try{await request({do:"project-save",id:here,name});await refresh();trioTitle("Studio, "+name);}catch(e){fail(e);}};
 for(const k of SAMES)$("same-"+k).oninput=()=>{$("sameSave").disabled=false;$("sameSaid").textContent="Not saved yet";};
 $("sameSave").onclick=async()=>{
-  const id=here,same=Object.fromEntries(SAMES.map(k=>[k,$("same-"+k).value]));
+  const id=here,at=navigation,same=Object.fromEntries(SAMES.map(k=>[k,$("same-"+k).value]));
   try{
-    await request({do:"project-save",id,same});
-    if(here===id&&SAMES.every(k=>$("same-"+k).value===same[k])){$("sameSave").disabled=true;$("sameSaid").textContent="Saved";}
-    await refresh();
-  }catch(e){fail(e);}
+    const saved=await request({do:"project-save",id,same,base:sameBase});
+    if(at!==navigation)return;
+    sameBase=saved.same;
+    let dirty=false;
+    for(const k of SAMES){
+      const field=$("same-"+k);
+      if(field.value===same[k])field.value=sameBase[k];else dirty=true;
+    }
+    $("sameSave").disabled=!dirty;$("sameSaid").textContent=dirty?"Not saved yet":"Saved";await refresh();
+  }catch(e){
+    if(at!==navigation)return;
+    const note=$("sameSaid");
+    note.textContent=e.message;
+    if(e.current){
+      const k=Object.keys(e.current)[0],field=$("same-"+k);
+      function choose(saved){
+        sameBase={...sameBase,...e.current};
+        if(saved)field.value=sameBase[k];
+        note.textContent="Check your changes and press Save.";
+        field.focus();
+      }
+      note.append(" ",button("Use saved value",()=>choose(true))," ",button("Keep my draft",()=>choose(false)));
+    }
+  }
 };
 $("putAway").onclick=async()=>{
   if(!await canLeave())return;

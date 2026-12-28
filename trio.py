@@ -38,6 +38,8 @@ import credit_link
 import front
 import idle
 import inwords
+import jsonl
+from jsonl import append
 import later
 import memory
 import paper
@@ -115,7 +117,8 @@ passes work between you. The folder you are in is your own copy of the study.
   place measured numbers may come from. Never invent, estimate or hand-type a result.
 - To run an experiment, write jobs/NAME.sh. It is run from the study folder with bash,
   after the audit. It must write its output files to the folder in $TRIO_OUT. It runs in a protected
-  area: it has the graphics card and can write only to its copy of the study and to $TRIO_OUT. The home
+  area and can write only to its copy of the study and to $TRIO_OUT. If it needs no GPU, give
+  "uses": "processor only". Trio can then run it without GPU devices, with CPU and memory limits. The home
   folder is empty for it, except ~/models, ~/tools, Python environments, model caches and
   ~/trio/reference, all read-only. It sees no other drive, no Docker and no program outside, and
   has no internet, only 127.0.0.1. If it cannot do without more, ask for it in "internet" and "reads" of
@@ -138,10 +141,26 @@ passes work between you. The folder you are in is your own copy of the study.
 - If replies have to be judged by reading them, the script does not do it, and neither does one of you: ask for it
   in "reading" of its entry under "experiments". After the run Trio sends the same replies to two AIs, each on its
   own. Neither sees the study, your ids or the other's answers. Trio keeps the key, writes both readings and their
-  agreement to results/NAME-read-by-ais/reading.json, and calls a reply on which they differ "unclear". The script
+  agreement to results/<id>-read-by-ais/reading.json, and calls a reply on which they differ "unclear". The script
   writes the replies to a .jsonl file in $TRIO_OUT, one {"id": "...", "text": "..."} in each line. "text" holds all
   that the question needs, at most 20,000 characters, and nothing that gives away the condition, such as the depth.
   A longer one is not sent and stays unclear. The question cannot be changed once the person has approved.
+  You may name two different readers switched on in this study, e.g. "readers": ["claude", "gpt"] in "reading".
+  If omitted, Trio chooses two in order of preference GPT, Gemini, Claude. Use the pair in the plan.
+  A completed reading.json has this form (example for Claude and GPT):
+  {"read_by":"Read by AIs: Claude and GPT, separately. No person has checked it.", "question":"Is a fruit named?",
+   "replies":1, "both_read_the_same":1, "unclear":0, "results":{"yes":1,"no":0,"unclear":0},
+   "agreement":{"share":1.0,"kappa":null,"about":"..."}, "too_long_to_send":0, "left_out_over_the_most":0,
+   "requests":2, "models":{"Claude":"...","GPT":"..."},
+   "readings":[{"id":"a","Claude":"yes","GPT":"yes","result":"yes"}]}
+  "replies" is a number. "readings" is a list with one key per reader's display name (Claude, GPT, Gemini)
+  in each row. "id" is a string. Reader values are the allowed answers or "unclear", empty for texts too long
+  to send. "result" is the common answer or "unclear". "results" counts each answer and "unclear".
+  Agreement numbers can be null. A failed reading has only "read_by", "question", "failed". An empty one
+  has only "read_by", "question", "replies":0 and "requests":0.
+  If you write a counter, put e.g. "count": ["python3","src/count.py","{reading}"] in the experiment entry.
+  It is an argument list. Trio tests it once without internet on invented data, replacing "{reading}" with
+  the file path. Do not rely on any actual result already being present.
 - The script also writes $TRIO_OUT/answer.json, from its own output: {"answer": "what came out, in
   one plain sentence of at most 30 words"}. The person reads it first, so it must also be right
   when the result is unclear or a part failed. If the run is complete but cannot answer its question, the script
@@ -288,11 +307,13 @@ End with only this JSON:
  number of the step in the brief's order of work that it belongs to, or null, "asks": "the
  one thing it finds out, as a plain question of at most 12 words", "what": "what it does, at most 25 words",
  "why": "why it is worth running, in one plain sentence of at most 20 words", "time": "about how long the whole run takes, and at most how long: at most 8 words",
- "uses": "graphics card, memory, programs: at most 20 words", "internet": "what it needs the internet
+ "uses": "graphics card, memory, programs: at most 20 words. Write processor only if it needs no GPU",
+ "internet": "what it needs the internet
  for and which sites: at most 20 words, or empty if it needs none", "reads": ["full path of each other
  file or folder that it has to read outside the study, mostly none"], "reading": null, or, if two AIs have to
  judge replies afterwards, {"file": "NAME.jsonl", "question": "what they judge about each text, complete and exact,
- at most 1500 characters", "answers": ["2 to 5 short answers, without unclear"], "most": the number of replies, at most 200},
+ at most 1500 characters", "answers": ["2 to 5 short answers, without unclear"], "most": the number of replies, at most 200,
+ "readers": optional pair of enabled AIs as in the rules}, "count": optional counting command with "{reading}" as one argument,
  "touches": "every file or folder outside $TRIO_OUT that it may write, change or delete, and any
  other risk: at most 25 words", "stop": "what ends it, and what it leaves running: at most 20
  words", "outcomes": [{"plain": "If ..., then ...: one plain sentence for each possible result, the most likely two first, at most 14
@@ -682,15 +703,6 @@ def feed(who, text, **more):
     if FEED and text.strip():
         append(FEED, {"at": now()[-5:], "t": round(time.time()), "who": who,
                       "text": text.strip()} | more)
-
-
-def append(path, obj):
-    """Add one JSON line in a single write, so that lines never mix."""
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    try:
-        os.write(fd, (json.dumps(obj) + "\n").encode())
-    finally:
-        os.close(fd)
 
 
 # ---------------------------------------------------------------- talking to the AIs
@@ -1155,7 +1167,7 @@ def five_left():
     """Use the readings already made for the round. Never wait for a tool to break a tie."""
     now, out = time.time(), {}
     for a, x in read_json(home() / "limits.json", {}).items():
-        if now - (x.get("at") or 0) < 3600:
+        if not x.get("failures") and now - x.get("windows", {}).get("5-hour", x.get("at") or 0) < 3600:
             for r in x.get("rows") or []:
                 if r["name"] == "5-hour" and r["left"] is not None and (not r.get("resets") or r["resets"] > now):
                     out[a] = r["left"]
@@ -1425,12 +1437,13 @@ def surroundings(out):
     return env | {"PATH": ":".join(dict.fromkeys(path)), "TRIO_OUT": str(out)}, bool(found)
 
 
-def shielded(script, folder, out, reads=(), internet=False):
+def shielded(script, folder, out, reads=(), internet=False, gpu=True):
     """The command that runs an approved script in a protected area. It writes only to its two folders. The
     home folder, other drives and what other programs listen on are not there, so that it reaches no
     sign-ins, no Docker and, on Windows, no Windows programs."""
     mine, real = Path.home(), os.path.realpath
-    cmd = [shutil.which("bwrap") or "bwrap", "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--tmpfs", "/dev/shm", "--proc", "/proc"]
+    devices = ["--dev-bind", "/dev", "/dev"] if gpu else ["--dev", "/dev"]
+    cmd = [shutil.which("bwrap") or "bwrap", "--ro-bind", "/", "/", *devices, "--tmpfs", "/dev/shm", "--proc", "/proc"]
     for d in dict.fromkeys(real(d) for d in ("/tmp", "/var/tmp", "/run", "/mnt", "/media", mine)):
         if os.path.isdir(d) and d != "/":
             cmd += ["--tmpfs", d]
@@ -1440,7 +1453,7 @@ def shielded(script, folder, out, reads=(), internet=False):
     if internet and os.path.islink("/etc/resolv.conf"):  # it may point into a folder that is hidden now
         cmd += ["--ro-bind-try", real("/etc/resolv.conf"), real("/etc/resolv.conf")]
     return cmd + ["--bind", str(folder), str(folder), "--bind", str(out), str(out), "--unshare-pid", "--die-with-parent", "--unshare-ipc",
-                  *([] if internet else ["--unshare-net"]), "--chdir", str(folder), "--", "bash", script]
+                  *([] if internet else ["--unshare-net"]), "--chdir", str(folder), "--", *(script if isinstance(script, list) else ["bash", script])]
 
 
 def stuck_on(known):
@@ -1691,7 +1704,8 @@ def good_name(x):
 def helpers(s):
     """Which AIs can do a small step with their cheaper model, the one with most left first."""
     on = [a for a in AIS if not s.is_off(a) and s.state["rest"].get(a, 0) <= time.time()]
-    low, rows = {x["ai"] for x in too_low(on)}, readings(on)
+    rows = readings(on)
+    low = {x["ai"] for x in too_low(on, rows)}
     left = {a: min([r["left"] for r in rows.get(a, []) if r["left"] is not None], default=0) for a in on}
     return [a for a in sorted(on, key=lambda a: -left[a]) if a not in low and s.choice(a, True)["easy"]]
 
@@ -1868,25 +1882,19 @@ def plan(own=False):
     """own: as the person saved it, also while a night plan holds other kept shares."""
     p, n = read_json(home() / "plan.json", {}), None if own else night()
     keep = {a: p.get("keep", {}).get(a, KEEP) for a in AIS}
-    return {"keep": keep | (n["keep"] if n else {}), "shares": p.get("shares", {})}
+    return {"keep": keep | (n.get("keep", {}) if n else {}), "shares": p.get("shares", {})}
 
 
 def note_use(**what):
-    with open(home() / "usage.jsonl", "a") as f:
-        f.write(json.dumps({"t": time.time()} | what) + "\n")
+    append(home() / "usage.jsonl", {"t": time.time()} | what)
 
 
 def usage_lines():
-    f = home() / "usage.jsonl"
-    if f.exists():
-        with f.open() as lines:
-            for line in lines:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue  # the writer may still be adding the last line
-                if isinstance(row, dict):
-                    yield row
+    return jsonl.stream(home() / "usage.jsonl")
+
+
+def missing_use():
+    return jsonl.damaged(home() / "usage.jsonl")
 
 
 def usage():
@@ -1928,7 +1936,7 @@ def usage_table(day, path=None, ai=None):
 def used_by():
     """Seconds that the AIs worked for each study in the last seven days."""
     out = {}
-    for x in usage():
+    for x in usage_lines():
         if "path" in x and x["t"] > time.time() - 7 * 86400:
             out[x["path"]] = out.get(x["path"], 0) + x["s"]
     return out
@@ -1989,7 +1997,7 @@ def turn_rank(path):
     w, last, shares = work(), read_json(home() / "cursor.json", {}), plan()["shares"]
     if w["how"] == "one" and path == w["main"]:
         return -1
-    if w["how"] == "turns" and w["shares"] and shares:
+    if w["how"] == "turns" and w["shares"] and shares and not missing_use():
         share = shares.get(path, 10)
         return used_by().get(path, 0) / share if share else float("inf")
     if w["how"] == "batches" and 0 < (last.get("done") or {last.get("path"): last.get("n", 0)}).get(path, 0) < w["size"]:
@@ -2004,6 +2012,8 @@ def took(ai, kind, used):
     """What the last rounds took of an AI's 5-hour limit ("drops") or week ("week"), sorted. After a change
     of plan only the rounds since then count, as soon as there is one. One more fix of a round takes much less
     than a whole one, so it does not count, unless there is nothing else."""
+    if missing_use():
+        return []
     all_ = [x for x in used if ai in x.get(kind, {})]
     rows = [(x["t"], x[kind][ai]) for x in [x for x in all_ if not x.get("fix") and not x.get("clean")] or [x for x in all_ if not x.get("clean")]]
     new = [r for r in rows if r[0] > read_json(home() / "renewed.json", {}).get(ai, 0)]
@@ -2055,8 +2065,10 @@ def round_cost(known):
     """For each AI whose week is known: what a round usually takes of it, and for how many more rounds
     it is enough above what the person keeps. Only from numbers at hand: a page must not start a reading."""
     keep, used, out = plan()["keep"], usage(), []
+    saved = read_json(home() / "limits.json", {})
     for a in AIS:
-        rows = known.get(a, {}).get("rows") or read_json(home() / "limits.json", {}).get(a, {}).get("rows") or []
+        latest = known.get(a) or saved.get(a, {})
+        rows = current_rows(latest)
         week = next((r["left"] for r in rows if r["name"] == "Week" and r["left"] is not None), None)
         last = took(a, "week", used)
         if week is not None and last and (usual := last[len(last) // 2]) > 0:
@@ -2118,9 +2130,13 @@ def crowded(running):
 def tight(ais, times, weekly=True):
     """The first AI that has less left than this many rounds take above what is kept, with the numbers.
     Else a text if that is not known, or "" if all have enough."""
+    if missing_use():
+        return "Repair usage.jsonl before starting studies side by side."
     keep, rows, used = plan()["keep"], readings(ais), usage()
     for a in ais:
-        found = {r["name"]: r["left"] for r in rows.get(a, []) if r["left"] is not None}
+        found = {r["name"]: r["left"] for r in rows.get(a, []) if r["name"] in ("Week", "5-hour") and r["left"] is not None}
+        if any(left <= FLOOR for left in found.values()):
+            return f"{NAMES[a]} has 1% or less left."
         if not found:
             return f"What {NAMES[a]} has left could not be read."
         for row, kind in (("5-hour", "drops"), ("Week", "week")):
@@ -2143,46 +2159,77 @@ def offer(path, ais, running, main_next=False):
     return {"path": path, "studies": running + 1} | no if isinstance(no, dict) and not tight(ais, 1) else None
 
 
-def readings(ais, age=300):
-    """What is left of each plan, by the tools' own output, shared by all studies."""
+def save_limits(found):
+    """A slow request must not lift a newer warning or announce a spurious change of plan."""
     f = home() / "limits.json"
-    known = read_json(f, {})
-    old = [a for a in ais if time.time() - known.get(a, {}).get("tried", 0) > age]
-    if old:
-        lim = Limits()
-        lim.listed = {a: time.time() for a in AIS}  # no need for the list of models
-        with cf.ThreadPoolExecutor() as pool:
-            list(pool.map(lim.read, old))
-            list(pool.map(lim.read, [a for a in old if lim.last[a]["failed"]]))  # once more
+    with workspace_lock(f.with_suffix(".lock")):
         known = read_json(f, {})
-        for a in old:
-            got = lim.last[a]
-            week = lambda rows: next((r for r in rows or [] if r["name"] == "Week" and r["left"] is not None), None)
-            was, now = week(known.get(a, {}).get("rows")), week(got.get("rows"))
-            if was and now and now["left"] > was["left"] + 5 and (was["resets"] or 0) > time.time():
-                write_json(home() / "renewed.json", read_json(home() / "renewed.json", {}) | {a: time.time()})  # before its time: another plan
-            known[a] = {"tried": got["tried"], **({"at": got["at"], "rows": [r | {"resets": r["resets"] if isinstance(
-                r["resets"], (int, float)) else None} for r in got["rows"]]} if not got["failed"]
-                        else {k: known.get(a, {}).get(k) for k in ("at", "rows")})}
+        for a, got in found.items():
+            prev, start = known.get(a, {}), got["tried"]
+            # Older runners recorded one request start for the whole plan.
+            previous = max(prev.get("tried", 0), prev.get("at") or 0)
+            latest = start >= previous
+            rows = {r["name"]: r for r in prev.get("rows") or []}
+            times = {k: prev.get("windows", {}).get(k, previous) for k, r in rows.items() if r["left"] is not None}
+            fresh = [] if got["failed"] else got["rows"]
+            for r in fresh:
+                name = r["name"]
+                was = rows.get(name)
+                # An absent limit is represented by a null placeholder, not a reading.
+                if start < times.get(name, 0) or was and r["left"] is None:
+                    continue
+                if latest and name == "Week" and was and was["left"] is not None and r["left"] > was["left"] + 5 and (was["resets"] or 0) > time.time():
+                    renewed = home() / "renewed.json"
+                    write_json(renewed, read_json(renewed, {}) | {a: time.time()})
+                rows[name] = r | {"resets": r["resets"] if isinstance(r["resets"], (int, float)) else None}
+                if r["left"] is not None:
+                    times[name] = start
+            merged = {"rows": list(rows.values()), "windows": times}
+            if not latest:
+                # A late result can still be the newest reading of one window.
+                known[a] = prev | merged
+                continue
+            current = any(r["name"] in ("5-hour", "Week") and r["left"] is not None for r in fresh)
+            stale = any(start - times[k] >= 3600 for k in ("5-hour", "Week") if k in rows and rows[k]["left"] is not None)
+            if not current or stale:
+                failures = prev.get("failures", 0) + 1
+                again = time.time() + min(300, 15 * 2 ** min(5, failures - 1))
+                # Older programs test the age of 'at' before using 'rows'.
+                known[a] = merged | {"tried": start, "at": 0, "failures": failures, "again": again}
+                continue
+            known[a] = merged | {"tried": start, "at": start}
             if a == "gpt" and got.get("balance") is not None:
                 known[a]["balance"] = got["balance"]
         write_json(f, known)
-    return {a: known[a]["rows"] for a in ais if known[a].get("rows")
-            and time.time() - known[a]["at"] < 3600}
+        return known
+
+
+def current_rows(x):
+    """Never use yesterday's remaining capacity after a failed or partial refresh."""
+    if x.get("failed") or x.get("failures") or time.time() - (x.get("at") or 0) >= 3600:
+        return []
+    rows = x.get("rows") or []
+    times = [x.get("windows", {}).get(r["name"], x.get("at") or 0) for r in rows
+             if r["left"] is not None and r["name"] in ("5-hour", "Week")]
+    return rows if times and time.time() - min(times) < 3600 else []
+
+
+def readings(ais, age=300):
+    """What is left of each plan. All studies share retries, from 15 seconds up to five minutes."""
+    known, now = read_json(home() / "limits.json", {}), time.time()
+    old = [a for a in ais if a not in known or now >= known[a].get("again", known[a].get("tried", 0) + age)]
+    if old:
+        lim = Limits()
+        lim.listed = {a: now for a in AIS}  # no need for the list of models
+        with cf.ThreadPoolExecutor() as pool:
+            list(pool.map(lim.read, old))
+        known = save_limits(lim.last)
+    return {a: rows for a in ais if (rows := current_rows(known.get(a, {})))}
 
 
 def tail_events(f):
     """The last lines of a feed."""
-    if not f.exists():
-        return []
-    with open(f, "rb") as x:
-        x.seek(max(0, x.seek(0, 2) - 500_000))
-        data = x.read()
-    out = []
-    for line in data[:data.rfind(b"\n") + 1].splitlines():
-        with contextlib.suppress(ValueError):  # the first line can be cut in half
-            out.append(json.loads(line))
-    return out
+    return jsonl.read(f, -1, 500_000)[0]
 
 
 def until(x, limits):
@@ -2198,19 +2245,57 @@ def when(t):
     return d.strftime("%H:%M" if d.date() == dt.date.today() else "%a %H:%M")
 
 
+FLOOR = 1
+
+
+def can_spend(x):
+    return x.get("left") is not None and x["left"] > FLOOR
+
+
+def expires(ok, row=None):
+    end = ok["resets"] or ok["at"] + 5 * 3600
+    if row and row.get("resets"):
+        if ok["resets"] and abs(row["resets"] - ok["resets"]) >= 3600:
+            return 0  # a different window
+        end = min(end, row["resets"])
+    return end
+
+
 def allowed(ai, row):
-    """Whether the person said to use this limit anyway, until it resets."""
+    """An exception is for one window, in all studies, and never lifts the floor."""
     ok = read_json(home() / "spend.json", {}).get(f"{ai} {row['name']}")
-    return bool(ok) and (abs(ok["resets"] - row["resets"]) < 3600 if ok["resets"] and row["resets"]
-                         else time.time() - ok["at"] < 5 * 3600)
+    return bool(ok) and can_spend(row) and time.time() < expires(ok, row)
+
+
+def exceptions():
+    out, known = [], read_json(home() / "limits.json", {})
+    for key, ok in read_json(home() / "spend.json", {}).items():
+        ai, _, name = key.partition(" ")
+        row = next((r for r in known.get(ai, {}).get("rows") or [] if r["name"] == name), None)
+        if ai in AIS and (end := expires(ok, row)) > time.time():
+            out.append({"ai": ai, "row": name, "until": end,
+                        "text": f"{NAMES[ai]} can use its {name} limit down to 1% in all studies and the scout until {when(end)}."})
+    return out
 
 
 def allow(ai, name, rows=None):
-    row = next((r for r in rows or readings([ai], 1e9).get(ai, []) if r["name"] == name), None)
-    if not row:
-        raise ValueError("That limit is not known.")
+    if rows is None:
+        rows = readings([ai]).get(ai, [])
+    row = next((r for r in rows if r["name"] == name), None)
+    empty = any(r["name"] in ("Week", "5-hour") and r["left"] is not None and not can_spend(r) for r in rows)
+    if empty or not row or not can_spend(row) or row["resets"] and row["resets"] <= time.time():
+        raise ValueError("This needs a current reading above 1%.")
     f = home() / "spend.json"
-    write_json(f, read_json(f, {}) | {f"{ai} {name}": {"resets": row["resets"], "at": time.time()}})
+    with workspace_lock(f.with_suffix(".lock")):
+        write_json(f, read_json(f, {}) | {f"{ai} {name}": {"resets": row["resets"], "at": time.time()}})
+
+
+def forget(ai, name):
+    f = home() / "spend.json"
+    with workspace_lock(f.with_suffix(".lock")):
+        saved = read_json(f, {})
+        saved.pop(f"{ai} {name}", None)
+        write_json(f, saved)
 
 
 def kept_of(row, percent):
@@ -2219,22 +2304,41 @@ def kept_of(row, percent):
     return percent if row == "Week" else 0
 
 
+def missing_limit(a, saved):
+    again = saved.get("again")
+    text = f"What {NAMES[a]} has left could not be read. Trio will try again" + (
+        f" at {when(again)}" if again and again > time.time() else " shortly")
+    if saved.get("failures", 0) >= 3:
+        text += f". Check {NAMES[a]}'s sign-in or switch it off if two others can work"
+    return text
+
+
 def too_low(ais, rows=None):
     """The limits that are too low to start a round, unless the person says otherwise."""
     keep, out = plan()["keep"], []
-    for a, mine in (readings(ais) if rows is None else rows).items():
+    if missing_use():
+        return [{"ai": a, "row": "usage", "text": "Repair usage.jsonl before starting more work", "resets": None, "left": None} for a in ais]
+    rows = readings(ais) if rows is None else rows
+    for a in ais:
+        mine = rows.get(a, [])
+        if not any(r["name"] in ("5-hour", "Week") and r["left"] is not None for r in mine):
+            saved = read_json(home() / "limits.json", {}).get(a, {})
+            text = missing_limit(a, saved)
+            out.append({"ai": a, "row": "unknown", "text": text, "resets": None, "left": None})
         for r in mine:
             if r["name"] not in ("5-hour", "Week") or r["left"] is None or allowed(a, r):
                 continue
             part = "its week" if r["name"] == "Week" else "its 5-hour limit"
-            text, usual = f"{NAMES[a]} has {r['left']:.0f}% of {part} left", usual_drop(a)
-            if r["left"] < kept_of(r["name"], keep[a]):
+            text = f"{NAMES[a]} has {r['left']:g}% of {part} left"
+            if not can_spend(r):
+                text += ", and Trio waits at 1% or less"
+            elif r["left"] < kept_of(r["name"], keep[a]):
                 text += f", and you keep {keep[a]}% for yourself"
-            elif r["name"] == "5-hour" and r["left"] < usual:
+            elif r["name"] == "5-hour" and r["left"] < (usual := usual_drop(a)):
                 text += f", and a round usually takes about {usual:.0f}%"
             else:
                 continue
-            out.append({"ai": a, "row": r["name"], "text": text, "resets": r["resets"], "left": round(r["left"])})
+            out.append({"ai": a, "row": r["name"], "text": text, "resets": r["resets"], "left": r["left"]})
     return out
 
 
@@ -2253,8 +2357,8 @@ def shelf(change=False):
 def library():
     out = {}
     with shelf() as f:
-        lines = f.read_text().splitlines() if f.exists() else []
-    for x in map(json.loads, lines):
+        lines = jsonl.records(f)
+    for x in lines:
         out[x["id"]] = out.get(x["id"], {}) | x  # a later line can only take an entry out
     names = {x["path"]: x["name"] for x in studies()}  # a study can have a new name by now
     return [x | {"study": names.get(x["path"], x["study"])} for x in out.values() if not x.get("out")]
@@ -2296,8 +2400,9 @@ def add_to_library(path, study, rec, show):
             for v in audits.values():
                 for b in v.get("blocking") or []:
                     add("mistake", "", b, f"audit in round {n}", fixed=rec["passed"])
-    with shelf(True) as at, open(at, "a") as f:
-        f.writelines(json.dumps(x) + "\n" for x in new)
+    with shelf(True) as at:
+        for x in new:
+            append(at, x)
 
 
 # The scout looks for topics once a week with the cheaper models, if the person turns it on.
@@ -2359,7 +2464,7 @@ def scout_file():
 def scout():
     import view
     d, known, at = home() / "scout", studies(), home() / "scout-now.json"
-    if not d.exists():
+    if not d.exists() or unfinished(d):
         init(d, None, listed=False)
     s = Study(d)
     s.lock()
@@ -2378,7 +2483,7 @@ def scout():
             on, answers = s.awake(), said()
             low = {}
             for x in too_low(on):
-                if answers.get(f"{x['ai']} {x['row']}") != "use":
+                if not can_spend(x) or answers.get(f"{x['ai']} {x['row']}") != "use":
                     low[x["ai"]] = x["text"]
             team, holder = [a for a in on if a not in low], " and ".join(at_work().values())
             why = beside(team) if holder and not answers.get("now") else ""
@@ -2440,9 +2545,8 @@ def lengths(s):
     """Seconds that a round of this study usually takes: until its first work is done, and in all."""
     import view
     story, f = view.Story(), s.meta / "feed.jsonl"
-    for line in f.read_text().splitlines() if f.exists() else []:
-        with contextlib.suppress(ValueError):
-            story.add(json.loads(line))
+    for event in jsonl.records(f):
+        story.add(event)
     mid = lambda k, none: sorted(v)[len(v) // 2] if (v := story.took.get(k)) else none
     start = mid("propose", 360) + mid("critique", 300) + mid("work", 1200) + (
         mid("reply", 280) + mid("rescore", 160) if s.option("discuss") else 0)
@@ -2955,7 +3059,7 @@ class Night:
 
 def night_log(n):
     f = home() / "night-log.jsonl"
-    return [x for line in (f.read_text().splitlines() if f.exists() else []) if (x := json.loads(line))["t"] >= n["since"]]
+    return [x for x in jsonl.records(f) if x["t"] >= n["since"]]
 
 
 def this_pc():
@@ -2997,6 +3101,24 @@ def shorten():
 
 NEEDS_CARD = re.compile(r"graphics|\bgpu|\brtx|geforce|nvidia|cuda|vram", re.I)  # in what an experiment says that it uses
 CARD_TOOLS = "/usr/lib/wsl/lib"  # under WSL the tool for the graphics card is here, not always on the search path
+CGROUPS = Path("/sys/fs/cgroup")
+
+
+def processor(asked):
+    """Only an explicit CPU request and a delegated cgroup v2 with both hard limits get a separate line."""
+    path = os.environ.get("TRIO_CPU_GROUP")
+    if not path or not re.fullmatch(r"(?:only (?:the )?)?(?:cpu|processor)(?:[ -]only)?\.?", str(asked.get("uses")).strip(), re.I):
+        return None
+    try:
+        group = Path(path).resolve(strict=True)
+        if group == CGROUPS or not group.is_relative_to(CGROUPS) or not os.access(group / "cgroup.procs", os.W_OK):
+            return None
+        quota, period = map(int, (group / "cpu.max").read_text().split())
+        memory = int((group / "memory.max").read_text())
+        if min(quota, period, memory) > 0:
+            return {"group": str(group), "cores": quota / period, "bytes": memory}
+    except (OSError, ValueError, RuntimeError):
+        pass  # "max" is unlimited
 
 
 def card_tool():
@@ -3017,7 +3139,7 @@ def card_free_at():
     for x in studies():
         for f in (Path(x["path"]) / ".trio/jobs").glob("*.json"):
             i = read_json(f, None) or {}
-            if i.get("status") == "running" and time.time() - f.stat().st_mtime < 3600:
+            if not i.get("cpu") and i.get("status") == "running" and time.time() - f.stat().st_mtime < 3600:
                 p = i.get("progress") or {}
                 return p.get("end") or (p.get("plan") or [None])[-1]
     return None
@@ -3199,9 +3321,7 @@ class Study:
         feed("trio", f"{self.part}: {name}", step=name, part=self.part)
 
     def conversation(self):
-        f, out = self.meta / "talk.jsonl", []
-        if f.exists():
-            out = [json.loads(x) for x in f.read_text().splitlines()]
+        out = jsonl.records(self.meta / "talk.jsonl")
         have = {m["part"] for m in out}
         old = []
         for p in round_files(self.meta):
@@ -3210,9 +3330,7 @@ class Study:
         return old + out
 
     def messages(self):
-        if not self.inbox.exists():
-            return []
-        return [json.loads(x) for x in self.inbox.read_text().splitlines()]
+        return jsonl.records(self.inbox)
 
     def is_off(self, ai):
         return (self.meta / f"off-{ai}").exists()
@@ -3494,7 +3612,8 @@ class Study:
             if self.is_off(ai):
                 return "off", ""
             if can_nudge and not self.deaf:
-                new, seen = self.messages()[seen:], len(self.messages())
+                inbox = self.messages()
+                new, seen = inbox[seen:], len(inbox)
                 text = "\n".join(m["text"] for m in new if m["to"] in ("all", ai))
                 if text:
                     say(f"{ai}: got your message", read=seen)
@@ -3518,7 +3637,7 @@ class Study:
                     if out is not None:
                         break
                 if ai == "claude" and self.wait_for_plan:
-                    self.hold(lambda: QUIT.is_set() or self.is_off(ai) or not self.exhausted(readings([ai])),
+                    self.hold(lambda: QUIT.is_set() or self.is_off(ai) or not any(not can_spend(x) for x in too_low([ai])),
                               lambda: "Waiting for Claude's 5-hour limit to reset. This step will continue on the plan.")
                     if QUIT.is_set() or self.is_off(ai):
                         raise SwitchedOff("you switched it off")
@@ -3588,7 +3707,13 @@ class Study:
     def hold(self, ready, why):
         """Wait until ready() gives something. Meanwhile another study can use the time."""
         told = None
-        while not (out := ready()):
+        while True:
+            if out := ready():
+                if not self.line or self.line.held:
+                    return out
+                self.wait_turn()
+                told = None
+                continue  # limits and switches can change while another study has the turn
             self.check_stop()
             msg = why()
             if msg != told:
@@ -3598,9 +3723,6 @@ class Study:
                 if self.line:
                     self.line.leave()
             time.sleep(2)
-        if self.line and not self.line.held:
-            self.wait_turn()
-        return out
 
     def team(self):
         """The AIs that can work now. Waits until there are two: one alone has no auditor."""
@@ -3682,6 +3804,8 @@ class Study:
         n = night()
         out = {}
         for x in low if n and n["low"] == "without" else []:
+            if x["left"] is None:
+                continue
             end = min(n["until"], x["resets"] + 60 if x["resets"] else n["until"])
             out[x["ai"]] = max((end, x["text"]), out.get(x["ai"], (0, "")))
         if out and len(set(self.awake()) - set(out)) >= 2:
@@ -3703,19 +3827,18 @@ class Study:
                 self.state["out"] = self.state.get("out", []) + out
                 self.save()
                 say(f"{' and '.join(NAMES[a] for a in out)} is left out of this round")
-            awake = self.awake()
-            rows = readings(awake)
-            limits = too_low(awake, rows)
+            while True:
+                team = self.awake()
+                if len(team) < 2:
+                    team = self.team()
+                limits = too_low(team)
+                self.night_off(limits)
+                awake = self.awake()
+                if len(awake) >= 2 and set(awake) <= set(team):
+                    break  # an AI waking up during the check needs its limits checked too
             self.wait_for_plan = False
-            if credit_link.channel and self.exhausted(rows) and (home() / "credit.sqlite3").exists():
-                opening = read_json(self.meta / "open.json", {}) or {}
-                kind = opening.get("at", "fix" if (self.choice_made() or {}).get("how") == "fix" else "propose")
-                if kind in ("propose", "audit") and self.credit_ready(kind, self.choice("claude")["model"]):
-                    self.wait_for_plan = True
-                    limits = [x for x in limits if (x["ai"], x["row"]) != ("claude", "5-hour")]
-            self.night_off(limits)
-            awake = self.awake()
-            low[:] = [x for x in limits if x["ai"] in awake and said.get(f"{x['ai']} {x['row']}") != "use"]
+            low[:] = [x for x in limits if x["ai"] in awake and
+                      (not can_spend(x) or said.get(f"{x['ai']} {x['row']}") != "use")]
             if low != read_json(f, []):
                 write_json(f, low)
             return not low
@@ -3724,9 +3847,6 @@ class Study:
         finally:
             f.unlink(missing_ok=True)
             once.unlink(missing_ok=True)  # the answer was for one round
-        if missing := set(ais := self.awake()) - set(readings(ais)):
-            say(f"what is left of {' and '.join(NAMES[a] for a in sorted(missing))} could not be read, "
-                "so the part that you keep was not checked")
 
     def rest_until(self, ai, error):
         """When to try this AI again after it failed."""
@@ -4058,11 +4178,12 @@ class Study:
 
     def set_option(self, name, on):
         f, value = self.meta / "config.toml", "true" if on else "false"
-        text, n = re.subn(rf"(?m)^{name}\s*=\s*\w+", f"{name} = {value}", f.read_text())
-        if not n:
-            text = re.sub(r"(?m)^\[loop\].*$", lambda m: f"{m[0]}\n{name} = {value}", text, count=1)
-        tomllib.loads(text)  # never leave a broken file behind
-        write_text(f, text)
+        with workspace_lock(f.with_suffix(".lock")):
+            text, n = re.subn(rf"(?m)^{name}\s*=\s*\w+", f"{name} = {value}", f.read_text())
+            if not n:
+                text = re.sub(r"(?m)^\[loop\].*$", lambda m: f"{m[0]}\n{name} = {value}", text, count=1)
+            tomllib.loads(text)  # never leave a broken file behind
+            write_text(f, text)
 
     def discuss(self, result):
         """Authors answer their critics, who then give a final score. An AI that is missing
@@ -4399,7 +4520,7 @@ class Study:
                     if moved := sum(len(v.get("moved") or []) for v in audits.values()):
                         say(f"round {n}: {moved} objection{'s' if moved > 1 else ''} may not stop a first look, so {'they are' if moved > 1 else 'it is'} kept as known faults")
                     o["tries"] = min(o["tries"], 1 if not rec["audits"] else 0)  # one repair, and no second one
-                if bad := readers.wrong(o["summary"]):  # Trio can tell this by itself, so it does not wait for an auditor to see it
+                if bad := readers.wrong(o["summary"], [a for a in AIS if not self.is_off(a)]):  # Trio can tell this by itself, so it does not wait for an auditor to see it
                     one = next(iter(audits.values()))
                     one.update(verdict="block", blocking=[*(one.get("blocking") or []), *bad])
                 rec["audits"].append(audits)
@@ -4412,7 +4533,7 @@ class Study:
                     rec["problems"] = problems_after(rec["problems"], audits)
                     rec["known"] = known_after(rec.get("known") or [], audits, n, small or bool(first), bigger)
                 o["audits"] = audits
-                block = o["trio"].get("block", []) if strict else []
+                block = bad or (o.get("trio") or {}).get("block", [])
                 if not block and not first and not o.get("worded") and (words := only_wording(audits, rec)):
                     o["worded"] = True  # once in a round
                     if better := self.reword(o, words):
@@ -4469,8 +4590,7 @@ class Study:
                 if easy:
                     self.undo(folder, "CLAIMS.md", "stages.json")
             mend or self.talk(o["at"], lead, list(o["audits"]) if fix else [a for a in AIS if a != lead], summary)
-            if strict:
-                o.pop("looked", None)  # a summary alone can add or remove a required entry
+            o.pop("looked", None)  # a summary alone can change a reading or its counting command
             o.update(summary=summary, at="audit", begun=False,
                      ref=self.capture(folder, f"round {n}: {best['proposal']['title']}"))
 
@@ -4514,6 +4634,8 @@ class Study:
     def note_drops(self, before, began=0, others=False, clean=False):
         """How much of each limit this round took, with whatever the person used meanwhile. If other studies
         worked at the same time, its part goes by the time that each AI worked for it: an estimate."""
+        if missing_use():
+            return
         mine, all_, end = {}, {}, time.time()
         fix = {"clean": True} if clean else {"fix": True} if (self.last_record() or {}).get("fix_of") else {}
         for x in usage():
@@ -4674,11 +4796,11 @@ class Study:
         if info:
             live = locked(self.meta / "jobs" / f"{id}.lock")
             # Older supervisors passed only the card lock to their script.
-            orphan = not live and info["status"] == "running" and locked(home() / "card/lock")
+            orphan = not live and not info.get("cpu") and info["status"] == "running" and locked(home() / "card/lock")
             return info | {"live": live or orphan, "orphan": orphan}
 
     def running(self):
-        """Experiments that run now, or wait for the graphics card."""
+        """Experiments that run now, or wait for their turn."""
         return [(j, i) for j in self.state["jobs"] if j["status"] == "waiting"
                 and (i := self.job_now(j["id"])) and i["live"]]
 
@@ -4708,7 +4830,7 @@ class Study:
         previous = self.job_now(id) or {}
         current = next((j for j in read_json(self.state_file, {}).get("jobs", []) if j["id"] == id), None)
         if (current != job or previous.get("status") in ENDED
-                or previous.get("status") == "running" and locked(home() / "card/lock")):
+                or previous.get("status") == "running" and not previous.get("cpu") and locked(home() / "card/lock")):
             lock.close()
             sys.exit(f"{id} has already started")
         attempt = secrets.token_hex(16)
@@ -4718,12 +4840,14 @@ class Study:
         lock.truncate(0)
         lock.write(str(os.getpid()))
         lock.flush()
-        line, said = Line("card", self.name), None
+        cpu = approval.get("cpu")
+        lane = "cpu" if cpu else "card"
+        line, said = Line(lane, self.name), None
 
         def note(**more):
             info.update(more)
             write_json(d / f"{id}.json", info)
-        note(why="", at=time.time())
+        note(why="", at=time.time(), cpu=bool(cpu))
         done = False
         try:
             while True:
@@ -4731,10 +4855,18 @@ class Study:
                     return
                 other = ""
                 if not line.take():
-                    who = Line.holder("card") or "another study"
-                    until = card_free_at()
+                    who = Line.holder(lane) or "another study"
+                    until = None if cpu else card_free_at()
                     why = ("Trio Studio is finishing one thing for a film on the graphics card" if who == StudioCard.NAME
                            else f"an experiment of {who} comes first")
+                elif cpu:
+                    # approve runs in its own process. Its children inherit the limits.
+                    procs = Path(cpu["group"]) / "cgroup.procs"
+                    pid = str(os.getpid())
+                    procs.write_text(pid)
+                    if pid not in procs.read_text().split() or processor(asked) != cpu:
+                        sys.exit("The processor or memory limit changed. Check the approval again.")
+                    break
                 else:
                     until = None
                     if read_json(go) == attempt:
@@ -4748,7 +4880,7 @@ class Study:
                     said = re.sub(r"\(.*", "", why)
                     say(f"experiment {id}: waiting, {why}")
                 time.sleep(2)
-            unseen = card_unseen()
+            unseen = "" if cpu else card_unseen()
             if unseen:
                 say(f"experiment {id}: Trio could not check whether the graphics card is free, because {unseen}. It starts anyway")
             note(status="running", why="", at=time.time(), unseen=unseen)
@@ -4760,8 +4892,10 @@ class Study:
             env, same = surroundings(out)
             if not same:
                 say(f"experiment {id}: the settings of your terminal could not be read, so it gets those that Trio has")
-            cmd = shielded(job["script"], folder, out, approval["can"], bool(asked.get("internet")))
-            with open(out / "output.log", "w") as f, memory.experiment(ME, self.meta, folder, asked) as cache:
+            cmd = shielded(job["script"], folder, out, approval["can"], bool(asked.get("internet")), not cpu)
+            # The WSL cache watcher tracks the card and the last experiment that used it.
+            watch = contextlib.nullcontext() if cpu else memory.experiment(ME, self.meta, folder, asked)
+            with open(out / "output.log", "w") as f, watch as cache:
                 start = time.time()
                 p = subprocess.Popen(cmd, cwd=folder, env=env, stdout=f,
                                      stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -4769,7 +4903,7 @@ class Study:
                                      # Hold both until the protected area is gone, even after a kill.
                                      pass_fds=(lock.fileno(), line.held.fileno()))
                 try:
-                    code = self.follow_job(p, out, start, note, most, asked, cache, rec.get("rule") == "first")
+                    code = self.follow_job(p, out, start, note, most, asked, cache, rec.get("rule") == "first", cpu=bool(cpu))
                 finally:
                     with contextlib.suppress(ProcessLookupError):
                         os.killpg(p.pid, 9)  # also what the script left behind
@@ -4781,7 +4915,8 @@ class Study:
                 {"script": job["script"], "commit": job["commit"], "exit": code,
                  **({"memory": message} if cache and (message := cache.message()) else {}),
                  "started": dt.datetime.fromtimestamp(start).isoformat(timespec="seconds"),
-                 "seconds": round(time.time() - start), "card_checked": not unseen,
+                 "seconds": round(time.time() - start), "card_checked": not cpu and not unseen,
+                 **({"cpu": {k: cpu[k] for k in ("cores", "bytes")}} if cpu else {}),
                  "surroundings": {k: env[k] for k in ("PATH", "LD_LIBRARY_PATH") if k in env}}, indent=1))
             info.pop("progress", None)
             note(exit=code, files={
@@ -4835,10 +4970,13 @@ class Study:
         can, cannot = more_reads(asked.get("reads"))
         # A click covers only what was on the page, including the resolved read permissions.
         shown = [job["script"], job["commit"], rec, most, can]
+        cpu = processor(asked)
+        if cpu:
+            shown.append(cpu)
         stamp = hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()
         if request is not None and request != stamp:
             raise ValueError("This request changed. Read it again before approving it.")
-        return {"record": rec, "asked": asked, "most": most, "can": can, "cannot": cannot, "request": stamp}
+        return {"record": rec, "asked": asked, "most": most, "can": can, "cannot": cannot, "request": stamp, "cpu": cpu}
 
     def allowed(self, job, rec=None):
         """After how many minutes this experiment is ended. The approval shows the same number."""
@@ -4867,17 +5005,20 @@ class Study:
             if self.completed(j) and not inwords.show(self, ME, j["id"]):
                 inwords.make(ME, self, j)
 
-    def cannot_read(self):
+    def cannot_read(self, pair=readers.ORIGINAL):
         """Why the readers cannot read now, or "". It takes both, so one that is off or low is waited for."""
-        why = [f"{NAMES[a]} is switched off" for a in readers.READERS if self.is_off(a)]
-        why += [f"{NAMES[a]} rests until {when(t)}" for a in readers.READERS if a not in self.awake() and not self.is_off(a)
+        why = [f"{NAMES[a]} is switched off" for a in pair if self.is_off(a)]
+        why += [f"{NAMES[a]} rests until {when(t)}" for a in pair if a not in self.awake() and not self.is_off(a)
                 and (t := self.state["rest"].get(a, 0)) > time.time()]
-        return "; ".join(why + [x["text"] for x in too_low(readers.READERS) if x["left"] < kept_of(x["row"], plan()["keep"][x["ai"]])])
+        if why:
+            return "; ".join(why)
+        return "; ".join(x["text"] for x in too_low(pair) if not can_spend(x) or x["left"] < kept_of(x["row"], plan()["keep"][x["ai"]]))
 
     def read_job(self, j, p):
         """Send the replies of one experiment to both readers. Each request is written down when it is through, so
         that a stop or a restart sends none of them again."""
-        id, both, f = j["id"], [NAMES[a] for a in readers.READERS], self.meta / "readings" / f"{j['id']}.json"
+        pair = p.get("readers", readers.ORIGINAL)
+        id, both, f = j["id"], [NAMES[a] for a in pair], self.meta / "readings" / f"{j['id']}.json"
         src, guard = f"results/{id}/{p['file']}", threading.Lock()
         if id not in self.verified():
             return
@@ -4895,11 +5036,13 @@ class Study:
             return failed(f"{p['file']} cannot be used, because {e}.")
         if not texts:
             return self.keep_reading(j, {"read_by": "", "question": p["question"], "replies": 0, "requests": 0})
-        now_ = read_json(f) or {"key": {a: readers.shuffled(texts) for a in readers.READERS}, "got": {a: {} for a in readers.READERS},
-                                "sent": {a: {} for a in readers.READERS}, "models": {}}
+        now_ = read_json(f) or {"key": {a: readers.shuffled(texts) for a in pair}, "got": {a: {} for a in pair},
+                                "sent": {a: {} for a in pair}, "models": {}}
+        if set(now_["key"]) != set(pair):
+            return failed("The readers in the saved work differ from those approved. Check the original request.")
         write_json(f, now_)
         left = lambda a: [(str(n), ids) for n, ids in enumerate(readers.batches(now_["key"][a])) if ids[0] not in now_["got"][a]]
-        spent = lambda: [a for a in readers.READERS for n, _ in left(a) if now_["sent"][a].get(n, 0) >= readers.TRIES]
+        spent = lambda: [a for a in pair for n, _ in left(a) if now_["sent"][a].get(n, 0) >= readers.TRIES]
 
         def read(a):
             for n, ids in left(a):
@@ -4922,13 +5065,13 @@ class Study:
                         now_["models"][a] = model
                     write_json(f, now_)
         say(f"experiment {id}: {' and '.join(both)} read {len(texts)} replies, separately")
-        while any(left(a) for a in readers.READERS):
+        while any(left(a) for a in pair):
             self.check_stop()
             if spent():
                 return failed(f"{NAMES[spent()[0]]} gave no usable answer in {readers.TRIES} tries, and one reader alone is not enough.")
-            self.hold(lambda: not self.cannot_read(), lambda: f"experiment {id}: two AIs have to read its replies. Waiting, because {self.cannot_read()}")
-            self.each([a for a in readers.READERS if left(a)], read)
-        self.keep_reading(j, readers.compare(p, {a: now_["got"][a] for a in readers.READERS}, long, over, NAMES, now_["models"],
+            self.hold(lambda: not self.cannot_read(pair), lambda: f"experiment {id}: two AIs have to read its replies. Waiting, because {self.cannot_read(pair)}")
+            self.each([a for a in pair if left(a)], read)
+        self.keep_reading(j, readers.compare(p, {a: now_["got"][a] for a in pair}, long, over, NAMES, now_["models"],
                                              sum(sum(x.values()) for x in now_["sent"].values())))
 
     def one_reading(self, ai, p, ids, texts):
@@ -4976,7 +5119,7 @@ class Study:
         r = read_json(self.dir / f, None) if j.get("reading") and f in files.get(j["id"], {}) else None
         return " " + readers.sentence(r) if r else ""
 
-    def follow_job(self, p, out, start, note, most, asked=None, cache=None, first=False):
+    def follow_job(self, p, out, start, note, most, asked=None, cache=None, first=False, cpu=False):
         """Wait for a script and note how far it is. Nothing that goes wrong here may stop it."""
         import view
         known, shown, looked, card, loads = None, None, 0, None, self.meta / "loads.json"
@@ -5008,13 +5151,13 @@ class Study:
                         old = read_json(loads, [])  # the model has just answered for the first time
                         write_json(loads, (old if isinstance(old, list) else [])[-19:] + [[round(known["last"] - before["last"]), card]])
                         card = None
-                    if known["state"] in ("loading", "slow", "stuck") and not known["part_done"] and time.time() - looked > 8:
+                    if not cpu and known["state"] in ("loading", "slow", "stuck") and not known["part_done"] and time.time() - looked > 8:
                         looked = time.time()
                         card = card_now() or card
                     new = known | about | ({"card": card, "free": free_memory() if known["state"] != "loading" else None} if not known["part_done"] else {})
                 elif not known and time.time() - looked > 15:
                     looked = time.time()
-                    new = {"none": True, "plan": about["plan"], "card": card_load(), "last": max(
+                    new = {"none": True, "plan": about["plan"], "card": None if cpu else card_load(), "last": max(
                         f.stat().st_mtime for f in [*out.rglob("*")] if f.is_file())}
                 else:
                     continue
@@ -5040,10 +5183,14 @@ class Study:
         none = self.no_answer(j)
         if none:
             j["status"] = "unclear"
-        self.log(f"## Experiment {j['id']}: {UNCLEAR if none else j['status']} ({now()})\n"
-                 f"Exit {info['exit']}. " + ("It is complete and valid, but it cannot answer its question. " if none else "") + f"Output is in results/{j['id']}/."
-                 + (" It was a small first check, so its numbers are not a result of the study." if self.is_small(j) else "")
-                 + (f" {paper.MARK}." if self.is_small(j, "first") else ""))
+        # A crash can leave the log committed while state.json still says "waiting".
+        marker = f"<!-- Trio attempt {info['attempt']} -->" if info.get("attempt") else ""
+        if not marker or marker not in self.history():
+            self.log(f"## Experiment {j['id']}: {UNCLEAR if none else j['status']} ({now()})\n"
+                     f"Exit {info['exit']}. " + ("It is complete and valid, but it cannot answer its question. " if none else "") + f"Output is in results/{j['id']}/."
+                     + (" It was a small first check, so its numbers are not a result of the study." if self.is_small(j) else "")
+                     + (f" {paper.MARK}." if self.is_small(j, "first") else "")
+                     + ("\n" + marker if marker else ""))
         # -f: a repo's .gitignore must not hide results from the auditors
         self.git("add", "-f", "--", f"results/{j['id']}")
         self.commit(f"experiment {j['id']}: {j['status']}")
@@ -5323,21 +5470,61 @@ def plan_gpt(run):
 
 
 class Limits:
-    """The last reading for each AI. Kept in memory and read again when asked."""
+    """Share the last readings with the runner. The page also knows about models and free resets."""
 
     def __init__(self):
         self.last, self.going, self.guard = {}, set(), threading.Lock()
         self.models, self.listed, self.plans = {}, {}, {}
 
+    def rows(self):
+        """Check choices against the more recent of the runner's and the page's readings."""
+        saved, out = read_json(home() / "limits.json", {}), {}
+        for a in AIS:
+            x = max(saved.get(a, {}), self.last.get(a, {}), key=lambda v: v.get("tried") or v.get("at") or 0)
+            if x:
+                rows = current_rows(x)
+                out[a] = [r | {"resets": r["resets"] if isinstance(r["resets"], (int, float)) else None} for r in rows]
+        return out
+
     def refresh(self, ai, age=0):
         """Read again in the background, unless the last reading is younger than `age`."""
+        def show(saved, report=None):
+            last = self.last.get(ai, {})
+            if saved and saved.get("tried", 0) >= last.get("tried", 0):
+                failed = not current_rows(saved)
+                resets = report.get("resets") if report and report["tried"] == saved["tried"] and not failed else last.get("resets")
+                self.last[ai] = saved | {"resets": resets, "failed": failed,
+                                         "warning": missing_limit(ai, saved) + "." if failed else ""}
+
+        def update():
+            try:
+                report = self.fetch(ai)
+                saved = save_limits({ai: report})
+                with self.guard:
+                    show(saved[ai], report)
+            finally:
+                with self.guard:
+                    self.going.discard(ai)
+
         with self.guard:
-            if ai in self.going or time.time() - self.last.get(ai, {}).get("tried", 0) < age:
+            first = ai not in self.last
+            show(read_json(home() / "limits.json", {}).get(ai))
+            if ai in self.going:
+                return
+            x = self.last.get(ai, {})
+            if time.time() < x.get("again", 0 if first else x.get("tried", 0) + age):
                 return
             self.going.add(ai)
-        threading.Thread(target=self.read, args=(ai,), daemon=True).start()
+        threading.Thread(target=update, daemon=True).start()
 
     def read(self, ai):
+        new = self.fetch(ai)
+        with self.guard:
+            if new["tried"] >= self.last.get(ai, {}).get("tried", 0):
+                self.last[ai] = new
+
+    def fetch(self, ai):
+        """Keep the raw result private until the page merges it with other processes' readings."""
         def run(cmd):
             with tempfile.TemporaryDirectory() as t:
                 return subprocess.run(cmd, cwd=t, text=True, capture_output=True, timeout=40,
@@ -5365,10 +5552,8 @@ class Limits:
                       if r["name"] in ("5-hour", "Week") else 2)
             new |= {"rows": rows, "balance": balance, "resets": resets, "at": new["tried"], "failed": False}
         except Exception:
-            new["failed"] = True  # the older numbers stay, with their age
-        with self.guard:
-            self.last[ai] = self.last.get(ai, {}) | new
-            self.going.discard(ai)
+            new["failed"] = True
+        return new
 
 
 DOCS = {"LOG": "LOG.md", "CLAIMS": "CLAIMS.md", "PITCHES": "PITCHES.md", "BRIEF": "BRIEF.md"}
@@ -5446,6 +5631,11 @@ class CardStudy(Study):
         return self.changes
 
 
+def brief_version(path):
+    text = path.read_text() if path.exists() else ""
+    return {"text": text, "version": hashlib.sha256(text.encode()).hexdigest()}
+
+
 class Page:
     """What the page can see and do. The program doing the research owns state.json, so
     everything asked for here goes through files of its own or a new trio.py process."""
@@ -5470,17 +5660,10 @@ class Page:
 
     def follow(self, feed_file):
         with self.guard:
-            if feed_file.exists():
-                with open(feed_file, "rb") as f:
-                    f.seek(self.told)
-                    data = f.read()
-                data = data[:data.rfind(b"\n") + 1]
-                self.told += len(data)
-                for line in data.splitlines():
-                    try:
-                        self.story.add(json.loads(line))
-                    except (ValueError, KeyError, TypeError, AttributeError):
-                        pass  # one odd line must not stop the page
+            events, self.told, _ = jsonl.read(feed_file, self.told)
+            for event in events:
+                with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
+                    self.story.add(event)
         return self.story
 
     def digest(self, p):
@@ -5521,23 +5704,7 @@ class Page:
         s = self.study()
         busy, feed_file = s.busy(), s.meta / "feed.jsonl"
         self.reap(s)
-        events, fresh = [], True
-        if feed_file.exists():
-            with open(feed_file, "rb") as f:
-                size = f.seek(0, 2)
-                fresh = start < 0 or start > size
-                start = max(0, size - 300_000) if fresh else start
-                f.seek(start)
-                data = f.read(1_000_000)
-                data = data[:data.rfind(b"\n") + 1]
-                start += len(data)
-            for line in data.splitlines():
-                try:
-                    events.append(json.loads(line))
-                except ValueError:
-                    pass  # the first line can be cut in half
-        else:
-            start = 0
+        events, start, fresh = jsonl.read(feed_file, start, 300_000, 1_000_000)
         for a in AIS:
             ended = not fresh and any(e.get("who") == "trio" and re.match(
                 f"{a}: (done|stopped|unavailable)", e["text"]) for e in events)
@@ -5548,7 +5715,7 @@ class Page:
         for j, i in waiting:
             shown = {"id": j["id"], "name": roles[j["id"]]["name"], "script": j["script"],
                      "run": i and {"status": i["status"], "why": i["why"], "other": i.get("other"),
-                                   "attempt": i.get("attempt"), "orphan": i.get("orphan"),
+                                   "attempt": i.get("attempt"), "orphan": i.get("orphan"), "cpu": i.get("cpu"),
                                    "unseen": i.get("unseen") or "", "at": i["at"]}}
             try:
                 approval = s.approval(j)
@@ -5568,6 +5735,8 @@ class Page:
             card["can"], card["cannot"] = approval["can"], approval["cannot"]
             card["time"] = str(asked.get("time") or "")
             card["uses"] = str(asked.get("uses") or "")
+            if cpu := approval.get("cpu"):
+                card["cpu"] = f"No GPU devices. Limited to {cpu['cores']:g} CPU cores and {cpu['bytes'] / 2**20:g} MiB of memory."
             r = self.checks(rec["audits"][-1] if rec["audits"] else {}) | {"round": rec["round"], "accepted": rec.get("accepted")}
             jobs.append(shown | {"known": in_script(s.known(), j["script"], text), "small": roles[j["id"]]["small"],
                          "first": roles[j["id"]]["first"], "text": text, "about": words, "card": card,
@@ -5651,11 +5820,27 @@ class Page:
                         self.why = "The test did not start. Check the experiment and its approval."
                 self.kids.pop(k, None)
 
+    def waits(self, s):
+        """A newer warning can arrive while a choice from the runner is still on the page."""
+        waits = read_json(s.meta / "waits.json", [])
+        if not waits:
+            return []
+        rows = self.limits.rows()
+        for ai in dict.fromkeys(x["ai"] for x in waits if can_spend(x)):
+            if ai not in rows:
+                continue
+            hard = [x for x in too_low([ai], rows) if not can_spend(x)]
+            if hard:
+                waits = [x for x in waits if x["ai"] != ai] + hard
+        return waits
+
     def limit(self, s, busy):
-        waits = read_json(s.meta / "waits.json", []) if busy else []
+        waits = self.waits(s) if busy else []
         if not waits:
             return ""
-        x = next((x for x in waits if x.get("left") == 0), waits[0])
+        x = next((x for x in waits if not can_spend(x)), waits[0])
+        if x.get("row") in ("unknown", "usage"):
+            return x["text"] + "."
         rows = (self.limits.last.get(x["ai"]) or {}).get("rows") or []
         t = x.get("resets") or next((r.get("resets") for r in rows if r["name"] == x.get("row")), None)
         end = when(t) if isinstance(t, (int, float)) and t > time.time() else t if isinstance(t, str) else ""
@@ -5697,9 +5882,10 @@ class Page:
                          {"how": "next", "name": "A round of the next study", "time": self.costs(s, story)["round"], "takes": takes(on),
                           "what": "This study stays as it is."}]}
         c = s.choice_made()
-        waiting_card = next((" ".join(self.view.card_wait(i)) for i in runs if i["status"] == "waiting"), "")
+        held = next((i for i in runs if i["status"] == "waiting"), None)
+        waiting_card = " ".join(self.view.card_wait(held)) if held else ""
         waits = bool(runs or st["limit"]) or busy and st["now"].startswith("This study waits")
-        return {"ready": ready, "can_work": s.can_work(ready, bool(close)), "waiting_card": waiting_card,
+        return {"ready": ready, "can_work": s.can_work(ready, bool(close)), "waiting_card": waiting_card, "waiting_cpu": bool(held and held.get("cpu")),
                 "id": about["id"], "limit": st["limit"], "close": close, "name": s.name, "question": r["plain"] or r["question"], "stage": r["behind"] or stage, "behind": r["behind"],
                 "saved": c["how"] if c and not c["sent"] and c["how"] != "pause" else "",
                 "ask": about.get("ask", ""), "icon": about.get("icon", ""), "color": about["color"], "turn": turn,
@@ -5833,8 +6019,8 @@ class Page:
         name, kind = NAMES[x["ai"]], "week" if x["row"] == "Week" else "drops"
         last, left, spare = took(x["ai"], kind, usage()), x.get("left"), s.spare(x["ai"])
         usual = last[len(last) // 2] if last else 0
-        if left == 0:
-            how, why = ("leave" if spare else ""), f"{name} has nothing left until the reset."
+        if not can_spend(x):
+            how, why = ("leave" if spare else ""), f"{name} has 1% or less left."
         elif not usual or left is None:
             how, why = "", f"It is not measured yet how much of this a round takes of {name}, so nothing is suggested."
         elif left < usual:
@@ -5850,11 +6036,11 @@ class Page:
         return {"about": "", "happened": "", "weak": None, "hand": False, "advice": {"how": how, "by": [], "why": why},
                 "meanwhile": f"the study waits and goes on by itself after the reset{end}.",
                 "ways": [{"how": "use", "name": f"Use {name} for this round", "time": "", "takes": mine,
-                          "what": f"The round starts now, but {name} may have nothing left for you until the reset{end}."}] * (left != 0)
+                          "what": f"The round starts now, but {name} may have nothing left for you until the reset{end}."}] * can_spend(x)
                 + [{"how": "leave", "name": f"Leave {name} out of this round", "time": "", "takes": others,
                     "what": f"The round starts now with only {' and '.join(rest)}, so there is one idea and one check fewer."}] * spare
                 + [{"how": "until", "name": f"Use {name} down to 1% until it resets", "time": "", "takes": mine,
-                    "what": "Trio does not ask again until the reset."}] * (left != 0)}
+                    "what": "This applies to all studies and the scout until the reset" + (end if end else " or for five hours") + ". Take it back on Home."}] * can_spend(x)}
 
     def models(self, s, a):
         """What is chosen for this AI, and any of those models that was refused."""
@@ -6001,6 +6187,20 @@ class Page:
         """What waits for the person. `go` is the tab that has it."""
         said = {r["round"]: r for r in self.rounds(s)}
         out = []
+        for f in (s.inbox, s.meta / "talk.jsonl", home() / "usage.jsonl"):
+            if jsonl.damaged(f):
+                warning = f"{f.name} has an incomplete record. Check the file and any saved {f.name}.damaged fragments."
+                out.append({"short": warning, "text": warning, "go": ""})
+        off = {a for a in AIS if s.is_off(a)}
+        for j in s.state["jobs"] if off else []:
+            if j.get("script") and not j.get("reading") and (s.completed(j) or
+                    j["status"] in ("waiting", "running") and s.declined(j["id"]) is None):
+                p, _ = readers.plan(s.handed_in(j).get("reading"))
+                if p:
+                    for a in p.get("readers", readers.ORIGINAL):
+                        if a in off:
+                            text = f"{NAMES[a]} is switched off. Switch it on to read replies for {j['id']}. Both named readers are needed."
+                            out.append({"short": text, "text": text, "go": ""})
         for j in asked:
             try:
                 name = self.view.test_name(s.request_for(j)[1])
@@ -6030,19 +6230,25 @@ class Page:
                 "\nAnswer in the message box, then press \"Run 1 round\"."), "go": "say", "answered": story.answered})
         if busy and (hand := byhand.waiting(s, ME, story.lead, [a for a in on if a != byhand.AI and story.ai[a]["working"]])):
             out.append({"short": hand["title"] + ", about 2 minutes.", "text": f"{hand['title']}. Take your time: it waits until {when(hand['until'])}, and you can ask for more.", "go": "", "hand": hand})
-        waits = read_json(s.meta / "waits.json", []) if busy else []
-        empty = {x["ai"] for x in waits if x.get("left") == 0}
+        waits = self.waits(s) if busy else []
+        empty = {x["ai"] for x in waits if not can_spend(x)}
         for x in waits:
-            if x["ai"] in empty and x.get("left") != 0:
+            if x.get("left") is None:
+                if x["row"] == "unknown":
+                    out.append({"short": x["text"] + ".", "text": x["text"] + ".", "go": ""})
+                continue
+            if x["ai"] in empty and can_spend(x):
                 continue  # another limit of this AI is empty, so "use it" cannot help
             name, till = NAMES[x["ai"]], f" until {when(x['resets'])}" if x["resets"] else ""
             decision = self.about_low(s, x, on)
             actions = [{"label": w["name"], "ai": x["ai"], "row": x["row"]} | (
                 {"do": "spend"} if w["how"] == "until" else {"do": "once", "how": w["how"]}) for w in decision["ways"]]
             if actions:
-                out.append({"short": f"{name} is low. Choose if this round uses it." if x.get("left") != 0 else f"Wait{till} or leave {name} out.",
+                out.append({"short": f"{name} is low. Choose if this round uses it." if can_spend(x) else f"Wait{till} or leave {name} out.",
                             "text": x["text"] + ", so this study waits" + till + "." + until(x | {"resets": None}, self.limits),
                             "go": "", "decision": decision, "ask": actions})
+            else:
+                out.append({"short": x["text"] + ".", "text": x["text"] + till + ".", "go": ""})
         # Check for a choice here. Only the open study needs to price the ways to go on.
         n, c = s.state["round"], s.choice_made()
         last = said.get(n)
@@ -6254,18 +6460,19 @@ class Page:
             s.tell(text, to)
         elif what == "switch" and q.get("ai") in AIS:
             s.switch(q["ai"], bool(q.get("on")))
-        elif what == "once" and q.get("ai") in AIS and q.get("how") in ("use", "leave"):
-            waits = read_json(s.meta / "waits.json", [])
+        elif what in ("spend", "once") and q.get("ai") in AIS and (what == "spend" or q.get("how") in ("use", "leave")):
+            waits = self.waits(s)
             if not any((x["ai"], x["row"]) == (q["ai"], q.get("row")) for x in waits):
                 raise ValueError("The study does not wait for that any more.")
-            if q["how"] == "use" and any(x["ai"] == q["ai"] and x.get("left") == 0 for x in waits):
-                raise ValueError("That AI has nothing left until the reset.")
-            if q["how"] == "leave" and not s.spare(q["ai"]):
-                raise ValueError("This round cannot do without it.")
-            write_json(s.meta / "once.json", read_json(s.meta / "once.json", {})
-                       | {q["ai"] if q["how"] == "leave" else f"{q['ai']} {q['row']}": q["how"]})
-        elif what == "spend" and q.get("ai") in AIS:
-            allow(q["ai"], q.get("row"))
+            if (what == "spend" or q["how"] == "use") and any(x["ai"] == q["ai"] and not can_spend(x) for x in waits):
+                raise ValueError("This needs a reading above 1%.")
+            if what == "spend":
+                allow(q["ai"], q["row"])
+            else:
+                if q["how"] == "leave" and not s.spare(q["ai"]):
+                    raise ValueError("This round cannot do without it.")
+                write_json(s.meta / "once.json", read_json(s.meta / "once.json", {})
+                           | {q["ai"] if q["how"] == "leave" else f"{q['ai']} {q['row']}": q["how"]})
         elif what == "byhand":
             byhand.take(s, ME, q)
         elif what == "byhand-set":
@@ -6360,14 +6567,18 @@ class Page:
         elif what == "undecline":
             s.undecline(str(q.get("id")))
         elif what == "brief":
-            write_text(s.dir / "BRIEF.md", str(q["text"]), s.meta)
+            with workspace_lock(s.meta / "brief.lock"):
+                current = brief_version(s.dir / "BRIEF.md")
+                if q.get("version") != current["version"]:
+                    raise trio_app.EditConflict("The brief changed in another tab. Compare both texts before saving.", current)
+                write_text(s.dir / "BRIEF.md", str(q["text"]), s.meta)
         else:
             raise ValueError("That cannot be done right now.")
 
 
 OPEN = ("new", "kept")  # the scout's ideas that still wait for the person
 CLOSED = "closed. Unfinished steps start again next time"
-HOUSE = ("models-all", "plan-name", "tidy", "work", "work-pause", "anyway", "stop-all", "switch-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
+HOUSE = ("models-all", "revoke", "plan-name", "tidy", "work", "work-pause", "anyway", "stop-all", "switch-all", "icon", "night-start", "night-end", "night-seen", "night-unseen", "limits-now", "new-study", "rename", "forget", "unforget", "plan",
          "scout", "drop-idea", "keep-idea", "undo-idea", "idea-study", "look-now", "scout-say",
          "scout-now", "scout-stop", "pc", "library-out", "library-in")
 
@@ -6466,11 +6677,11 @@ class Home:
         """Use the same live job locks as the study page, even between rounds."""
         who, waits, ends, far = Line.holder("card"), [], [], ""
         for s in studies:
-            if s.get("waiting_card"):
+            if s.get("waiting_card") and not s.get("waiting_cpu"):
                 waits.append(s["name"])
             if s["name"] == who:
                 for p in s.get("live", []):
-                    if p.get("state") != "stuck":
+                    if p.get("state") != "stuck" and not p.get("cpu"):
                         ends.append(p.get("end") or p.get("told") or 0)
                     far = f"{p['done']} of {p['total']} {p.get('unit') or ''}".strip() if p.get("total") else ""
         if not who and time.time() - self.card_seen[0] > 20:
@@ -6610,9 +6821,7 @@ class Home:
                                        "audited", "fixed")} for x in reversed(library())]
 
     def rows(self):
-        """What is left, as the page last read it."""
-        return {a: [r | {"resets": r["resets"] if isinstance(r["resets"], (int, float)) else None}
-                    for r in x["rows"]] for a in AIS if (x := self.limits.last.get(a)) and not x.get("failed")}
+        return self.limits.rows()
 
     def scout(self):
         d = home() / "scout"
@@ -6627,7 +6836,8 @@ class Home:
         if now and now["state"] == "searching":
             found = self.view.searches(tail_events(d / ".trio" / "feed.jsonl"), now["since"] - 1)
         else:
-            for x in too_low(AIS, self.rows()):
+            rows = self.rows()
+            for x in too_low(rows, rows):
                 ask.append(x | {"text": x["text"] + "." + until(x, self.limits),
                                 "said": answers.get(f"{x['ai']} {x['row']}", "")})
         took = sorted(p.get("took", []))
@@ -6678,8 +6888,13 @@ class Home:
             ai, row, how = q.get("ai"), q.get("row"), q.get("how")
             if ai not in AIS or row not in ("5-hour", "Week") or how not in ("use", "leave", "until", "ask"):
                 raise ValueError("That is not one of the answers.")
-            if how == "until":
-                allow(ai, row, self.rows().get(ai))
+            if how in ("use", "until"):
+                rows = self.rows().get(ai, [])
+                if not any(r["name"] == row and can_spend(r) for r in rows) or any(
+                        not can_spend(x) for x in too_low([ai], {ai: rows})):
+                    raise ValueError("This needs a reading above 1%.")
+                if how == "until":
+                    allow(ai, row, rows)
             write_json(f, {k: v for k, v in said().items() if k != f"{ai} {row}"}
                        | ({f"{ai} {row}": how} if how in ("use", "leave") else {}))
 
@@ -6757,10 +6972,12 @@ class Home:
                 i |= {"was": i["state"], "state": "used", "study": x["path"], "name": x["name"], "hand": True}
 
     def plan(self):
-        p, used, all_ = plan(own=True), used_by(), self.listed()
+        p, used, all_ = plan(own=True), {} if missing_use() else used_by(), self.listed()
         total = sum(used.get(x["path"], 0) for x in all_)
         even = round(100 / max(1, len(all_)))
-        return {"keep": p["keep"], "set": bool(p["shares"]), "shares": [
+        away = night()
+        return {"keep": p["keep"] | (away.get("keep", {}) if away else {}), "usual": p["keep"], "until": away and away["until"],
+                "exceptions": exceptions(), "set": bool(p["shares"]), "shares": [
             {"id": x["id"], "name": x["name"], "share": p["shares"].get(x["path"], 10 if p["shares"] else even),
              "used": round(100 * used.get(x["path"], 0) / total) if total else None} for x in all_
             if Path(x["path"]).exists()]}
@@ -6877,6 +7094,10 @@ class Home:
             return self.change_models(q)
         if q["do"] == "plan":
             self.set_plan(q)
+        elif q["do"] == "revoke":
+            if q.get("ai") not in AIS or q.get("row") not in ("Week", "5-hour"):
+                raise ValueError("That limit is not known.")
+            forget(q["ai"], q["row"])
         elif q["do"] == "plan-name":
             if q.get("ai") not in AIS or not isinstance(q.get("name"), str) or len(q["name"]) > 30:
                 raise ValueError("Use at most 30 letters.")
@@ -6935,7 +7156,7 @@ class Home:
         elif q["do"] == "library-in":
             f = home() / "library.jsonl"
             if not f.exists() or not any(x.get("id") == q.get("id") and x.get("title") is not None
-                                         for x in map(json.loads, f.read_text().splitlines())):
+                                         for x in jsonl.records(f)):
                 raise ValueError("That entry is not known.")
             with shelf(True) as f:
                 append(f, {"id": q["id"], "out": False})
@@ -6982,14 +7203,17 @@ class Home:
         slug = re.sub(r"[^a-z0-9]+", "-", about.lower()).strip("-")
         if not slug and not auto:
             raise ValueError("Give the study a name with letters or numbers.")
-        if not auto and free_name(name, studies()) != name:
-            raise ValueError("There is already a study with that name.")
         first = d = studies_folder() / (slug or "new-study")
+        if not auto:
+            # Home can stop after registering the name but before init has finished.
+            here = str(d.resolve()) if unfinished(d) else None
+            if free_name(name, [x for x in studies() if x["path"] != here]) != name:
+                raise ValueError("There is already a study with that name.")
         n = 2
-        while auto and d.exists():
+        while d.exists() and not unfinished(d):
+            if not auto:
+                raise ValueError(f"There is already a folder {d}.")
             d, n = first.with_name(f"{first.name}-{n}"), n + 1
-        if d.exists():
-            raise ValueError(f"There is already a folder {d}.")
         remember(d, name, auto)
         p = subprocess.run([sys.executable, os.path.abspath(__file__), "init", str(d)],
                            capture_output=True, text=True, timeout=60)
@@ -7308,6 +7532,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     if q["name"] == "LOG":
                         return self.send(200, {"text": page.study().history()})
                     p = page.study().dir / DOCS[q["name"]]
+                    if q["name"] == "BRIEF":
+                        return self.send(200, brief_version(p))
                     return self.send(200, {"text": p.read_text() if p.exists() else ""})
             except Exception as e:
                 return self.send(500, {"error": str(e)})
@@ -7359,6 +7585,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     return self.send(200, house.do(q) or {})
                 house.page(q.get("study")).do(q)
                 return self.send(200, {})
+            except trio_app.EditConflict as e:
+                return self.send(409, {"error": str(e), "current": e.current})
             except Exception as e:
                 return self.send(400, {"error": str(e)})
 
@@ -7522,11 +7750,38 @@ def ui(path, handed=None, no_open=False, tab=False):
             c.wait(30)
 
 
+INITIAL = {"round": 0, "led": {}, "rest": {}, "jobs": [], "read": 0}
+START_FILES = {"BRIEF.md": BRIEF, "LOG.md": "# Log\n\n", "CLAIMS.md": "# Claims\n\nNothing established yet.\n"}
+
+
+def setup_id(d, source):
+    return {"path": str(d.resolve()), "source": str(source or "")}
+
+
+def unfinished(d, source=None):
+    """Resume our own setup, or the exact footprint left by an older init without templates."""
+    git, meta = d / ".git", d / ".trio"
+    if d.is_symlink() or git.is_symlink() or not git.is_dir() or meta.is_symlink():
+        return False
+    if read_json(git / "trio-setup.json") == setup_id(d, source):
+        return True
+    return (not source and {p.name for p in d.iterdir()} == {".git", ".trio", *START_FILES}
+            and not any(p.is_symlink() for p in d.iterdir())
+            and meta.is_dir() and not (git / "info").exists()
+            and not (git / "refs/heads/main").exists() and not (git / "index").exists()
+            and {p.name for p in meta.iterdir()} == {"config.toml", "state.json"}
+            and read_json(meta / "state.json") == INITIAL
+            and all((d / f).is_file() and (d / f).read_bytes() == text.encode()
+                    for f, text in (START_FILES | {".trio/config.toml": CONFIG}).items()))
+
+
 def init(path, source, listed=True):
     d = Path(path).expanduser().resolve()
+    marker = d / ".git" / "trio-setup.json"
     if d.exists() and any(d.iterdir()):
-        sys.exit(f"{d} is not empty")
-    if source:
+        if not unfinished(d, source):
+            sys.exit(f"{d} is not empty")
+    elif source:
         subprocess.run(["git", "clone", "-q", "--no-hardlinks",
                         os.path.expanduser(source), str(d)], check=True)
         # A copy that cannot push back to the original.
@@ -7534,22 +7789,33 @@ def init(path, source, listed=True):
     else:
         d.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-q", "-b", "main", str(d)], check=True)
+    if source and (d / ".trio").exists() and not marker.exists():
+        sys.exit("The source already has a .trio folder.")
+    write_json(marker, setup_id(d, source))
     for k, v in (("user.name", "trio"), ("user.email", "trio@localhost"),
                  ("commit.gpgsign", "false")):
         subprocess.run(["git", "-C", str(d), "config", k, v], check=True)
-    (d / ".trio").mkdir()
-    (d / ".trio" / "config.toml").write_text(CONFIG)
-    (d / ".trio" / "state.json").write_text(json.dumps(
-        {"round": 0, "led": {}, "rest": {}, "jobs": [], "read": 0}))
-    for name, text in (("BRIEF.md", BRIEF), ("LOG.md", "# Log\n\n"),
-                       ("CLAIMS.md", "# Claims\n\nNothing established yet.\n")):
+    meta = d / ".trio"
+    meta.mkdir(exist_ok=True)
+    if not (meta / "config.toml").exists():
+        write_text(meta / "config.toml", CONFIG)
+    if not (meta / "state.json").exists():
+        write_json(meta / "state.json", INITIAL)
+    for name, text in START_FILES.items():
         if not (d / name).exists():
-            (d / name).write_text(text)
-    with open(d / ".git" / "info" / "exclude", "a") as f:
-        f.write("\n.trio/\n_trio/\n__pycache__/\n")
+            write_text(d / name, text)
+    exclude = d / ".git/info/exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    with exclude.open("a+") as f:
+        f.seek(0)
+        have = f.read().splitlines()
+        for rule in (".trio/", "_trio/", "__pycache__/"):
+            if rule not in have:
+                f.write(f"\n{rule}\n")
     Study(d).commit("start the study")
     if listed:
         remember(d)
+    marker.unlink()
     say(f"created {d}\nNext: write the question in {d / 'BRIEF.md'}")
 
 
@@ -7743,6 +8009,8 @@ def main():
             state = ("declined" if s.declined(j["id"]) is not None else
                      "running" if i.get("live") else UNCLEAR if s.no_answer(j) else j["status"])
             print(f"{state:9} {j['id']}  {j['script']} at {j['commit'][:8]}")
+            if about := readers.about(s.handed_in(j).get("reading"), NAMES):
+                print(about)
     elif a.cmd == "status":
         print(f"{s.state['round']} rounds done, {len(s.waiting())} experiments waiting")
         show_status(s)
