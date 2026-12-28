@@ -783,6 +783,7 @@ class CreditSteps(Base):
     def test_budget_keeps_week_and_small_remainders(self):
         for a in ("gpt", "gemini"):
             self.rows[a] = [{"name": "5-hour", "left": 80, "resets": None}]
+        self.rows["claude"].append({"name": "Week", "left": 90, "resets": None})
         def blocked():
             def hold(ready, why):
                 return "" if ready() else why()
@@ -798,9 +799,9 @@ class CreditSteps(Base):
             self.assertEqual(blocked(), "")
             self.assertFalse(self.s.wait_for_plan)
             self.plan({"claude": 20, "gpt": 0, "gemini": 0})
-            self.rows["claude"].append({"name": "Week", "left": 1, "resets": None})
+            self.rows["claude"][1]["left"] = 1
             self.assertIn("week", blocked())
-            self.rows["claude"].pop()
+            self.rows["claude"][1]["left"] = 90
             self.rows["claude"][0]["left"] = .1
             self.assertIn("5-hour", blocked())
             self.rows["claude"][0]["left"] = 0

@@ -300,6 +300,12 @@ class FilmLoop:
             d.update(status="limit", reason="Too little time left at the last measured speed. Everything so far is saved.")
             raise InterruptedError()
 
+    def furthest(self, part, share):
+        """A lost answer or a remake adds steps, but the bar never goes back, also after a restart."""
+        shown = self.data.setdefault("shown", {})
+        shown[part] = max(shown.get(part, 0), share)
+        return shown[part]
+
     def progress(self):
         d = self.data
         if d["step"] >= 4:
@@ -310,7 +316,7 @@ class FilmLoop:
                 return {}
             n = sum(p["state"] in ("kept", "needs") for p in d["pieces"].values())
             total = len(d["pieces"]) + 1
-            return dict(step=n+1, of=total, done=n/total,
+            return dict(step=n+1, of=total, done=self.furthest("make", n/total),
                         end=round(max(time.time()+1, order["time"] + order["estimate"])))
         finished = [r for r in d["requests"] if r["state"] == "done"]
         if not finished:
@@ -326,11 +332,7 @@ class FilmLoop:
         elapsed = finished[-1].get("elapsed", d["elapsed"])
         average = (elapsed - d.get("prior_elapsed", 0)) / len(finished)
         gone = d["elapsed"] + max(0, time.time() - d["since"]) - elapsed
-        share = round(done / total, 3)
-        if getattr(self, "shown", ("",))[0] != d["run"]:
-            self.shown = d["run"], 0
-        self.shown = d["run"], max(self.shown[1], share)  # a lost answer adds steps, but the bar never goes back
-        return dict(step=done + 1, of=total, done=self.shown[1],
+        return dict(step=done + 1, of=total, done=self.furthest("plan", round(done / total, 3)),
                     end=round(time.time() + (total - done) * average - min(gone, average * .9)))
 
     def carry_usage(self, d):

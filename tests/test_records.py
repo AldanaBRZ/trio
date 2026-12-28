@@ -435,6 +435,29 @@ class Records(unittest.TestCase):
             self.s.budget()
         self.assertEqual(seen, ["Week"])
 
+    def test_credit_needs_a_known_week(self):
+        now = time.time()
+        for week, right in ((row(60, "Week"), True), (row(1, "Week"), False), (row(None, "Week"), False), (None, False),
+                            (row(60, "Week") | {"resets": now - 5}, False)):
+            self.assertEqual(self.s.exhausted({"claude": [row(0), *([week] if week else [])]}), right, week)
+        rows = [row(0), row(5, "Week") | {"resets": now + 9999}]
+        with self.assertRaises(ValueError):
+            T.allow("claude", "Week", rows)
+        T.allow("claude", "Week", rows, paid=True)
+        self.assertTrue(T.allowed("claude", rows[1]))
+        with self.assertRaises(ValueError):
+            T.allow("claude", "5-hour", rows, paid=True)
+
+    def test_undo_keeps_a_later_edit(self):
+        h = T.Home(None)
+        for keep in (30, 40):
+            h.set_plan({"ai": "gpt", "keep": {"gpt": keep}})
+        with self.assertRaisesRegex(ValueError, "changed elsewhere"):
+            h.set_plan({"ai": "gpt", "keep": {"gpt": 20}, "was": 30})
+        self.assertEqual(T.plan()["keep"]["gpt"], 40)
+        h.set_plan({"ai": "gpt", "keep": {"gpt": 20}, "was": 40})
+        self.assertEqual(T.plan()["keep"]["gpt"], 20)
+
     def test_two_ais_always_stay(self):
         rows = {a: [row(60 if a == "claude" else 0)] for a in T.AIS}
         T.write_json(self.s.meta / "once.json", {"gpt": "leave", "gemini": "leave"})

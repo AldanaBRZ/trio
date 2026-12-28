@@ -809,7 +809,7 @@ def branch(old, q):
     if not w or w not in old["watches"]:
         raise ValueError("Choose a saved film first.")
     d = deepcopy(old)
-    for field in ("best", "tool_ids", "tool_names", "since", "provided", "priority", "joining", "base"):
+    for field in ("best", "tool_ids", "tool_names", "since", "provided", "priority", "joining", "base", "shown"):
         d.pop(field, None)
     now = time.time()
     d.update(version=VERSION, run=secrets.token_hex(8), created=now, step=6, previous=deepcopy(w),

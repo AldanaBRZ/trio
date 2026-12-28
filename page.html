@@ -1080,8 +1080,8 @@ $("quickshut").onclick = () => quick(false, true);
 $("quickall").onclick = () => { const on = $("quickmore").hidden; $("quickmore").hidden = !on; $("quickall").setAttribute("aria-expanded", String(on)); put("quickall", on ? "Fewer details" : "More details"); };
 let keeping = "", kept = null, lastHome = null;
 const resetAt = t => { if (!t) return ""; if (typeof t === "string") return "resets " + t; const d = new Date(t * 1000), n = new Date(); return "resets " + (d.toDateString() === n.toDateString() ? clockAt(t) : d - n < 6 * 864e5 ? d.toLocaleDateString("en-GB", {weekday: "short"}) + " " + clockAt(t) : d.toLocaleDateString("en-GB", {day: "numeric", month: "short"})); };
-async function keep(a, v, was) {
-  await api("/do", {do: "plan", ai: a, keep: {[a]: v}});
+async function keep(a, v, was, now) {  // now: what Undo expects to find
+  await api("/do", {do: "plan", ai: a, keep: {[a]: v}, ...(now === undefined ? {} : {was: now})});
   lastHome.plan.usual[a] = v; if (!lastHome.plan.until) lastHome.plan.keep[a] = v; keeping = "";
   kept = was === undefined ? null : {a, was, now: v};
   if (kept) {
@@ -1122,7 +1122,7 @@ function quickCard(d) {
     const x = d.limits[a].now, k = d.plan.usual[a], effective = d.plan.keep[a], n = xs.filter(s => s.on.includes(a)).length, some = n > 0 && n < xs.length, sw = el("input", null, "sw"), kid = svg("svg", {class: "kid", viewBox: "-30 -32 60 62", "aria-hidden": "true"}), top = el("div", null, "nm", el("b", NAMES[a]));
     kid.append(person(a, [0, 0], n ? "" : "asleep", [0, 0])); kid.querySelectorAll("text").forEach(t => t.remove());
     if (some) top.append(el("span", `on in ${n} of ${xs.length} studies`, "some"));
-    if (kept && !keeping && kept.a === a) { if (!kept.old) top.append(el("span", "Saved", "good")); const u = el("button", "Undo", "quiet"); u.onclick = () => keep(a, kept.was).catch(e => problem(e.message)); top.append(u); }
+    if (kept && !keeping && kept.a === a) { if (!kept.old) top.append(el("span", "Saved", "good")); const u = el("button", "Undo", "quiet"); u.onclick = () => keep(a, kept.was, undefined, kept.now).catch(e => problem(e.message)); top.append(u); }
     if (d.plan.until) top.append(el("small", `While away you keep ${effective}% until ${clock(d.plan.until)}. Edits change your usual share.`));
     for (const e of d.plan.exceptions.filter(x => x.ai === a)) {
       const b = el("button", "Take it back");

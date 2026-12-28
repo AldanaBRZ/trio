@@ -122,7 +122,7 @@ Studio uses the models that you last chose under Settings, or those in `CONFIG` 
 Claude planning needs Claude Code 2.1.248 or later for restricted mode. The two workspaces share a
 login and your saved reserves, and otherwise stay apart: a film is not a study, and "Stop all" in
 Research does not stop it. Studio never starts an overnight plan or an experiment, and it buys
-nothing by itself. A paid picture or clip is made only when you order it yourself.
+nothing by itself. Paid music or a paid clip is made only when you order it yourself.
 
 If a research round works when you press "Plan with Trio", you choose: work beside it now, if every AI
 has enough left for both, or wait until the round ends. A plan that waits goes before the next research

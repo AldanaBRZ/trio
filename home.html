@@ -198,7 +198,7 @@ function reserve(x, inline = false) {
       failed(e.message);
     } finally { i.readOnly = false; }
   };
-  i.oninput = () => { mark.textContent = "%"; note.replaceChildren(); delete unsaved[x.ai]; };
+  i.oninput = () => { mark.textContent = "%"; note.replaceChildren(); if (!inline && unsaved[x.ai]) unsaved[x.ai].value = i.value; };
   i.onblur = () => { if (!note.childElementCount && (inline || i.value !== i.defaultValue)) save(); };
   i.defaultValue = x.usual;
   if (!inline && unsaved[x.ai]) { i.value = unsaved[x.ai].value; failed(unsaved[x.ai].why); }

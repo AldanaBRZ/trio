@@ -322,7 +322,7 @@ class Story:
               runs=(), opened=False, paused=False, discuss=True, limit=""):
         """Everything the top of the page needs. `on`: AIs switched on, `rest`: minutes."""
         self.max_fixes, self.ready, self.opened, self.paused = max_fixes, ready, opened, paused
-        self.experiment = next(iter(sorted(runs, key=lambda i: i["status"] != "running")), None)
+        self.experiment = next(iter(sorted(runs, key=lambda i: (i["status"] != "running", bool(i.get("cpu"))))), None)
         alone = self.experiment and (not busy or self.waiting)  # no round is going on beside it
         order = [k for k, _ in STEPS]
         shown = STEPS

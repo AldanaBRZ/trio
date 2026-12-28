@@ -1958,15 +1958,19 @@ def used_by():
     return out
 
 
-def change_plan(edit=None, **new):
-    """Save a part of plan.json and leave the rest as it is."""
+def change_plan(edit=None, was=None, **new):
+    """Save a part of plan.json and leave the rest as it is. was: what an Undo takes back. If it is not there any more,
+    somebody has changed it since, and that stays."""
     f = home() / "plan.json"
     with open(home() / "plan.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if edit:
             new["work"] = edit(work())
         if "keep" in new:  # an edit of one reserve must not undo a second one
-            new["keep"] = plan(own=True)["keep"] | new["keep"]
+            old = plan(own=True)["keep"]
+            if was and any(old[a] != n for a, n in was.items()):
+                raise ValueError("This share was changed elsewhere, so there is nothing to undo.")
+            new["keep"] = old | new["keep"]
         write_json(f, read_json(f, {}) | new)
         return new.get("work")
 
@@ -2294,11 +2298,13 @@ def exceptions():
     return out
 
 
-def allow(ai, name, rows=None):
+def allow(ai, name, rows=None, paid=False):
+    """paid: the credit covers the empty five hours, so that only the week is in question."""
     if rows is None:
         rows = readings([ai]).get(ai, [])
     row = next((r for r in rows if r["name"] == name), None)
-    empty = any(r["name"] in ("Week", "5-hour") and r["left"] is not None and not can_spend(r) for r in rows)
+    empty = any(r["name"] in ("Week", "5-hour") and r["left"] is not None and not can_spend(r)
+                and not (paid and r["name"] == "5-hour") for r in rows)
     if empty or not row or not can_spend(row) or row["resets"] and row["resets"] <= time.time():
         raise ValueError("This needs a current reading above 1%.")
     f = home() / "spend.json"
@@ -3546,8 +3552,8 @@ class Study:
 
     def exhausted(self, rows):
         """Only an empty five-hour window, never a small remainder or a weekly limit."""
-        if any(r["name"] == "Week" and r["left"] is not None and not can_spend(r) for r in rows.get("claude", [])):
-            return False
+        if not any(r["name"] == "Week" and can_spend(r) and (not r.get("resets") or r["resets"] > time.time()) for r in rows.get("claude", [])):
+            return False  # also if nobody knows what is left of the week
         return any(r["name"] == "5-hour" and r["left"] == 0 and
                    (not r.get("resets") or r["resets"] > time.time()) for r in rows.get("claude", []))
 
@@ -5858,7 +5864,7 @@ class Page:
         for ai in dict.fromkeys(x["ai"] for x in waits if can_spend(x)):
             if ai not in rows:
                 continue
-            paid = any(x["ai"] == ai and x.get("credit") for x in waits)
+            paid = any(x["ai"] == ai and x.get("credit") for x in waits) and s.exhausted(rows)
             hard = [x for x in too_low([ai], rows) if not can_spend(x) and not (paid and x["row"] == "5-hour")]
             if hard:
                 waits = [x for x in waits if x["ai"] != ai] + hard
@@ -6498,13 +6504,14 @@ class Page:
             if (what == "spend" or q["how"] == "use") and any(x["ai"] == q["ai"] and not can_spend(x) for x in waits):
                 raise ValueError("This needs a reading above 1%.")
             if what == "spend":
-                allow(q["ai"], q["row"])
+                allow(q["ai"], q["row"], paid=any(x["ai"] == q["ai"] and x.get("credit") for x in waits))
             else:
-                gone = [a for a, how in read_json(s.meta / "once.json", {}).items() if how == "leave" and a != q["ai"]]
-                if q["how"] == "leave" and not s.spare(q["ai"], gone):
-                    raise ValueError("This round cannot do without it.")
-                write_json(s.meta / "once.json", read_json(s.meta / "once.json", {})
-                           | {q["ai"] if q["how"] == "leave" else f"{q['ai']} {q['row']}": q["how"]})
+                f = s.meta / "once.json"
+                with workspace_lock(s.meta / "once.lock"):
+                    said = read_json(f, {})
+                    if q["how"] == "leave" and not s.spare(q["ai"], [a for a, how in said.items() if how == "leave" and a != q["ai"]]):
+                        raise ValueError("This round cannot do without it.")
+                    write_json(f, said | {q["ai"] if q["how"] == "leave" else f"{q['ai']} {q['row']}": q["how"]})
         elif what == "byhand":
             byhand.take(s, ME, q)
         elif what == "byhand-set":
@@ -7031,7 +7038,8 @@ class Home:
             new["shares"] = {x["path"]: number(shares[x["id"]]) for x in self.listed() if x["id"] in shares}
             if shares and not sum(new["shares"].values()):
                 raise ValueError("At least one study needs a share.")
-        change_plan(**new)
+        was = {q["ai"]: number(q["was"])} if "was" in q and "ai" in q and "keep" in new else None
+        change_plan(was=was, **new)
 
     def work(self):
         """The way of working for the home page, with who comes next and why the others wait."""
