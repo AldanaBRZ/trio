@@ -64,7 +64,7 @@ def next_(T, order, last, done, skip=(), only=False, beside=0):
             s = T.Study(path)
         except (SystemExit, OSError, ValueError):
             continue
-        if not s.paused() or s.busy() or path in skip or only and not T.later.enabled(s):
+        if not s.paused() or T.reopened(s.dir) or s.busy() or path in skip or only and not T.later.enabled(s):
             continue
         n = T.night() if only else None
         if n and path not in n.get("clean", []):

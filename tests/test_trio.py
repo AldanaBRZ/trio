@@ -3485,7 +3485,7 @@ n.run()
         self.s.pause(True)
         trio.change_plan(work=trio.work() | {"on": True})
         d = self.h.look()
-        self.assertEqual((d["idle"], d["work"]["active"]), ("This study is paused. Press Go on to continue.", False))
+        self.assertEqual((d["idle"], d["work"]["active"]), ("Nothing planned. Press Go on to continue.", False))
         self.s.pause(False)
         s = self.h.look()["studies"][0]
         s["needs"] = [{"go": "goon"}]

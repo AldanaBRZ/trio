@@ -281,6 +281,18 @@ no new round starts, and Pause also stops clean-ups you didn't choose. Even when
 a paused study is cleaned up only if you start a clean-up, turn on **Always clean up one paused study**,
 or choose **Let GPT repair now, others check later** for it. What you chose for the next round stays saved.
 
+While paused, the page says if a test is running, waiting for its turn, or needs you. Otherwise it says
+**Nothing planned**. If a test finished since the last round, the next round reads its result.
+
+To end a study, open **End study** below the answer. Give a reason and, if you like, say where
+the write-up is. Each takes one line of up to 200 characters. Finish the round and any running tests
+first. Approve or decline any tests still waiting for you. **Ended early** means the main test never
+finished. Trio keeps the answer and all the work. Even clean-ups stop. **Reopen** keeps the earlier
+ending and leaves the study paused.
+
+You can also use `trio.py end STUDY "reason" --note "where the write-up is"` (the note is optional)
+and `trio.py reopen STUDY`.
+
 ### Run 1 round
 
 In one round they agree on one step, do it, and check it. "Rounds in a row" in Settings is the

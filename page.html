@@ -110,6 +110,8 @@ button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration
 #setmore{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#settings #many{display:flex;flex-basis:100%;justify-content:space-between}#settings #pickicon{flex-basis:100%}#settings #pickicon>summary{display:inline-block}#settings #pickicon>div{position:static;box-shadow:none;margin-top:8px}
 #answer{border:2px solid var(--c);border-radius:18px;padding:22px 26px;display:grid;grid-template-columns:minmax(0,64fr) minmax(0,36fr);gap:18px 34px}#answer.alone{grid-template-columns:1fr}#ask{font:400 17px/1.45 Georgia,"Iowan Old Style",serif;color:var(--dim);margin:0}#ans{font-size:30px;line-height:1.2;letter-spacing:-.02em;margin:6px 0 8px;text-wrap:balance}#knows>.row{gap:6px 18px;margin-top:14px;align-items:start}#knows .more[open]{flex-basis:100%}
 #finds{list-style:none;padding:0;display:grid;gap:10px;margin-top:12px}#finds li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px}#finds i{width:20px;height:20px;margin-top:2px;border-radius:50%;font:700 13px/20px system-ui;text-align:center;border:2px solid var(--line)}#finds .ok i{background:var(--good);border:0;color:var(--card)}#finds .now i{border:0;background:radial-gradient(circle,var(--accent) 0 5px,color-mix(in srgb,var(--accent) 25%,var(--card)) 5.6px)}#finds .word i{visibility:hidden}#finds p{font-weight:500}
+#endform{display:grid;gap:8px;margin-top:8px}#endform input{display:block;width:100%}#endform button{justify-self:start}
+#standing,#pastends,.stat{overflow-wrap:anywhere}#standing{margin-bottom:10px}#stages .past i{border:0;background:var(--line);line-height:18px}
 #project{border-left:1px solid var(--line);padding-left:30px}#project h3{margin-bottom:12px}#project #stages{font-size:15px;gap:9px;margin-bottom:12px}#project .work{color:var(--ink)}#facts{display:block}
 #exps{padding:18px 26px;border-radius:18px}#exps h2{font-size:20px;margin:4px 0}.exp+.exp{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}.exp .row{gap:8px 16px}#hero{border-radius:18px}
 #resting{display:flex;gap:12px 18px;align-items:center;padding:10px 22px}#faces{display:flex;gap:2px}#faces svg{width:62px;height:46px}#faces text{display:none}#restsay{color:var(--dim)}
@@ -144,7 +146,7 @@ body.loading>:not(#loading):not(#alert){display:none!important}.lost #hneeds{dis
 <label><input type="checkbox" id="archive"><span>Archive older log entries<small>Before a new round, move whole entries from a long LOG.md to LOG.archive.md. The full log stays in Details.</small></span></label>
 <div id="byhand"><label><input type="checkbox" id="handon"><span>Ask in the Gemini app<small>The app has a limit of its own. For checks, reviews and ideas, Trio packs a file and you ask there. It takes about 2 minutes each time.</small></span></label><div class="row" id="handmore" hidden><label>Wait for me <select id="handwait"><option value="10">10 minutes</option><option value="20">20 minutes</option><option value="45">45 minutes</option><option value="120">2 hours</option></select></label><label>If I don't <select id="handthen"><option value="usual">do it the usual way</option><option value="without">go on without Gemini</option></select></label></div></div>
 <button id="notify">Turn on notifications</button><button type="button" id="limits">Refresh what is left</button><div id="models"><span class="label">Models</span></div></div></details>
-<span id="controls" class="st"><small id="runwhy" hidden>A round needs a question first</small><button id="hold" title="No new round starts here until you press Go on. A round that runs goes on to its end.">Pause</button> <button id="run" class="main" aria-describedby="runwhy runnote">Run 1 round</button></span></header><dialog id="sure" aria-labelledby="sureq"><form method="dialog"><h2 id="sureq"></h2><div id="suretext"></div><div class="row"><button id="surekeep" value="" autofocus>Keep working</button><button id="sureyes" class="stop sure" value="yes"></button></div></form></dialog>
+<span id="controls" class="st"><small id="runwhy" hidden>A round needs a question first</small><button id="reopen" class="quiet" hidden>Reopen</button><button id="hold" title="No new round starts here until you press Go on. A round that runs goes on to its end.">Pause</button> <button id="run" class="main" aria-describedby="runwhy runnote">Run 1 round</button></span></header><dialog id="sure" aria-labelledby="sureq"><form method="dialog"><h2 id="sureq"></h2><div id="suretext"></div><div class="row"><button id="surekeep" value="" autofocus>Keep working</button><button id="sureyes" class="stop sure" value="yes"></button></div></form></dialog>
 <p id="runnote" class="st dim" hidden></p>
 <div id="update" class="card row" hidden><span>A new version of Trio is installed. Loading it does not stop a running round.</span><button id="loadnew" class="main">Load it</button></div>
 <div id="alert" class="card" role="alert" hidden></div><p id="heard" class="unseen" role="status"></p>
@@ -165,7 +167,13 @@ body.loading>:not(#loading):not(#alert){display:none!important}.lost #hneeds{dis
 <div id="others2"><h2 id="othershead"></h2><div id="studies"></div></div>
 <div id="tiles"><div id="tscout"><div class="thead"><div><h3>Scout</h3><p id="tscoutsays"></p></div><span class="row"><button id="looknow" class="go">Look now</button><button id="tscoutopen" class="go" data-part="scout" aria-controls="scout">Open</button></span></div><section id="scout" hidden aria-label="Scout"><p>Once a week the cheaper models look for new topics. You get a list of ideas. It never starts a study.</p><div class="row"><label class="row"><input type="checkbox" id="scouton">Look every</label><select id="scoutday" aria-label="Day of the week"></select><button id="scoutstop" class="stop" hidden>Cancel</button></div><p><span id="scoutmark" class="pill mid" role="status"></span> <span id="scoutsays"></span></p><ol id="scoutsteps" aria-label="Steps of the scout"></ol><div id="scoutais"></div><div id="scoutask"></div><div id="ideas"></div></section></div><div id="tlibrary"><div class="thead"><div><h3>Library</h3><p id="tlibrarysays"></p></div><span class="row"><button id="tlibraryopen" class="go" data-part="library" aria-controls="library">Open</button></span></div><section id="library" hidden aria-label="Library"><p>What each study leaves for the others. They get it as information, not as evidence: a finding needs a new check in the study that uses it.</p><div id="shelf"></div></section></div></div>
 </div>
-<section id="answer" class="card st" aria-label="The answer so far"><div id="knows"><p id="ask"></p><h2 id="ans"></h2><p id="answhy" class="dim"></p><ul id="finds"></ul><div class="row"><button id="allfinds" class="quiet">Show all findings</button><details class="more"><summary id="moreabout"></summary><div id="about"></div></details></div></div>
+<section id="answer" class="card st" aria-label="The answer so far"><div id="knows"><div id="standing" hidden></div><p id="ask"></p><h2 id="ans"></h2><p id="answhy" class="dim"></p><ul id="finds"></ul><div class="row"><button id="allfinds" class="quiet">Show all findings</button><details class="more"><summary id="moreabout"></summary><div id="about"></div></details>
+<details id="endstudy" class="more"><summary>End study</summary>
+<form id="endform"><small>Trio keeps everything and starts no more work here.</small>
+<label>Why end it?<input id="endreason" required maxlength="200"></label>
+<label>Where is the write-up? (optional)<input id="endnote" maxlength="200"></label>
+<button>End study</button></form></details>
+<details id="pastends" class="more" hidden><summary>Earlier endings</summary><div id="endlist"></div></details></div></div>
 <div id="project"><h3>The way to an answer</h3><p id="behind" hidden></p><ol id="stages"></ol><small id="facts"></small></div></section>
 <section id="needs" class="card"><h2 id="needshead">Needs you</h2><ul id="needslist"></ul></section>
 <section id="exps" class="card st" aria-label="Running on your PC" hidden></section>
@@ -424,7 +432,32 @@ function ending(e) {
 }
 const endLines = e => { const text = ending(e), i = text.indexOf(" This round ends "); return !text ? [] : i < 0 ? [el("p", text, "dim")] : [el("p", text.slice(i + 1), "ends"), el("p", text.slice(0, i), "dim")]; };
 const clockAt = t => new Date(t * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
+function endLinesOf(x) {
+  return [el("p", x.text), ...(x.note ? [el("small", "Write-up · " + x.note)] : [])];
+}
+function studyState(d) {
+  const off = !!(d.ending || d.warning), paused = d.paused && (!d.busy || d.jobs.some(j => j.run));
+  $("reopen").hidden = !d.ending || !!d.warning; $("endstudy").hidden = off;
+  $("standing").hidden = !off && !paused;
+  if (changed("standing", [d.ending, d.warning, paused, d.story.now, d.story.next])) {
+    $("standing").replaceChildren(...(d.ending ? endLinesOf(d.ending) : paused ? [el("b", d.story.now), el("p", d.story.next, "dim")] : []));
+    if (d.warning) $("standing").append(el("p", d.warning));
+  }
+  if (off) $("say").hidden = true;
+  $("sayopen").hidden = off || !$("say").hidden;
+  for (const k of ["run", "many", "pitch", "runnote"]) $(k).hidden = off || d.busy;
+  $("runwhy").hidden = off || d.busy || d.ready;
+  $("hold").hidden = off || !d.ready && !d.paused || !d.busy && !d.paused && !d.scheduled;
+}
+$("endform").onsubmit = async e => {
+  e.preventDefault();
+  if (await act({do: "end", reason: $("endreason").value, note: $("endnote").value})) {
+    $("endform").reset(); $("endstudy").open = false;
+  }
+};
+$("reopen").onclick = () => act({do: "reopen"});
 function top(d) {
+  studyState(d);
   const s = d.story; put("sentence", (d.stopping ? "Stopping after this step. " : "") + s.now); put("then", s.next); put("ends", ending(s.ends)); $("ends").hidden = !s.ends; research(d.research, d); scene(d); $("hero").hidden = !d.busy;
   const time = s.since ? ago(s.since) : "", mark = {done: "✓", now: "●", stopped: "‖", skipped: "–", failed: "✕", back: "↺", aside: "‖", todo: ""};
   { const n = s.steps.findIndex(x => x.mark === "now"), r = s.part; put("stepat", (s.kind ? kindOf(s, d.board) + ". " : "") + (n < 0 ? r || "" : `${r || "This round"}, step ${n + 1} of ${s.steps.length}`)); }
@@ -434,7 +467,7 @@ function top(d) {
     else if (x.note) li.append(el("small", x.note)); return li; }));
   const some = d.needs.length > 0, works = d.ais.filter(a => a.on && s.ais[a.name].since).length; if ($("needs").previousElementSibling !== $("answer")) $("answer").after($("needs")); $("needs").hidden = !d.needs.some(n => n.go !== "goon"); $("needs").classList.toggle("some", some); put("needshead", "Needs you");
   if (changed("needs", d.needs)) $("needslist").replaceChildren(...d.needs.filter(n => n.go !== "goon").map(n => { if (n.hand) return el("li", null, "handline", handCard(n.hand)); const li = el("li", null, "", el("span", n.text, "", files(n))); if (n.decision) li.append(lowInfo(n)); if (n.ask) li.append(asks(n)); if (n.retry) li.append(retry(n)); else if (n.go) { const b = el("button", n.go === "say" ? "Answer" : "Read and decide", "main"); b.onclick = () => openAt(n.go); li.append(b); } return li; }));
-  $("resting").hidden = works > 0; $("cols").hidden = !works && !didOpen; $("cols").className = `st w${works}`; $("whatdid").hidden = !d.round; put("restsay", s.limit || (d.busy ? "Nobody is working at this moment." : d.live.length ? "The three are resting while the experiment runs." : `The three are resting. ${s.now}` + (s.next ? " " + s.next : ""))); $("whatdid").setAttribute("aria-expanded", String(didOpen));
+  $("resting").hidden = works > 0; $("cols").hidden = !works && !didOpen; $("cols").className = `st w${works}`; $("whatdid").hidden = !d.round; put("restsay", d.ending ? "The work is kept." : d.paused && !d.busy ? "The three are resting." : s.limit || (d.busy ? "Nobody is working at this moment." : d.live.length ? "The three are resting while the experiment runs." : `The three are resting. ${s.now}` + (s.next ? " " + s.next : ""))); $("whatdid").setAttribute("aria-expanded", String(didOpen));
   if (changed("faces", works > 0)) $("faces").replaceChildren(...AI.map(a => { const g = svg("svg", {viewBox: "-46 -34 92 66"}); g.append(person(a, [0, 0], "asleep", [0, 0])); return g; }));
   trioTitle(d.name + (d.live.length && d.live[0].total ? `, test ${percent(d.live[0])}%` : ""), d.needs.length);
   for (const a of d.ais) {
@@ -494,14 +527,18 @@ function retry(n, id) {
 function openAt(where) { if (where === "hand") return $("needs").scrollIntoView({block: "start"}); if (where.startsWith("faults ")) { const [, k, g] = where.split(" "); return toFaults(k, g, 4); } if (where === "say") return openSay(true); if (where === "goon") { $("goon").scrollIntoView({block: "center"}); const f = $("goon").querySelector("input,button"); if (f) f.focus({preventScroll: true}); } else openTab(where); }
 function research(r, d) {
   const busy = d.busy, k = r.known, live = d.live.map(p => p.about || "An experiment is running."); if (!changed("research", [r, busy, live, mine])) return;
-  $("answer").className = `card st c${mine.color ?? 0}`; $("mypic").replaceChildren(pic(mine, "small")); put("facts", r.facts); put("ask", mine.ask || r.plain || r.question || "No question yet. Press Pitch topics to get ideas, or write one in the Brief."); put("moreabout", r.stages.length ? "The exact question and all stages" : "The exact question"); $("moreabout").parentElement.hidden = !r.question;
+  $("answer").className = `card st c${mine.color ?? 0}`; $("mypic").replaceChildren(pic(mine, "small")); put("facts", r.facts); put("ask", mine.ask || r.plain || r.question || (d.ending ? "No question." : "No question yet. Press Pitch topics to get ideas, or write one in the Brief.")); put("moreabout", r.stages.length ? "The exact question and all stages" : "The exact question"); $("moreabout").parentElement.hidden = !r.question;
   put("ans", !r.question ? "It has no question yet." : k.answer || "We don't know yet."); const found = [...k.findings.slice(0, 3 - Math.min(1, live.length)).map(f => [f.checked ? "ok" : "no", f.text, [f.basis && f.basis.replace(/[.\s]*$/, "."), f.checked ? "Checked by the other AIs." : "Not checked yet."].filter(Boolean).join(" ")]), ...live.slice(0, 1).map(t => ["now", t, "Being measured now."])];
   put("answhy", !r.question ? "" : [k.why, found.length ? "This is what they have found on the way:" : k.answer ? "" : "Nothing has been found so far."].filter(Boolean).join(" ")); $("answhy").hidden = !$("answhy").textContent;
   $("finds").replaceChildren(...found.map(([m, t, b]) => { const i = el("i", m === "ok" ? "✓" : ""); i.setAttribute("aria-hidden", "true"); return el("li", null, m, i, el("div", null, "", el("p", t), el("small", b))); })); $("allfinds").hidden = !d.round;
   if (k.word) $("finds").append(el("li", null, "word", el("i"), el("small", k.word)));
-  const n = r.behind ? -1 : r.stages.findIndex(x => x.status === "in progress"); $("project").hidden = !r.stages.length && !r.behind; $("answer").classList.toggle("alone", $("project").hidden);
-  put("behind", r.behind); $("behind").hidden = !r.behind;
-  $("stages").replaceChildren(...r.stages.map((x, i) => { const l = el("li", null, x.status === "done" ? "done" : i === n ? "now" : "", el("i", x.status === "done" ? "✓" : ""), el("span", x.plain || x.name, "", ...(i === n && x.work ? [el("small", "So far " + x.work + ".", "work")] : []), ...(i === n && k.missing ? [el("small", k.missing, "work"), ...((k.decide || []).length ? [el("details", null, "later", el("summary", `Then ${["one decision", "two decisions", "three decisions"][k.decide.length - 1]} from you`), el("ul", null, "", ...k.decide.map(t => el("li", t))), el("small", "Nothing to do yet. Trio asks you when it is time."))] : [])] : []))); if (i === n) l.setAttribute("aria-current", "step"); return l; }));
+  const n = r.behind ? -1 : r.stages.findIndex(x => x.status === "in progress");
+  const behind = [r.behind, n < 0 && k.missing].filter(Boolean).join(" ");
+  $("project").hidden = !r.stages.length && !behind; $("answer").classList.toggle("alone", $("project").hidden);
+  put("behind", behind); $("behind").hidden = !behind;
+  $("stages").replaceChildren(...r.stages.map((x, i) => {
+    if (x.status === "not run") return el("li", null, "past", el("i", "–"), el("span", (x.plain || x.name) + " · not run"));
+    const l = el("li", null, x.status === "done" ? "done" : i === n ? "now" : "", el("i", x.status === "done" ? "✓" : ""), el("span", x.plain || x.name, "", ...(i === n && x.work ? [el("small", "So far " + x.work + ".", "work")] : []), ...(i === n && k.missing ? [el("small", k.missing, "work"), ...((k.decide || []).length ? [el("details", null, "later", el("summary", `Then ${["one decision", "two decisions", "three decisions"][k.decide.length - 1]} from you`), el("ul", null, "", ...k.decide.map(t => el("li", t))), el("small", "Nothing to do yet. Trio asks you when it is time."))] : [])] : []))); if (i === n) l.setAttribute("aria-current", "step"); return l; }));
   $("about").replaceChildren(el("p", r.question), ...r.stages.map((x, i) => el("p", `${i + 1}. ${x.plain ? `${x.plain} (in the brief: "${x.name}")` : x.name}: ${x.status}` + (x.work ? ". " + x.work : "") + (x.doubt ? ". " + x.doubt : "") + (x.evidence ? `. Evidence given: ${x.evidence}` : ""))), ...(r.stages.length ? [el("small", r.note)] : []));
   const p = r.proposal, out = []; if (r.title) { out.push(el("p", (busy ? r.round + " tries this: " : r.round + " tried this: ") + (p && p.plain || r.title)));
     if (p) { const m = el("details", null, "more"); m.append(el("summary", "Why, and the plan as first proposed (technical)")); if (p.plain) m.append(el("p", r.title)); for (const [h, t] of [["Why", p.why], ["Plan", p.plan]]) if (t) m.append(el("small", h), el("p", t)); out.push(m); } }
@@ -609,6 +646,8 @@ function attempt(r, open, isNew, now) {
 let allRounds = false, older = false;
 function summary(d) {
   const g = last.goon, going = g && g.began && ["fix", "smaller", "first"].includes(g.chosen) ? g : null, now1 = last.busy && !last.story.limit && last.story.part.startsWith("Round") ? last.story : null; $("rnds").hidden = !last.ready && !d.rounds.length;
+  $("pastends").hidden = !d.history?.length;
+  if (d.history?.length && changed("history", d.history)) $("endlist").replaceChildren(...d.history.flatMap(endLinesOf));
   known(d); paperPage(d.paper); logBook(d.logbook || []);
   if (!changed("summary", [d.rounds, d.total, d.passed, d.accepted, d.cheaper, d.main, going, now1 && [now1.part, now1.now, last.small, last.why_lead], study, allRounds])) return;
   const box = $("sums"), was = box.dataset.of === study ? new Set([...box.querySelectorAll("details.try[open]")].map(x => +x.dataset.round)) : new Set(), focus = box.contains(document.activeElement) && document.activeElement.closest("details.try"); box.dataset.of = study; const n = d.rounds.length, total = d.total ?? n, ok = d.passed ?? d.rounds.filter(r => r.passed).length, accepted = d.accepted ?? d.rounds.filter(r => r.accepted).length;
@@ -698,14 +737,14 @@ function known(d) {
   const send = async (ids, to) => { if (await act({do: "faults", ids, to})) { ids.forEach(i => picked.delete(i)); dataOf = ""; await show(); hear(to === "next" ? "Saved for the next round." : to === "left" ? "Left as it is." : "Undone."); } };
   const go1 = (text, ids, to, name) => { const b = el("button", text); b.dataset.fault = name + ids[0]; b.onclick = () => send(ids, to); return b; };
   const all = el("div", null, "row"), some = el("span", "", "dim"), fix = el("button", "Fix the chosen ones in the next round"), leave = el("button", "Leave the chosen ones"); all.id = "knownall"; fix.onclick = () => send([...picked], "next"); leave.onclick = () => send([...picked], "left"); all.append(some, fix, leave);
-  const count1 = () => { all.hidden = !picked.size; some.textContent = `${picked.size} chosen`; };
+  const count1 = () => { all.hidden = d.cleaning?.ended || !picked.size; some.textContent = `${picked.size} chosen`; };
   const line = f => {
     const says = el("div", null, "says", el("p", f.plain || f.text || firstOf(f.full))), more = el("details", null, "more"), who = f.by.map(b => NAMES[b] || b).join(" and "); more.dataset.of = f.id; more.open = was.has(f.id);
     const at1 = B.rows[f.id] || {group: "open", kind: "known", says: "", how: "", t: 0};
     says.append(...(at1.says ? [el("p", at1.says + (at1.t && at1.group === "fixed" ? `, ${dated(at1.t)}.` : /[.!?]$/.test(at1.says) ? "" : "."), at1.group === "doing" ? "at now" : at1.group === "fixed" ? "at good" : "at dim")] : []), ...(at1.how ? [el("small", at1.how)] : []), ...(f.ask && at1.group === "open" ? [el("small", "For you to decide: " + f.ask)] : []), ...(f.aside && !f.weight && !["fixed", "gone"].includes(f.state) ? [el("small", `From round ${f.round}, which was set aside. ` + (f.note ? `Its work was ${f.note}, so this may not matter any more.` : "Nobody has checked if it still holds."))] : []));
     more.append(el("summary", "Where, when it would matter, and who found it"), el("p", "Where: " + (f.place || "not given")), el("p", "When it would matter: " + (f.when || "The auditor did not say.")), el("p", f.pass ? `Found by ${who} in a clean-up after round ${f.round}.` : `Found by ${who} in round ${f.round}.`), ...(f.full || f.plain && f.text ? [el("p", "In the auditor's words: " + (f.full || f.text))] : [])); says.append(more);
-    const tick = el("input"); tick.type = "checkbox"; tick.checked = picked.has(f.id); tick.dataset.fault = "t" + f.id; tick.setAttribute("aria-label", "Choose: " + (f.plain || f.text || f.full).slice(0, 120)); tick.onchange = () => { tick.checked ? picked.add(f.id) : picked.delete(f.id); count1(); }; if (f.state !== "open" || at1.group !== "open" || at1.kind === "must") tick.style.visibility = "hidden";
-    return el("div", null, "fault", tick, says, el("div", null, "row", ...(at1.kind === "must" || at1.group === "doing" && f.state !== "next" ? [] : f.state === "open" ? [go1("Fix it in the next round", [f.id], "next", "f"), go1("Leave it", [f.id], "left", "l")] : f.state === "fixed" ? [] : [go1("Undo", [f.id], "open", "u")])));
+    const tick = el("input"); tick.type = "checkbox"; tick.checked = picked.has(f.id); tick.dataset.fault = "t" + f.id; tick.setAttribute("aria-label", "Choose: " + (f.plain || f.text || f.full).slice(0, 120)); tick.onchange = () => { tick.checked ? picked.add(f.id) : picked.delete(f.id); count1(); }; if (d.cleaning?.ended || f.state !== "open" || at1.group !== "open" || at1.kind === "must") tick.style.visibility = "hidden";
+    return el("div", null, "fault", tick, says, el("div", null, "row", ...(d.cleaning?.ended || at1.kind === "must" || at1.group === "doing" && f.state !== "next" ? [] : f.state === "open" ? [go1("Fix it in the next round", [f.id], "next", "f"), go1("Leave it", [f.id], "left", "l")] : f.state === "fixed" ? [] : [go1("Undo", [f.id], "open", "u")])));
   };
   // the list: one closed group for each state, one line for each fault, and all about one only when it is opened
   const place = f => { const r = B.run && B.run.rows.find(x => x.id === f.id), s = r && r.state; if (s) return s === "pending" ? "pending" : s === "waiting" ? "waiting" : s === "fixed" ? "fixed" : s === "gone" ? "gone" : s === "left" ? "left" : "doing"; const g = (B.rows[f.id] || {}).group || "open"; return g !== "closed" ? g : f.state === "left" ? "left" : "gone"; };
@@ -717,7 +756,8 @@ function known(d) {
   const groupOf = g => { const mine = [...xs, ...tiny].filter(f => place(f) === g).sort((a, b) => g === "fixed" ? B.rows[b.id].t - B.rows[a.id].t : 0); if (!mine.length) return []; const x = el("details", null, "group"); x.id = "g-" + g; x.dataset.of = "group " + g; x.append(el("summary", `${HEADS[g]} (${mine.length})`), ...mine.map(row)); x.open = was.has("group " + g) || toGroup === g || toGroup === "closed" && ["gone", "left"].includes(g); return [x]; };
   const R = B.run, now2 = B.now && !R && el("div", null, "cleannow", el("p", null, "", el("b", B.now.says), ...(B.now.of ? [` ${B.now.done} of ${B.now.of} done.`] : []))); if (now2 && B.now.of) { const s = el("span", null, "strip"), i = el("i", "", "g-fixed"); s.setAttribute("aria-hidden", "true"); i.style.width = 100 * B.now.done / B.now.of + "%"; i.style.minWidth = "0"; s.append(i); now2.append(s); }
   const cl = d.cleaning, clean = el("div", null, "tidy");
-  if (cl && (open.length || tiny.some(f => f.state === "open" || f.state === "next") || cl.last)) {
+  if (cl?.ended && cl.last) clean.append(el("small", "Last clean-up, " + dated(cl.last.t)), ...tidied(cl.last));
+  if (cl && !cl.ended && (open.length || tiny.some(f => f.state === "open" || f.state === "next") || cl.last)) {
     const nSmall = tiny.filter(f => f.state === "open" || f.state === "next").length, also = el("input"); also.type = "checkbox"; also.id = "alsosmall"; also.dataset.fault = "also"; also.checked = !!($("alsosmall") || {}).checked;
     const alone = cl.paused && cl.alone, on = el("input"); on.type = "checkbox"; on.checked = cl.alone; on.disabled = cl.busy || !cl.paused && !cl.alone; on.dataset.fault = "alone";
     on.onchange = async () => { if (!await act({do: "alone", on: on.checked})) on.checked = cl.alone; dataOf = ""; show(); };
@@ -1019,19 +1059,25 @@ const shortAsk = s => s.ask || (s.question ? cut(s.question, 90) : "No question 
 function progressOf(s) {
   const answer = s.answer || s.finding || "No answer yet.", line = el("p", answer, "find");
   line.title = answer;
+  if (s.ending) return [line];
   const next = s.needs[0]?.short || (s.limit && s.next) || (s.saved && "Use your saved choice.") || s.missing_step?.replace(/^Missing: /, "") || (!s.behind && s.stage) || (s.of && s.done === s.of ? "Review the results." : "");
   if (!next) return [line];
   const b = el("button", "Change it", "quiet"); b.onclick = () => go(s.id, "goon");
   return [line, el("p", null, "ask", el("b", "Next "), next, ...(chosenNext(s) ? [b] : []))];
 }
 function status(s, next) {
+  if (s.ending || s.warning || s.paused && (!s.busy || s.live.length || s.waiting_card)) return [s.now, ""];
   if (s.missing) return ["Its folder was not found", "wait"]; if (s.limit) return [s.limit, "wait"]; if (s.needs.length) return ["Waits for you", "wait"]; if (s.turn) return [`Working on ${s.story.part ? s.story.part.toLowerCase() : "its next round"}` + (s.paused ? ", then it pauses" : ""), "good"];
-  if (s.live.length) return ["Its experiment is running", "good"]; if (s.waiting_card) return [s.waiting_card, "wait"]; const at = next.indexOf(s.id), mine = chosenNext(s), o = offerOf(s); if (s.paused) return ["Paused by you" + (mine ? ". Your choice for the next round is kept" : ""), ""]; if (o) return [offerSays(o), "wait"]; if (mine && !s.paused) return [mine, "good"]; if (at >= 0) return [(["Next", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth"][at] || `Number ${at + 1}`) + " in line", ""];
+  if (s.live.length) return ["Its experiment is running", "good"]; if (s.waiting_card) return [s.waiting_card, "wait"]; const at = next.indexOf(s.id), mine = chosenNext(s), o = offerOf(s); if (o) return [offerSays(o), "wait"]; if (mine && !s.paused) return [mine, "good"]; if (at >= 0) return [(["Next", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth"][at] || `Number ${at + 1}`) + " in line", ""];
   return [s.of && s.done === s.of ? "All its stages are done" : "Not running", ""];
 }
 // one study rests, or goes on. The others are not touched
 function hold(s) {
-  const b = el("button", s.paused ? "Go on" : "Pause", s.paused ? "" : "quiet"); b.setAttribute("aria-label", `${s.paused ? "Go on with" : "Pause"} ${s.name}`); b.type = "button"; b.dataset.hold = s.id; b.hidden = !s.paused && !s.busy && !(homeData.night?.on ? homeData.night.plan.studies.includes(s.id) : homeWork.active && (homeWork.how !== "one" || homeWork.others || homeWork.main === s.id)); if (!s.paused) b.title = "No new round starts here until you press Go on. A round that runs goes on to its end.";
+  if (s.ending) {
+    const b = el("button", "Reopen", "quiet"); b.dataset.hold = s.id;
+    b.onclick = () => act({do: "reopen", study: s.id}); return b;
+  }
+  const b = el("button", s.paused ? "Go on" : "Pause", s.paused ? "" : "quiet"); b.setAttribute("aria-label", `${s.paused ? "Go on with" : "Pause"} ${s.name}`); b.type = "button"; b.dataset.hold = s.id; b.hidden = !s.paused && !s.busy && !(homeData.night?.on ? homeData.night.plan.studies.includes(s.id) : homeWork.active && (homeWork.how !== "one" || homeWork.others || homeWork.main === s.id)); b.title = "No new round starts here until you press Go on. A round that runs goes on to its end.";
   b.onclick = async () => { b.disabled = true; await act({do: "pause", on: !s.paused, study: s.id}); await look(); b.disabled = false; }; return b;
 }
 let homeWork = null;
@@ -1219,7 +1265,7 @@ function forecast(w, here) {
   return `${first} goes first. ` + (!w.others ? "The others do not work until it ends." : n < 2 ? "The others work only while it waits for an experiment or for you." : rest.length === 1 ? `${rest[0].name} works beside it.` : `Up to ${n - 1} other${n > 2 ? "s work" : " works"} beside it.`);
 }
 function howCard(d) {
-  const w = d.work, form = !w.active || changing, now = JSON.stringify([w.active, w.how, w.main, w.others, w.many, w.size, w.order]); if (now !== draftOf) { draftOf = now; draft = null; } if (!draft) draft = {...w, order: [...w.order]}; const here = d.studies.filter(s => !s.missing); draft.order = [...draft.order.filter(i => here.some(s => s.id === i)), ...here.map(s => s.id).filter(i => !draft.order.includes(i))]; if (!here.some(s => s.id === draft.main)) draft.main = here.length ? here[0].id : null; draft.shares = w.shares;
+  const w = d.work, form = !w.active || changing, now = JSON.stringify([w.active, w.how, w.main, w.others, w.many, w.size, w.order]); if (now !== draftOf) { draftOf = now; draft = null; } if (!draft) draft = {...w, order: [...w.order]}; const here = d.studies.filter(s => !s.missing && !s.ending); draft.order = [...draft.order.filter(i => here.some(s => s.id === i)), ...here.map(s => s.id).filter(i => !draft.order.includes(i))]; if (!here.some(s => s.id === draft.main)) draft.main = here.length ? here[0].id : null; draft.shares = w.shares;
   if (!changed("how", [w.active, w.how, w.main, w.size, w.cost, changing, draft, d.plan.shares.map(s => s.share), here.map(s => [s.id, s.name, s.of, s.busy, s.paused, s.can_work]), w.on])) return; const nm = id => (here.find(s => s.id === id) || {}).name || "";
   const can = s => !s.paused && s.can_work !== false;
   if (!here.length || !here.some(can) && !w.active) {
@@ -1337,7 +1383,7 @@ function homeView(d) {
   homeStudies = d.studies; homeCost = d.cost; fixedLine(d); place(d); nowCard(d); howCard(d); tidyCard(d); tiles(d); scoutCard(d.scout); shelf(d.library);
   if (knew !== null) for (const n of needs) if (!knew.has(n.id + n.text) && canNotify && Notification.permission === "granted" && document.hidden) new Notification("Trio: " + n.name, {body: n.text}); knew = new Set(needs.map(n => n.id + n.text));
   const at = document.activeElement && document.activeElement.dataset.study, held = document.activeElement && document.activeElement.dataset.hold; const low = d.studies.filter(s => !placed.has(s.id)), inLine = s => { const i = d.work.line.indexOf(s.id); return i < 0 ? 999 : i; }, rest = low.filter(s => s !== main).sort((a, b) => inLine(a) - inLine(b)); mainCard(low.includes(main) ? main : null, next); put("othershead", rest.length < d.studies.length ? "Other studies" : "Studies"); $("others2").hidden = !rest.length && ![...backs.values()].some(x => x.off);
-  steady(() => $("studies").replaceChildren(...[...backs.values()].filter(x => x.off).map(x => x.line), ...rest.map(s => { const [text, cls] = status(s, next), c = el("section", null, "card study" + (s.turn ? " on" : ""), pic(s), el("div", null, "", el("h2", s.name), el("div", null, "row", el("p", text, "stat " + cls), ...(s.missing ? [] : [hold(s)])), ...anyway(s)));
+  steady(() => $("studies").replaceChildren(...[...backs.values()].filter(x => x.off).map(x => x.line), ...rest.map(s => { const [text, cls] = status(s, next), c = el("section", null, "card study" + (s.turn ? " on" : ""), pic(s), el("div", null, "", el("h2", s.name), el("div", null, "row", el("p", text, "stat " + cls), ...(s.missing || s.warning ? [] : [hold(s)])), ...anyway(s)));
     c.setAttribute("aria-label", s.name); if (s.missing) { const b = el("button", "Take it off this list"); b.onclick = () => takeAway("study " + s.id, `Taken off this list: ${s.name}.`, {do: "forget", study: s.id}, () => act({do: "unforget", study: s.id}), () => { same.home = ""; look(); }, {off: true}); c.append(b, el("p", "Its folder is not there: " + s.path + ". Nothing is deleted when you take it off this list.", "ask")); return c; }
     const b = el("button", "Open", "go"); b.dataset.study = s.id; b.setAttribute("aria-label", "Open " + s.name); b.onclick = () => go(s.id); c.append(b, ...progressOf(s)); return c; })));
   if (held) { const b = [...document.querySelectorAll("#studies button, #mainstudy button")].find(x => x.dataset.hold === held); if (b) b.focus({preventScroll: true}); }
@@ -1425,16 +1471,16 @@ const hm = t => new Date(t * 1000).toLocaleString("en-GB", {weekday: "short", ho
 let order = [], nightMade = false, suggestedEnd = "";
 $("nightend").oninput = () => { suggestedEnd = null; put("nightendnote", ""); };
 function nightRows(d) {
-  const off = new Set([...$("nightlist").querySelectorAll("input:not(:checked)")].map(i => i.value)), ok = d.studies.filter(s => !s.missing && !s.paused); order = d.work.order.filter(i => ok.some(s => s.id === i));
+  const off = new Set([...$("nightlist").querySelectorAll("input:not(:checked)")].map(i => i.value)), ok = d.studies.filter(s => !s.missing && !s.ending && !s.paused); order = d.work.order.filter(i => ok.some(s => s.id === i));
   const paused = d.studies.filter(s => !s.missing && s.paused);
-  $("nightpaused").replaceChildren(...(paused.length ? [el("h3", "Paused")] : []), ...paused.map(s => el("div", null, "row", s.name, hold(s))));
+  $("nightpaused").replaceChildren(...(paused.length ? [el("h3", "No new rounds until you press Go on")] : []), ...paused.map(s => el("div", null, "row", s.name, hold(s))));
   $("nightlist").replaceChildren(...order.map((id, n) => { const s = ok.find(s => s.id === id), c = el("input"); c.type = "checkbox"; c.value = id; c.checked = !off.has(id); return el("div", null, "row", el("label", null, "", c, s.name)); }));
   const check = () => { $("nightform").querySelector("button.main").disabled = !$("nightlist").querySelector("input:checked"); };
   $("nightlist").onchange = check; check();
 }
 function nightFaults(d) {
-  const off = new Set([...$("nightfaults").querySelectorAll("input:not(:checked)")].map(i => i.value)), tooSmall = $("nightsmall").checked, some = d.studies.filter(s => !s.missing && !s.paused && (s.faults.n || tooSmall && s.faults.small)), on = $("nightclean").checked;
-  $("nightclean").disabled = !d.studies.some(s => !s.missing && !s.paused && (s.faults.n || s.faults.small)); $("nightsmallline").hidden = !on; $("nightfaults").hidden = $("nightcleannote").hidden = $("nightkeepone").hidden = !on || !some.length; const one = d.work.many < 2; $("nightone").disabled = one; $("nightkeepone").querySelector("small").textContent = one ? "This needs at least two studies at the same time. Now the clean-up works only when no round needs the place." : $("nightone").checked ? `It works through the lists one after another. Rounds use the other ${d.work.many > 2 ? d.work.many - 1 + " places" : "place"}, and all of them when the lists are done.` : "Rounds go first. With many studies the clean-up may get no turn.";
+  const off = new Set([...$("nightfaults").querySelectorAll("input:not(:checked)")].map(i => i.value)), tooSmall = $("nightsmall").checked, some = d.studies.filter(s => !s.missing && !s.ending && !s.paused && (s.faults.n || tooSmall && s.faults.small)), on = $("nightclean").checked;
+  $("nightclean").disabled = !d.studies.some(s => !s.missing && !s.ending && !s.paused && (s.faults.n || s.faults.small)); $("nightsmallline").hidden = !on; $("nightfaults").hidden = $("nightcleannote").hidden = $("nightkeepone").hidden = !on || !some.length; const one = d.work.many < 2; $("nightone").disabled = one; $("nightkeepone").querySelector("small").textContent = one ? "This needs at least two studies at the same time. Now the clean-up works only when no round needs the place." : $("nightone").checked ? `It works through the lists one after another. Rounds use the other ${d.work.many > 2 ? d.work.many - 1 + " places" : "place"}, and all of them when the lists are done.` : "Rounds go first. With many studies the clean-up may get no turn.";
   $("nightfaults").replaceChildren(...some.map(s => { const c = el("input"); c.type = "checkbox"; c.value = s.id; c.checked = !off.has(s.id); return el("label", null, "", c, el("span", null, "", `${s.name} (${count(s.faults.n, "fault")}${tooSmall && s.faults.small ? `, ${count(s.faults.small, "small remark")}` : ""})`, ...((tooSmall ? s.faults.no_small : s.faults.no) ? [el("small", "Not yet. " + (tooSmall ? s.faults.no_small : s.faults.no))] : []))); }));
 }
 $("nightclean").onchange = $("nightsmall").onchange = $("nightone").onchange = () => nightFaults(homeData);
@@ -1464,7 +1510,7 @@ function nightCard(d) {
   const old = nightOf(); homeData = d;
   const n = d.night, p = n.plan, names = Object.fromEntries(d.studies.map(s => [s.id, s.name])), work = d.studies.filter(s => s.busy && s.working).map(s => s.name);
   const fresh = Object.fromEntries(Object.entries(d.limits).map(([a, x]) => [a, usableLimits(x.now)]));
-  if (!changed("night", [n, fresh, d.work.on, d.needs, d.studies.map(s => [s.id, s.name, s.needs, s.missing, s.paused, s.busy, s.working, s.faults]), d.plan.keep])) return;
+  if (!changed("night", [n, fresh, d.work.on, d.needs, d.studies.map(s => [s.id, s.name, s.needs, s.missing, s.ending, s.paused, s.busy, s.working, s.faults]), d.plan.keep])) return;
   if (old.n.on && !n.on && p) nightView = "report";
   showParts(); $("nightmark").hidden = !n.on; $("nightmark").className = "pill good"; put("nightmark", n.on ? "● On until " + hm(p.until) : "");
   put("nightsays", n.on ? (work.length ? "Working now: " + work.join(" and ") + "." : "No round runs at the moment.") : "Rounds start one after another while you sleep or are out, also after each reset, until a time that you choose.");
@@ -1536,7 +1582,7 @@ function look() { return looking ||= look1().finally(() => looking = null); }
 async function look1() {
   let d; try { if (house === null) { await choose(); if (house) return; } if (house) { const d = await api("/home"); seenAt = Date.now() / 1000; if (lost) same.home = ""; homeView(d); readyPage(); return; } if (many && ++turns % 5 === 0) others(await api("/home")); d = await api("/look?from=" + next); } catch (e) { noAnswer(e); throw e; } silent = 0;
   next = d.next; d.events.forEach(event); put("study", d.name); put("folder", d.folder); $("update").hidden = !d.update;
-  $("pitch").disabled = d.busy; $("run").disabled = d.busy || !d.ready || d.paused; { const h = $("hold"); h.textContent = !d.paused ? "Pause" : d.busy ? "Do not pause" : "Go on"; h.hidden = !d.ready || !d.busy && !d.paused && !d.scheduled; h.classList.toggle("main", d.paused && !d.busy); h.onclick = () => act({do: "pause", on: !d.paused}); } $("runwhy").hidden = d.busy || d.ready; $("rounds").disabled = !d.ready; $("run").classList.toggle("main", d.ready && !d.paused); $("pitch").classList.toggle("main", !d.ready); { const to = $(d.ready ? "setmore" : "controls"); if ($("pitch").parentElement !== to) to.prepend($("pitch")); } $("receipt").hidden = !d.receipt; put("receipt", d.receipt); goOn(d.goon, d.busy); $("stop").disabled = !d.busy || d.stopping; $("stopnow").disabled = !d.busy; if ($("run").hidden !== !!d.busy) for (const k of ["run", "stop", "stopnow"]) born($(k)); for (const k of ["run", "many", "pitch", "runnote"]) $(k).hidden = d.busy; runNote(d); for (const k of ["stop", "stopnow"]) $(k).hidden = !d.busy; $("discuss").checked = d.discuss; { const h = d.byhand, busy = document.activeElement; $("handon").checked = h.on; $("handmore").hidden = !h.on; if (busy !== $("handwait")) $("handwait").value = h.wait; if (busy !== $("handthen")) $("handthen").value = h.then; } $("cheaper").checked = d.cheaper; $("archive").checked = d.archive; top(d); jobs(d.jobs); live(d); news(d); if (!first) readyPage();
+  $("pitch").disabled = d.busy; $("run").disabled = d.busy || !d.ready || d.paused; { const h = $("hold"); h.textContent = !d.paused ? "Pause" : d.busy ? "Do not pause" : "Go on"; h.classList.toggle("main", d.paused && !d.busy); h.onclick = () => act({do: "pause", on: !d.paused}); } $("rounds").disabled = !d.ready; $("run").classList.toggle("main", d.ready && !d.paused); $("pitch").classList.toggle("main", !d.ready); { const to = $(d.ready ? "setmore" : "controls"); if ($("pitch").parentElement !== to) to.prepend($("pitch")); } $("receipt").hidden = !d.receipt; put("receipt", d.receipt); goOn(d.goon, d.busy); $("stop").disabled = !d.busy || d.stopping; $("stopnow").disabled = !d.busy; if ($("run").hidden !== !!(d.busy || d.ending)) for (const k of ["run", "stop", "stopnow"]) born($(k)); runNote(d); for (const k of ["stop", "stopnow"]) $(k).hidden = !d.busy; $("discuss").checked = d.discuss; { const h = d.byhand, busy = document.activeElement; $("handon").checked = h.on; $("handmore").hidden = !h.on; if (busy !== $("handwait")) $("handwait").value = h.wait; if (busy !== $("handthen")) $("handthen").value = h.then; } $("cheaper").checked = d.cheaper; $("archive").checked = d.archive; top(d); jobs(d.jobs); live(d); news(d); if (!first) readyPage();
 }
 $("loadnew").onclick = async () => { try { await api("/do", {do: "load-new"}); } catch (e) { return problem(e.message); } $("loadnew").disabled = true; for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 500)); try { if (i > 1 && (await fetch("/", {cache: "no-store"})).ok) return location.reload(); } catch {} } problem("The new version did not answer. Double-click Trio again."); };
 $("pitch").onclick = () => act({do: "pitch"}); const howMany = () => Math.min(50, Math.max(1, Math.floor(+$("rounds").value) || 1));

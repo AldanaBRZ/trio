@@ -434,6 +434,10 @@ class Story:
         lead = NAMES.get(self.lead, "The lead")
         others = names([a for a in on if a != self.lead])
         who = names(working)
+        if self.paused and (not busy or self.experiment):
+            return ("Test running, no new round after it" if self.experiment and self.experiment["status"] == "running" else
+                    "Approved test waits for its turn" if self.experiment else "Next step waits for you" if jobs or self.question else
+                    "Nothing planned"), "No new round starts until you press Go on."
         if self.experiment and (not busy or self.waiting):
             x = self.experiment
             name = x.get("name", "This test")
@@ -442,8 +446,6 @@ class Story:
                         "Its results go into the study before the next round. Other studies can work meanwhile.")
             return card_wait(x)
         if not busy:
-            if self.paused:
-                return "This study is paused.", "Nothing starts until you press Go on."
             if self.question:
                 return "They stopped because they have a question for you.", (
                     "Your answer is saved. Press \"Run 1 round\" to go on." if self.answered else

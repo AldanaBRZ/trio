@@ -112,11 +112,12 @@ function rowLink(c, r) {
   const a = link(null, "studyLine", c.path, r);
   a.style.setProperty("--tone", "var(--i" + Number(r.color) + ",var(--signal))");
   const phase = r.signal && r.signal.step ? " · Step " + r.signal.step + " of " + r.signal.marks.length : "";
-  const state = c.key === "research" && el("span", r.active ? "Running" : "Waiting", "state" + (r.active ? " busy" : ""));
+  const state = c.key === "research" && !r.quiet && el("span", r.active ? "Running" : "Waiting", "state" + (r.active ? " busy" : ""));
   a.append(emblem(r.color),
     el("span", null, "studyText", el("b", (r.star ? "★ " : "") + r.name), el("small", r.now + phase), signal(r.signal)),
     el("span", null, "timing", state, r.until && el("small", "Est. " + five(r.until))));
   if (r.star) a.title = "Your main study";
+  if (r.paused) a.title = "No new round starts until you press Go on.";
   a.dataset.k = r.at;
   return a;
 }
@@ -160,7 +161,7 @@ function mode(c) {
     el("div", null, "", el("h2", studies ? "Studies" : c.name), !studies && el("small", c.says)), open));
   box.dataset.mode = c.key;
   box.setAttribute("aria-label", c.name);
-  for (const r of c.rows) box.append(rowLink(c, r));
+  for (const r of c.rows.concat(c.quiet || [])) box.append(rowLink(c, r));
   const f = c.film; if (f) box.append(el("div", null, "film", ...f.pictures.map(p => picture(f.at, p)), el("div", null, "", el("b", f.name), el("br"), el("small", `${f.seconds} seconds` + (f.shots ? `, ${f.shots} shots` : "") + (c.bar ? "" : `. Last changed ${when(f.when)}`)))));
   if (c.bar) { const b = c.bar, i = el("i"), stop = named(el("button", "Stop", "stop"), "stop"), says = el("p"); i.id = "filmbar"; says.id = "filmsays"; stop.onclick = async () => { if (await ask("Stop this?", "What is made already stays.", "Stop it")) act("/api/" + c.key, {do: "stop", id: b.at, round: b.round}); }; const track = el("span", null, "bar", i);
     track.setAttribute("role", "progressbar"); track.setAttribute("aria-label", "Studio progress");

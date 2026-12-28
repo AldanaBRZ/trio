@@ -366,10 +366,312 @@ if(opened)throw Error("Left without asking");""")
             self.assertEqual(text, front.idle([row], dict(line=[row["id"]], on=False)))
         self.assertNotIn("starts by itself", front.idle([card()], dict(line=[row["id"]], on=False)))
 
+
+    def test_end_and_reopen(self):
+        p = self.study()
+        s = p.study()
+        (s.dir / "CLAIMS.md").write_text("Still open.")
+        (s.dir / "BRIEF.md").write_text("Will it rain?\n\n## Order of work\n1. Count drops\n2. Check the count\n3. Compare")
+        self.record(s, 1, summary=dict(missing="Count again.", decide=["Which day?"]))
+        s.state.update(round=1)
+        s.save()
+        trio.write_json(s.dir / "stages.json", [dict(step=1, name="Count drops", status="done", evidence="A table"),
+                                               dict(step=2, name="Check the count", status="in progress")])
+        reason, note = "Enough for now <b>", "https://example.invalid/<i>"
+        s.pause()
+        old = p.look(-1)
+        self.assertIn("Missing", old["research"]["known"]["missing"])
+        before = s.state_file.read_bytes()
+        p.do(dict(do="end", reason=reason, note=note, full=True))
+        saved = trio.read_json(s.meta / "ended.json")
+        self.assertEqual(saved, dict(reason=reason, note=note, date=trio.now()[:10], full=False))
+        d = p.look(-1)
+        self.assertNotEqual(d["mark"], old["mark"])
+        self.assertEqual((d["paused"], d["goon"], d["needs"]), (False, None, []))
+        self.assertEqual(d["ending"]["note"], note)
+        for word in ("Ended early", saved["date"], reason):
+            self.assertIn(word, d["story"]["now"])
+        self.assertEqual(d["story"]["next"], "")
+        k = d["research"]["known"]
+        self.assertEqual((k["answer"], k["missing"], k["decide"]), ("", "", []))
+        self.assertEqual([x["status"] for x in d["research"]["stages"]], ["done", "not run", "not run"])
+        with mock.patch.object(sys, "argv", ["trio.py", "status", str(s.dir)]), mock.patch("builtins.print") as out:
+            trio.main()
+            out.assert_any_call(d["ending"]["text"])
+            out.assert_any_call("Still open.")
+        with mock.patch.object(sys, "argv", ["trio.py", "reopen", str(s.dir)]), mock.patch("builtins.print"):
+            trio.main()
+        self.assertTrue(s.paused())
+        self.assertFalse(s.ended())
+        self.assertEqual(p.research()["history"], [d["ending"]])
+        self.assertIn("Missing", p.look(-1)["research"]["known"]["missing"])
+        self.assertEqual(s.state_file.read_bytes(), before)
+        self.assertRaises(ValueError, p.do, dict(do="reopen"))
+        p.do(dict(do="pause", on=False))
+        self.assertFalse(s.paused())
+        with mock.patch.object(sys, "argv", ["trio.py", "end", str(s.dir), "New reason", "--note", note]), mock.patch("builtins.print"):
+            trio.main()
+        p.do(dict(do="reopen"))
+        self.assertTrue(s.paused())
+        self.assertEqual(len(p.research()["history"]), 2)
+
+    def test_end_refuses(self):
+        p = self.study()
+        s = p.study()
+        for bad in (None, [], 4, "a\nb", "a\rb", "a\u2028b", "x" * 201):
+            self.assertRaises(ValueError, p.do, dict(do="end", reason=bad))
+            self.assertRaises(ValueError, p.do, dict(do="end", reason="Enough", note=bad))
+        for bad in ("", "   "):
+            self.assertRaises(ValueError, p.do, dict(do="end", reason=bad))
+        with open(s.meta / "lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertRaisesRegex(ValueError, "round", s.end, "Enough")
+        self.record(s, 1, summary={"experiments": [dict(script="a.sh", role="pilot")]})
+        job = dict(id="r1-a", script="a.sh", status="waiting", commit="made-up")
+        fresh = p.study()
+        s.state.update(round=1, jobs=[job])
+        s.save()
+        self.assertRaisesRegex(ValueError, "approval", fresh.end, "Enough")
+        jobs = s.meta / "jobs"
+        jobs.mkdir()
+        with open(jobs / "r1-a.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for status in ("waiting", "running"):
+                trio.write_json(jobs / "r1-a.json", dict(status=status, at=1, why=""))
+                self.assertRaisesRegex(ValueError, "running|turn", p.do, dict(do="end", reason="Enough"))
+        self.assertFalse(s.ended())
+        s.decline("r1-a")
+        s.end("x" * 200, "y" * 200)
+        self.assertRaises(ValueError, s.end, "Again")
+        self.assertFalse(trio.read_json(s.meta / "ended.json")["full"])
+
+    def test_ended_starts_nothing(self):
+        p = self.study()
+        s, path = p.study(), p.path
+        self.record(s, 1, passed=False)
+        s.state.update(round=1)
+        s.save()
+        s.pause()
+        s.set_option("alone", True)
+        s.end("Enough")
+        self.assertFalse(s.paused())
+        self.assertFalse(s.can_work(True, False))
+        self.assertIn("ended", s.held_up())
+        for action in ("pitch", "run", "clean", "check-repairs", "alone", "pause", "approve", "retry", "undecline", "go-on", "spend"):
+            self.assertRaisesRegex(ValueError, "ended", p.do, dict(do=action, on=False))
+        for action in ("pitch", "run", "clean", "accept", "approve", "name"):
+            args = ["trio.py", action, path] + (["1"] if action in ("accept", "approve") else [])
+            with mock.patch.object(sys, "argv", args):
+                self.assertRaisesRegex(SystemExit, "ended", trio.main)
+        self.assertIn("ended", trio.clean.why_not(trio, s))
+        self.assertFalse(trio.later.enabled(s))
+        self.assertIsNone(trio.later.checker(trio, s, 0, True, requested=True, paid=True))
+        self.assertIsNone(trio.idle.next_(trio, [path], None, {})["path"])
+        with mock.patch.object(trio.credit_link, "ask") as pay:
+            self.assertFalse(s.credit_ready("audit", "test"))
+            self.assertIsNone(s.credit_step("check-gpt", {}, None, "", "", None, {}))
+            pay.assert_not_called()
+        with mock.patch.object(trio.later, "go") as repairs:
+            trio.clean.go(trio, s, check=True)
+            repairs.assert_not_called()
+        w = trio.work() | dict(on=True, tidy=True)
+        trio.change_plan(work=w)
+        self.assertFalse(trio.in_force())
+        self.assertRaises(ValueError, self.h.set_work, dict(do="work", on=True))
+        self.assertRaises(ValueError, self.h.set_night, dict(do="night-start", studies=[self.h.listed()[0]["id"]]))
+        self.h.name_studies()
+        n = dict(studies=[path], clean=[path], fix=True, since=1, until=trio.time.time() + 8000, on=True)
+        trio.write_json(self.root / "night.json", n)
+        self.assertFalse(trio.in_force()["studies"])
+        night = trio.Night()
+        self.assertIsNone(night.pick(n)[0])
+        night.mend(n)
+        self.assertFalse(s.choice_made())
+        self.assertFalse(night.tidy(n, []))
+        night.keep_clean([], w)
+        night.start(path)
+        self.assertFalse(night.kids)
+        s.cfg["jobs"]["run"] = "auto"
+        with mock.patch.object(s, "waiting", return_value=[dict(id="r1-a")]), mock.patch.object(s, "request_for") as request:
+            s.between_rounds()
+            request.assert_not_called()
+            self.assertRaises(SystemExit, s.run_job, dict(id="r1-a"))
+        s.reopen()
+        self.assertTrue(s.paused())
+        self.h.name_studies()
+        self.assertIsNone(night.pick(n)[0])
+        self.assertIsNone(trio.idle.next_(trio, [path], None, {})["path"])
+        self.start.assert_not_called()
+
+    def test_end_and_home_counts(self):
+        p = self.study()
+        s = p.study()
+        p.story.question = "Which day?"
+        q = self.study("Wind")
+        q.story.question = "Which direction?"
+        self.assertEqual(len(self.h.look()["needs"]), 2)
+        i = self.h.listed()[0]["id"]
+        s.pause()
+        trio.change_plan(work=trio.work() | dict(how="one", main=p.path, ended=1))
+        trio.write_json(self.root / "night-now.json", dict(why={p.path: "Choose"}, idle=dict(asks=[p.path])))
+        s.end("Enough")
+        d = self.h.look()
+        a, b = d["studies"]
+        self.assertEqual([x["id"] for x in d["needs"]], [b["id"]])
+        self.assertEqual((a["needs"], a["paused"], a["waits"], a["can_work"]), ([], False, False, False))
+        self.assertFalse(d["work"]["ended"])
+        self.assertEqual(d["work"]["line"], [b["id"]])
+        self.assertNotIn(i, d["work"]["why"])
+        self.assertNotIn("Rain", d["idle"])
+        first = front.research(d, trio.NAMES)
+        self.assertEqual([x["at"] for x in first["needs"]], [b["id"]])
+        self.assertEqual(first["quiet"][0]["now"], a["now"])
+        self.assertIn("Ended early", a["now"])
+        self.assertIn("Enough", a["now"])
+        self.assertFalse(first["rows"])
+        js("""const card=""" + json.dumps(first) + """;
+card.key="research";
+const box={}, $=()=>box, draw=()=>{}, greet=()=>{}, signal=()=>null, emblem=()=>null,
+ link=()=>({dataset:{},style:{setProperty(){}},append(...kids){this.kids=kids;}}),
+ el=(tag,text,cls,...kids)=>({tag,text,kids});
+""" + part(HOME, "function welcome(", "function mode(") + part(HOME, "function rowLink(", "let nickname") + """
+welcome({modes:[card],needs:card.needs});
+if(box.textContent!=="1 item needs you")throw Error(box.textContent);
+const line=JSON.stringify(rowLink(card,card.quiet[0]));
+if(line.includes("Waiting")||!line.includes("Ended early")||!line.includes("Enough"))throw Error(line);
+""")
+        q.study().end("Done")
+        d = self.h.look()
+        self.assertFalse(d["needs"] or d["work"]["line"] or d["work"]["active"])
+        self.assertNotIn("Go on", d["idle"])
+        self.assertNotIn("wait", front.research(d, trio.NAMES)["idle"])
+
+    def test_end_old_or_unreadable(self):
+        p = self.study()
+        s = p.study()
+        self.assertIsNone(p.look(-1)["ending"])
+        for bad in (b"{", b"\xff", b"[]", b'{"date": {}, "note": [], "reason": 3}', b'{"reason":"Enough"}'):
+            (s.meta / "ended.json").write_bytes(bad)
+            self.assertTrue(p.look(-1)["ending"]["text"].startswith("Ended"))
+            self.assertFalse(self.h.look()["studies"][0]["can_work"])
+            s.reopen()
+            self.assertTrue(s.paused())
+        self.assertEqual(len(p.research()["history"]), 5)
+        s.state.update(jobs=[dict(id="r1-a", script="a.sh", status="unclear")])
+        s.save()
+        trio.write_json(s.meta / "roles.json", dict(jobs={"r1-a": dict(role="main")}))
+        s.end("Enough")
+        self.assertTrue(trio.read_json(s.meta / "ended.json")["full"])
+        self.assertFalse(p.look(-1)["research"]["known"]["answer"])
+        s.state_file.write_bytes(b"{")
+        d = p.look(-1)
+        self.assertIn("Enough", d["ending"]["text"])
+        self.assertTrue(d["warning"])
+        self.assertFalse(self.h.look()["needs"])
+        self.assertRaises(ValueError, p.do, dict(do="run"))
+        self.assertEqual(s.state_file.read_bytes(), b"{")
+
+    def test_main_test_and_missing(self):
+        p = self.study()
+        s = p.study()
+        f = self.record(s, 1, summary=dict(missing="Count drops.", experiments=[dict(role="main", script="a.sh")]))
+        os.utime(f, (100, 100))
+        job = dict(id="r1-a", script="a.sh", status="finished")
+        s.state.update(round=1, jobs=[job])
+        s.save()
+        run = s.dir / "results/r1-a/run.json"
+        run.parent.mkdir(parents=True)
+        trio.write_json(run, {})
+        os.utime(run, (110, 110))
+        def known():
+            k = p.look(-1)["research"]["known"]
+            self.assertEqual(self.h.look()["studies"][0]["missing_step"], k["missing"])
+            return k
+        line = known()["missing"]
+        self.assertNotIn("drops", line)
+        self.assertIn("A test has finished", line)
+        self.assertIn("next round reads its result", line)
+        self.assertNotIn("Go on", line)
+        s.pause()
+        self.assertIn("when you press Go on", known()["missing"])
+        s.end("Enough")
+        self.assertTrue(trio.read_json(s.meta / "ended.json")["full"])
+        self.assertTrue(p.look(-1)["story"]["now"].startswith("Ended ·"))
+        self.assertEqual(known()["answer"], "")
+        s.reopen()
+        s.pause(False)
+        f = self.record(s, 2, began=130, summary=dict(answer="Three drops.", missing="Try another day."))
+        os.utime(f, (140, 140))
+        s.state.update(round=2)
+        s.save()
+        self.assertIn("another day", known()["missing"])
+        s.end("Done")
+        self.assertEqual(known()["answer"], "Three drops.")
+
+    def test_pause_words(self):
+        p = self.study()
+        s = p.study()
+        s.pause()
+        def says(text):
+            d = self.h.look()
+            card, = d["studies"]
+            study = p.look(-1)["story"]
+            self.assertEqual((card["now"], study["now"]), (text, text))
+            self.assertIn("until you press Go on", study["next"])
+            home = front.research(d, trio.NAMES)
+            self.assertEqual((home["quiet"] + home["rows"])[0]["now"], text)
+        says("Nothing planned")
+        self.record(s, 1, summary={"experiments": [dict(script="a.sh", asks="Is it wet?")]})
+        s.state.update(round=1, jobs=[dict(id="r1-a", script="a.sh", status="waiting", commit="made-up")])
+        s.save()
+        says("Next step waits for you")
+        jobs = s.meta / "jobs"
+        jobs.mkdir()
+        with open(jobs / "r1-a.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            trio.write_json(jobs / "r1-a.json", dict(status="waiting", at=1, why=""))
+            says("Approved test waits for its turn")
+            trio.write_json(jobs / "r1-a.json", dict(status="running", at=1, why=""))
+            says("Test running, no new round after it")
+            with mock.patch.object(trio.Study, "busy", return_value=True):
+                says("Test running, no new round after it")
+
+    def test_ending_controls(self):
+        self.assertIn('id="endreason" required maxlength="200"', PAGE)
+        self.assertIn('id="endnote" maxlength="200"', PAGE)
+        js("""
+const study="a", boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.kids=kids;}},
+ put=(id,t)=>$(id).textContent=t, changed=()=>true,
+ document={createElement:tag=>({tag,dataset:{},append(...kids){this.kids=kids;}})};
+let sent; const act=async q=>{sent=q;return true};
+""" + part(PAGE, "const el =", "const svg =") + part(PAGE, "function endLinesOf(", "function top(")
+           + part(PAGE, "function progressOf(", "let homeWork") + part(PAGE, "function others(", '$("new").onsubmit')
+           + part(PAGE, "function research(", "const put2 =") + """
+const ending={text:"Ended early · <b>",note:"https://example.invalid/<i>"};
+const d={id:"a",now:ending.text,ending,story:{now:ending.text},needs:[]};
+studyState(d);
+for(const k of ["run","hold","pitch","endstudy"])if(!$(k).hidden)throw Error(k);
+if($("reopen").hidden||hold(d).textContent!=="Reopen"||progressOf(d).length!==1)throw Error("Next");
+if(status(d,[])[0]!==ending.text)throw Error("Not ended");
+const [line,note]=$("standing").kids;
+if(line.textContent!==ending.text||note.tag!=="small"||!note.textContent.includes(ending.note))throw Error("Text");
+await $("reopen").onclick();if(sent.do!=="reopen")throw Error("Reopen");
+let mine;others({studies:[{id:"b",needs:[{}]},{...d,id:"c"}]});
+if(!$("all").textContent.includes("1 more needs you"))throw Error("Wrong count");
+const pic=()=>{}; mine={}; $("moreabout").parentElement={}; $("answer").classList={toggle(){}};
+research({known:{findings:[]},question:"Rain?",stages:[{name:"Count",status:"not run"}]}, {...d,live:[]});
+if($("ans").textContent!=="We don't know yet.")throw Error("Answer changed");
+const step=$("stages").kids[0];
+if(step.className!=="past"||!step.kids[1].textContent.includes("not run"))throw Error("Still coming");
+$("endform").reset=()=>{}; $("endreason").value="Enough"; $("endnote").value=ending.note;
+await $("endform").onsubmit({preventDefault(){}});
+if(sent.do!=="end"||sent.reason!=="Enough"||sent.note!==ending.note)throw Error("Wrong ending");
+""")
+
     def test_paused_or_waiting(self):  # 30
         w = dict(line=["a", "b"], on=True, why={}, kinds={})
         studies = [dict(id=i, name=i, paused=True, queued=False, needs=[]) for i in w["line"]]
-        self.assertIn("Both studies are paused. Press Go on", front.idle(studies, w))
+        self.assertIn("No new rounds start until you press Go on", front.idle(studies, w))
         studies[1].update(paused=False, limit="Waits for GPT's limit.")
         self.assertIn("goes on", front.idle(studies, w))
         studies[1].update(limit="", ready=False, can_work=False)
@@ -403,6 +705,8 @@ for(const state of [{paused:true},{can_work:false}]){
         (s.meta / "jobs").mkdir()
         trio.write_json(s.meta / "jobs/r1-a.json", dict(status="finished", at=1, why=""))
         self.assertEqual(p.research()["running"], ["Did it rain?"])
+        os.utime(s.meta / "jobs/r1-a.json", (trio.time.time() + 10,) * 2)
+        self.assertIn("test has finished", p.look(-1)["research"]["known"]["missing"])
         body = part(PAGE, "function lastFive(", "function talk(") + part(PAGE, "function results(", "// how to go on")
         js('''let rows; const study="rain", outcome=x=>x, changed=()=>true, el=(tag,...children)=>({tag,children}),
   $=()=>({childElementCount:0,replaceChildren(...xs){rows=xs;}});

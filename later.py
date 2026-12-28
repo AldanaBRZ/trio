@@ -46,6 +46,8 @@ def on_credit(s, quiet=False):
 
 def checker(T, s, beside, kept, requested=False, paid=None, quiet=False):
     """A button needs one checker. An automatic check waits for a pair."""
+    if s.ended():
+        return None
     if paid is None:
         paid = on_credit(s, quiet)
     if paid and (requested or gpt(T, s, beside)):
@@ -363,6 +365,8 @@ def finish(T, s, job):
 
 
 def go(T, s, night, small, kept, requested):
+    if s.ended():
+        return
     with open(T.home() / "repairs.lock", "a") as lock:
         if not T.hold(lock):
             return T.say("clean-up: another study is preparing or checking repairs.")

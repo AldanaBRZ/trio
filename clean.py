@@ -308,6 +308,8 @@ def able(T, s, beside, kept=False):
 def why_not(T, s, run=None, digest=None, small=None):
     """Why no clean-up of this study can start now, or "". A paused study still allows a clean-up
     the person starts or has chosen to run automatically."""
+    if s.ended():
+        return T.END_NOTICE
     if (s.meta / "open.json").exists():
         return "Its round is not finished yet."
     if (rec := s.last_record()) and not T.kept(rec):
@@ -712,6 +714,8 @@ def place(T, s, patient, kept=False, ready=None):
 def go(T, s, night=0, small=False, kept=0, check=False):
     """By day up to three passes, one after another, and a round may go in between. At night one, and the
     night plan starts the next. The same for the paused study that is always cleaned up."""
+    if s.ended() or (night or kept) and T.reopened(s.dir):
+        return
     alone = T.later.enabled(s)
     if kept and not alone and not T.idle.wanted(T.work())[0]:
         return  # the person switched it off after the scheduler chose this study
