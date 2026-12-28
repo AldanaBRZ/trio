@@ -77,6 +77,33 @@ class Beside(unittest.TestCase):
         self.assertEqual(p.wait(20), 0)
         self.assertEqual(sidework.entries(trio)[0]["state"], "done")
 
+    def test_a_quick_command_keeps_its_exit_code(self):
+        for code in (0, 23) * 4:
+            self.assertEqual(sidework.run(trio, "trio", "Check", "pc", 1, ["sh", "-c", f"exit {code}"], whole=code == 23), code)
+        self.assertEqual({x["state"] for x in sidework.entries(trio)[::2]}, {"failed"})
+        self.assertEqual({x["state"] for x in sidework.entries(trio)[1::2]}, {"done"})
+
+    def test_a_stop_reaches_a_program_with_any_name(self):
+        f, code = self.worker()
+        name = self.root / "daten-pruefen-Überblick"
+        name.write_text(f"#!{sys.executable}\n{code}\n")
+        name.chmod(0o755)
+        p = self.begin("Rain", "Check", "--who", "pc", "--minutes", "5", code=f"import os; os.execv({str(name)!r}, [{str(name)!r}])")
+        self.wait(f.exists)
+        sidework.stop(trio, sidework.entries(trio)[0]["id"])
+        self.assertEqual(p.wait(20), 130)
+        self.assertFalse(self.works(f))
+
+    def test_a_wish_that_comes_too_late_changes_nothing(self):
+        p = self.begin("Rain", "Check", "--who", "pc", "--minutes", "5", code="import time; time.sleep(.5); raise SystemExit(23)")
+        with open(sidework.folder(trio) / "write.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            time.sleep(2)  # the command has ended, and its runner waits here
+            p.send_signal(signal.SIGINT)
+            time.sleep(.2)
+        self.assertEqual(p.wait(20), 23)
+        self.assertEqual(sidework.entries(trio)[0]["state"], "failed")
+
     def test_a_stop_before_the_start_starts_nothing(self):
         f, write = self.root / "ran", trio.write_json
 
@@ -150,7 +177,10 @@ class Beside(unittest.TestCase):
         self.assertTrue((d / "5-5.stop").exists())
 
     def test_a_pipe_holds_nothing_up(self):
-        os.mkfifo(self.root / "rows")
+        try:
+            os.mkfifo(self.root / "rows")
+        except OSError as e:
+            self.skipTest(f"This disk has no pipes: {e}")
         os.mkfifo(sidework.folder(trio) / "9-9.json")
         os.mkfifo(sidework.folder(trio) / "8-8.lock")
         (sidework.folder(trio) / "7-7.json").mkdir()

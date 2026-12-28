@@ -43,6 +43,7 @@ class Pages(unittest.TestCase):
         self.enterContext(mock.patch.object(trio, "subprocess", spec=[]))
         self.h = trio.Home(None)
         self.h.limits.refresh = lambda *a: None
+        self.enterContext(mock.patch.object(trio.sidework, "unknown", return_value=[]))  # other programs of this PC
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
         self.start = self.enterContext(mock.patch.object(self.h, "begin_night"))
 

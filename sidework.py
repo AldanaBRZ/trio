@@ -1,7 +1,7 @@
 """Work beside the rounds: trials, checks, repairs, downloads, installs. Each piece has one entry that says what
 it is, who does it and until when. `trio.py beside` writes the entry, runs the command and closes the entry, so
 nobody has to remember it. A held lock proves that the work goes on, so an entry cannot stay on "running"."""
-import contextlib, fcntl, heapq, json, os, re, signal, stat, subprocess, sys, time
+import contextlib, fcntl, heapq, json, os, re, signal, socket, stat, subprocess, sys, time
 from pathlib import Path
 from children import ALLOW, environment
 
@@ -19,15 +19,15 @@ TEXT = (".md", ".txt", ".json", ".jsonl", ".csv", ".log")
 # session of its own, becomes a child of this program, which ends only after the last of them. When the runner asks
 # for a stop or is gone, it ends them all, except a command that must not be cut off, such as an install.
 KEEPER = """import ctypes, os, select, signal, subprocess, sys, time
-ask, whole, cmd = int(sys.argv[1]), sys.argv[2] == "whole", sys.argv[3:]
+link, whole, stop, cmd = int(sys.argv[1]), sys.argv[2] == "whole", sys.argv[3], sys.argv[4:]
 ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
 
 def below():
     parents = {}
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
-            with open(f"/proc/{pid}/stat") as f:
-                parents[int(pid)] = int(f.read().rpartition(")")[2].split()[1])
+            with open(f"/proc/{pid}/stat", "rb") as f:  # a name can be cut off within a letter
+                parents[int(pid)] = int(f.read().rpartition(b")")[2].split()[1])
         except (OSError, IndexError):
             pass
     found, new = set(), {os.getpid()}
@@ -43,8 +43,20 @@ def tell(sig):
         except ProcessLookupError:
             pass
 
+def wish():
+    return not whole and bool(os.path.exists(stop) or select.select([link], [], [], 0)[0])
+
+def agree():
+    try:
+        os.write(link, b"stopped")
+    except OSError:
+        pass  # the runner is gone
+
+if wish():
+    agree()
+    sys.exit(130)
 try:
-    first = subprocess.Popen(cmd, start_new_session=True).pid
+    first = subprocess.Popen(cmd, start_new_session=True)
 except OSError as e:
     sys.exit(str(e))
 code, end = 1, None
@@ -54,10 +66,11 @@ while True:
     except ChildProcessError:
         break
     if pid:
-        if pid == first:
-            code = os.waitstatus_to_exitcode(how)
+        if pid == first.pid:
+            first.returncode = code = os.waitstatus_to_exitcode(how)
         continue
-    if not whole and not end and select.select([ask], [], [], 0)[0]:
+    if not end and wish():
+        agree()
         tell(signal.SIGTERM)
         end = time.time() + 10
     if end and time.time() > end:
@@ -181,47 +194,50 @@ def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=
     d, now = folder(T), time.time()
     id = f"{time.time_ns()}-{os.getpid()}"
     stopped, asked = [], d / f"{id}.stop"
-    old = {s: signal.signal(s, (lambda *_: None) if whole else (lambda *_: stopped.append(1))) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
-    p, code, far, looked = None, 1, 0, 0
-    ask, tell = os.pipe()
+    old = {s: signal.signal(s, (lambda *_: None) if whole else (lambda *_: stopped or stopped.append(1))) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+    p, code, cut, far, looked = None, 130, True, 0, 0
+    mine, its = socket.socketpair()
     try:
         with open(d / f"{id}.lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             T.write_json(d / f"{id}.json", {"id": id, "where": where, "what": what, "who": who, "began": now, "until": now + minutes * 60,
                                              "total": max(0, total), "done": 0, "unit": one_line(unit, 30), "state": "running", "pid": os.getpid(),
                                              "ended": None, "result": "", "whole": whole, "file": str(file or "")})
-            wants = lambda: not whole and bool(stopped or asked.exists())
-            if not wants():
-                p = subprocess.Popen([sys.executable, "-I", "-c", KEEPER, str(ask), "whole" if whole else "", *map(str, cmd)], env=surroundings(who, id),
-                                     pass_fds=[ask, lock.fileno()], start_new_session=True)
-            while p and p.poll() is None and not wants():
-                if count and time.time() - looked > 5:
-                    looked = time.time()
-                    if (n := lines(count)) != far:
-                        far = n
-                        with contextlib.suppress(OSError, ValueError):
-                            change(T, id, lambda _: {"done": n})
-                time.sleep(.3)
-            if wants() and not (p and p.poll() is not None):
-                stopped.append(1)
-                os.write(tell, b"stop")
-            else:
-                stopped.clear()  # it had ended before the wish came
-            code = p.wait() if p else 130
+            if not stopped:
+                p = subprocess.Popen([sys.executable, "-I", "-c", KEEPER, str(its.fileno()), "whole" if whole else "", str(asked), *map(str, cmd)],
+                                     env=surroundings(who, id), pass_fds=[its.fileno(), lock.fileno()], start_new_session=True)
+                its.close()
+                while p.poll() is None:
+                    if stopped == [1]:
+                        stopped.append("told")
+                        with contextlib.suppress(OSError):
+                            mine.send(b"stop")
+                    if count and time.time() - looked > 5:
+                        looked = time.time()
+                        if (n := lines(count)) != far:
+                            far = n
+                            with contextlib.suppress(OSError, ValueError):
+                                change(T, id, lambda _: {"done": n})
+                    time.sleep(.2)
+                code = p.returncode
+                try:
+                    cut = bool(mine.recv(9))  # only the keeper knows whether the wish came in time
+                except OSError:
+                    cut = False
             said, far = first_words(result), {"done": lines(count)} if count else {}
-            state = "stopped" if stopped else "failed" if code else "done"
+            state = "stopped" if cut else "failed" if code else "done"
             said = said or {"stopped": "Stopped before the end.", "failed": "Ended with an error.", "done": "Finished."}[state]
             change(T, id, lambda x: far | {"state": state, "ended": time.time(), "result": x.get("result") or said})
     finally:
-        os.close(tell)  # the keeper takes this for a stop
-        os.close(ask)
+        mine.close()  # the keeper takes this for a stop
+        its.close()
         if p:
             p.wait()
         for s, h in old.items():
             signal.signal(s, h)
         (d / f"{id}.lock").unlink(missing_ok=True)
         asked.unlink(missing_ok=True)
-    return 130 if stopped else code
+    return 130 if cut else code
 
 
 def note(T, id, text, file=None):
