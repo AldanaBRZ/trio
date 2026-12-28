@@ -194,9 +194,15 @@ def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=
     d, now = folder(T), time.time()
     id = f"{time.time_ns()}-{os.getpid()}"
     stopped, asked = [], d / f"{id}.stop"
-    old = {s: signal.signal(s, (lambda *_: None) if whole else (lambda *_: stopped or stopped.append(1))) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
-    p, code, cut, far, looked = None, 130, True, 0, 0
     mine, its = socket.socketpair()
+
+    def wish(*_):
+        if not whole and not stopped:
+            stopped.append(1)
+            with contextlib.suppress(OSError):
+                os.write(mine.fileno(), b"stop")
+    old = {s: signal.signal(s, wish) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+    p, code, cut, far, looked = None, 130, True, 0, 0
     try:
         with open(d / f"{id}.lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -208,10 +214,6 @@ def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=
                                      env=surroundings(who, id), pass_fds=[its.fileno(), lock.fileno()], start_new_session=True)
                 its.close()
                 while p.poll() is None:
-                    if stopped == [1]:
-                        stopped.append("told")
-                        with contextlib.suppress(OSError):
-                            mine.send(b"stop")
                     if count and time.time() - looked > 5:
                         looked = time.time()
                         if (n := lines(count)) != far:
@@ -221,7 +223,7 @@ def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=
                     time.sleep(.2)
                 code = p.returncode
                 try:
-                    cut = bool(mine.recv(9))  # only the keeper knows whether the wish came in time
+                    cut = bool(os.read(mine.fileno(), 9))  # only the keeper knows whether the wish came in time
                 except OSError:
                     cut = False
             said, far = first_words(result), {"done": lines(count)} if count else {}

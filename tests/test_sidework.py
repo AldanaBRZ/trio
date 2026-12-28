@@ -104,6 +104,16 @@ class Beside(unittest.TestCase):
         self.assertEqual(p.wait(20), 23)
         self.assertEqual(sidework.entries(trio)[0]["state"], "failed")
 
+    def test_an_interrupt_during_the_start_starts_nothing(self):
+        f, start = self.root / "ran", subprocess.Popen
+
+        def begin(*a, **k):
+            os.kill(os.getpid(), signal.SIGINT)
+            return start(*a, **k)
+        with mock.patch.object(sidework.subprocess, "Popen", begin):
+            self.assertEqual(self.run_it(f"open({str(f)!r}, 'w')"), 130)
+        self.assertFalse(f.exists())
+
     def test_a_stop_before_the_start_starts_nothing(self):
         f, write = self.root / "ran", trio.write_json
 
