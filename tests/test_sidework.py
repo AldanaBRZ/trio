@@ -1,5 +1,5 @@
 """Work beside the rounds: its entry begins, counts and ends by itself, and nothing runs unseen."""
-import json, os, signal, subprocess, sys, time, unittest
+import fcntl, json, os, signal, subprocess, sys, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -74,16 +74,121 @@ class Beside(unittest.TestCase):
         with self.assertRaises(ValueError):
             sidework.stop(trio, x["id"])
 
-    def test_a_killed_program_broke_off(self):
-        p = self.begin("Rain", "Check", "--who", "gpt", "--minutes", "5")
-        kids = subprocess.run(["pgrep", "-P", str(p.pid)], capture_output=True, text=True).stdout.split()
+    def wait(self, ready, secs=15):
+        end = time.time() + secs
+        while not ready():
+            self.assertLess(time.time(), end, "too late")
+            time.sleep(.05)
+
+    def worker(self, name="ticks"):
+        """A program that shows that it works, and where it writes that."""
+        f = self.root / name
+        return f, f"import time\nwhile True:\n    open({str(f)!r}, 'a').write('x'); time.sleep(.05)"
+
+    def works(self, f):
+        n = f.stat().st_size
+        time.sleep(.4)
+        return f.stat().st_size > n
+
+    def test_a_killed_runner_takes_its_command_along(self):
+        f, code = self.worker()
+        p = self.begin("Rain", "Check", "--who", "gpt", "--minutes", "5", code=code)
+        self.wait(f.exists)
         p.kill()
         p.wait()
-        for k in kids:
-            os.killpg(int(k), signal.SIGKILL)
+        self.wait(lambda: sidework.entries(trio)[0]["state"] == "failed")
+        self.assertFalse(self.works(f))
+        self.assertIn("Broke off", sidework.entries(trio)[0]["result"])
+
+    def test_an_install_goes_on_without_its_runner(self):
+        go = self.root / "go"
+        p = self.begin("trio", "Install", "--who", "pc", "--minutes", "5", "--whole", code=f"import os,time\nwhile not os.path.exists({str(go)!r}): time.sleep(.05)")
+        p.terminate()
+        time.sleep(.6)
+        self.assertIsNone(p.poll())
+        p.kill()
+        p.wait()
+        time.sleep(.5)
+        self.assertEqual(sidework.entries(trio)[0]["state"], "running")
+        go.touch()
+        self.wait(lambda: sidework.entries(trio)[0]["state"] == "failed")
+
+    def test_work_that_a_launcher_leaves_behind_still_runs_and_can_be_stopped(self):
+        f, code = self.worker()
+        p = self.begin("Rain", "Check", "--who", "pc", "--minutes", "5", code=f"import subprocess,sys; subprocess.Popen([sys.executable, '-c', {code!r}])")
+        self.wait(f.exists)
+        time.sleep(.6)
         x, = sidework.entries(trio)
-        self.assertEqual(x["state"], "failed")
-        self.assertIn("Broke off", x["result"])
+        self.assertEqual(x["state"], "running")
+        self.assertTrue(self.works(f))
+        sidework.stop(trio, x["id"])
+        self.assertEqual(p.wait(20), 130)
+        self.assertFalse(self.works(f))
+
+    def test_stop_never_signals_a_stored_number(self):
+        d = sidework.folder(trio)
+        x = {"id": "5-5", "where": "trio", "what": "x", "who": ["pc"], "began": 1, "until": 2, "state": "running", "pid": 0}
+        trio.write_json(d / "5-5.json", x)
+        with open(d / "5-5.lock", "w") as lock, mock.patch.object(os, "kill") as kill, mock.patch.object(os, "killpg") as group:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            sidework.stop(trio, "5-5")
+        self.assertFalse(kill.called or group.called)
+        self.assertTrue((d / "5-5.stop").exists())
+
+    def test_a_pipe_holds_nothing_up(self):
+        os.mkfifo(self.root / "rows")
+        os.mkfifo(sidework.folder(trio) / "9-9.json")
+        self.assertEqual(self.run_it("pass", count=self.root / "rows", result=self.root / "rows", file=self.root / "rows"), 0)
+        self.assertEqual([(x["state"], x["result"]) for x in sidework.entries(trio)], [("done", "Finished.")])
+
+    def test_a_link_made_later_shows_no_other_file(self):
+        (self.root / "other.txt").write_text("private")
+        f = self.root / "said.txt"
+        self.run_it(f"import os; os.symlink('other.txt', {str(f)!r})", result=f, file=f)
+        x, = sidework.entries(trio)
+        self.assertEqual((x["result"], sidework.shown(x)["file"]), ("Finished.", ""))
+        with mock.patch.object(sidework, "shown", return_value={"file": "said.txt"}), self.assertRaises(ValueError):
+            sidework.text(trio, x["id"])
+        (self.root / "a").mkdir()
+        g = self.root / "a" / "said.txt"
+        g.write_text("fine")
+        self.run_it(f"import os; os.rename({str(g.parent)!r}, {str(self.root / 'b')!r}); os.symlink('b', {str(g.parent)!r})", file=g)
+        with self.assertRaises(ValueError):
+            sidework.text(trio, sidework.entries(trio)[0]["id"])
+
+    def test_a_long_history_hides_nothing_that_runs(self):
+        self.begin("Rain", "Check", "--who", "gpt", "--minutes", "5")
+        live, = sidework.entries(trio)
+        for i in range(sidework.KEPT + 20):
+            trio.write_json(sidework.folder(trio) / f"{time.time_ns() + 10**12 + i}-1.json", {k: v for k, v in live.items() if k != "id"} | {"state": "done"})
+        got = sidework.entries(trio)
+        self.assertEqual([x["id"] for x in got if x["state"] == "running"], [live["id"]])
+        self.assertEqual(len(got), sidework.KEPT + 1)
+        sidework.stop(trio, live["id"])
+        self.wait(lambda: sidework.one(trio, live["id"])["state"] == "stopped")
+
+    def test_a_result_said_at_the_last_moment_stays(self):
+        p = self.begin("Rain", "Check", "--who", "gpt", "--minutes", "5", code="import time; time.sleep(.5)")
+        x, = sidework.entries(trio)
+        with open(sidework.folder(trio) / "write.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            time.sleep(1.5)  # the command has ended, and its runner waits here
+            trio.write_json(sidework.folder(trio) / f"{x['id']}.json", {k: v for k, v in x.items() if k != "id"} | {"result": "Three held."})
+        self.assertEqual(p.wait(20), 0)
+        self.assertEqual([(x["state"], x["result"]) for x in sidework.entries(trio)], [("done", "Three held.")])
+
+    def test_keys_of_the_terminal_stay_out(self):
+        out = self.root / "env.json"
+        code = f"import os,json; json.dump(dict(os.environ), open({str(out)!r}, 'w'))"
+        with mock.patch.dict(os.environ, OPENAI_API_KEY="k", HF_TOKEN="k", HTTPS_PROXY="http://a:b@c", CODEX_HOME="/c"):
+            sidework.run(trio, "trio", "Check", "pc", 5, [*PY, "-c", code])
+            env = json.loads(out.read_text())
+            self.assertFalse({"OPENAI_API_KEY", "HF_TOKEN", "HTTPS_PROXY", "CODEX_HOME"} & set(env))
+            self.assertTrue(env[sidework.ENTRY] and env["TRIO_HOME"] and env["PATH"])
+            sidework.run(trio, "trio", "Check", "gpt", 5, [*PY, "-c", code])
+            env = json.loads(out.read_text())
+            self.assertFalse({"OPENAI_API_KEY", "HF_TOKEN"} & set(env))
+            self.assertEqual((env["CODEX_HOME"], env["HTTPS_PROXY"]), ("/c", "http://a:b@c"))
 
     def test_bad_input_and_a_damaged_entry(self):
         for where, who, minutes in (("Snow", "gpt", 5), ("Rain", "somebody", 5), ("Rain", "gpt", 0)):
@@ -119,6 +224,11 @@ class Beside(unittest.TestCase):
                       p31=(1, ["codex"], ["TRIO_STEP=gpt"]), p40=(1, ["claude"], []))
         got = sidework.unknown(trio, d)
         self.assertEqual([(x["ai"], x["by"]) for x in got], [("claude", "forgot.py"), ("gpt", "")])
+        sibling = self.proc(p50=(1, ["python3", str(ROOT / "helper.py")], []), p51=(50, ["codex"], ["TRIO_STEP=gpt"]),
+                            p60=(1, ["python3", "trio.py", "beside"], []), p61=(60, ["codex"], ["TRIO_STEP=gpt"]))
+        (sibling / "60" / "cwd").symlink_to(ROOT)
+        self.assertEqual([x["by"] for x in sidework.unknown(trio, sibling) if x["by"] != "forgot.py" and x["by"]], ["helper.py"])
+        self.assertEqual(len(sidework.unknown(trio, sibling)), 3)
         self.assertNotIn("secret", json.dumps(got))
         self.assertGreater(got[0]["began"], 1000)
 
@@ -146,6 +256,10 @@ class Beside(unittest.TestCase):
         self.assertEqual([r["name"] for r in got["rows"]], ["Rain", "Trio itself", "Something is running that Trio doesn’t know"])
         self.assertEqual(got["rows"][0]["now"], "GPT: Try ten lists · 9 of 12 lists")
         self.assertFalse(got["quiet"] or got["idle"])
+        stuck = s | {"working": True, "live": [{"state": "stuck", "done": 1, "total": 4}], "beside": [x, x]}
+        row = front.research(look | {"studies": [stuck]}, trio.NAMES, now=50)["rows"][0]
+        self.assertTrue(row["active"])
+        self.assertIn("Also: Try ten lists · 9 of 12 lists, and 1 more", row["now"])
 
 
 if __name__ == "__main__":

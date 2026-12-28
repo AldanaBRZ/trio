@@ -21,6 +21,8 @@ ALLOW = {
     "credit": COMMON + SIGN_IN,  # claude_step supplies its own config and one-step relay credentials
     "experiment": COMMON + COMPUTE + MODELS + CERTIFICATES + ("VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONPATH"),
     "media": COMMON + COMPUTE + MODELS + WSL,
+    "beside": COMMON + COMPUTE + MODELS + CERTIFICATES + WSL,  # work beside the rounds, which adds what its AIs need
+    "download": COMMON + SIGN_IN,
     "scene": ("PATH",),  # bubblewrap clears even this and supplies the sealed environment
 }
 

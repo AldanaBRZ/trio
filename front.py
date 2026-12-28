@@ -90,10 +90,14 @@ def signal(story, experiment):
     return None
 
 
+def more(xs):
+    return f", and {len(xs) - 1} more" if len(xs) > 1 else ""
+
+
 def extra_row(xs, at, name, color, now):
     """Work beside the rounds, in the same shape as a round."""
     x = xs[0]
-    return {"name": name, "color": color, "star": False, "now": f"{x['names']}: {sidework.says(x)}" + (f", and {len(xs) - 1} more" if len(xs) > 1 else ""),
+    return {"name": name, "color": color, "star": False, "now": f"{x['names']}: {sidework.says(x)}{more(xs)}",
             "until": x["until"] if x["until"] and x["until"] > now else None, "at": at, "paused": False, "go": "",
             "signal": {"done": x["done"], "total": x["total"]} if x["total"] else None, "active": True}
 
@@ -141,18 +145,18 @@ def research(look, names, now=None):
         if s.get("paused") and not s["turn"]:
             says = s["now"]
         if extra:
-            says += f". Also: {sidework.says(extra[0])}"
+            says += f". Also: {sidework.says(extra[0])}{more(extra)}"
         rows.append({"name": s["name"], "color": s["color"], "star": s["id"] == main, "now": says,
                      "until": end if end and end > now else None, "at": s["id"], "paused": bool(s.get("paused")), "go": "Experiments" if s.get("waiting_card") else "",
-                     "signal": meter, "active": bool(meter or s["turn"] and t.get("who") or tests)})
+                     "signal": meter, "active": bool(meter or s["turn"] and t.get("who") or tests or extra)})
     n = sum(r["active"] for r in rows)
     rows.sort(key=lambda r: not r["star"])
-    more = look.get("beside") or {"live": [], "unknown": []}
+    beside = look.get("beside") or {"live": [], "unknown": []}
     known = {s["id"] for s in here}
-    for key in dict.fromkeys(x["key"] for x in more["live"] if x["key"] not in known):
-        xs = [x for x in more["live"] if x["key"] == key]
+    for key in dict.fromkeys(x["key"] for x in beside["live"] if x["key"] not in known):
+        xs = [x for x in beside["live"] if x["key"] == key]
         rows.append(extra_row(xs, "all", xs[0]["name"], 0, now) | {"other": True})
-    for x in more["unknown"]:
+    for x in beside["unknown"]:
         rows.append({"name": "Something is running that Trio doesn’t know", "color": 0, "star": False, "now": x["names"] + (f", started by {x['by']}" if x["by"] else ""),
                      "until": None, "at": "all", "paused": False, "go": "", "signal": None, "active": True, "other": True})
     return {"says": f"{n} {'study' if n == 1 else 'studies'} working" if n else f"{len(here)} {'study' if len(here) == 1 else 'studies'}",
