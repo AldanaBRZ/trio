@@ -239,6 +239,50 @@ class Records(unittest.TestCase):
         self.enterContext(mock.patch.object(T.Study, "git", return_value=""))
         return job
 
+    def test_live_progress_only_from_a_small_regular_file(self):
+        f = self.root / "progress.json"
+        data = json.dumps({"parts": [{"done": 2, "total": 3}]})
+        def watch():
+            p, notes = mock.Mock(), []
+            p.wait.side_effect = [T.subprocess.TimeoutExpired("job", 2), 0]
+            self.assertEqual(self.s.follow_job(p, self.root, time.time(), lambda **x: notes.append(x), 1, cpu=True), 0)
+            return [x["progress"]["done"] for x in notes if "done" in x["progress"]]
+        f.write_text(data)
+        self.assertEqual(watch(), [2])
+        regular = f.stat()
+        f.rename(self.root / "target")
+        try:
+            os.mkfifo(f)
+        except OSError:
+            self.skipTest("no pipes on a Windows drive")
+        # Release a blocking reader on the old version, so even a failure ends.
+        stop = T.threading.Event()
+        def writer():
+            while not stop.wait(.01):
+                try:
+                    fd = os.open(f, os.O_WRONLY | os.O_NONBLOCK)
+                except OSError:
+                    continue
+                with os.fdopen(fd, "w") as w:
+                    w.write(data)
+                return
+        thread = T.threading.Thread(target=writer)
+        thread.start()
+        try:
+            # Even a pipe that replaced a regular file after the first check is ignored.
+            with mock.patch.object(Path, "lstat", return_value=regular):
+                self.assertEqual(watch(), [])
+        finally:
+            stop.set()
+            thread.join()
+        f.unlink()
+        f.symlink_to("target")
+        self.assertEqual(watch(), [])
+        f.unlink()
+        f.write_text(data + " " * 65536)
+        with mock.patch.object(Path, "lstat", return_value=regular):  # it grew during the check
+            self.assertEqual(watch(), [])
+
     def test_loading_hint(self):
         # Scale the model and free memory down together.
         model = self.root / "tiny model.gguf"
@@ -642,6 +686,27 @@ class Records(unittest.TestCase):
         self.assertEqual({r["name"]: r["left"] for r in shown["rows"]}, {"5-hour": None, "Week": 60})
         self.assertEqual(lim.rows()["claude"], [])  # and nobody goes by them
 
+    def test_a_round_by_hand_breaks_the_run_of_failed_starts(self):
+        path, night = str(self.d), T.Night()
+        def failed():
+            night.kids[path] = mock.Mock(returncode=1), self.s.state["round"]
+            night.reap()
+        failed()
+        self.assertEqual(night.why_not(path, float("inf")), ("", ""))
+        failed()
+        self.assertIn("stopped twice", night.why_not(path, float("inf"))[0])
+        handed = night.handover()
+        night = T.Night()
+        night.take_over(handed)
+        self.assertIn("stopped twice", night.why_not(path, float("inf"))[0])
+        self.s.state["round"] = 1
+        self.s.save()
+        self.assertEqual(night.why_not(path, float("inf")), ("", ""))
+        failed()
+        self.assertEqual(night.why_not(path, float("inf")), ("", ""))
+        failed()
+        self.assertIn("stopped twice", night.why_not(path, float("inf"))[0])
+
     def test_waiting_study_always_gives_up_its_turn(self):
         line = self.s.line = mock.Mock(held=True)
         answers = iter([False, False, False, True])
@@ -706,6 +771,65 @@ class Records(unittest.TestCase):
         self.assertFalse((self.root / "spend.json").exists() or (self.root / "scout-say.json").exists())
         h.do(q | {"how": "until", "resets": new})
         self.assertTrue((self.root / "spend.json").exists())
+
+    def parked(self):
+        self.s.state["round"] = 1
+        self.s.save()
+        (self.s.meta / "rounds").mkdir()
+        T.write_json(self.s.meta / "rounds/001.json", {
+            "round": 1, "passed": False, "lead": "gpt", "commit": "old", "summary": {"summary": "work"},
+            "proposals": [{"author": "gpt", "proposal": {"title": "test"}}],
+            "audits": [{"claude": {"verdict": "block", "blocking": ["wrong"]}}]})
+
+    def test_other_two_repair_and_check(self):
+        self.parked()
+        s = self.s
+        rows = {a: [row(left, "Week")] for a, left in (("gpt", 80), ("claude", 60), ("gemini", 90))}
+        self.enterContext(mock.patch.object(T, "readings", return_value=rows))
+        T.write_json(s.meta / "once.json", {"asked": "mark", "gpt": "leave"})
+        with mock.patch.object(T.secrets, "token_hex", return_value="mark"):
+            s.budget()
+        self.assertEqual(s.fixer("gpt")[0], "gemini")
+        self.assertIn("left out", s.fixer("gpt")[1])
+        (self.d / "_trio").mkdir()
+        s.arrived = 0
+        with mock.patch.multiple(s, refit=lambda _: "old", copy=lambda *a, **kw: self.d, git=lambda *a: "",
+                                 capture=lambda *a: "fixed", finish=mock.DEFAULT, call=mock.DEFAULT,
+                                 hold=mock.Mock(side_effect=AssertionError("waited for GPT"))) as calls, \
+                mock.patch.object(T.precheck, "look", return_value={"wrong": [], "tests": [], "block": []}):
+            calls["call"].side_effect = [{"summary": "fixed"}, {"verdict": "pass", "checked": ["read the change"]}]
+            self.assertTrue(s.one_more_fix(2))
+            self.assertEqual([x.args[0] for x in calls["call"].call_args_list], ["gemini", "claude"])
+            self.assertEqual(set(calls["finish"].call_args.args[1]["audits"][0]), {"claude"})
+        rows["gemini"] = [row(3, "Week")]
+        self.assertEqual(s.fixer("gemini")[0], "gemini")  # the only other AI has to check
+
+    def test_no_fix_without_a_checker(self):
+        self.parked()
+        self.s.state["out"] = ["claude"]  # said for the last round only
+        self.s.switch("gemini", False)
+        self.s.save()
+        self.assertFalse(self.s.fixer("gpt")[0])
+        with mock.patch.object(T, "readings", return_value={}):
+            self.assertEqual(self.s.fixer("gpt", ahead=True)[0], "gpt")
+        self.s.switch("claude", False)
+        with mock.patch.object(T, "readings", return_value={}), mock.patch.object(self.page, "start") as start:
+            story = view.Story()
+            g = self.page.go_on(self.s, story, False, T.AIS)
+            shown = self.page.weigh(self.s, g, story, T.AIS)
+            fix = next(w for w in shown["ways"] if w["how"] == "fix")
+            self.assertFalse(fix["what"])
+            self.assertIn("two AIs", fix["no"])
+            with self.assertRaisesRegex(ValueError, "two AIs"):
+                self.page.do({"do": "go-on", "round": 1, "how": "fix", "text": fix["text"]})
+            start.assert_not_called()
+            self.assertIsNone(self.s.choice_made())
+
+    def test_left_out_lead_never_waits_for_itself(self):
+        self.s.state["out"] = ["gpt"]
+        with mock.patch.object(self.s, "hold", side_effect=AssertionError("waited")), mock.patch.object(self.s, "call") as call:
+            self.assertIsNone(self.s.ask_lead({"lead": "gpt", "n": 2}, self.d, "fix"))
+            call.assert_not_called()
 
     def test_two_ais_always_stay(self):
         rows = {a: [row(60 if a == "claude" else 0)] for a in T.AIS}
@@ -823,6 +947,7 @@ class Records(unittest.TestCase):
         self.assertIn("switched on", str(report["block"]))
 
     def test_readers_on_the_card_and_after_approval(self):
+        self.reading["question"] = self.reading["question"].replace(" ", "  ", 1)
         job = self.waiting_job(reading=self.reading | {"readers": ["Claude", "GPT"]})
         def card():
             return self.page.look(-1)["jobs"][0]["card"]["reading"]
@@ -831,7 +956,7 @@ class Records(unittest.TestCase):
         line = card()
         self.assertIn("Only GPT", line)
         self.assertIn("wait", line)
-        self.assertIn(self.reading["question"], line)
+        self.assertIn(" ".join(self.reading["question"].split()), line)
         self.assertNotRegex(line, "Claude|Gemini")
         self.s.switch("gpt", False)
         self.assertIn("Neither reader", card())

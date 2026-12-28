@@ -27,7 +27,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["ui"] and "--handed" in sys.argv
     ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # what the earlier page hands over is closed to other programs at once
 import argparse, concurrent.futures as cf, contextlib, datetime as dt, difflib, fcntl, hashlib, hmac
 import getpass, http.server, json, math, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys
-import tempfile, threading, time, tomllib, urllib.parse, zoneinfo
+import stat, tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
 import app as trio_app
 import byhand
@@ -2703,6 +2703,7 @@ class Night:
         self.connected, self.away = False, None
         self.started = time.time_ns()
         self.kids, self.dry, self.told, self.at, self.lanes, self.kinds = {}, {}, None, 0, {}, {}
+        self.dry_after = {}  # last finished round when the unsuccessful starts were counted
         self.since = {}  # when the work on each study in `kids` began
         self.tidying, self.kept_out = set(), {}  # studies whose known faults are cleaned up now
         self.idle = None  # the paused study that is always cleaned up, see idle.py
@@ -2731,7 +2732,7 @@ class Night:
             return why, "person"
         if s.all_done():
             return "All its stages are done.", "done"
-        if self.dry.get(path, 0) > 1:
+        if self.failed_starts(path, s.state["round"]) > 1:
             return "It stopped twice without a finished round. Look at its Details tab.", "person"
         start, whole = lengths(s)
         if runs := s.running():
@@ -2747,6 +2748,12 @@ class Night:
         if not (s.meta / "open.json").exists() and time.time() + start > until:
             return "A new round would not get far before the plan ends.", "time"
         return "", ""
+
+    def failed_starts(self, path, finished):
+        if finished > self.dry_after.get(path, finished):  # a round started by hand finished too
+            self.dry[path] = 0
+        self.dry_after[path] = finished
+        return self.dry.get(path, 0)
 
     def reap(self):
         for path, (p, had) in list(self.kids.items()):
@@ -2764,7 +2771,7 @@ class Night:
                     self.kept_out[path] = time.time() + 600  # it could not begin, so not at once again
                 continue
             done = s.state["round"] > had
-            self.dry[path] = 0 if done else self.dry.get(path, 0) + (not s.stuck())
+            self.dry[path] = 0 if done else self.failed_starts(path, had) + (not s.stuck())
             rec = s.last_record() or {}
             self.note(path=path, name=s.name, round=s.state["round"] if done else None, passed=rec.get("passed") if done else None, began=began)
 
@@ -2799,7 +2806,7 @@ class Night:
                     k += 1
                 why = fixes_end(rec, read_json(s.meta / "rounds" / f"{r - 1:03}.json", None), k)
                 if not why:
-                    who, no = s.fixer(rec["lead"])
+                    who, no = s.fixer(rec["lead"], ahead=True)
                     why = "" if who else no
                 if why:
                     if not any(x.get("nofix") == r and x["t"] >= n["since"] for x in mine):
@@ -2951,7 +2958,7 @@ class Night:
 
     def handover(self):
         return {"kids": {p: [k.pid, had] for p, (k, had) in self.kids.items()}, "lanes": self.lanes,
-                "dry": self.dry, "since": self.since, "tidying": list(self.tidying),
+                "dry": self.dry, "dry_after": self.dry_after, "since": self.since, "tidying": list(self.tidying),
                 "kept_out": self.kept_out, "idle": self.idle, "away": self.away}
 
     def renew(self, lock):
@@ -2970,6 +2977,7 @@ class Night:
         self.lanes, self.dry, self.tidying, self.kept_out = handed["lanes"], handed["dry"], set(handed["tidying"]), handed["kept_out"]
         self.idle, self.away = handed.get("idle"), handed.get("away")
         self.since = handed.get("since") or {}  # an older version did not hand it over
+        self.dry_after = handed.get("dry_after", {})
         if "lock" in handed:  # an exec keeps the same lock
             lock = os.fdopen(handed["lock"], "a")
             os.set_inheritable(lock.fileno(), False)
@@ -4169,21 +4177,25 @@ class Study:
             write_json(self.meta / "next.json", c | {"sent": True})
         return c
 
-    def fixer(self, lead):
-        """Who repairs the work of `lead` once more, and why: the same AI, or if it is switched off or has little of its
-        week left, the one of the two others that has the most. ("", why) if nobody can."""
-        off, left = self.is_off(lead), idle.week(ME, [a for a in AIS if not self.is_off(a)])
+    def fixer(self, lead, ahead=False):
+        """Prefer the original lead. A replacement needs a checker other than the original lead. `ahead`: for a repair
+        that has not begun. Who is left out is asked again then, and what was said for the last round is over."""
+        out = [] if ahead and not (self.meta / "open.json").exists() else self.state.get("out", [])
+        on = [a for a in AIS if a not in out and not self.is_off(a)]
+        if len(on) < 2:
+            return "", "A repair needs two AIs, one to repair and another to check."
+        left = idle.week(ME, on)
         low = left.get(lead, 100) < 5
         if low and lead == "gpt":
             balance = read_json(home() / "limits.json", {}).get(lead, {}).get("balance")
             low = balance is None or balance <= 0
-        if not off and not low and not any(x["row"] == "Week" for x in too_low([lead])):
+        if lead in on and not low and not any(x["row"] == "Week" for x in too_low([lead])):
             return lead, f"{NAMES[lead]} repairs, because it did the work."
-        others = sorted((a for a in AIS if a != lead and not self.is_off(a)), key=lambda a: -left.get(a, 0))
-        if len(others) < 2:  # the one that did the work may check a repair too, but not alone
-            return ("", f"{NAMES[lead]}, which did the work, is switched off, and the repair needs two other AIs: one repairs, one checks.") if off else (
-                lead, f"{NAMES[lead]} repairs, because it did the work and no two others are switched on.")
-        why = "is switched off here" if off else f"has {left[lead]:.0f}% of its week left" if lead in left else "has little of its week left"
+        others = sorted((a for a in on if a != lead), key=lambda a: -left.get(a, 0))
+        if len(others) < 2:
+            return lead, f"{NAMES[lead]} repairs, so the other AI can check its work."
+        why = ("was left out of this round" if lead in out else "is switched off here" if lead not in on else
+               f"has {left[lead]:.0f}% of its week left" if lead in left else "has little of its week left")
         return others[0], f"{NAMES[others[0]]} repairs, because {NAMES[lead]}, which did the work, {why}."
 
     def one_more_fix(self, n):
@@ -4425,7 +4437,7 @@ class Study:
     def ask_lead(self, o, folder, task, easy=False, need="summary"):
         """The lead's own step. At a plan limit the round waits here. None: it cannot go on."""
         lead, tries = o["lead"], 0
-        while not self.is_off(lead) and tries < 6:
+        while not self.is_off(lead) and lead not in self.state.get("out", []) and tries < 6:
             if self.state["rest"].get(lead, 0) > time.time() + LONG and lead not in self.awake():
                 return None  # its week is used up: nobody waits for days. What follows is the same as when it is switched off
             if lead not in self.awake():
@@ -4927,7 +4939,7 @@ class Study:
             sys.exit(f"{id} has already started")
         attempt = secrets.token_hex(16)
         # A later edit to the round must not choose different readers for these replies.
-        info = {"status": "waiting", "attempt": attempt, "approved_reading": readers.plan(asked.get("reading"))[0]}
+        info = {"status": "waiting", "attempt": attempt, "approved_reading": asked.get("reading")}
         out, go = self.job_output(id, info), d / f"{id}.go"
         go.unlink(missing_ok=True)
         lock.truncate(0)
@@ -5224,6 +5236,23 @@ class Study:
         r = read_json(self.dir / f, None) if j.get("reading") and f in files.get(j["id"], {}) else None
         return " " + readers.sentence(r) if r else ""
 
+    @staticmethod
+    def live_progress(path):
+        """A running script can replace this file at any time, even with a pipe."""
+        limit = 64 * 1024
+        with contextlib.suppress(OSError, ValueError):
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+                return None
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            try:
+                if stat.S_ISREG(os.fstat(fd).st_mode):
+                    data = os.read(fd, limit + 1)
+                    if len(data) <= limit:
+                        return json.loads(data)
+            finally:
+                os.close(fd)
+
     def follow_job(self, p, out, start, note, most, asked=None, cache=None, first=False, cpu=False):
         """Wait for a script and note how far it is. Nothing that goes wrong here may stop it."""
         import view
@@ -5249,7 +5278,7 @@ class Study:
                         note(memory=message)
                         memory_said = message
             with contextlib.suppress(Exception):
-                if said := view.progress(read_json(out / "progress.json")):
+                if said := view.progress(self.live_progress(out / "progress.json")):
                     before = known or {"part_done": 0, "n": 1, "last": start}
                     known = view.track(known, said, time.time(), start, usual)
                     if known["part_done"] and card and (not before["part_done"] or before["n"] != known["n"]):
@@ -5487,8 +5516,18 @@ def codex_server():
     env = environment("gpt")
     p = subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, text=True,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd="/",
-                         env=env)
-    timer = threading.Timer(40, p.kill)
+                         env=env, start_new_session=True)
+
+    expired = False
+
+    def timeout():
+        # A child can keep stdout open after the server exits.
+        nonlocal expired
+        expired = True
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(p.pid, signal.SIGKILL)
+
+    timer = threading.Timer(40, timeout)
     timer.start()
     n = 0
 
@@ -5508,10 +5547,13 @@ def codex_server():
         yield ask
     finally:
         timer.cancel()
+        timer.join()
         p.kill()
         p.wait()
         p.stdin.close()
         p.stdout.close()
+    if expired:  # EOF can complete a partial line that looks like a valid reply
+        raise subprocess.TimeoutExpired(p.args, 40)
 
 
 def limits_gpt(run):
@@ -6031,7 +6073,7 @@ class Page:
         ideas, fixes = k * (4 if s.option("discuss") else 2), s.cfg["loop"]["max_fixes"]
         whole = f"About {ideas + k} AI steps, up to {ideas + k + fixes * k} if it has to be fixed." if fixes else f"About {ideas + k} AI steps."
         began = story.part == f"Round {n + 1}"
-        who, why = s.fixer(last["lead"])
+        who, why = s.fixer(last["lead"], ahead=True)
         lead = self.view.NAMES[who or last["lead"]]
         return {"round": n, "next": n + 1, "began": began, "chosen": c["how"] if c else "pause" if s.paused() else None, "paused": s.paused(), "can": not began or bool(c) and not busy,
                 "sent": bool(c and c["sent"]), "ways": [
@@ -6074,9 +6116,10 @@ class Page:
             happened += f" Rounds {f[-2]} and {f[-1]} both did not pass, so this study has stopped."
         plan_ = in_force()
         goes = not s.held_up() and plan_ and str(s.dir) in plan_["studies"]
+        fixer, why = s.fixer(r["lead"], ahead=True)
         more = {"first": (time_["round"], all_, "The next round takes one question from this work and one test of at most 60 minutes. One AI checks it instead of two, and only a fault that would spoil the result or do harm stops it. The result is marked \"First look, not proof\", and the test waits for your approval."),
                 "smaller": (time_["round"], all_, "The next round starts from this work and does only its smallest useful part. If it only hands in small first checks, the auditors block it on less: harm, a wrong description, or a likely fault that nobody would notice."),
-                "fix": (time_["fix"], "Less of your limits than a whole round.", "One more try at the same work, and then a check by the others. " + s.fixer(r["lead"])[1]),
+                "fix": (time_["fix"], "Less of your limits than a whole round.", "One more try at the same work, and then a check by the others. " + why if fixer else ""),
                 "else": (time_["round"], all_, f"The next round makes new proposals and does not use this work, which stays saved on its branch, round-{n}."),
                 "accept": ("", "Nothing of your limits.", f"The work is kept as it is. The record says that you accepted it with {some(left, 'open note')} and that "
                            f"{r['acceptable']} blocked it. The notes go to the known faults. "

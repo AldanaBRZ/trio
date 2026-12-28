@@ -82,6 +82,37 @@ class Children(unittest.TestCase):
         self.check(["claude", "codex", "agy", "agy", "codex", "claude", "agy"])
         self.assertFalse(set(children.environment("credit")) & {*trio.KEYS, *self.own.values(), "FLOWERS"})
 
+    def test_limits_timeout_ends_the_child_holding_the_pipe(self):
+        # The child keeps stdout open even after the server itself is gone.
+        (self.root / "codex").write_text(f"#!{sys.executable}\n" + """
+import json, os, sys, time
+from pathlib import Path
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" in msg:
+        reply = json.dumps({"id": msg["id"], "result": {"rateLimits": {}}})
+        if msg["id"] == 3:
+            print(reply, end="", flush=True)  # only EOF would finish this line
+            break
+        print(reply, flush=True)
+if not os.fork():
+    Path(__file__).with_name("child").touch()
+    time.sleep(3)
+    Path(__file__).with_name("survived").touch()
+else:
+    time.sleep(3)
+""")
+        timer = trio.threading.Timer
+        def short(seconds, stop):
+            self.assertEqual(seconds, 40)
+            return timer(.5, stop)
+        limits = trio.Limits()
+        limits.listed["gpt"] = float("inf")
+        with mock.patch.object(trio.threading, "Timer", short), mock.patch.object(trio.time, "sleep"):
+            self.assertTrue(limits.fetch("gpt")["failed"])
+        self.assertTrue((self.root / "child").exists())
+        self.assertFalse((self.root / "survived").exists())
+
     def test_experiments_and_media(self):
         for terminal in (self.env, {}):
             with mock.patch.object(trio, "terminal", return_value=terminal), mock.patch.object(os.path, "isdir", return_value=False):
