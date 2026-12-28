@@ -236,10 +236,14 @@ often, up to every five minutes. Look at "Needs you" if that goes on.
 
 ### How should they work?
 
-How should they work? One study until it ends, one round each in your order, or a few rounds each.
-Rounds then start by themselves until you pause. With one main study, the others may work while it waits
-for an experiment or for you. Changing this never breaks a round that is running. It stops by itself
-when the main study has done its last stage, and asks you which study is next.
+Choose **One study**, **Take turns** or **In batches**. Press **Start** for automatic rounds.
+
+In **One study**, the study marked **Main** goes first when several need the AIs or the graphics card.
+Use **Make this the main study** on its card or page. Running rounds, pauses, shares and order stay as they are.
+**No main study** gives each study a turn in the saved order.
+
+The others may work while the main study waits for a test or for you. When it finishes its last stage,
+automatic rounds stop and Trio asks what comes next.
 **Pause automatic starts** leaves current rounds to finish. **Stop all** also asks rounds to
 stop after their current step. You decide separately whether to stop a running experiment.
 
@@ -284,14 +288,19 @@ or choose **Let GPT repair now, others check later** for it. What you chose for 
 While paused, the page says if a test is running, waiting for its turn, or needs you. Otherwise it says
 **Nothing planned**. If a test finished since the last round, the next round reads its result.
 
-To end a study, open **End study** below the answer. Give a reason and, if you like, say where
-the write-up is. Each takes one line of up to 200 characters. Finish the round and any running tests
-first. Approve or decline any tests still waiting for you. **Ended early** means the main test never
-finished. Trio keeps the answer and all the work. Even clean-ups stop. **Reopen** keeps the earlier
-ending and leaves the study paused.
+Open **End study** below the answer. Give a reason. You can add what you learned, what would
+reopen it and a note on the write-up. Each takes one line of up to 200 characters. Finish any round
+or test first. Approve or decline tests that still need you.
 
-You can also use `trio.py end STUDY "reason" --note "where the write-up is"` (the note is optional)
-and `trio.py reopen STUDY`.
+If you end the main study, you can choose the next one or leave it open. Automatic rounds pause.
+An away plan that includes the main study ends. Running rounds finish.
+
+**Ended studies** is at the foot of Research. **Answered** needs an answer from a full experiment.
+The rest say **Ended early**. Trio keeps the work. **Reopen** keeps the old ending and leaves the study paused.
+For new topics, the AIs and the Scout see the 20 latest endings without the write-up notes.
+
+Use `trio.py end STUDY "reason"` with optional `--learned`, `--reopen-if` and `--note` text.
+Use `trio.py reopen STUDY` to reopen it.
 
 ### Run 1 round
 

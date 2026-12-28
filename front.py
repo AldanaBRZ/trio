@@ -91,11 +91,13 @@ def signal(story, experiment):
 
 def research(look, names, now=None):
     """The studies: what each one that works does now, what needs the person, and what is new."""
-    now, w, here = now or time.time(), look["work"], [s for s in look["studies"] if not s.get("missing")]
+    now, w = now or time.time(), look["work"]
+    here = [s for s in look["studies"] if not s.get("missing") and not s.get("ending")]
     main, rows, quiet = w["main"] if w["how"] == "one" else None, [], []
     for s in here:
-        if s.get("ending") or s.get("paused") and not (s["working"] or s["turn"] or s.get("waiting_card")):
-            quiet.append({"at": s["id"], "name": s["name"], "color": s["color"], "now": s["now"], "quiet": True, "paused": bool(s.get("paused"))})
+        if (s.get("paused") or s["id"] == main) and not (s["working"] or s["turn"] or s.get("waiting_card")):
+            quiet.append({"at": s["id"], "name": s["name"], "color": s["color"], "now": s["now"],
+                          "star": s["id"] == main, "quiet": True, "paused": bool(s.get("paused"))})
             continue
         t, tests = s["story"] or {}, [p for p in s["live"] if p.get("state") != "stuck"]
         if not s["working"] and not s["turn"] and not s.get("waiting_card"):
@@ -131,6 +133,7 @@ def research(look, names, now=None):
     n = sum(r["active"] for r in rows)
     rows.sort(key=lambda r: not r["star"])
     return {"says": f"{n} {'study' if n == 1 else 'studies'} working" if n else f"{len(here)} {'study' if len(here) == 1 else 'studies'}",
+            "no_main": w["how"] == "one" and not main,
             "rows": rows, "quiet": quiet, "idle": "" if rows else "Nothing is running. " + (look.get("idle") or idle(here, w)), "at": "all", "new": {"text": "New study", "at": "all", "go": "new"},
             "needs": [{"who": x["name"], "text": x["short"], "at": x["id"], "go": x["go"], "approval": bool(x.get("approval")), "retry": x.get("retry"), "also": x.get("also", []),
                        "button": {"say": "Answer", "": "Open"}.get(x["go"], "Read and decide")} for x in needs(here)],

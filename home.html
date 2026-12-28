@@ -114,9 +114,8 @@ function rowLink(c, r) {
   const phase = r.signal && r.signal.step ? " · Step " + r.signal.step + " of " + r.signal.marks.length : "";
   const state = c.key === "research" && !r.quiet && el("span", r.active ? "Running" : "Waiting", "state" + (r.active ? " busy" : ""));
   a.append(emblem(r.color),
-    el("span", null, "studyText", el("b", (r.star ? "★ " : "") + r.name), el("small", r.now + phase), signal(r.signal)),
+    el("span", null, "studyText", el("b", r.name), r.star && el("small", "Main"), el("small", r.now + phase), signal(r.signal)),
     el("span", null, "timing", state, r.until && el("small", "Est. " + five(r.until))));
-  if (r.star) a.title = "Your main study";
   if (r.paused) a.title = "No new round starts until you press Go on.";
   a.dataset.k = r.at;
   return a;
@@ -166,6 +165,8 @@ function mode(c) {
   if (c.bar) { const b = c.bar, i = el("i"), stop = named(el("button", "Stop", "stop"), "stop"), says = el("p"); i.id = "filmbar"; says.id = "filmsays"; stop.onclick = async () => { if (await ask("Stop this?", "What is made already stays.", "Stop it")) act("/api/" + c.key, {do: "stop", id: b.at, round: b.round}); }; const track = el("span", null, "bar", i);
     track.setAttribute("role", "progressbar"); track.setAttribute("aria-label", "Studio progress");
     box.append(track, el("div", null, "row", says, stop)); }
+  if (c.no_main) box.append(el("p", null, "row", el("span", "No main study is chosen."),
+    link("Choose one", "moreLink", c.path, {at: "all", go: "main"})));
   if (c.idle) box.append(el("p", c.idle, "dim"));
   if (create) box.append(create);
   return box;
