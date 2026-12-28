@@ -3,7 +3,6 @@
 #loopSteps{list-style:none;padding:0;margin:0;display:flex;justify-content:space-between;overflow:auto;gap:14px;white-space:nowrap;font-size:14px;color:var(--dim);border-bottom:1px solid var(--line)}
 #loopSteps li{padding:9px 0}
 #loopSteps li[aria-current]{color:var(--accent);font-weight:650;border-bottom:3px solid}
-#loopSteps li:nth-child(n+4){opacity:.58}
 #loopPlan p{overflow-wrap:anywhere;white-space:pre-wrap}
 #loopPlan #loopTeam{margin:0}
 #loopSays{overflow-wrap:anywhere}
@@ -38,4 +37,37 @@
   #loopSteps{font-size:13px;gap:0 14px;flex-wrap:wrap;justify-content:flex-start}
   #loopStart .grid{grid-template-columns:1fr 1fr;gap:9px;align-items:end}
   #loopRows summary{font-size:13px;gap:5px}
+}
+#loopPlan :is(details,summary,span,small,button,strong,.row,.panel,.nextstep){overflow-wrap:anywhere;min-width:0}
+#loopPlan :is(button,input,video,img,audio){max-width:100%}
+#loopPlan img{border-radius:8px;max-height:180px;object-fit:contain}
+#loopReport>details,.loopPiece,.loopReview{border-bottom:1px solid var(--line);padding:12px 0}
+#loopReport>details:first-child{padding-top:0}
+#loopReport p,.loopReview p,.loopVersion p{font-size:14px;max-width:78ch}
+#loopMore,#loopReturn label,#loopFaults,#loopTakes{margin-top:10px}
+#loopMore{padding:14px;background:var(--soft);border-radius:12px}
+#loopPlayer{display:grid;grid-template-columns:minmax(0,1fr)}
+.loopPiece{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,28%);gap:10px;align-items:start}
+.loopPiece>details{align-self:center}
+.loopPiece>img{width:96px;height:58px;justify-self:end}
+.loopPiece>:is(button,video,audio){justify-self:end}
+.loopPiece>details[open]{grid-column:1/-1}
+.loopPiece>details[open]+*{display:none}
+.loopVersion,.loopBring{padding:12px;border-radius:10px;background:var(--soft);margin-top:9px}
+.loopVersion{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:6px}
+.loopBring[open]>summary{margin-bottom:8px}
+.loopBring input{margin-top:8px}
+#loopNeeds{grid-template-columns:minmax(0,1fr);gap:5px}
+.loopVersion p{margin:0}
+.loopReview summary{display:flex;align-items:baseline;gap:12px;padding:5px 0}
+.loopReview summary span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.loopReview summary small{max-width:40%}
+.loopReview summary::before{content:"›"}
+.loopReview details[open] summary::before{transform:rotate(90deg)}
+#loopPlan :is(.loopReview,.loopPiece) summary{font-size:14px}
+#loopPlan :is(.loopVersion,.loopBring) button{justify-self:start}
+#loopPlan #loopWords{min-height:74px}
+@media(max-width:520px){
+  .loopPiece>audio,.loopPiece>video{grid-column:1/-1;width:100%}
+  #loopPlan .panel,#loopNeeds{padding:12px}
 }

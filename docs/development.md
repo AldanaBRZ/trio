@@ -18,6 +18,11 @@ that ran together. New input excludes reported cache writes and reads. A dash me
 and an asterisk means only some calls reported that count. Older calls without a step name appear as
 `other`.
 
+If a write is interrupted, Trio shows the complete lines and says that `usage.jsonl`, `.trio/talk.jsonl` or
+`.trio/messages.jsonl` is damaged. Before it adds anything, it saves the broken line beside the file, with
+`.damaged` at the end of its name. No new round starts while `usage.jsonl` has a gap. To repair it, stop Trio, keep a
+copy, put the missing line back if you can, and move the `.damaged` files out of that folder.
+
 Model names are in `.trio/config.toml` in each study. The defaults are what one person's plans offered in December 2026,
 so you may have to change them, there or under Settings.
 
@@ -35,6 +40,12 @@ The tests use small stand-in programs instead of the real AIs, so they need no p
     python3 tests/test_trio.py         # Research, the page and its protections
     python3 tests/test_studio.py       # the switcher, Studio's storage, reviews, limits
     python3 tests/test_appearance.py   # the day and night looks
+    python3 tests/test_pages.py        # small parts of the pages
+    python3 tests/test_records.py      # shared files, limits and approvals
+    python3 -m unittest discover -s tests -p 'test_loop*.py'    # the film loop
+    python3 tests/test_production.py   # the film loop's making and joining
+
+One test of the film loop needs FFmpeg and is skipped without it.
 
 Only the optional Claude credit steps need a Python package. Everything else uses the standard library.
 

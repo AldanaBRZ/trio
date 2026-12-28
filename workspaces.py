@@ -1,5 +1,6 @@
 """Pages behind the same local Trio login. Only code in this registry can add a mode."""
 from html import escape
+import re
 from typing import NamedTuple
 import app
 import studio
@@ -46,6 +47,8 @@ def pages(root):
         nav = switcher.replace("{{LINKS}}", "".join(links)).replace("{{MODE}}", here.key)
         page = (root / here.filename).read_text(encoding="utf-8")
         if here.key == "studio":
+            # Keep even the optional file handling out of the default script.
+            page = re.sub(r"{{#LOOP}}(.*?){{/LOOP}}", r"\1" if studio.LOOP else "", page, flags=re.S)
             for kind in ("html", "css", "js"):
                 part = (root / f"studio_loop.{kind}").read_text(encoding="utf-8") if studio.LOOP else ""
                 page = page.replace("{{LOOP_" + kind.upper() + "}}", part)

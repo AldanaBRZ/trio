@@ -921,7 +921,7 @@ def add_tokens(got, d):
     add_counts(got, counts)
 
 
-def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None, starter=None):
+def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None, starter=None, *, input_text=None):
     """Run one step, writing what the AI does to the feed. `poll` can cut it short.
     `take` gets each line of the output as it is, and must not write it anywhere: it can hold a signed link.
     Returns what was read from the output, the exit code, and what poll() returned."""
@@ -945,9 +945,14 @@ def run_cli(ai, cmd, folder, env, minutes, last, poll, take=None, starter=None):
             except (ValueError, KeyError, TypeError, AttributeError):
                 pass  # an unknown line only means less to watch
 
-    with tempfile.TemporaryFile("w+") as err:
+    with tempfile.TemporaryFile("w+") as err, contextlib.ExitStack() as files:
+        stdin = subprocess.PIPE if starter else subprocess.DEVNULL
+        if input_text is not None:
+            stdin = files.enter_context(tempfile.TemporaryFile("w+", encoding="utf-8"))
+            stdin.write(input_text)
+            stdin.seek(0)
         p = subprocess.Popen(cmd, cwd=folder, env=env, text=True, errors="replace",
-                             stdin=subprocess.PIPE if starter else subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stdin=stdin, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL if starter else err,
                              start_new_session=True)
         def watch():
@@ -1001,7 +1006,8 @@ def refused(error):
         r"(unknown|invalid|unsupported|unrecogni[sz]ed) (\w+ )?model", e) and not re.search(r"limit|quota|capacity|overloaded|busy|tempor", e))
 
 
-def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, used=None, *, rules=None, take=None, paid=None):
+def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, used=None, *,
+           rules=None, take=None, paid=None, stills=(), studio_loop=False):
     """Give one AI a task in its folder. Returns its closing JSON, which has key `need`.
     `used` is a dict that gets the name of the model that answered, if the tool tells.
     poll() may return ("off", "") to stop it, or ("nudge", text) to tell it something."""
@@ -1029,8 +1035,16 @@ def ask_ai(ai, cfg, folder, task, need, minutes, poll=lambda can_nudge: None, us
                         stopped()
                 else:
                     cmd = command(ai, cfg, last, prompt, session, planning=rules is not None)
+                    extra = {}
+                    if rules is not None and ai == "gpt" and studio_loop:
+                        # The task arrives on stdin. Reading it needs no shell,
+                        # even for a long script. Only Studio supplies images.
+                        cmd[2:2] = [*NO_SHELL, "--no-subagents", "--ephemeral",
+                                    *(arg for path in stills for arg in ("--image", path))]
+                        cmd[-1] = "-"
+                        extra["input_text"] = todo.read_text()
                     got, cut = run_cli(ai, inside + cmd, folder, env,
-                                       minutes, last, poll, *([take] if take else []))
+                                       minutes, last, poll, *([take] if take else []), **extra)
             except FileNotFoundError as e:
                 raise Unavailable(f"{e.filename} is not installed")
             if used is not None and got.get("tokens"):
@@ -6075,7 +6089,7 @@ class Page:
                 e = s.handed_in(j)
                 uses = str(e.get("uses") or "")
                 card = bool(NEEDS_CARD.search(uses))
-                out.append((i.get("progress") or {}) | {"id": j["id"], "at": i["at"], "about": self.view.test_name(e),
+                out.append((i.get("progress") or {}) | {"id": j["id"], "at": i["at"], "cpu": bool(i.get("cpu")), "about": self.view.test_name(e),
                                                        "memory": i.get("memory"), "uses_card": card if uses else None})
         return out
 
@@ -7279,10 +7293,15 @@ def workspace_lock(path):
         yield
 
 
+NO_SHELL = ("-c", "features.shell_tool=false", "-c", "features.unified_exec=false")
+
+
 def studio_ask(ai, *args, **more):
     """The time that an AI worked for a film is noted, so that no research round is charged for it."""
     began = time.time()
     try:
+        if workspaces.studio.LOOP:
+            more["studio_loop"] = True
         return ask_ai(ai, *args, **more)
     finally:
         note_use(studio=True, ai=ai, s=round(time.time() - began, 1))
@@ -7296,7 +7315,10 @@ def studio_call(ai, folder, prompt, stop, apps=()):
     with tempfile.TemporaryDirectory() as tmp:
         last = Path(tmp) / "last.txt"
         try:
-            got, cut = run_cli(ai, command(ai, cfg, last, prompt, planning=True, apps=apps), folder, env, 10, last,
+            cmd = command(ai, cfg, last, prompt, planning=True, apps=apps)
+            if ai == "gpt" and workspaces.studio.LOOP:
+                cmd[2:2] = NO_SHELL
+            got, cut = run_cli(ai, cmd, folder, env, 10, last,
                                lambda _: ("off", "") if stop() else None, events.append)
         except FileNotFoundError:
             raise ValueError(f"The program for {NAMES[ai]} is not installed.") from None

@@ -102,6 +102,15 @@ calculations. The experiment shows about how much memory went back to Windows.
 
 What this PC has is one text for all new studies and for the scout. Leave out private names.
 
+### Tests that need only the processor
+
+On Linux, a test that needs only the processor can run beside the graphics card queue, one at a time.
+For that, set `TRIO_CPU_GROUP` to a writable cgroup v2 folder of its own under `/sys/fs/cgroup`, with
+finite `cpu.max` and `memory.max`. A test with `"uses": "processor only"` or `"uses": "CPU"` then shows
+both limits when it asks for approval, and sees no graphics card. Trio leaves the limits alone. Without
+this folder, the test waits in the usual queue. If Trio cannot join the group or check the limits after
+you approved, the test does not start.
+
 ### A small first look instead
 
 A round can also try out one question before anybody builds a whole test for it. Such a
@@ -114,13 +123,21 @@ to run. After three first looks at the same gap, the AIs have to fix the plan, c
 ### When replies have to be read
 
 Some questions cannot be counted by a script, such as whether an answer mentions a hint. A study can then ask for a
-reading by two AIs, GPT and Gemini. The question and its possible answers are part of what the auditors check and you
+reading by two AIs. The entry can name them, for example `"readers": ["claude", "gpt"]`, and both must be switched on
+when the round hands it in. Without names, Trio takes the first two that are on, in the order GPT, Gemini, Claude. You
+see both names before you approve. The question and its possible answers are part of what the auditors check and you
 approve, together with the number of requests. After the experiment, Trio sends the same replies to both, in an order of
 its own and without anything that names the study or the condition. Neither sees the other's answers, and Trio keeps the
 key. The result says how often they agree, also with chance taken off, and that it was read by AIs. A reply on which they
 differ stays unclear. If one of the two is switched off or below the share that you keep, Trio waits and says so. It
 never goes on with one reader. The code is in `readers.py`. GPT can open other files on your computer, so Trio watches
 what it opens and does not count a reading that looked at the study.
+
+A script of the study can count the readings from `results/<id>-read-by-ais/reading.json`. There, `replies` is the
+number of replies, and each item of `readings` has an `id`, a key for each reader's name and a `result`. The rules in
+`trio.py` give the full format. With `"count": ["python3", "src/count.py", "{reading}"]` beside `reading`, Trio tries
+the script before you are asked: it puts the path of a made-up example in place of `{reading}`. If the script fails,
+the test cannot be approved, and the page shows the end of its output.
 
 ## Faults and repairs
 
@@ -206,9 +223,14 @@ stops other programs. An experiment's results go into its study before its next 
 
 ### Your limits
 
-You keep a part of each week for yourself, 20% unless you change it. The 5-hour limit is
-used in full, because it is soon full again. When less of the week is left, no new round starts: "Needs you" asks whether to use that AI for this round, leave it
-out of this round, or use it down to 1% until it resets. A round also waits when a 5-hour limit has less left than a round usually takes.
+You keep a part of each week for yourself, 20% unless you change it. Trio also waits if a round usually
+takes more than is left of a 5-hour limit. When an AI is low, "Needs you" asks: leave it out of this round,
+use it for this round, or let all studies and the scout use that limit down to 1%. Home shows when such an
+exception ends and lets you take it back. It lasts until the reset, or five hours if the reset time is unknown.
+At 1% or less of either limit, Trio waits.
+
+If Trio cannot read what is left of a plan, it waits and tries again after 15 seconds, then less and less
+often, up to every five minutes. Look at "Needs you" if that goes on.
 
 ### How should they work?
 
@@ -228,7 +250,8 @@ If you choose shares instead of equal turns, the study that is furthest below it
 While I'm away starts rounds one after another until a time that you choose, also after each reset.
 You choose the studies, how far each AI may be used, and what happens when one gets that
 low. They work in the way that you set on the page of all studies. The main study gets the next round whenever it can use one. The others work when it waits for you,
-or for an experiment that takes longer than a round. Your saved limits hold again afterwards. It says
+or for an experiment that takes longer than a round. Your saved limits hold again afterwards. Home shows how much
+you keep while away and until when. If you change your usual share meanwhile, it counts once you are back. It says
 why each study waits, and ends with a short report. You can close the window at any time: a running plan goes on, a line on the page
 opens it again, and a report that you closed stays there under "Last report". It keeps the PC awake while it runs, never approves an
 experiment and never uses a free reset. A study that needs an experiment's result first stops there.

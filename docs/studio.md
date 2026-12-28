@@ -4,11 +4,90 @@ This page describes what each part of Trio Studio does and needs. The [README](.
 
 ## The film loop, not switched on yet
 
-The first three steps let the team debate a brief, choose a shot list and agree on tools. A tie goes to the
-earlier letter, assigned at random before the debate. Each film has a time limit and a share of each AI’s week.
-Studio counts waiting time and checks plan readings between requests. Other use can count too, and one request
-can go over. The loop pauses at “ready to make”. Making, watching together and another round after your feedback
-come later.
+All six steps can be tried with `studio.LOOP`, which is false by default. There is no switch on the page. The other
+views of Studio work as before.
+
+1. **Your wish.** Choose two or three collaborators, a time limit and a share of each
+   AI’s week. Confirm that the accounts use subscriptions with paid overages off.
+2. **Debate.** Each proposes a film, challenges the others, answers objections and
+   scores the revised ideas. Only the other writers’ scores count. A tie goes to the
+   earlier letter, assigned at random. The winner writes the shot list.
+3. **Who makes what.** One proposes tools, the others object and the proposer settles
+   the table. A paid suggestion shows its price. The loop uses a free alternative or
+   asks for a file. It never places a paid order. Open an older “ready to make” plan
+   and press **Continue** to use its saved choices.
+4. **Make.** Studio makes one piece at a time. Research tests go first on the graphics
+   card. Scene writing uses a plan. Drawing runs only in the existing sealed area.
+   One AI that neither chose nor made the piece checks it. With two writers, the
+   chooser can use its own plan so the other can check. If an old table leaves no
+   independent checker, Studio records that gap. A piece can be remade twice in a
+   turn, including changes requested during watching. If objections remain, Studio
+   keeps the highest-scored attempt and shows the weakness.
+
+   **Needs you** gives the direction, length and file type for missing pieces.
+   A still, title card or silence fills a gap. On your turn, drop a file there or
+   choose one and send a message to use it. The original stays where it is.
+5. **Watch and criticise.** FFmpeg joins the chosen takes using the first voice
+   language in the brief. Other voices stay available as separate takes. Each AI
+   lists up to five faults independently. Then each votes on the other letters’
+   faults. A weight of 4 or 5 out of 5 needs at least one other vote. Heavier faults
+   go first, then letter and list order. A change can remake a piece, change its
+   planned direction or move time between neighbouring shots. Studio joins and
+   checks again if anything changes, up to three screenings per turn. It favours
+   complete reviews, fewer stand-ins, less weight in agreed heavy faults and fewer
+   open objections, in that order. A tie goes to the newer film.
+6. **Your turn.** Play the film. Open **What is new**, **Where they disagree** and
+   **What it used** for the changes, weak points, requests, time and space on disk.
+   **Tell all three** sends your exact words to the group. A majority chooses where
+   to resume. Without one, the earliest proposed step wins. You can choose the step
+   yourself and start from any saved film. Unchanged pieces carry over. A new picture
+   can also change the clip animated from it. **It is done** keeps the selected film.
+   Old plans, films and takes stay on disk. Studio never clears them to make space.
+
+**What the AIs get.** The group works with a shot list, piece directions and open
+objections. A picture supplies one still, a clip up to three. The film supplies up to
+twelve stills from the middle of equal intervals. Only the Claude and GPT connections
+are set up for these pictures. Nobody gets audio to listen to. Studio measures length
+and sound levels each second. If local Whisper is available it adds timed speech and
+Studio checks the words against the script. Missing evidence is reported. The
+providers receive the review material, which can include parts of files you bring.
+Use invented material for testing.
+
+**Limits and restarts.** Studio waits for Research, checks reserves and counts drops
+in the weekly readings before each request and piece. Waiting counts. Other use can
+count too. One request can go over. A new turn, even from an older cut, carries the
+use forward. At a limit Studio stops and offers the best available film, if one has
+been joined. Allow more to continue. Pause or stop to keep the work so far. After a
+restart Studio can repeat interrupted local work. A lost request or subscription
+order is marked unknown and never automatically sent again.
+
+**Counting requests.** For a first turn with a fixed team, usable replies, no extra
+messages and no interruptions, the winner gets seven planning requests and each other
+AI gets five. Add two per AI for each screening. Add one for each comparison assigned
+to that AI, plus one per picture, sound or scene it makes on its plan. A local render,
+recognition or join uses no AI request.
+
+For example, take three shots with one local picture and one local clip each, no
+other pieces, and stills available to all independent checkers. Six to eighteen
+versions are checked. The ranges include one to three screenings.
+
+| Team | Winner and tool chooser | Each other AI | Whole team |
+|---|---:|---:|---:|
+| Three, two checkers sharing equally | 9–13 | 10–20 | 29–53 |
+| Two, one checker | 9–13 | 13–29 | 22–42 |
+
+With three AIs and only one eligible checker with pictures, that checker gets
+13–29 and the other gets 7–11. Hand-only rows need no comparison until a file
+arrives. Three shots can have up to 19 rows with two voice languages, sound and
+moving text on each and one music track. That allows up to 57 comparisons and
+36 plan orders shared across the team. For either team size, a conservative
+budget is 9–49 requests for the chooser and 7–68 for each other AI. The chooser
+never compares its own choices. For any one version another AI can make it or
+check it, never both. Those individual ceilings cannot all occur together with
+three AIs. A malformed planning reply can add one retry for that request, up to
+seven extra for the winner and five for each other AI with the same team.
+Each nudge adds a routing request per AI and starts a new turn. There is no
+fixed request count across all turns.
 
 ## From an idea to a cut
 

@@ -174,6 +174,7 @@ def join(film, media, lang, move, folder, load, check):
             long = v["seconds"] + 0.4
         long = max(1, round(long * FPS)) / FPS
         end = f"setsar=1,format=yuv420p,trim=duration={long:.4f},setpts=PTS-STARTPTS[v{n}]"
+        title = film.get("loop") and latest(media, s.get("id"), "moving")
         if p["clip"]:
             i, own = add(p["clip"]), p["clip"].get("own")
             slow = 1 if p["clip"].get("hand") else min(2, max(1, long / p["clip"]["seconds"]))
@@ -186,7 +187,19 @@ def join(film, media, lang, move, folder, load, check):
             chains.append(f"[{i}:v]{fit.format(w * 2, h * 2)},zoompan=z='1+0.08*on/{long * FPS:.0f}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:fps={FPS}:s={w}x{h},{end}")
         else:
             chains.append(f"color=c=0x181a26:s={w}x{h}:r={FPS}:d={long + 0.2:.4f},{end}")
-            notes.append(f"Shot {n + 1} has no picture yet, so it is dark.")
+            if film.get("loop") and not title:
+                subs.append([at, at + long, f"Shot {n + 1}"])
+                notes.append(f"Shot {n + 1} has a title card.")
+            elif not title:
+                notes.append(f"Shot {n + 1} has no picture yet, so it is dark.")
+        if title:
+            # Remotion outputs an opaque clip. Inset it over the picture,
+            # or give it the whole frame when there is no other image.
+            i = add(title)
+            scale = 2 if p["clip"] or p["picture"] else 1
+            base = chains.pop().removesuffix(f"[v{n}]")
+            chains.append(base + f"[base{n}];[{i}:v]setpts=PTS-STARTPTS,fps={FPS},{fit.format(w//scale, h//scale)},"
+                          f"setsar=1[title{n}];[base{n}][title{n}]overlay=x=(W-w)/2:y=0:eof_action=repeat[v{n}]")
         if v:
             i, late = add(v), at + 0.2
             chains.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo,adelay={late * 1000:.0f}:all=1[a{i}]")
@@ -218,19 +231,25 @@ def join(film, media, lang, move, folder, load, check):
     every = [x for i in inputs for x in i]
     check()
     (folder / "mix.txt").write_text(";\n".join(mix), encoding="utf-8")
-    ffmpeg([*every, "-/filter_complex", "mix.txt", "-map", "[all]", "-t", f"{at:.4f}", "-c:a", "pcm_f32le", "mix.wav"], folder, check)
+    # Older FFmpeg versions also understand the script option.
+    script = "-filter_complex_script" if film.get("loop") else "-/filter_complex"
+    ffmpeg([*every, script, "mix.txt", "-map", "[all]", "-t", f"{at:.4f}", "-c:a", "pcm_f32le", "mix.wav"], folder, check)
     said = ffmpeg(["-i", "mix.wav", "-af", "loudnorm=print_format=json", "-f", "null", "-"], folder, check)
     now = float(json.loads(re.findall(r"\{[^{}]*\}", said)[-1])["input_i"])
     more = max(-30, min(30, -14 - now)) if now > -70 else 0
     chains.append("".join(f"[v{n}]" for n in range(len(have))) + f"concat=n={len(have)}:v=1:a=0[film]")
     if subs:
+        if film.get("loop"):
+            # Keep subtitle text literal, including markup and ASS overrides.
+            safe = str.maketrans({"<": "‹", ">": "›", "{": "｛", "}": "｝", "\\": "＼"})
+            subs = [[a, b, t.translate(safe)] for a, b, t in subs]
         (folder / "words.srt").write_text("\n".join(f"{n + 1}\n{stamp(a)} --> {stamp(b)}\n{t}\n" for n, (a, b, t) in enumerate(subs)), encoding="utf-8")
         # libass counts in a picture of 288 lines
         chains.append(f"[film]subtitles=words.srt:force_style='FontName=Arial,FontSize={11 if h > w else 17},Outline=1,Shadow=0,MarginV={40 if h > w else 22}'[out]")
     else:
         chains.append("[film]null[out]")
     (folder / "film.txt").write_text(";\n".join(chains), encoding="utf-8")
-    ffmpeg([*every, "-i", "mix.wav", "-/filter_complex", "film.txt", "-map", "[out]", "-map", f"{len(inputs)}:a", "-af",
+    ffmpeg([*every, "-i", "mix.wav", script, "film.txt", "-map", "[out]", "-map", f"{len(inputs)}:a", "-af",
             f"volume={more:.2f}dB,alimiter=limit=0.8:level=false", "-t", f"{at:.4f}", "-r", str(FPS), "-c:v", "libx264", "-preset", "medium",
             "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-map_metadata", "-1",
             "-movflags", "+faststart", "film.mp4"], folder, check)

@@ -654,7 +654,7 @@ class Records(unittest.TestCase):
         h.limits.refresh = lambda *args: None
         (self.root / "usage.jsonl").write_bytes(b'{"t":1,"s":4,"path":"test"}\n{"name":"\xff')
         with mock.patch.object(T.shutil, "which", return_value=None), mock.patch.object(T, "windows", return_value=None):
-            h.this_card = lambda: {}
+            h.this_card = lambda *_: {}
             studio = mock.Mock()
             studio.front.return_value = {"needs": [], "latest": []}
             self.assertIn("usage.jsonl", str(h.front({"/api/studio": studio})["needs"]))

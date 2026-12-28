@@ -189,8 +189,10 @@ function message(text="", error=false, far=false) {
   near.remove();near.textContent=text;if(text&&error&&!far&&spot)$(spot)?.after(near);
 }
 async function request(data=null, query={}) {
-  const r = await fetch("/api/studio?" + new URLSearchParams(query), {
-    method:data ? "POST":"GET", headers:{"X-Trio-Key": KEY}, body:data ? JSON.stringify(data):undefined
+  const r = await fetch({{#LOOP}}
+    data instanceof File ? "/api/studio/file?" + new URLSearchParams(query) :
+    {{/LOOP}}"/api/studio?" + new URLSearchParams(query), {
+    method:data ? "POST":"GET", headers:{"X-Trio-Key": KEY}, body:{{#LOOP}}data instanceof File ? data : {{/LOOP}}data ? JSON.stringify(data):undefined
   });
   const reply = await r.json(); if (!r.ok) throw Object.assign(Error(reply.error || "Request failed."), {current: reply.current});
   return reply;
