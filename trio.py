@@ -3845,12 +3845,20 @@ class Study:
                 team = self.awake()
                 if len(team) < 2:
                     team = self.team()
-                limits = too_low(team)
+                rows = readings(team)
+                limits = too_low(team, rows)
+                self.wait_for_plan = False
+                if credit_link.channel and self.exhausted(rows) and (home() / "credit.sqlite3").exists():
+                    # Paid by the credit, a step takes nothing of the plan, so an empty five-hour window need not stop it.
+                    opening = read_json(self.meta / "open.json", {}) or {}
+                    kind = opening.get("at", "fix" if (self.choice_made() or {}).get("how") == "fix" else "propose")
+                    if kind in ("propose", "audit") and self.credit_ready(kind, self.choice("claude")["model"]):
+                        self.wait_for_plan = True
+                        limits = [x for x in limits if (x["ai"], x["row"]) != ("claude", "5-hour")]
                 self.night_off(limits)
                 awake = self.awake()
                 if len(awake) >= 2 and set(awake) <= set(team):
                     break  # an AI waking up during the check needs its limits checked too
-            self.wait_for_plan = False
             low[:] = [x for x in limits if x["ai"] in awake and
                       (not can_spend(x) or said.get(f"{x['ai']} {x['row']}") != "use")]
             if low != read_json(f, []):

@@ -18,8 +18,8 @@ Running rounds keep going. The key stays with the page.
 - **Check GPT's repairs** uses Claude credit first when another AI checks the work GPT prepared
   alone, including a claim that a fault is gone. These checks need no part of Claude's five hours
   or week. GPT still makes any further repair and never checks its own work.
-- **Research steps** can use credit when Claude's five hours run out during a round, for proposals,
-  critiques, replies, scoring again and audits. A round still doesn't start with 1% or less left.
+- **Research steps** uses credit only when Claude's five hours are used up, for proposals,
+  critiques, replies, scoring again and audits.
 
 Paid web search is disabled. Other steps use the plan. If credit cannot be used, Trio says so
 and uses an available plan or waits. Home shows the amount used beside Claude's plan.

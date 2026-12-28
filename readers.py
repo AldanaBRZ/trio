@@ -53,6 +53,8 @@ def plan(x, on=None):
     if isinstance(most, bool) or not isinstance(most, int) or not 1 <= most <= MOST:
         bad.append(f"\"most\" is not a number from 1 to {MOST}")
     pair = x.get("readers", [a for a in ORDER if on is None or a in on][:2])
+    if isinstance(pair, list):  # the page and the results write the names with a capital letter
+        pair = [a.strip().lower() if isinstance(a, str) else a for a in pair]
     if not isinstance(pair, list) or len(pair) != 2 or pair[0] == pair[1] or any(
             a not in ORDER or on is not None and a not in on for a in pair):
         bad.append('"readers" needs two different AIs switched on in this study')

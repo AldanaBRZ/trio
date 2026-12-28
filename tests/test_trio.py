@@ -792,11 +792,11 @@ class CreditSteps(Base):
             return messages[0]
         with mock.patch.object(credit_link, "channel", True), mock.patch.object(trio, "usual_drop", return_value=8), mock.patch.object(
                 self.s, "credit_ready", return_value=True) as ready, mock.patch.object(trio, "readings", return_value=self.rows), mock.patch.object(trio, "say"):
-            self.assertIn("5-hour", blocked())  # even available credit cannot start a round at zero
-            self.assertFalse(self.s.wait_for_plan)
-            ready.assert_not_called()
+            self.assertEqual(blocked(), "")  # the credit pays, so the empty window does not matter
+            self.assertTrue(self.s.wait_for_plan)
             self.rows["claude"][0]["left"] = 80
             self.assertEqual(blocked(), "")
+            self.assertFalse(self.s.wait_for_plan)
             self.plan({"claude": 20, "gpt": 0, "gemini": 0})
             self.rows["claude"].append({"name": "Week", "left": 1, "resets": None})
             self.assertIn("week", blocked())

@@ -404,15 +404,20 @@ class Records(unittest.TestCase):
                 with mock.patch.object(T, "readings", return_value=rows), mock.patch.object(self.s, "hold", lambda ready, why: self.assertFalse(ready())):
                     self.s.budget()
 
-    def test_credit_cannot_start_a_round_at_zero(self):
+    def test_credit_starts_a_round_at_zero(self):
         (self.root / "credit.sqlite3").touch()
         rows = {a: [row(0 if a == "claude" else 60)] for a in T.AIS}
-        def wait(ready, why):
-            self.assertFalse(ready())
-            self.assertIn("0%", why())
-        with mock.patch.object(T.credit_link, "channel", True), mock.patch.object(self.s, "credit_ready", return_value=True), \
-                mock.patch.object(T, "readings", return_value=rows), mock.patch.object(self.s, "hold", wait):
-            self.s.budget()
+        for enough in (True, False):
+            for name, starts in (("5-hour", enough), ("Week", False)):  # the credit never stands in for the week
+                with self.subTest(enough=enough, name=name):
+                    rows["claude"] = [row(0), row(60 if name == "5-hour" else 1, "Week")]
+                    def wait(ready, why):
+                        self.assertEqual(bool(ready()), starts)
+                        self.assertEqual("0%" in why(), not enough)
+                    with mock.patch.object(T.credit_link, "channel", True), mock.patch.object(self.s, "credit_ready", return_value=enough), \
+                            mock.patch.object(T, "readings", return_value=rows), mock.patch.object(self.s, "hold", wait):
+                        self.s.budget()
+                    self.assertEqual(self.s.wait_for_plan, enough)
 
     def test_scout_rejects_stale_exception(self):
         h, now = T.Home(None), time.time()
@@ -477,6 +482,7 @@ class Records(unittest.TestCase):
         for bad in (["claude"], ["gpt", "gpt"], ["claude", "gemini"], ["gpt", "fish"], "gpt", [[], "gpt"]):
             self.assertTrue(T.readers.plan(self.reading | {"readers": bad}, pair)[1])
         self.assertEqual(T.readers.plan(self.reading, pair)[0]["readers"], ["gpt", "claude"])
+        self.assertEqual(T.readers.plan(self.reading | {"readers": ["Claude", "GPT"]}, pair)[0]["readers"], pair)
         self.assertEqual(T.readers.plan(self.reading, T.AIS)[0]["readers"], ["gpt", "gemini"])
         self.s.switch("gemini", False)
         summary = {"experiments": [{"reading": dict(self.reading), "script": "jobs/ink.sh"}]}
