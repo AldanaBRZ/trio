@@ -68,11 +68,12 @@ class Beside(unittest.TestCase):
             sidework.stop(trio, x["id"])
 
     def test_an_install_cannot_be_stopped_halfway(self):
-        self.begin("trio", "Install", "--who", "pc", "--minutes", "5", "--whole")
+        p = self.begin("trio", "Install", "--who", "pc", "--minutes", "5", "--whole", code="import time; time.sleep(2)")
         x, = sidework.entries(trio)
         self.assertTrue(sidework.shown(x)["whole"])
         with self.assertRaises(ValueError):
             sidework.stop(trio, x["id"])
+        self.assertEqual(p.wait(20), 0)
 
     def wait(self, ready, secs=15):
         end = time.time() + secs
