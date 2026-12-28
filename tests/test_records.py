@@ -399,9 +399,10 @@ class Records(unittest.TestCase):
                 T.change_plan(keep=dict.fromkeys(T.AIS, 0))
                 low, = T.too_low(["gpt"], {"gpt": [row(0, name)]})
                 self.assertEqual(low["left"], 0)
-                T.write_json(self.s.meta / "once.json", {f"gpt {name}": "use"})
+                T.write_json(self.s.meta / "once.json", {"asked": "mark", f"gpt {name}": "use"})
                 rows = {a: [row(0 if a == "gpt" else 60, name)] for a in T.AIS}
-                with mock.patch.object(T, "readings", return_value=rows), mock.patch.object(self.s, "hold", lambda ready, why: self.assertFalse(ready())):
+                with mock.patch.object(T.secrets, "token_hex", return_value="mark"), mock.patch.object(T, "readings", return_value=rows), \
+                        mock.patch.object(self.s, "hold", lambda ready, why: self.assertFalse(ready())):
                     self.s.budget()
 
     def test_credit_starts_a_round_at_zero(self):
@@ -471,30 +472,55 @@ class Records(unittest.TestCase):
         with self.assertRaises(ValueError):  # a little is left of the five hours, so the credit does not pay
             T.allow("claude", "Week", [row(.5), row(5, "Week") | {"resets": new}], paid=True, resets=new)
 
-    def test_answer_is_for_one_round(self):
-        low = {"ai": "gpt", "row": "Week", "left": 5, "resets": None, "text": "Low"}
-        waits, once = self.s.meta / "waits.json", self.s.meta / "once.json"
-        q = {"do": "once", "ai": "gpt", "row": "Week", "how": "use"}
-        T.write_json(waits, [low])
-        now = self.s.state["round"]
-        for bad in ({}, {"round": now + 1}, {"round": now - 1}):
-            with self.assertRaisesRegex(ValueError, "another round"):
-                self.page.do(q | bad)
-        self.page.do(q | {"round": now})
-        self.assertEqual(T.read_json(once, {}), {"round": now, "gpt Week": "use"})
+    def test_answer_is_for_one_question(self):
         rows = {a: [row(5 if a == "gpt" else 60, "Week")] for a in T.AIS}
-        got = []
-        with mock.patch.object(T, "readings", return_value=rows), mock.patch.object(self.s, "hold", lambda ready, why: got.append(ready())):
+        waits, once, got = self.s.meta / "waits.json", self.s.meta / "once.json", []
+        q = {"do": "once", "ai": "gpt", "row": "Week"}
+        T.write_json(once, {"gpt Week": "use"})  # without a mark, from an older version
+        def wait(ready, why):
+            self.assertFalse(ready())
+            mark = T.read_json(waits)[0]["asked"]
+            got.append(mark)
+            for bad in (None, "", 0, True, *got[:-1]):
+                with self.assertRaisesRegex(ValueError, "earlier question"):
+                    self.page.do(q | {"how": "use", "asked": bad})
+            self.page.do(q | {"how": "use", "asked": mark})
+            if len(got) == 2:  # one more answer, while the runner reads the limits
+                def late(ais):
+                    if not late.done:
+                        late.done = True
+                        self.page.do(q | {"how": "leave", "asked": mark})
+                    return rows
+                late.done = False
+                with mock.patch.object(T, "readings", late):
+                    self.assertFalse(ready())
+            self.assertTrue(ready())
+            self.assertRaises(ValueError, self.page.do, q | {"how": "leave", "asked": mark})
+            self.assertTrue(ready())  # it may be asked again, after waiting for its turn
+        with mock.patch.object(T, "readings", return_value=rows), mock.patch.object(self.s, "hold", wait):
             self.s.budget()
-            self.assertRaises(ValueError, self.page.do, q | {"round": now})  # a second tap after the question is gone
-            T.write_json(once, {"round": now - 1, "gpt Week": "use"})
+            self.assertNotIn("out", self.s.state)
             self.s.budget()
-        self.assertEqual(got, [True, False])
+        self.assertEqual(self.s.state["out"], ["gpt"])
+        self.assertFalse(once.exists() or waits.exists())
+
+    def test_scout_answer_is_for_one_window(self):
+        h, now = T.Home(None), time.time()
+        new = now + 7 * 86400
+        T.write_json(self.root / "limits.json", {"gpt": {"tried": now, "at": now, "rows": [row(8, "Week") | {"resets": new}]}})
+        h.limits.last["gpt"] = T.read_json(self.root / "limits.json")["gpt"]
+        q = {"do": "scout-say", "row": "Week", "ai": "gpt"}
+        for how in ("use", "until"):
+            for bad in ({}, {"resets": None}, {"resets": now - 5}, {"resets": now + 600}, {"resets": True}):
+                self.assertRaises(ValueError, h.do, q | {"how": how} | bad)
+        self.assertFalse((self.root / "spend.json").exists() or (self.root / "scout-say.json").exists())
+        h.do(q | {"how": "until", "resets": new})
+        self.assertTrue((self.root / "spend.json").exists())
 
     def test_two_ais_always_stay(self):
         rows = {a: [row(60 if a == "claude" else 0)] for a in T.AIS}
-        T.write_json(self.s.meta / "once.json", {"gpt": "leave", "gemini": "leave"})
-        with mock.patch.object(T, "readings", return_value=rows), mock.patch.object(self.s, "hold", lambda ready, why: self.assertFalse(ready())):
+        T.write_json(self.s.meta / "once.json", {"asked": "mark", "gpt": "leave", "gemini": "leave"})
+        with mock.patch.object(T.secrets, "token_hex", return_value="mark"), mock.patch.object(T, "readings", return_value=rows), mock.patch.object(self.s, "hold", lambda ready, why: self.assertFalse(ready())):
             self.s.budget()
         self.assertEqual(len(self.s.awake()), 2)
         self.s.state["out"] = []
