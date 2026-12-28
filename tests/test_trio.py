@@ -4297,6 +4297,19 @@ class Many(Web):
         self.assertEqual(self.do(do="scout-stop"), 200); self.until(lambda: not (x := self.scouting())["busy"]); self.assertEqual((self.scouting()["trouble"], self.scouting()["now"], self.m.Line.holder("turn")), ("", None, "Other one"))  # the round is untouched
         self.assertEqual(self.do(do="scout-stop"), 400); self.plan({"claude": 0, "gpt": 0, "gemini": 0}); self.assertEqual(self.do(do="look-now"), 200); self.until(lambda: self.scouting()["now"]); self.assertEqual(self.do(do="scout-now"), 200); self.assertEqual(len(self.until(lambda: self.scouting()["ideas"], 30)), 6); self.until(lambda: not self.scouting()["busy"]); self.assertFalse((self.m.home() / "scout-say.json").exists())
 
+    def weekly(self):
+        """The page's own look at the plan, once."""
+        real = time.sleep; me = threading.get_ident(); stop = lambda s: (_ for _ in ()).throw(KeyboardInterrupt) if threading.get_ident() == me else real(s)
+        with mock.patch.object(self.srv.house, "name_studies"), mock.patch.object(time, "sleep", side_effect=stop): self.assertRaises(KeyboardInterrupt, self.srv.house.watch)
+
+    def test_many_scout_switched_off_while_it_waits(self):
+        import fcntl, datetime as dt; self.plan({"claude": 0, "gpt": 0, "gemini": 0}); self.left(); (self.m.home() / "turn").mkdir(exist_ok=True); f = open(self.m.home() / "turn/lock", "a"); f.write("Other one"); f.flush(); fcntl.flock(f, fcntl.LOCK_EX); self.addCleanup(f.close)
+        day = dt.date.today().weekday(); self.m.write_json(self.m.home() / "scout.json", {"on": True, "day": day, "last": "2026-01-01", "note": "", "ideas": []})  # its day has come
+        self.weekly(); w = self.until(lambda: (x := self.scouting())["now"] and x, 20); self.assertEqual((w["now"]["state"], w["on"]), ("waiting", True)); self.assertEqual(self.do(do="scout", on=False, day=day), 200)
+        self.until(lambda: not self.scouting()["busy"], 10); f.close(); self.weekly(); time.sleep(1); x = self.scouting()  # the round has ended too, and still nothing starts
+        self.assertEqual((x["on"], x["busy"], x["now"], x["ideas"], x["last"], x["trouble"]), (False, False, None, [], "2026-01-01", "")); self.assertIn("switched off", (self.m.home() / "scout.log").read_text())
+        self.assertEqual(self.do(do="look-now"), 200); self.assertEqual(len(self.until(lambda: self.scouting()["ideas"], 30)), 6)  # a look by hand needs no weekly plan
+
     def test_many_scout_asks_about_low_credits(self):
         self.plan({"claude": 0, "gpt": 40, "gemini": 0}); lim = self.srv.house.limits; self.until(lambda: lim.last.get("gpt") and not lim.last["gpt"].get("failed")); lim.last["gpt"]["resets"] = {"count": 1, "expire": [time.time() + 9999]}
         a = self.until(lambda: self.scouting()["ask"])[0]; self.assertRegex(a["text"], r"GPT has \d\d% of its week left, and you keep 40% for yourself\. It resets .*\. You have a free reset that expires .*\."); row = {"ai": "gpt", "row": a["row"], "resets": a["resets"]}

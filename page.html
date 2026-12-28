@@ -1381,8 +1381,8 @@ function scoutCard(p, show) {
   $("scouton").checked = p.on; $("scoutday").value = p.day; $("looknow").hidden = p.busy; $("scoutstop").hidden = !p.busy; put("scoutstop", on ? "Stop searching" : "Cancel");
   const [mark, cls, why] = on ? [`● Searching, ${ago(now.since)}`, "good", "The cheaper models look for new topics." + (p.usual ? ` It usually takes about ${wait(p.usual)}.` : "")]
     : waits ? ["Waiting", "mid", now ? `It starts when ${now.holder} has ended its round` + (round ? `, at about ${oclock(round.ends.about)}` : "") + ". " + now.why : "It is getting ready."]
-    : p.trouble ? ["✕ Stopped with a problem", "bad", cut(p.trouble, 200)] : fresh.length ? [`✓ Ideas ready (${fresh.length})`, "good", p.last ? `Last look: ${day(p.last)}.` : ""]
-    : p.on ? ["Waiting", "mid", `It looks next on ${day(p.next)}. If Trio is closed then, it looks when you open it next.`] : ["Off", "mid", "Turn it on, or press Look now."];
+    : p.trouble ? ["✕ Stopped with a problem", "bad", cut(p.trouble, 200)] : fresh.length ? [`✓ Ideas ready (${fresh.length})`, "good", (p.last ? `Last look: ${day(p.last)}. ` : "") + (p.on ? `Next look: ${day(p.next)}, just after midnight.` : "No weekly look is planned.")]
+    : p.on ? ["Waiting", "mid", `It looks next on ${day(p.next)}, just after midnight. If Trio is closed then, it looks when you open it next.`] : ["Off", "mid", "Turn it on, or press Look now."];
   $("scoutmark").className = "pill " + cls; put("scoutmark", mark); put("scoutsays", why);
   const at = on ? 1 : waits ? 0 : fresh.length ? 2 : -1; $("scoutsteps").replaceChildren(...["Waiting", "Searching", "Ideas ready"].map((x, i) => { const l = el("li", x, i < at ? "done" : i === at ? "now" : ""); if (i === at) l.setAttribute("aria-current", "step"); return l; }));
   const line = (a, x) => now.out[a] ? "left out: " + now.out[a] + "." : ({working: x.doing || "starting", done: "done", stopped: "stopped", unavailable: "could not answer"}[x.state] || "not started") + (x.state ? `. ${count(x.searches, "search", "searches")}, ${count(x.pages, "page")}` : "");

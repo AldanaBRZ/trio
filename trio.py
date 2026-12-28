@@ -2524,7 +2524,8 @@ def scout_file():
             write_json(home() / "scout.json", p)
 
 
-def scout():
+def scout(weekly=False):
+    """One look for topics. The weekly one ends without a search if the person switches it off while it waits."""
     import view
     d, known, at = home() / "scout", studies(), home() / "scout-now.json"
     if not d.exists() or unfinished(d):
@@ -2532,6 +2533,7 @@ def scout():
     s = Study(d)
     s.lock()
     with scout_file() as p:
+        was = {k: p[k] for k in ("last", "note")}
         p |= {"last": dt.date.today().isoformat(), "note": ""}
     briefs = [f.read_text() for x in known if (f := Path(x["path"]) / "BRIEF.md").exists()]
     have = this_pc()
@@ -2543,6 +2545,10 @@ def scout():
     try:
         while True:  # it does not take a turn, so that a study never waits for it
             s.check_stop()
+            if weekly and not scout_plan()["on"]:
+                with scout_file() as p:
+                    p |= was  # there was no look
+                return say("the weekly look was switched off, so it did not start")
             on, answers = s.awake(), said()
             low = {}
             for x in too_low(on):
@@ -7074,7 +7080,7 @@ class Home:
             write_json(f, {k: v for k, v in said().items() if k != f"{ai} {row}"}
                        | ({f"{ai} {row}": how} if how in ("use", "leave") else {}))
 
-    def look_for_topics(self):
+    def look_for_topics(self, weekly=False):
         with self.guard:
             end = time.time() + 2  # one that was stopped needs a moment to end
             while self.looker and self.looker.poll() is None and not scout_busy() and time.time() < end:
@@ -7084,7 +7090,7 @@ class Home:
             self.trouble = ""
             with open(home() / "scout.log", "w") as log:
                 self.looker = subprocess.Popen(
-                    [sys.executable, "-u", os.path.abspath(__file__), "scout"], stdin=subprocess.DEVNULL,
+                    [sys.executable, "-u", os.path.abspath(__file__), "scout"] + ["--weekly"] * weekly, stdin=subprocess.DEVNULL,
                     stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 
     def watch(self):
@@ -7101,7 +7107,7 @@ class Home:
                     self.begin_night()
             with contextlib.suppress(Exception):
                 if time.time() > again and scout_due():
-                    self.look_for_topics()
+                    self.look_for_topics(weekly=True)
                     again = time.time() + 3600
             time.sleep(3)
 
@@ -8033,7 +8039,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("doctor")
-    sub.add_parser("scout")
+    sub.add_parser("scout").add_argument("--weekly", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("shorten")
     report = sub.add_parser("usage", help="compare step costs before and since a local date")
     report.add_argument("dir", nargs="?", help="one study (default: all studies)")
@@ -8097,7 +8103,7 @@ def main():
     if a.cmd == "scout":
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.default_int_handler)
-        return scout()
+        return scout(a.weekly)
     s = Study(a.dir) if a.dir else None  # only the page works without one
     if a.cmd in ("run", "accept", "pitch", "clean"):
         s.started = a.started or s.started
