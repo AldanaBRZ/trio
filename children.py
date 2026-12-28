@@ -11,14 +11,16 @@ SIGN_IN = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME
            "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NO_PROXY", "no_proxy") + PROXIES + WSL
 # Where a person keeps models. The access key of Hugging Face has names of its own and stays out.
 MODELS = ("HF_HOME", "HF_HUB_CACHE", "HF_DATASETS_CACHE", "HF_HUB_OFFLINE", "TRANSFORMERS_CACHE", "TRANSFORMERS_OFFLINE", "TORCH_HOME", "NLTK_DATA")
+# Public certificates only, so that an approved download works behind an office network.
+CERTIFICATES = ("SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
 COMPUTE = ("CUDA_HOME", "CUDA_PATH", "CUDA_VISIBLE_DEVICES", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")
 ALLOW = {
     "claude": COMMON + SIGN_IN + ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_TMPDIR"),
     "gpt": COMMON + SIGN_IN + ("CODEX_HOME",),
     "gemini": COMMON + SIGN_IN + ("AGY_HOME", "AGY_CONFIG_DIR", "ANTIGRAVITY_HOME", "GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT"),
     "credit": COMMON + SIGN_IN,  # claude_step supplies its own config and one-step relay credentials
-    "experiment": COMMON + COMPUTE + MODELS + ("VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONPATH"),
-    "media": COMMON + COMPUTE + WSL,
+    "experiment": COMMON + COMPUTE + MODELS + CERTIFICATES + ("VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONPATH"),
+    "media": COMMON + COMPUTE + MODELS + WSL,
     "scene": ("PATH",),  # bubblewrap clears even this and supplies the sealed environment
 }
 
@@ -32,5 +34,8 @@ def hide_proxies(text, env):
     """A connection error can quote the proxy URL, including its password."""
     for k in PROXIES:
         if address := env.get(k):
-            text = text.replace(address, "[proxy]")
+            bare = address.split("://")[-1].rstrip("/")
+            for x in (address, address.replace("/", "\\/"), bare, bare.replace("/", "\\/")):  # JSON may write \/ for /
+                if x:
+                    text = text.replace(x, "[proxy]")
     return text

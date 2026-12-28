@@ -42,7 +42,7 @@ class Children(unittest.TestCase):
         self.own = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "agy": "AGY_CONFIG_DIR"}
         self.env = self.common | self.auth | dict.fromkeys(self.own.values(), str(self.root)) | {
             "TRIO_HOME": str(self.root / "trio"), "WSL_DISTRO_NAME": "Linux", "WSLENV": "USER", "WSL_INTEROP": "wsl",
-            "CUDA_VISIBLE_DEVICES": "0", "FLOWERS": "private", "NEW_API_KEY": "key"} | dict.fromkeys(trio.KEYS, "key")
+            "CUDA_VISIBLE_DEVICES": "0", "HF_HOME": "models", "PYTHONPATH": str(self.root), "FLOWERS": "private", "NEW_API_KEY": "key"} | dict.fromkeys(trio.KEYS, "key")
         self.enterContext(mock.patch.dict(os.environ, self.env, clear=True))
         for tool in (*self.own, "ffmpeg", "python", "experiment"):
             (self.root / tool).write_text(f"#!{sys.executable}\n" + STAND_IN)
@@ -61,8 +61,11 @@ class Children(unittest.TestCase):
                 if tool != "claude":
                     self.assertNotIn("CLAUDE_CODE_TMPDIR", got)
             else:
-                self.assertFalse(got & (self.auth.keys() | set(self.own.values())))
-                self.assertIn("CUDA_VISIBLE_DEVICES", got)
+                self.assertFalse(got & (self.auth.keys() - {"SSL_CERT_FILE"} | set(self.own.values())))
+                self.assertTrue({"CUDA_VISIBLE_DEVICES", "HF_HOME"} <= got)
+                job = tool == "experiment"
+                self.assertEqual(got & {"SSL_CERT_FILE", "PYTHONPATH"}, {"SSL_CERT_FILE", "PYTHONPATH"} if job else set())
+                self.assertEqual(got & {"WSLENV", "WSL_INTEROP"}, set() if job else {"WSLENV", "WSL_INTEROP"})
 
     def test_steps_studio_and_reports(self):
         (self.root / "_trio").mkdir()
@@ -112,6 +115,11 @@ else:
             self.assertTrue(limits.fetch("gpt")["failed"])
         self.assertTrue((self.root / "child").exists())
         self.assertFalse((self.root / "survived").exists())
+
+    def test_proxy_addresses_in_every_spelling(self):
+        env = children.environment("gpt")
+        for text in ("http://someone:invented@proxy:8080 failed", "http:\\/\\/someone:invented@proxy:8080", "to someone:invented@proxy:8080/"):
+            self.assertNotIn("invented", children.hide_proxies(text, env))
 
     def test_experiments_and_media(self):
         for terminal in (self.env, {}):
