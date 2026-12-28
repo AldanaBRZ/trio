@@ -459,6 +459,30 @@ class Records(unittest.TestCase):
         h.set_plan({"ai": "gpt", "keep": {"gpt": 20}, "was": 40})
         self.assertEqual(T.plan()["keep"]["gpt"], 20)
 
+    def test_old_zero_never_costs_money(self):
+        now, f = time.time(), self.root / "limits.json"
+        zero, week = row(0) | {"resets": now + 9000}, row(60, "Week")
+        # Read 125 minutes ago, then a failed try, then a report with the week only.
+        T.write_json(f, {"claude": {"tried": now - 60, "at": 0, "failures": 1, "rows": [zero, week]}})
+        got = T.save_limits({"claude": {"tried": now, "failed": False, "rows": [week]}})["claude"]
+        rows = T.current_rows(got)
+        self.assertEqual({r["name"]: r["left"] for r in rows}, {"5-hour": None, "Week": 60})
+        self.assertFalse(self.s.exhausted({"claude": rows}))
+        # Ten minutes old and not in the last report: known, but not good enough for paying.
+        T.write_json(f, {"claude": {"tried": now - 600, "at": now - 600, "rows": [zero, week]}})
+        rows = T.current_rows(T.save_limits({"claude": {"tried": now, "failed": False, "rows": [week]}})["claude"])
+        self.assertEqual(next(r["left"] for r in rows if r["name"] == "5-hour"), 0)
+        self.assertFalse(self.s.exhausted({"claude": rows}))
+        rows = T.current_rows(T.save_limits({"claude": {"tried": now + 1, "failed": False, "rows": [zero, week]}})["claude"])
+        self.assertTrue(self.s.exhausted({"claude": rows}))
+
+    def test_waiting_study_always_gives_up_its_turn(self):
+        line = self.s.line = mock.Mock(held=True)
+        answers = iter([False, False, False, True])
+        with mock.patch.object(T.time, "sleep"), mock.patch.object(T, "say"), mock.patch.object(self.s, "check_stop"):
+            self.s.hold(lambda: next(answers), lambda: "the same reason")
+        self.assertEqual(line.leave.call_count, 3)
+
     def test_yes_does_not_carry_over(self):
         now = time.time()
         old, new = now + 600, now + 7 * 86400

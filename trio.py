@@ -2190,13 +2190,15 @@ def save_limits(found):
             previous = max(prev.get("tried", 0), prev.get("at") or 0)
             latest = start >= previous
             rows = {r["name"]: r for r in prev.get("rows") or []}
-            times = {k: prev.get("windows", {}).get(k, previous) for k, r in rows.items() if r["left"] is not None}
+            # A try that failed read nothing, so it does not make an old number newer.
+            times = {k: prev.get("windows", {}).get(k, prev.get("at") or 0) for k, r in rows.items() if r["left"] is not None}
             fresh = [] if got["failed"] else got["rows"]
             for r in fresh:
                 name = r["name"]
                 was = rows.get(name)
                 # An absent limit is represented by a null placeholder, not a reading.
-                if start < times.get(name, 0) or was and r["left"] is None:
+                asked = times.get(name, 0) if name in prev.get("windows", {}) or not was or was["left"] is None else previous
+                if start < asked or was and r["left"] is None:
                     continue
                 if latest and name == "Week" and was and was["left"] is not None and r["left"] > was["left"] + 5 and (was["resets"] or 0) > time.time():
                     renewed = home() / "renewed.json"
@@ -2204,6 +2206,10 @@ def save_limits(found):
                 rows[name] = r | {"resets": r["resets"] if isinstance(r["resets"], (int, float)) else None}
                 if r["left"] is not None:
                     times[name] = start
+            week = any(r["name"] == "Week" and r["left"] is not None for r in fresh)
+            if latest and week and "5-hour" in times and start - times["5-hour"] >= 3600:
+                # The week is reported, the five hours have not been for an hour: that limit may be gone. Forget its old number.
+                rows["5-hour"], _ = {"name": "5-hour", "left": None, "resets": None}, times.pop("5-hour")
             merged = {"rows": list(rows.values()), "windows": times}
             if not latest:
                 # A late result can still be the newest reading of one window.
@@ -2229,9 +2235,11 @@ def current_rows(x):
     if x.get("failed") or x.get("failures") or time.time() - (x.get("at") or 0) >= 3600:
         return []
     rows = x.get("rows") or []
-    times = [x.get("windows", {}).get(r["name"], x.get("at") or 0) for r in rows
-             if r["left"] is not None and r["name"] in ("5-hour", "Week")]
-    return rows if times and time.time() - min(times) < 3600 else []
+    age = lambda r: x.get("windows", {}).get(r["name"], x.get("at") or 0)
+    times = [age(r) for r in rows if r["left"] is not None and r["name"] in ("5-hour", "Week")]
+    if not times or time.time() - min(times) >= 3600:
+        return []
+    return [r | {"old": True} if r["left"] is not None and age(r) < x["at"] else r for r in rows]  # old: not in the last report
 
 
 def readings(ais, age=300):
@@ -3569,10 +3577,11 @@ class Study:
 
     def exhausted(self, rows):
         """Only an empty five-hour window, never a small remainder or a weekly limit."""
-        if not any(r["name"] == "Week" and can_spend(r) and (not r.get("resets") or r["resets"] > time.time()) for r in rows.get("claude", [])):
+        now_ = [r for r in rows.get("claude", []) if not r.get("old")]  # real money needs both numbers from the last report
+        if not any(r["name"] == "Week" and can_spend(r) and (not r.get("resets") or r["resets"] > time.time()) for r in now_):
             return False  # also if nobody knows what is left of the week
         return any(r["name"] == "5-hour" and r["left"] == 0 and
-                   (not r.get("resets") or r["resets"] > time.time()) for r in rows.get("claude", []))
+                   (not r.get("resets") or r["resets"] > time.time()) for r in now_)
 
     def credit_ready(self, kind, model, quiet=False):
         import importlib.util
@@ -3761,8 +3770,8 @@ class Study:
                 say(msg)
                 self.save()
                 told = msg
-                if self.line:
-                    self.line.leave()
+            if self.line:  # each time: ready() can have waited for a turn itself, and got it
+                self.line.leave()
             time.sleep(2)
 
     def team(self):
