@@ -491,6 +491,12 @@ class Records(unittest.TestCase):
         lim = T.Limits()
         lim.refresh("claude")
         self.assertEqual({r["name"]: r["left"] for r in lim.last["claude"]["rows"]}, {"5-hour": None, "Week": 60})
+        T.save_limits({"claude": {"tried": now, "failed": True}})  # the last known numbers stay beside the warning
+        lim.refresh("claude", 60)
+        shown = lim.last["claude"]
+        self.assertTrue(shown["failed"] and shown["warning"])
+        self.assertEqual({r["name"]: r["left"] for r in shown["rows"]}, {"5-hour": None, "Week": 60})
+        self.assertEqual(lim.rows()["claude"], [])  # and nobody goes by them
 
     def test_waiting_study_always_gives_up_its_turn(self):
         line = self.s.line = mock.Mock(held=True)

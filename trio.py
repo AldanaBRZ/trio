@@ -5569,6 +5569,9 @@ class Limits:
             if saved and saved.get("tried", 0) >= last.get("tried", 0):
                 usable = current_rows(saved)  # the page must show what the rounds go by
                 failed = not usable
+                if failed:  # then the last known numbers stay beside the warning, but none that is over an hour old
+                    young = lambda r: time.time() - saved.get("windows", {}).get(r["name"], saved.get("at") or 0) < 3600
+                    usable = [r if r["left"] is None or young(r) else r | {"left": None, "resets": None} for r in saved.get("rows") or []]
                 resets = report.get("resets") if report and report["tried"] == saved["tried"] and not failed else last.get("resets")
                 self.last[ai] = saved | {"rows": usable, "resets": resets, "failed": failed,
                                          "warning": missing_limit(ai, saved) + "." if failed else ""}
