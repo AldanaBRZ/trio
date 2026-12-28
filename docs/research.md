@@ -317,6 +317,28 @@ Who works switches one AI on or off in all studies at once. Shares always add up
 An AI that cannot open its files is shown under "Needs you". A round that needs its audit waits and tries
 it again after an hour, so that a missing check never looks like a passed one. Switch that AI off to go on without it.
 
+## Work beside the rounds
+
+Some work is neither a round nor an experiment: a small trial, a check, a repair, a download, an install. Start it
+through Trio and the pages show it like a round, with who does it, when it began and when it should end:
+
+```
+python3 trio.py beside "Bread and humidity" "Try ten question lists" --who gpt --minutes 60 \
+  --total 120 --unit questions --count questions.jsonl --file result.md -- python3 lists.py
+```
+
+- The first word says where it belongs: a study, `trio` for Trio itself, or `studio`.
+- `--who` takes `claude`, `gpt`, `gemini`, `card`, `pc` and `download`, with commas between them.
+- `--count` names a file with one line for each finished piece. `--result` names a file whose text becomes the result in
+  one sentence. The command can also say it with `python3 trio.py beside-result "Nine of ten lists held."`
+- `--file` names a text that the page offers to read afterwards.
+- `--whole` is for work that must not be cut off, such as an install. The page then offers no Stop.
+
+The entry stays until everything that the command started has ended, so it can't be forgotten and can't stay on
+"running". Finished work goes into the study's history, which is closed at first. The command gets a small environment:
+keys and tokens of your terminal stay out. An AI step of Trio that runs without an entry appears as "Something is
+running that Trio doesn't know". Trio can't see work in a browser, or a download that has no entry.
+
 ## New topics
 
 ### The library
