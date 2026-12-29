@@ -10,8 +10,13 @@
     python3 trio.py jobs ~/my-study                      # experiments that wait for you
     python3 trio.py approve ~/my-study JOB
     python3 trio.py decline ~/my-study JOB [--reason "..."]
+    python3 trio.py replace ~/my-study OLD NEW
     python3 trio.py status ~/my-study
     python3 trio.py usage [DIR] YYYY-MM-DD [--ai claude]
+
+Use the test IDs from `jobs` for `replace`. Both tests must still be waiting in that study,
+with no previous approval or start. NEW must come from a later round. The command keeps OLD
+in the history and leaves NEW to follow its own approval rules.
 
 `usage` compares averages per AI call before and since local midnight on that date. Omit DIR for
 all studies. It reads only Trio's `usage.jsonl`. Minutes count time spent in calls, including calls

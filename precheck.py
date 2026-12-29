@@ -368,6 +368,11 @@ def review(T, s, base, ref, summary, strict=True, rules=None):
     if strict:
         if paper.read(text) is None:
             block.append(f"{paper.PAPER} is missing or unreadable as a JSON object.")
+        if any("replaces" in x for x in entries):
+            try:
+                s.replacements(entries, s.state["round"] + 1)
+            except ValueError as e:
+                block.append(str(e))
         # Without an entry a script cannot run, so this blocks nothing. A later round can hand it in.
         alone = [f"{f} is new or changed but has no entry in experiments. Add one if it should run. If only a comment or a shared part changed, leave it." for f in scripts if f not in named]
         block += [f"The script {f} is missing from jobs/." for f in sorted(named) if f and (f not in there or not re.fullmatch(r"jobs/.+\.sh", f))]

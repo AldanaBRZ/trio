@@ -181,6 +181,109 @@ studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Err
                 check("automatic", "Approved, waiting for the " + ("processor" if cpu else "graphics card"),
                       "trio" if cpu else "card")
 
+    def test_correction_before_approval(self):
+        p = self.study()
+        s = p.study()
+        j = dict(id="r1-count", script="jobs/count.sh", status="waiting", commit="a")
+        s.state.update(round=2, jobs=[j])
+        s.save()
+        note = "Count each drop only once."
+        fix = {"verdict": "pass", "way": "fix", "way_why": note}
+        run = {"verdict": "pass", "way": "run", "way_why": "Ready."}
+        def check(last):
+            return self.record(s, 1, audits=[{"claude": fix}, last],
+                               summary={"experiments": [dict(script=j["script"], asks="Did it rain?")]})
+        self.record(s, 2, audits=[{"claude": run}])
+        for last in (run, {"verdict": "pass", "way_why": note, "earlier": [{"fixed": False}]}, run | {"way": "fix later"},
+                     run | {"earlier": [{"fixed": True}]}, run | {"earlier": [{"fixed": 0}]}):
+            check({"claude": last})
+            previous = s.approval(j)["request"]
+        check({"claude": run | {"earlier": [{"fixed": False, "why": note}]}})
+        self.assertEqual(s.held(j), note)
+        check({"claude": fix, "gemini": run})
+        trio.write_json(s.meta / "asks.json", {"after": 2, "read": 0, "job": j["id"]})
+        self.assertFalse(s.stuck())
+        self.assertIn(note, s.test_repairs())
+        self.assertFalse(s.ready_jobs())
+        self.assertNotIn("Waits for you", p.look(-1)["story"]["now"])
+        self.assertFalse(p.card(self.h.listed()[0])["tests"])
+        self.assertFalse(self.h.look()["needs"])
+        home = self.home()
+        self.assertFalse(home["needs"])
+        self.assertFalse(any(w["ask"] for w in home["tables"]["queue"]))
+        self.assertNotEqual(home["tables"]["studies"][0]["next"], "waits for the person")
+        held, = p.look(-1)["jobs"]
+        self.assertEqual((held["hold"], held["decision"]), (note, None))
+        review = dict(do="review-job", id=j["id"], request=held["request"])
+        self.assertRaises(ValueError, trio.upnext.add, trio, s, j["id"], previous)
+        self.assertRaises(SystemExit, s.run_job, j, previous)
+        s.cfg["jobs"]["run"] = "auto"
+        with mock.patch.object(trio, "subprocess") as proc:
+            s.between_rounds()
+            self.assertRaises(ValueError, p.do, review | {"do": "approve"})
+            self.assertRaises(ValueError, p.do, review | {"request": previous})
+            p.do(review)
+            self.assertRaises(ValueError, p.do, review)
+            opened, = p.look(-1)["jobs"]
+            self.assertNotEqual(opened["request"], held["request"])
+            self.assertTrue(opened["decision"])
+            self.assertFalse(s.auto_tests(j))
+            s.between_rounds()
+            for stamp in (None, previous, held["request"]):
+                self.assertRaises(ValueError, p.do, dict(do="approve", id=j["id"], request=stamp))
+            proc.Popen.assert_not_called()
+            approve = dict(do="approve", id=j["id"], request=opened["request"])
+            check({"claude": fix | {"way_why": "Use both trays."}})
+            self.assertRaises(ValueError, p.do, approve)
+            proc.Popen.assert_not_called()
+            changed, = p.look(-1)["jobs"]
+            p.do(review | {"request": changed["request"]})
+            p.do(approve | {"request": p.look(-1)["jobs"][0]["request"]})
+            proc.Popen.assert_called_once()
+        button = part(PAGE, 'if (j.hold)', 'const b = el("button"')
+        self.assertIn('"Run it anyway"', button)
+        self.assertIn('do: "review-job"', button)
+        self.assertNotIn('do: "approve"', button)
+        self.assertIn('el("p", j.hold)', button)
+
+    def test_replace_waiting_only(self):
+        p = self.study()
+        s = p.study()
+        a, b = [dict(id=f"r{n}-count", script="jobs/count.sh", status="waiting", commit=str(n)) for n in (1, 2)]
+        for n in (1, 2):
+            self.record(s, n, summary={"experiments": [dict(script=a["script"], asks="Did it rain?")]})
+        s.state.update(round=2, jobs=[a, b])
+        s.save()
+        for old, new in ((b, a), (a, a), ({"id": "absent"}, b), (a, {"id": "r3-other"})):
+            self.assertRaises(ValueError, p.study().replace_job, old["id"], new["id"])
+        old, new = a["id"], b["id"]
+        for j in (a, b):
+            for status in ("finished", "running", "declined", "failed", "replaced"):
+                j["status"] = status
+                s.save()
+                self.assertRaises(ValueError, p.study().replace_job, old, new)
+            j["status"] = "waiting"
+            s.save()
+            for f in (s.meta / ("declined-" + j["id"]), s.meta / "jobs" / (j["id"] + ".json"),
+                      s.meta / "jobs" / (j["id"] + ".lock")):
+                f.parent.mkdir(exist_ok=True)
+                trio.write_json(f, {"status": "finished"})
+                self.assertRaises(ValueError, p.study().replace_job, old, new)
+                f.unlink()
+        stale = p.study()
+        request = s.approval(a)["request"]
+        row = trio.upnext.path(trio)
+        row.write_text("{")
+        self.assertRaises(ValueError, stale.replace_job, old, new)
+        trio.write_json(row, [dict(study=str(s.dir), job=new, request="outdated")])
+        self.assertRaises(ValueError, stale.replace_job, old, new)
+        row.unlink()
+        trio.upnext.add(trio, s, old, request)
+        self.assertRaises(ValueError, stale.replace_job, old, new)
+        trio.upnext.drop(trio, s, old)
+        self.assertRaises(ValueError, p.study().replace_job, old, new)
+        self.assertEqual(p.study().state["jobs"], [a, b])
+
     def test_two_tests_keep_their_own_decisions(self):
         p = self.study()
         s = p.study()

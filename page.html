@@ -1014,11 +1014,20 @@ function hasEnded(id, name, xs, quiet) {
   for (const x of xs) if (!old.has(x.id) && !quiet) tell(`${name} · ${x.name} ` + ([x.answer, x.explanation].filter(Boolean).join(" ") || x.label), `end ${id} ${x.id}`);
 }
 function jobs(xs) {
-  const open = xs.filter(j => !j.run && !j.row).length; put("tab-Experiments", "Experiments" + (open ? ` (${open} waiting)` : "")); if (!changed("jobs", xs)) return;
-  $("jobs").replaceChildren(...xs.map(j => { if (j.run) return going(j); const b = el("button", j.row ? "Start when ready" : "Approve and run", j.row ? "" : "main"); b.onclick = () => { if (confirm(`${j.name}\nStart this test when your PC is ready?\n\nIt runs in the protected area described here. ${j.card.cpu || "It can use the graphics card."}`)) act({do: "approve", id: j.id, request: j.request}); };
+  const open = xs.filter(j => !j.run && !j.row && !j.hold).length; put("tab-Experiments", "Experiments" + (open ? ` (${open} waiting)` : xs.some(j => j.hold) ? " (correction needed)" : "")); if (!changed("jobs", xs)) return;
+  $("jobs").replaceChildren(...xs.map(j => { if (j.run) return going(j);
     const no = stopper("Don't run it"), why = el("textarea"), box = el("div", null, "no"), sure = stopper("Decline it", "stop sure"), back = el("button", "Cancel"), lab = el("label", "Why not? Optional, the AIs read it in the next round.", "", why); box.hidden = true; box.append(lab, el("div", null, "row", sure, back));
     no.onclick = () => { box.hidden = false; why.focus(); }; back.onclick = () => { box.hidden = true; no.focus(); }; sure.onclick = () => act({do: "decline", id: j.id, reason: why.value});
     if (j.error) return el("section", null, "sum", el("h2", j.name), el("p", j.error), no, box, fold("The script", 0, el("pre", j.text)));
+    if (j.hold) {
+      const review = el("button", "Run it anyway");
+      review.onclick = () => act({do: "review-job", id: j.id, request: j.request});
+      return el("section", null, "sum deal", el("h2", j.name), el("p", "Needs a correction first", "says"), el("p", j.hold),
+        el("p", "The next round gets this first."), el("div", null, "two", choice2(review, "Opens the request for your approval. Nothing starts yet."), choice2(no, "The AIs read your reason next round.")), box, fold("The script", 0, el("pre", j.text)));
+    }
+    const b = el("button", j.row ? "Start when ready" : "Approve and run", j.row ? "" : "main");
+    if (j.correction) born(b);
+    b.onclick = () => { if (confirm(`${j.name}\nStart this test when your PC is ready?\n\nIt runs in the protected area described here. ${j.card.cpu || "It can use the graphics card."}`)) act({do: "approve", id: j.id, request: j.request}); };
     return approval(j, b, no, box); }));
 }
 function undecline(id, name) { const b = el("button", "Undo"); b.setAttribute("aria-label", "Undo declining " + name); b.onclick = async () => { if (await act({do: "undecline", id})) hear("You took back your decision."); }; return el("div", null, "row", b, el("small", "Possible until the next round starts. Then the AIs are told.")); }
@@ -1057,9 +1066,13 @@ function outcome(r) {
   }
   return c;
 }
-function results({results: xs, declined, running}) {
-  if (!changed("results", [xs, declined, running, $("jobs").childElementCount])) return;
+function results({results: xs, declined, running, replaced = []}) {
+  if (!changed("results", [xs, declined, running, replaced, $("jobs").childElementCount])) return;
   const more = [...running.map(name => el("section", null, "sum", el("div", null, "row", el("h2", name), el("span", "Its results come in before the next round", "dim")))), ...declined.map(x => el("section", null, "sum", el("div", null, "row", el("h2", x.name && x.name !== "This test" ? x.name : x.id), ...kind(x), el("span", "– Not run, you declined it", "pill mid")), el("p", x.reason ? "Your reason: " + x.reason : "You gave no reason."), ...(x.undo ? [undecline(x.id, x.name === "This test" ? x.id : x.name)] : [])))];
+  for (const x of replaced) {
+    const name = x.new === "This test" ? "the test" : `“${x.new}”`;
+    more.push(el("p", `Round ${x.id.split("-")[0].slice(1)} · ${x.name} — Replaced by ${name} from round ${x.by.split("-")[0].slice(1)}`, "dim"));
+  }
   if (!xs.length && !more.length) return $("results").replaceChildren(el("p", ($("jobs").childElementCount ? "No experiment has run yet." : "No experiments yet.") + " Results and charts appear here, drawn only from files that an experiment wrote.", "empty"));
   $("results").replaceChildren(...more.slice(0, running.length), ...lastFive("results", xs.map(outcome), "results", () => same.results = ""), ...more.slice(running.length));
 }
@@ -1087,13 +1100,14 @@ const three = xs => el("div", null, "three", ...xs.filter(x => x[1].length).map(
 const choice2 = (b, what) => el("div", null, "", b, el("small", what));
 function approval(j, yes, no, box) {
   const k = j.card, d = j.decision, weak = sameOnce(d.weak || []), uses = [k.cpu || k.uses.replace(/\bGPU\b/g, "graphics card") || "Hardware not stated", k.internet ? "Uses the internet" : "No internet", ...k.can];
-  const title = j.name, reason = k.why || (k.asks ? k.what : ""), why = lengthOf([reason]) <= 25 ? reason : "", line = adviceLine(d.advice, j.audits, {run: "run it", skip: "don't run it"}), time = d.ways[0].time;
+  const title = j.name, reason = k.why || (k.asks ? k.what : ""), why = lengthOf([reason]) <= 25 ? reason : "", line = j.correction ? "A checker asked for a correction first." : adviceLine(d.advice, j.audits, {run: "run it", skip: "don't run it"}), time = d.ways[0].time;
   const all = k.outcomes.map(x => x.text), fixed = [line, "Approve and run Don't run it It can start when your PC is ready. Decline this test. The AIs read your reason next round. How long What it uses What you'll know after it What could go wrong What the result would mean More about it", time, uses[0]];
   const room = 92 - lengthOf([title, why, ...fixed]), two = all.slice(0, 2), know = two.every(x => lengthOf([x]) <= 22) ? two : [], late = know.length && lengthOf([know.join(" ")]) > room;  // one of several outcomes alone would mislead
   const remarks = j.audits.flatMap(a => [...a.blocking, ...a.minor].map(x => el("li", null, "", el("b", who(a.by) + ": "), long(x, 110))));
   const li = xs => el("ul", null, "", ...xs), top = brief(j)[0], faultsOf = () => li(j.known.map(f => el("li", null, "", f.text, ...(f.when ? [el("small", " Matters when: " + f.when)] : []), ...(f.aside ? [el("small", " (from a round that was set aside, not checked again)")] : []))));
   const means = all.length && all.some(x => !know.includes(x)) ? fold("What the result would mean", all.length, li(all.map(x => el("li", x)))) : null, see = el("button", `See the ${all.length} possible results`, "quiet"); see.onclick = () => { means.open = true; means.scrollIntoView({block: "center"}); means.querySelector("summary").focus({preventScroll: true}); };
   return el("section", null, "sum deal", el("h2", title), ...(j.auto ? [el("p", "This test can start with a round without asking you.", "says")] : []), ...(!j.auto ? [el("p", j.row || "Waits for you", "says")] : []), ...(j.first ? [el("p", null, "", el("span", "First look, checked by one AI. Not proof.", "pill mid"), )] : []), ...(j.first && j.known.length ? [fold(`${count(j.known.length, "known fault")} in its script could affect the result`, 0, faultsOf())] : []), ...(why && !late ? [el("p", why)] : []), el("p", line, "says"),
+    ...(j.correction ? [el("p", j.correction, "says")] : []),
     ...(k.loading ? [el("p", k.loading)] : []),
     ...(k.reading ? [el("p", k.reading)] : []),
     ...(!j.auto && !j.row && d.meanwhile ? [el("small", "If you wait, " + d.meanwhile)] : []),

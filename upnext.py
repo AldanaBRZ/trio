@@ -12,9 +12,17 @@ def path(T):
     return T.home() / "row.json"
 
 
-def read(T):
-    rows = T.read_json(path(T), [])
+def history(study, job):
+    """Only records that a yes once existed. Never grants permission to start."""
+    return study.meta / f"approved-{job}"
+
+
+def read(T, strict=False):
+    f = path(T)
+    rows = T.read_json(f) if f.exists() else []
     fit = [x for x in rows if isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("study", "job", "request"))] if isinstance(rows, list) else []
+    if strict and (not isinstance(rows, list) or len(rows) != len(fit)):
+        raise ValueError("Trio cannot check which tests were approved.")
     for x in fit:
         if not isinstance(x.get("starts"), str) or not x["starts"].strip() or len(x["starts"]) > 200:
             x.pop("starts", None)
@@ -51,23 +59,29 @@ def add(T, study, job, request, starts=""):
     if len(starts) > 200:
         raise ValueError("Describe the start in at most 200 characters.")
     with changing(T):  # a no takes the same lock, so neither can slip in between
+        study = T.Study(str(study.dir))  # a round or another page may have replaced this test
         j = next((j for j in study.waiting() if j["id"] == job), None)
         if not j:
             raise ValueError(f"no waiting experiment called {job}")
         study.approval(j, request or "")
         row = dict(study=str(study.dir), job=job, request=request, at=time.time(), starts=starts)
-        T.write_json(path(T), without(T, study, job) + [row])
+        update(T, study, job, row)
 
 
-def without(T, study, job):
-    return [x for x in read(T) if (x["study"], x["job"]) != (str(study.dir), job)]
+def update(T, study, job, row=None):
+    """Under changing(). Keep track of approvals from before the history marker existed."""
+    rows = read(T)
+    keep = [x for x in rows if (x["study"], x["job"]) != (str(study.dir), job)]
+    if row or len(keep) < len(rows):
+        if "/" not in job:
+            history(study, job).touch()
+        T.write_json(path(T), keep + ([row] if row else []))
 
 
 def drop(T, study, job, also=None):
     """The yes ends. `also` is done under the same lock, after it."""
     with changing(T):
-        if path(T).exists():
-            T.write_json(path(T), without(T, study, job))
+        update(T, study, job)
         if also:
             also()
 

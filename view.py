@@ -698,6 +698,24 @@ def weak(audits):
     return [x | {"big": not small} for small, _, x in sorted(rows, key=lambda r: r[:2])]
 
 
+def correction(record):
+    """Only explicit advice in the final check of the handing-in round. Old reports had no way."""
+    notes = []
+    for by, v in (record.get("audits") or [{}])[-1].items():
+        if v.get("verdict") != "pass" or "way" not in v:
+            continue
+        earlier = v.get("earlier")
+        left = [x for x in earlier if isinstance(x, dict) and x.get("fixed") is False] if isinstance(earlier, list) else []
+        if v["way"] != "fix" and not left:
+            continue
+        why = few(v.get("way_why"), 40) if v["way"] == "fix" else ""
+        plain = weak({by: v})
+        note = (why or (plain and plain[0]["text"]) or next((t for x in left if (t := few(x.get("why"), 40))), "")
+                or "A checker asked for a correction but gave no short explanation.")
+        notes.extend(re.split(r"(?<=[.!?])\s+", round_line(note)))
+    return " ".join(list(dict.fromkeys(notes))[:2])
+
+
 def advice(audits, ways):
     """The way that the auditors suggest, with their reason. If they differ, nothing is suggested and both are shown."""
     said = [(by, str(v.get("way") or ""), few(v.get("way_why"), 40)) for by, v in audits.items() if isinstance(v, dict)]

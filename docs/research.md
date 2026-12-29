@@ -76,6 +76,16 @@ It reads the original request even for an old round. If the record is missing or
 Trio refuses approval. If the request changes while you read it, Trio asks you to read it again.
 If you decline, the AIs read your reason in the next round.
 
+If a checker passes the work but asks for a correction first, **Experiments** shows the reason.
+Trio gives it to the next round as the first task. Even with **Automatic tests** on, the test
+stays on hold. **Run it anyway** opens the usual request for approval. You still have to approve
+the test before it can start.
+
+A round can list the older tests a new one replaces in its optional `replaces` list.
+Only a passed round can replace a test, and only while it still waits in the same study
+and has never been approved. The old test stays in the history. The new one gets its own check
+and follows the study's usual approval rules.
+
 ### What an experiment is for
 
 What an experiment is for stands on its card: a check for the design, a pilot or the main run.

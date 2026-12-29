@@ -427,7 +427,7 @@ def study(T, house, about, row, plan, pool, snapshot=None):
     on = [a for a in T.AIS if a not in row["off"]]
     if not hasattr(s, "home_needs"):
         story = page.recalled(s, page.follow(s.meta / "feed.jsonl"), busy)
-        asked = s.waiting()
+        asked = s.ready_jobs()
         approved = page.row(s, asked)
         free = [j for j in asked if j["id"] not in approved]
         requests = page.part("needs", lambda: page.needs(s, busy, on, free, story), [])

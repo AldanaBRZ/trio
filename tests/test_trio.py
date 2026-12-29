@@ -1326,7 +1326,7 @@ class Evidence(Base):
         self.assertEqual(r["precheck"][-1]["ref"], r["commit"])
         self.assertEqual(len([s for s in r["steps"] if s["step"] == "fix"]), 1)
 
-    def script_round(self, files, *scripts, parked=False, **more):
+    def script_round(self, files, *scripts, parked=False, replaces=None, **more):
         s = self.s = trio.Study(self.d)
         s.commit("edits by hand")
         base, n = s.head(), s.state["round"] + 1
@@ -1335,6 +1335,8 @@ class Evidence(Base):
             (folder / name).parent.mkdir(parents=True, exist_ok=True)
             (folder / name).write_text(text)
         summary = {"summary": "Count dots.", "experiments": [{"script": f} for f in scripts]}
+        if replaces is not None:
+            summary["experiments"][-1]["replaces"] = replaces
         rec = self.record(n, commit=s.capture(folder, "count"), passed=not parked, cut=False,
                           routine={"cheaper": False, "why": "test"}, summary=summary, **more)
         if parked:
@@ -1344,6 +1346,94 @@ class Evidence(Base):
         with mock.patch.object(trio, "say"):
             s.finish(n, rec, rec["proposals"][0], base)
         return rec
+
+    def test_held_test_runs_only_after_separate_approval(self):
+        f = "jobs/dots.sh"
+        self.script_round({f: 'echo checked > "$TRIO_OUT/seen"\n'}, f,
+                          audits=[{"gpt": {"verdict": "pass", "way": "fix", "plain": [{"text": "Check the count."}]}}])
+        page = trio.Page(self.d)
+        page.limits.refresh = lambda *a: None
+        held, = page.look(-1)["jobs"]
+        key = held["id"]
+        self.assertIn("correction", self.cli("approve", key, ok=False))
+        self.assertIn("correction", self.cli("row", key, "--request", held["request"], ok=False))
+        self.assertEqual(held["hold"], "Check the count.")
+        page.do(dict(do="review-job", id=key, request=held["request"]))
+        self.assertIn("Review", self.cli("approve", key, ok=False))  # a late start without the reviewed request
+        self.assertFalse((self.d / "results").exists())
+        opened, = page.look(-1)["jobs"]
+        with mock.patch.object(subprocess, "Popen") as start:
+            page.do(dict(do="approve", id=key, request=opened["request"]))
+            start.assert_called_once()
+        self.run_script(start.call_args.args[0])
+        self.assertEqual((self.d / "results" / key / "seen").read_text(), "checked\n")
+        self.assertFalse(self.s.review_file(key).exists())
+
+    def test_round_replaces_only_after_passing(self):
+        a, b = "jobs/a/dots.sh", "jobs/b/dots.sh"
+        ids = ["r1-dots", "r1-dots-1"]
+        self.script_round({a: "echo a\n", b: "echo b\n"}, a, b,
+                          audits=[{"gpt": {"verdict": "pass", "way": "fix", "way_why": "Check both trays."}}])
+        before = self.state()["jobs"]
+        self.script_round({a: "echo both\n"}, a, parked=True, replaces=ids)
+        self.assertEqual(self.state()["jobs"], before)
+        for invalid in ("r1-dots", ids + ["missing"], ids * 2, [None], [{}]):
+            entry = {"script": a, "replaces": invalid}
+            report = trio.precheck.review(trio, self.s, "HEAD", "HEAD", {"experiments": [entry]})
+            self.assertTrue(any("replaces" in x for x in report["block"]))
+        # A helper alone changed. The new request must still be handed in and use the actual assigned id.
+        self.script_round({"src/count.py": "print(2)\n", b: "echo first\n"}, b, a, replaces=ids)
+        s = trio.Study(self.d)
+        self.assertEqual([j["id"] for j in s.waiting()], ["r3-dots", "r3-dots-1"])
+        self.assertEqual([(j["status"], j["replaced_by"]) for j in s.state["jobs"][:2]], [("replaced", "r3-dots-1")] * 2)
+        self.assertFalse(s.test_repairs().startswith("\nFirst task"))
+        page = trio.Page(self.d)
+        page.limits.refresh = lambda *a: None
+        self.assertEqual([x["by"] for x in page.research()["replaced"]], ["r3-dots-1"] * 2)
+        self.assertEqual(len([x for x in page.look(-1)["needs"] if x.get("approval")]), 2)
+
+    def test_replace_command_and_stale_approval(self):
+        f = "jobs/dots.sh"
+        self.script_round({f: "echo old\n"}, f)
+        self.script_round({f: "echo new\n"}, f)
+        stale = self.s
+        a, b = stale.waiting()
+        old, new = a["id"], b["id"]
+        stamp = stale.approval(a)["request"]
+        self.assertIn("earlier round", self.cli("replace", new, old, ok=False))
+        self.assertIn("replaced by " + new, self.cli("replace", old, new))
+        self.assertEqual(trio.Study(self.d).waiting(), [b])
+        self.assertIn("1 experiments waiting", self.cli("status"))
+        self.assertIn("replaced by " + new, self.cli("jobs"))
+        self.assertIn("no waiting", self.cli("approve", old, "--request", stamp, ok=False))
+        with mock.patch.object(subprocess, "Popen") as start:
+            self.assertRaises(ValueError, trio.Page(self.d).do, dict(do="approve", id=old, request=stamp))
+            self.assertRaises(ValueError, trio.upnext.add, trio, stale, old, stamp)
+            self.assertRaises(SystemExit, stale.run_job, a, stamp)
+            self.assertRaises(ValueError, stale.approval, a, stamp)
+            self.assertRaises(ValueError, stale.decline, old)
+            start.assert_not_called()
+        self.assertFalse(trio.upnext.read(trio))
+
+    def test_replacement_rechecks_on_restart(self):
+        a, b = "jobs/a.sh", "jobs/b.sh"
+        self.script_round({a: "echo first\n", b: "echo second\n"}, a, b)
+        old, other = self.s.waiting()
+        base = self.s.head()
+        with mock.patch.object(trio.Study, "save", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            self.script_round({a: "echo fixed\n"}, a, replaces=[old["id"], other["id"]])
+        s = trio.Study(self.d)
+        self.assertEqual(s.waiting(), [old, other])
+        rec = trio.read_json(self.rounds / "002.json")
+        # A second page approves one of the two in the meantime.
+        trio.upnext.add(trio, s, other["id"], s.approval(other)["request"])
+        s.arrived = 0
+        with mock.patch.object(trio, "say"):
+            s.finish(2, rec, rec["proposals"][0], base)
+        s = trio.Study(self.d)
+        self.assertEqual(s.state["jobs"], [old, other])
+        self.assertTrue(s.has_yes(other["id"]))
+        self.assertEqual(s.state["round"], 2)
 
     def test_script_missing_list_and_stale_approval(self):
         s, f = self.s, "jobs/dots.sh"
