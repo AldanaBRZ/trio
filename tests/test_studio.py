@@ -214,6 +214,52 @@ class StudioTest(unittest.TestCase):
         self.assertEqual(self.done(self.start())["pitches"], {})
         self.assertEqual(self.service.get({"id": self.ident})["film"], self.p)
 
+    def test_home_tracks_an_older_active_film(self):
+        for i in range(12):
+            self.service.do({"do": "create", "film": film(f"Example {i}")})
+        with patch.object(studio.threading, "Thread"):
+            self.service.start(self.p)
+            card = self.service.front()
+            self.assertEqual(card["film"]["at"], self.ident)
+            self.assertEqual(card["film"]["at"], card["bar"]["at"])
+            self.assertEqual(card["bar"]["title"], self.p["title"])
+            self.service.active = self.service.thread = None
+
+    def test_draft_keeps_its_original_cut_after_restart(self):
+        s = self.service
+        with patch.object(studio.threading, "Thread") as thread:
+            s.start(self.p, draft={"lang": "en", "move": False, "failed": {}, "todo": 1})
+            changed = film("Revision")
+            changed["cut"]["shots"][0]["shot"] = "New picture"
+            s.do(dict(do="save", film=changed, id=self.ident, version=1))
+            s.active = s.thread = None
+            s.resume()
+            self.assertEqual(thread.call_args.kwargs["args"][0], self.p)
+            self.assertEqual(s.get({"id": self.ident})["film"]["version"], 2)
+            self.assertNotIn("source", s.get({})["active"])
+            # An older restart file may not contain the original cut.
+            old = studio.read(s.kept)
+            old.pop("source")
+            studio.write(s.kept, old)
+            s.active = s.thread = None
+            thread.reset_mock()
+            s.resume()
+            thread.assert_not_called()
+            self.assertIn("original film", s.problem)
+
+    def test_paid_order_marks_both_stop_buttons(self):
+        s = self.service
+        with patch.object(studio.threading, "Thread"):
+            s.start(self.p, make={"orders": [{"maker": "google-music", "paid": 1}]})
+            self.assertTrue(s.get({})["active"]["paid"])
+            self.assertTrue(s.front()["bar"]["paid"])
+            self.assertIn("Paid", s.front()["says"])
+            s.active = s.thread = None
+        for page in ("studio.html", "home.html"):
+            text = (ROOT / page).read_text()
+            self.assertNotIn("Your plans and this PC only", text)
+            self.assertIn("Google may still charge", text)
+
     def test_stop_only_targets_the_selected_run(self):
         entered = threading.Event()
         def wait(*args, poll, **kwargs):

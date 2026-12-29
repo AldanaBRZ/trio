@@ -8,6 +8,7 @@ import clean
 
 BRANCH = "refs/heads/repairs-to-check"
 STALE = "The repair no longer fits the study. The files have changed."
+BUSY = "Another study is preparing or checking repairs. Try again when it finishes."
 
 
 def enabled(s):
@@ -28,13 +29,13 @@ def todo(s, data, small):
 
 
 def gpt(T, s, beside):
-    """For preparing repairs there is no weekly minimum beyond the person's share."""
+    """Preparing a repair respects both the clean-up minimum and the personal reserve."""
     if "gpt" not in s.awake():
         return False
     rows = T.readings(["gpt"], 60)
     week = next((r["left"] for r in rows.get("gpt", []) if r["name"] == "Week"), None)
     keep = T.plan()["keep"]["gpt"]
-    if keep and (week is None or week <= keep):
+    if week is None or week < T.idle.wanted(T.work())[1] or week <= keep:
         return False
     return not clean.low(T, ["gpt"], rows) and not (
         beside and T.tight(["gpt"], beside + 1, weekly=False))
@@ -365,14 +366,19 @@ def finish(T, s, job):
 
 
 def go(T, s, night, small, kept, requested):
+    def unavailable(why):
+        if requested:  # The page shows the reason even if this changed after the click.
+            raise SystemExit(why)
+        T.say("clean-up: " + why)
+
     if s.ended():
         return
     with open(T.home() / "repairs.lock", "a") as lock:
         if not T.hold(lock):
-            return T.say("clean-up: another study is preparing or checking repairs.")
+            return unavailable(BUSY)
         try:
             if s.git("branch", "--show-current").strip() == "repairs-to-check":
-                return T.say("clean-up: the study is on the branch for repairs.")
+                return unavailable("The study is using the copy being repaired. Switch back to the study before checking.")
             if job := T.read_json(s.meta / "clean-merge.json"):
                 finish(T, s, job)
             data = clean.read(s.meta)
@@ -380,7 +386,7 @@ def go(T, s, night, small, kept, requested):
             resume = last.get("mode") == "alone" and last.get("why") in ("stop", "cut", "")
             small = small or bool(resume and last.get("small"))
             if why := clean.why_not(T, s, small=small):
-                return T.say(f"clean-up: nothing to do. {why}")
+                return unavailable(why)
             pending = data.setdefault("pending", {})
             rows = waiting(s, data)
             if fixed := [f["id"] for f in rows if f["state"] == "fixed"]:
@@ -393,9 +399,9 @@ def go(T, s, night, small, kept, requested):
                     return
             alone = not requested and enabled(s) and todo(s, data, small) and (not rows or resume or not checker(T, s, len(T.at_work()), kept))
             if not alone and not rows:
-                return T.say("clean-up: nothing waits for a check.")
+                return unavailable("Nothing waits for a check.")
             if not data.get("branch") and not tip(data) and s.git("for-each-ref", "--format=%(objectname)", BRANCH):
-                return T.say("clean-up: the branch for repairs is already in use.")
+                return unavailable("Another set of repairs already uses the saved copy.")
             s.check_results()
             run = clean.started(T, s, small=small)
             ids = [f["id"] for f in (clean.open_(clean.on_list(s, small)) if alone else rows) if not alone or f["id"] not in pending]

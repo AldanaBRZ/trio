@@ -2510,13 +2510,13 @@ class Loop(Base):
             s.pause(); self.assertRaises(ValueError, choose, "yes"); choose(True)
             self.assertTrue(trio.Study(self.d).option("alone")); self.assertTrue(page.research()["cleaning"]["alone"])
             path = str(self.d); pick = lambda: trio.idle.next_(trio, [path], None, {}, only=True)["path"]
-            limits = {a: {"tried": time.time() + 500, "at": time.time(), "rows": [{"name": "Week", "left": 6 if a == "gpt" else 1, "resets": None}]} for a in trio.AIS}
-            trio.write_json(trio.home() / "limits.json", limits); self.plan(dict.fromkeys(trio.AIS, 5))
+            limits = {a: {"tried": time.time() + 500, "at": time.time(), "rows": [{"name": "Week", "left": 31 if a == "gpt" else 1, "resets": None}]} for a in trio.AIS}
+            trio.write_json(trio.home() / "limits.json", limits); self.plan(dict.fromkeys(trio.AIS, 30))
             self.assertEqual(pick(), path)
             with open(trio.home() / "repairs.lock", "a") as lock:
                 self.assertTrue(trio.hold(lock)); self.assertIsNone(pick()); self.alone(); self.assertFalse(trio.clean.read(s.meta)["runs"])
-            self.plan(dict.fromkeys(trio.AIS, 7)); self.assertIsNone(pick()); read = len(self.calls()); self.alone(); self.assertEqual(len(self.calls()), read)
-            self.plan(dict.fromkeys(trio.AIS, 5)); self.alone(); self.assertEqual(page.research()["cleaning"]["waiting"], 1); self.assertIsNone(pick())
+            self.plan(dict.fromkeys(trio.AIS, 32)); self.assertIsNone(pick()); read = len(self.calls()); self.alone(); self.assertEqual(len(self.calls()), read)
+            self.plan(dict.fromkeys(trio.AIS, 30)); self.alone(); self.assertEqual(page.research()["cleaning"]["waiting"], 1); self.assertIsNone(pick())
             with mock.patch.object(page, "start") as start:
                 page.do({"do": "check-repairs"}); self.assertEqual(start.call_args.args[1:], ("clean", "--check"))
             s.pause(False); self.assertFalse(trio.later.enabled(s)); choose(False); self.assertFalse(s.option("alone"))
@@ -2536,6 +2536,9 @@ class Loop(Base):
             self.assertEqual(len(self.calls()), read)
             # Enough at the start, then a limit reported by the tool in the middle.
             week["left"] = 20
+            trio.readings(["gpt"], 0)
+            self.assertIsNone(pick())
+            week["left"] = 30
             trio.readings(["gpt"], 0)
             self.assertEqual(pick(), path)
             week["left"] = 0
@@ -4014,7 +4017,7 @@ class Many(Web):
         self.assertEqual([x.split()[0] for x in writes], ["in", "in", "out"])
         self.assertNotEqual(writes[0].split()[-1], writes[1].split()[-1])
         (self.ctl / "slow").touch(); self.req("POST", "/do", {"do": "approve", "id": "r1-pilot", "study": self.ids["b"]}); self.until(lambda: self.one("b")["working"])
-        self.assertEqual(self.req("POST", "/do", {"do": "stop-job", "id": "r1-pilot", "study": self.ids["b"]})[0], 200); self.until(lambda: self.one("b")["needs"]); self.assertFalse((self.ds[1] / "results").exists()); (self.ctl / "slow").unlink()
+        self.assertEqual(self.req("POST", "/do", {"do": "stop-job", "id": "r1-pilot", "study": self.ids["b"], "status": "running", "attempt": self.one("b")["live"][0]["attempt"]})[0], 200); self.until(lambda: self.one("b")["needs"]); self.assertFalse((self.ds[1] / "results").exists()); (self.ctl / "slow").unlink()
 
     def test_many_card_in_use_by_someone_else(self):
         self.two_jobs(); (self.ctl / "card").write_text("18200, 97\n"); look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); self.req("POST", "/do", {"do": "approve", "id": "r1-pilot"})
@@ -4218,7 +4221,7 @@ class Many(Web):
     def test_many_night_goes_on_without_busywork(self):
         self.fast(); self.plan({"claude": 0, "gpt": 0, "gemini": 0}); self.assertEqual(self.go(self.d, "run", "--rounds", "1").wait(60), 0); self.assertTrue(self.m.Study(self.d).waiting()); self.ctl.joinpath("dull").touch(); self.addCleanup(self.end)
         self.assertEqual(self.night(main="study"), 200); w = self.until(lambda: len(x := {k: v for k, v in self.home()["night"].get("why", {}).items() if "needs the result" in v}) == 2 and x, 60); self.assertEqual([(y["name"], y["round"]) for y in self.nlog() if y["round"]], [("b", 1)])  # then b waits for an experiment of its own; s = self.m.Study(self.d); self.assertIn("needs the result of the experiment r1-", s.stuck()); self.assertEqual(s.state["round"], 1)
-        s = self.m.Study(self.d); self.assertIn("needs the result of the experiment r1-pilot", s.stuck()); s.tell("go on anyway", "all"); self.assertEqual(self.m.Study(self.d).stuck(), "")  # an answer frees it
+        s = self.m.Study(self.d); self.assertIn("needs the result of the experiment r1-pilot", s.stuck()); s.tell("Another note", "all"); self.assertIn("needs the result", self.m.Study(self.d).stuck())
 
     def test_many_night_choices(self):
         m, d = self.m, str(self.d); N = m.Night(); far = time.time() + 86400; put = lambda **x: m.write_json(m.home() / "night.json", {"on": True, "since": 0, "until": far, "studies": [d, str(self.ds[1])], "low": "without", "keep": {}} | x); put()

@@ -67,8 +67,10 @@ blocks. The report keeps the rest, with how it was tried. Trio never opens or cl
 
 ## Experiments
 
-If a step needs an experiment, the AIs write a script for it. You read it and approve
-or decline it. Trio runs the exact version the auditors checked and keeps its log.
+If a step needs an experiment, the AIs write a script for it. By default, you read it and
+approve or decline it. In a study marked **Automatic tests**, a round can start a test
+without asking. A retry still needs your approval.
+Trio runs the exact version the auditors checked and keeps its log.
 The page says who passed it, who blocked it and whether you accepted the round with open notes.
 It reads the original request even for an old round. If the record is missing or unreadable,
 Trio refuses approval. If the request changes while you read it, Trio asks you to read it again.
@@ -117,8 +119,7 @@ A round can also try out one question before anybody builds a whole test for it.
 test takes at most 60 minutes, runs only in the protected area and is checked by one other AI. That auditor blocks
 only for harm or lost data, a bug that would make the result wrong or unreadable, or a limit that it exceeds. Everything
 else goes to the known faults, and there is one repair at most. Trio decides by itself what may count as a first look,
-and if the auditor doubts it, the full rule holds. The page marks it "First look, not proof". It still needs your approval
-to run. After three first looks at the same gap, the AIs have to fix the plan, change the question or drop the claim.
+and if the auditor doubts it, the full rule holds. The page marks it "First look, not proof". It follows the study’s usual rule for starting tests. After three first looks at the same gap, the AIs have to fix the plan, change the question or drop the claim.
 
 ### When replies have to be read
 
@@ -170,6 +171,7 @@ studies work at the same time, so that rounds do not crowd it out. The code is i
 
 This is off by default. Switch it on for a paused study and press
 **Clean up this list**, or let GPT use a free place while studies run by themselves.
+GPT needs at least the weekly minimum for clean-up (30% by default) and must stay above your reserve.
 GPT can repair up to eight faults in one step when they name separate files. Trio checks the actual
 changed paths and tries the repairs individually if it cannot separate them. Repairs sharing a file
 get separate checks. Each repair stays on `repairs-to-check` in the study's own repository. Even a fault GPT says is gone
@@ -227,7 +229,7 @@ stops other programs. An experiment's results go into its study before its next 
 You keep a part of each week for yourself, 20% unless you change it. Trio also waits if a round usually
 takes more than is left of a 5-hour limit. When an AI is low, "Needs you" asks: leave it out of this round,
 use it for this round, or let all studies and the scout use that limit down to 1%. Home shows when such an
-exception ends and lets you take it back. It lasts until the reset, or five hours if the reset time is unknown.
+exception ends and lets you take it back. It ends when Trio sees a reset. If the time is unknown, it lasts at most five hours.
 At 1% or less of either limit, Trio waits. The one exception is a [Claude credit](claude-credit.md) while only
 Claude's five hours are used up.
 
@@ -245,22 +247,24 @@ Use **Make main** on its card or **Make this the main study** on its page. Runni
 The others may work while the main study waits for a test or for you. When it finishes its last stage,
 automatic rounds stop and Trio asks what comes next.
 **Pause automatic starts** leaves current rounds to finish. **Stop all** also asks rounds to
-stop after their current step. You decide separately whether to stop a running experiment.
+stop after their current step. You decide separately for each test whether to stop it or take back an approval while it waits.
 
 ### Shares
 
 If you choose shares instead of equal turns, the study that is furthest below its share works next, counted by the time the AIs worked in the last seven days.
+A share of 0% puts a study last in line for regular turns. Pause it to stop new rounds.
 
 ### While I'm away
 
 While I'm away starts rounds one after another until a time that you choose, also after each reset.
+You can include a paused study just for this plan. It stays paused until you start the plan and pauses again when it ends.
 You choose the studies, how far each AI may be used, and what happens when one gets that
 low. They work in the way that you set on the page of all studies. The main study gets the next round whenever it can use one. The others work when it waits for you,
 or for an experiment that takes longer than a round. Your saved limits hold again afterwards. Home shows how much
 you keep while away and until when. If you change your usual share meanwhile, it counts once you are back. It says
 why each study waits, and ends with a short report. You can close the window at any time: a running plan goes on, a line on the page
-opens it again, and a report that you closed stays there under "Last report". It keeps the PC awake while it runs, never approves an
-experiment and never uses a free reset. A study that needs an experiment's result first stops there.
+opens it again, and a report that you closed stays there under "Last report". It keeps the PC awake and never uses a free reset.
+Only studies marked **Automatic tests** can run new tests without asking. A study that needs an experiment's result first stops there.
 If you end time away early, rounds keep going when automatic starts are on for the day.
 Otherwise the rounds from this plan stop after their current step.
 If you allow it, two to six studies work at the same time while every AI has clearly enough left for all of them.
@@ -305,7 +309,7 @@ Use `trio.py reopen STUDY` to reopen it.
 ### Run 1 round
 
 In one round they agree on one step, do it, and check it. "Rounds in a row" in Settings is the
-number of rounds before it stops by itself. Experiments still wait for your approval. If another study
+number of rounds before it stops by itself. Check for **Automatic tests** before starting. If another study
 has the turn, this one waits in line.
 
 ### Who works
@@ -382,6 +386,7 @@ from them, also one that you made by hand. "Earlier ideas" shows what became of 
   Before running work is stopped, a window asks, and the safe answer has the focus.
 - **"Needs you"** comes to the top when an experiment, a question or a round that was set aside
   waits for you.
+- **Answer** opens the question with a place to reply. A separate message leaves the question open.
 - **Tell them something** opens the message box, which nudges one or all of them at any time. An AI in the
   middle of a step is stopped, reads your message and carries on. The page says who has read it.
 - **The links at the bottom** open the conversation and scores, a map of the claims, the experiments

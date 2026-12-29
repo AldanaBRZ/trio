@@ -5,6 +5,7 @@
     python3 trio.py pitch ~/my-study                     # let them propose questions
     python3 trio.py run ~/my-study --rounds 3
     python3 trio.py say ~/my-study "message" [--to claude]
+    python3 trio.py say ~/my-study "reply" --answer ID    # use the ID printed with the question
     python3 trio.py off ~/my-study claude                # and: on
     python3 trio.py jobs ~/my-study                      # experiments that wait for you
     python3 trio.py approve ~/my-study JOB

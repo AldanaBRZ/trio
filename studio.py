@@ -316,8 +316,14 @@ class Studio:
                     except (KeyError, OSError, TypeError, ValueError):
                         self.problem = "Could not reopen the film plan. Your saved work is still there."
                 return
-            if "draft" in old:  # it costs nothing, and what is made already is used again
-                self.start(film, draft=old["draft"])
+            if "draft" in old:
+                source = old.get("source", film)  # older drafts kept only the version
+                if (not isinstance(source, dict) or source.get("id") != old["id"]
+                        or source.get("version") != old.get("version") or not source.get("cut")):
+                    self.problem = "The original film for this draft is missing. Check the film before starting a new draft."
+                    self.kept.unlink(missing_ok=True)
+                    return
+                self.start(source, draft=old["draft"])
                 return
             if "make" in old:  # nothing is ever sent a second time by itself
                 for x in old["make"]["orders"][old["make"]["at"]:]:
@@ -401,7 +407,7 @@ class Studio:
             return {"films": sorted(items, key=lambda x: x["updated"], reverse=True), "projects": shelf,
                     **({"loop": True} if self.loop else {}),
                     "order": [f["id"] for f in sorted(items, key=lambda f: in_order(f["title"]))],
-                    "active": self.active | self.bar() | {"for": self.seen[1].get("working", []) if self.active["waiting"] else []} if self.active else None, "unreadable": broken,
+                    "active": {k: v for k, v in self.active.items() if k != "source"} | self.bar() | {"for": self.seen[1].get("working", []) if self.active["waiting"] else []} if self.active else None, "unreadable": broken,
                     "problem": self.problem or lost,
                     "models": {a: m["model"] for a, m in self.models().items()},
                     "google": self.google.state(),
@@ -412,8 +418,11 @@ class Studio:
     def front(self):
         """Studio's card on Trio's first page: the newest film, what is made now, and what happened last."""
         now, latest, films = self.get({}), [], []
+        busy = now["active"]
         with self.guard:
-            for f in now["films"][:12]:
+            for i, f in enumerate(now["films"]):
+                if i >= 12 and (not busy or f["id"] != busy["id"]):
+                    continue
                 try:
                     folder = self.folder(f["id"])
                     film, made = read(folder / "film.json"), [x for x in self.media(folder) if x["state"] == "done"]
@@ -428,14 +437,13 @@ class Studio:
                     n = sum(max(same) - t < 3600 for t in same)
                     latest.append(here | {"when": max(same), "text": f"{n} {makes if n == 1 or makes == 'music' else makes + 's'} made."})
                 latest += [here | {"when": max(plans), "text": "The AIs have handed in their plans."}] if plans else []
-        busy = now["active"]
-        at = next((x for x in films if busy and x[0]["id"] == busy["id"]), films[0] if films else None)
+        at = next((x for x in films if x[0]["id"] == busy["id"]), None) if busy else next(iter(films), None)
         film = None
         if at:
             f, whole, made = at
-            film = {"at": f["id"], "name": f["title"] or "New film", "seconds": f["seconds"], "shots": len((whole.get("cut") or {}).get("shots") or []),
+            film = {"at": f["id"], "name": (busy["title"] if busy else f["title"]) or "New film", "seconds": f["seconds"], "shots": len((whole.get("cut") or {}).get("shots") or []),
                     "when": f["updated"], "pictures": [x["id"] for x in made if x["makes"] == "picture"][:2]}
-        kind = "A film waits" if busy and busy["waiting"] else "Making a draft film" if busy and "draft" in busy else \
+        kind = "Paid Google order" if busy and busy.get("paid") else "A film waits" if busy and busy["waiting"] else "Making a draft film" if busy and "draft" in busy else \
             "Making pictures or sounds" if busy and "make" in busy else "Planning a film" if busy else ""
         n = len(now["films"])
         shelf, whose, rows = sum(bool(p["id"]) for p in now["projects"]), {f["id"]: f["project"] for f in now["films"]}, []
@@ -446,7 +454,8 @@ class Studio:
         if rows and not busy:
             film = None  # the projects say it
         return {"says": kind or (f"{n} {'film' if n == 1 else 'films'}" if n else "No film yet") + (f" in {shelf} {'project' if shelf == 1 else 'projects'}" if shelf else ""), "rows": rows, "film": film,
-                "bar": busy and {"at": busy["id"], "round": busy["round"], "step": busy["step"]} | {k: v for k, v in busy.get("bar", {}).items() if k != "step"} | (
+                "bar": busy and {"at": busy["id"], "title": busy["title"] or "New film", "paid": bool(busy.get("paid")),
+                                 "round": busy["round"], "step": busy["step"]} | {k: v for k, v in busy.get("bar", {}).items() if k != "step"} | (
                     {"number": busy["bar"]["step"]} if "bar" in busy else {}),
                 "idle": "" if film or rows else "Start with an idea for a short film.", "at": film["at"] if film and not rows else "", "new": {"text": "New film", "at": "new", "go": ""},
                 "needs": [{"who": "Studio", "text": now["problem"], "at": "", "go": "", "button": "Open"}] if now["problem"] else [], "latest": latest,
@@ -734,6 +743,10 @@ class Studio:
         self.problem = ""
         self.active = {"id": ident, "round": run, "step": "Starting" if draft else "Checking plan reserves", "title": film["title"],
                        "waiting": when == "wait", "version": film["version"]} | ({"make": make} if make else {"draft": draft} if draft else {})
+        if draft:
+            self.active["source"] = film  # the editor may save another version during a draft
+        if make and any("paid" in order for order in make["orders"]):
+            self.active["paid"] = True
         self.seen = (0, {})
         write(self.kept, self.active)
         self.thread = threading.Thread(target=self.local if draft or make and MAKERS[make["orders"][0]["maker"]].RUNS == "pc" else self.maker if make else self.worker, args=(film, run, when), daemon=True)
