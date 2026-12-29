@@ -26,6 +26,7 @@ planner = (() => {
   const handover=()=>record && !dirty && !state.active && ["your turn","done"].includes(record.status);
   const canKeep=()=>record?.status==="limit" && record.watches.length && !dirty && !state.active;
   const mine=()=>state.active?.loop && state.active.id===saved?.id ? state.active : null;
+  const owns=()=>view==="film" && current==="brief" && !!mine();
   const resume=()=>record && !dirty && record.film_version===saved?.version && ["paused","stopped","limit","ready to make"].includes(record.status);
   const author=a=>names[record.authors[a]]||a;
   const piece=k=>{
@@ -366,7 +367,6 @@ planner = (() => {
   }
   function activity(){
     const job=mine(), d=record;
-    $("active").hidden=!state.active || !!job && current==="brief" && view==="film";
     $("loopNow").hidden=!d && !job || !!handover();
     $("loopActions").hidden=!job || !["working","paused"].includes(d?.status);
     $("pausePlan").hidden=d?.status!=="working";
@@ -524,7 +524,7 @@ planner = (() => {
   $("loopCuts").onchange=()=>{
     selectedFilm=$("loopCuts").value;result();
   };
-  return {open,activity,controls:buttons,get wasRunning(){return wasRunning;},async refresh(){
+  return {open,activity,owns,controls:buttons,get wasRunning(){return wasRunning;},async refresh(){
     const ended=wasRunning && !mine();
     wasRunning=!!mine();activity();
     if(view==="film" && saved && (wasRunning || ended || loading || record?.status==="working"))await load();

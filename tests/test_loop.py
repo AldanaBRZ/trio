@@ -325,6 +325,26 @@ class Worker(unittest.TestCase):
             self.s.get(dict(id=self.ident, loop="../plan"))
         self.assertFalse(self.calls)
 
+    def test_failed_start_releases_its_plan(self):
+        with patch.object(threading.Thread, "start", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            self.start()
+        self.assertFalse(self.s.kept.exists())
+        self.s.do(dict(do="save", id=self.ident, version=1, film=self.p))
+        self.start(version=2)
+        self.assertEqual(self.result()["status"], "ready to make")
+
+    def test_failed_start_keeps_replacement_and_restart(self):
+        def replace():
+            studio.write(self.s.kept, studio.read(self.s.kept))
+            raise RuntimeError
+        with patch.object(threading.Thread, "start", side_effect=replace), self.assertRaises(RuntimeError):
+            self.start()
+        job = studio.read(self.s.kept)
+        with patch.object(threading.Thread, "start", side_effect=RuntimeError):
+            self.s.resume()
+        self.assertEqual(studio.read(self.s.kept), job)
+        self.assertFalse(self.calls)
+
     def test_line_guard_and_budget_at_every_turn(self):
         folder = self.s.folder(self.ident)
         old = {p: p.read_bytes() for p in folder.iterdir()}

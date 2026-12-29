@@ -2,6 +2,7 @@
 All generation goes through Studio. Only local analysis uses the draft FFmpeg helper.
 """
 import fcntl
+import os
 from pathlib import Path
 import re
 import secrets
@@ -234,14 +235,16 @@ class FilmLoop:
         if not restart:
             write(self.path(ident, d["run"]), d)
             write(s.kept, active)
-        owner = s.kept.open("r")
+            created = s.kept.lstat()
+        owner = None
         try:
-            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            owner.close()
-            return
-        self.data = d
-        try:
+            owner = s.kept.open("r")
+            try:
+                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                owner.close()
+                return
+            self.data = d
             if d["requests"] and d["requests"][-1]["state"] == "pending":
                 loop.finish(d, unknown=True)
             if restart and d.get("since") and d["status"] == "working":
@@ -263,8 +266,13 @@ class FilmLoop:
             s.thread = threading.Thread(target=self.worker, args=(owner,), daemon=True)
             s.thread.start()
         except BaseException:
-            owner.close()
+            if owner:
+                owner.close()
             s.active = s.thread = self.data = None
+            if not restart and s.kept.is_file():
+                current = s.kept.lstat()
+                if os.path.samestat(created, current) and created.st_mtime_ns == current.st_mtime_ns:
+                    s.kept.unlink()
             raise
         return {"round": d["run"]}
 

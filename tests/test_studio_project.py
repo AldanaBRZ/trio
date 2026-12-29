@@ -213,6 +213,19 @@ class Projects(unittest.TestCase):
         self.assertEqual(m["plan"]["films"][0]["title"], self.p["title"])
         self.assertEqual(self.send(kind="question", message="b"*16)["answer"], words)
 
+    def test_restore_changed_plan_keeps_waiting_parent(self):
+        parent = self.send()
+        def aside(ai, field, poll):
+            if field == "criticism":
+                self.s.do(dict(do="project-later", id=self.pid, message=parent["id"]))
+        self.on_ask = aside
+        child = self.send(do="project-change", parent=parent["id"], message="b"*16)
+        self.s.do(dict(do="project-later", id=self.pid, message=child["id"]))
+        for m in (parent, child):
+            self.s.do(dict(do="project-restore", id=self.pid, message=m["id"], digest=m["digest"]))
+        self.assertEqual([m["state"] for m in self.get()["messages"]], ["plan", "plan"])
+        self.assertFalse(self.s.active or self.calls)
+
     def test_restore_checks_plan_film_team_and_prices_without_starting(self):
         m = self.send()
         later = dict(do="project-later", id=self.pid, message=m["id"])
@@ -599,6 +612,32 @@ class Projects(unittest.TestCase):
         self.assertFalse(self.s.kept.exists() or self.calls)
         self.s.do(dict(do="project-away", id=self.pid))
 
+    def test_busy_discussion_does_not_skip_other_messages(self):
+        pending = self.pending_film()
+        talk = dict(id="b"*16, text="What changed?", state="talking", calls=[dict(ai="gpt")])
+        studio.write(self.s.desk.path(self.pid), [talk, pending])
+        self.s = self.service(False)
+        with trio.workspace_lock(self.s.root / "discussion.lock"):
+            self.s.resume()
+            with self.assertRaisesRegex(ValueError, "still answering"):
+                self.s.do(self.msg | dict(message="c"*16))
+        current, plan = self.s.desk.history(self.pid)
+        self.assertEqual(current, talk)
+        self.assertEqual(plan["state"], "interrupted")
+        self.assertFalse(self.s.problem or self.s.desk.thread)
+
+    def test_abandoned_film_pauses_for_manual_resume(self):
+        self.pending_film()
+        job = studio.read(self.s.kept)
+        self.service(False).resume()
+        d = self.s.loop.load(self.ident, job["round"])
+        self.assertEqual(d["status"], "paused")
+        self.assertTrue(d["reason"])
+        self.assertFalse(self.s.kept.exists() or self.calls)
+        self.s.do(self.q | dict(do="loop-resume", round=job["round"]))
+        self.assertEqual(self.wait()["state"], "interrupted")
+        self.assertEqual(len(self.joins), 1)
+
     def test_restart_after_edit_releases_plan(self):
         self.pending_film()
         studio.write(self.s.folder(self.ident) / "film.json", self.p | dict(version=2))
@@ -645,11 +684,13 @@ class Projects(unittest.TestCase):
 
     def test_restart_exception_clears_loop_data(self):
         self.pending_film()
+        job = studio.read(self.s.kept)
         self.s = self.service()
         with patch.object(self.s.desk, "restarting", side_effect=ValueError("broken")):
             self.s.resume()
         self.assertIsNone(self.s.loop.data)
         self.assertIsNone(self.s.active)
+        self.assertEqual(self.s.loop.load(self.ident, job["round"])["status"], "paused")
 
     def test_stop_during_restart_and_no_guess_between_films(self):
         pending = self.pending_film()
@@ -719,6 +760,22 @@ class Projects(unittest.TestCase):
         result = self.wait()
         self.assertEqual(result["state"], "stopped")
         self.assertEqual(len(result["results"]), 1)
+
+    def stop_as_film_ends(self, status):
+        m, release = self.blocked_start()
+        self.s.loop.data["status"] = status
+        self.s.do(dict(do="project-stop", id=self.pid, message=m["id"]))
+        release.set()
+        result = self.wait()
+        self.assertEqual(result["state"], "stopped")
+        self.assertEqual([r["status"] for r in result["results"]], [status])
+        self.assertEqual(len(self.s.get({})["films"]), 1)
+
+    def test_stop_as_film_reaches_your_turn(self):
+        self.stop_as_film_ends("your turn")
+
+    def test_stop_as_film_reaches_limit(self):
+        self.stop_as_film_ends("limit")
 
     def test_stop_during_team_check_keeps_film_stopped(self):
         m, release = self.blocked_start()
@@ -799,15 +856,24 @@ Object.defineProperty(banner,"hidden",{set:value=>changes.push(value)});
 const active={id:"film",title:"First",round:"run",step:"Starting",batch:{project:here}};
 const d={active,google:{},models:{}};
 {
-  const request=async()=>d, shelf=()=>{}, list=()=>{}, controls=()=>{}, planner=null;
-  let state={}, requestNo=0, saved=null, lastDoing="", lastActive="", lastMake=null, lastDraft="";
+  const request=async()=>d, shelf=()=>{}, list=()=>{}, controls=()=>{};
+  let state={}, requestNo=0, saved=null, lastDoing="", lastActive="", lastMake=null, lastDraft="", planner=null;
 """ + page[page.index("function place("):page.index("function doingNow(")] +
             page[page.index("async function refresh("):page.index("function canLeave(")] + """
-  await refresh();
-  assert.ok(changes.length && changes.every(Boolean),JSON.stringify(changes));
-  active.batch.project="other";
-  await refresh();
-  assert.equal(changes.at(-1),false);
+  async function checkBanner(){
+    changes.length=0;active.batch.project=here;
+    await refresh();
+    assert.ok(changes.length && changes.every(Boolean),JSON.stringify(changes));
+    active.batch.project="other";
+    await refresh();
+    assert.equal(changes.at(-1),false);
+  }
+  await checkBanner();
+  const steps=[{},{}],current="brief",busy=false;
+  document.querySelector=()=>null;$("pitch").closest=()=>({});$("brief").after=()=>{};
+  active.loop=true;
+""" + (test_loop.ROOT / "studio_loop.js").read_text() + """
+  await checkBanner();
 }
 """)
 

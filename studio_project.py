@@ -129,11 +129,11 @@ class ProjectDesk:
         """Under both locks. A film can finish while another message is being written."""
         history = self.history(pid)
         i = next((i for i, old in enumerate(history) if old["id"] == m["id"]), len(history))
-        history[i:i+1] = [m]
-        if m["state"] == "plan" and m.get("parent"):
+        if m["state"] == "plan" and m.get("parent") and i < len(history) and history[i]["state"] == "talking":
             for old in history:
                 if old["id"] == m["parent"] and old["state"] == "plan":
                     old.update(state="changed")
+        history[i:i+1] = [m]
         write(self.path(pid), history)
 
     def checkpoint(self, pid, m):
@@ -294,7 +294,7 @@ class ProjectDesk:
         m.update(state="running", at=0, results=[])
         return self.next_film(pid, m)
 
-    def launch(self, pid, m):
+    def launch(self, pid, m, *, resuming=False):
         if self.current:
             raise ValueError("Wait for the project to answer first.")
         owner = (self.s.root / "discussion.lock").open("a")
@@ -302,6 +302,9 @@ class ProjectDesk:
             try:
                 fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if resuming:
+                    owner.close()
+                    return
                 raise ValueError("Another project is still answering.") from None
             self.store(pid, m)
             self.cancel.clear()
@@ -339,6 +342,15 @@ class ProjectDesk:
                 fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return True  # another Studio window owns this film
+            from studio_loop import FilmLoop
+            films = self.s.loop or FilmLoop(self.s)
+            try:
+                d = films.load(job["id"], job["round"])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                d = {}
+            if d.get("batch") == batch and d.get("status") == "working":
+                d.update(status="paused", reason="Could not reopen the film plan. Your saved work is still there.")
+                write(films.path(d["id"], d["run"]), d)
             path.unlink()  # only this plan's abandoned pointer
         return False
 
@@ -357,7 +369,7 @@ class ProjectDesk:
                             for row in live["calls"]:
                                 if "reply" not in row and "error" not in row:
                                     row["error"] = "Reply unknown. This request will not be sent again."
-                            self.launch(pid, live)
+                            self.launch(pid, live, resuming=True)
                         elif live["state"] in ("running", "stopping") and not self.still_running(pid, live):
                             live.update(state="interrupted", note="Studio could not resume this plan. Check the saved work and ask for a new plan.")
                             self.store(pid, live)
@@ -595,6 +607,6 @@ class ProjectDesk:
             raise ValueError("This plan is no longer running.")
         m.update(state="stopping")
         self.store(pid, m)
-        if self.s.loop.data["status"] == "stopped":
+        if self.s.loop.data["status"] in ("stopped", "your turn", "limit"):
             return {}
         return self.s.loop.control(dict(do="stop", id=active["id"], round=active["round"]))

@@ -360,6 +360,7 @@ function tab(step){
   if(step==="edit")updateDirection();
   if(step==="screen")$("ask").textContent=$("question").value || "What do you remember about the film?";
   if(step==="pitches")showRounds().catch(fail);
+  updateBanner();
   planner?.activity();
 }
 steps.forEach(x=>x.onclick=()=>tab(x.dataset.step));
@@ -769,7 +770,10 @@ const day=t=>new Date(t*1000).toDateString()===new Date().toDateString()?clock(t
 const many2=(n,w)=>n+" "+w+(n===1?"":"s");
 function place(v){
   if(view==="project" && v!=="project")projectPage.leave();
-  view=v;$("active").hidden=!state.active || projectPage.owns(state.active);$("shelf").hidden=v!=="shelf";$("inside").hidden=v!=="project";document.querySelector("main").hidden=v!=="film";$("new").hidden=v!=="film";}
+  view=v;updateBanner();$("shelf").hidden=v!=="shelf";$("inside").hidden=v!=="project";document.querySelector("main").hidden=v!=="film";$("new").hidden=v!=="film";}
+function updateBanner(){
+  $("active").hidden=!state.active || projectPage.owns(state.active) || !!planner?.owns();
+}
 function doingNow(films){const a=state.active;return a&&films.some(f=>f.id===a.id)?(a.waiting?"Waits: ":a.draft?"Making a draft film: ":a.make?"Making pictures or sounds: ":"Planning: ")+a.title+(a.bar&&!a.waiting?", ready at about "+clock(a.bar.end):""):"";}
 function card(name,lines,open,on){const b=button(name,open,"");for(const x of on.filter(Boolean))b.append(make("small",x,"on"));for(const x of lines)b.append(make("small",x));return b;}
 function homes(){
@@ -856,7 +860,7 @@ document.querySelectorAll(".import").forEach(b=>{b.onclick=()=>$("projectFile").
 async function refresh(){
   const n=++requestNo,d=await request();if(n!==requestNo)return;
   state=d;shelf();list();controls();if(view==="film")trioTitle(saved?"Studio, "+saved.title:"Studio");
-  $("active").hidden=!d.active || projectPage.owns(d.active);
+  updateBanner();
   $("status").textContent=d.problem||(d.unreadable?d.unreadable+" unavailable film(s) · Check local files":d.google.on?"Google tools cost extra per use.":"Your plans, this PC and optional paid tools");
   if(d.active){const w=d.active.why?null:d.active.waiting&&d.active.step!=="Stopping";
     if(d.active.why&&d.active.step!=="Stopping"){$("activity").textContent=d.active.title+" · Waits. "+d.active.why.why+(d.active.why.end?", until about "+clock(d.active.why.end):"")+".";$("stop").textContent="Stop waiting";}
