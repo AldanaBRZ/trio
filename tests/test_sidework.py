@@ -276,6 +276,23 @@ class Beside(unittest.TestCase):
         (d / "stat").write_text("btime 1000\n")
         return d
 
+    def test_round_and_beside_locks_account_for_their_own_children(self):
+        second = self.root / "Other"
+        trio.remember(second)
+        step = ["TRIO_STEP=gpt"]
+        proc = self.proc(p10=(1, ["python", "trio.py", "run", str(self.study)], []),
+                         p11=(10, ["helper"], []), p12=(11, ["worker"], step),
+                         p20=(1, ["python", "trio.py", "run", str(second)], []), p21=(20, ["worker"], step),
+                         p30=(1, ["runner"], []), p31=(30, ["worker"], step),
+                         p40=(1, ["python", "unknown.py"], []), p41=(40, ["worker"], step))
+        for f, pid in [(self.study/".trio/lock", 10), (second/".trio/lock", 20), (trio.home()/"beside/1-30.lock", 30)]:
+            f.parent.mkdir(parents=True)
+            lock = self.enterContext(f.open("w"))
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock.write(str(pid))
+            lock.flush()
+        self.assertEqual([x["by"] for x in sidework.unknown(trio, proc)], ["unknown.py"])
+
     def test_what_trio_does_not_know(self):
         trio_py = str(ROOT / "trio.py")
         d = self.proc(p10=(1, ["python3", trio_py, "run", "x"], []), p11=(10, ["bwrap", "codex"], ["TRIO_STEP=gpt", "KEY=secret"]), p12=(11, ["codex"], ["TRIO_STEP=gpt"]),

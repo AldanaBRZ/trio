@@ -16,6 +16,9 @@ from children import environment
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "pc"
 TOOLS = {"comfyui": "ComfyUI", "chatterbox": "Chatterbox", "kokoro": "Kokoro", "whisper": "faster-whisper", "acestep": "ACE-Step", "blender": "Blender", "remotion": "Remotion"}
+PURPOSE = {"comfyui": "Makes pictures and clips.", "chatterbox": "Makes voices.", "kokoro": "Makes voices.",
+           "whisper": "Times the subtitles.", "acestep": "Makes music.", "blender": "Draws scenes in 3D.",
+           "remotion": "Draws moving titles and diagrams."}
 SIZE = {"16:9": (1280, 720), "9:16": (720, 1280), "1:1": (1024, 1024)}
 SMALL = {"16:9": (960, 544), "9:16": (544, 960), "1:1": (704, 704)}
 LABEL = re.compile(r"(?m)^\s*(EN|ES|English|Inglés|Spanish|Español)\s*[—–:-]\s*")

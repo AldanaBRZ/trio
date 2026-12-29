@@ -6,8 +6,8 @@ join() puts everything together with FFmpeg.
 """
 import json
 import re
-import shutil
 import subprocess
+import media
 from children import environment
 
 from makers import MAKERS, pc
@@ -130,7 +130,7 @@ def stamp(t):
 
 def ffmpeg(args, folder, check, limit=900):
     """FFmpeg works in the film's own temporary folder and gets only names from there."""
-    exe = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
+    exe = media.ffmpeg()
     if not exe:
         raise ValueError("FFmpeg was not found on this computer, so nothing could be joined.")
     with open(folder / "ffmpeg.txt", "wb") as log:

@@ -342,13 +342,26 @@
 [data-space=home] #welcomeText{padding:18px 0;max-width:100%;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center}
 [data-space=home] #greeting{font-size:clamp(25px,2.5vw,36px);margin:0}
 [data-space=home] #welcome::after{display:none}
-[data-space=home] #needs.clear{background:var(--card);border-color:var(--line)}
+[data-space=home] #needs.clear{background:none;border:0;box-shadow:none;padding:0}
+[data-space=home] #needs.clear h2::before{display:none}
 [data-space=home] #needs.clear h2{font:600 16px/1.5 var(--sans);letter-spacing:normal;color:var(--ink)}
 [data-space=home] #dashboard{grid-template-columns:minmax(0,1fr);gap:18px}
 #dashboard :is(.mode[data-mode],#allowances,#pc){grid-area:auto;order:0}
-#dashboard #left{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:8px 26px}
-#dashboard #left .lim:has(small:not(:empty)){grid-template-columns:62px minmax(0,1fr) auto}
-#dashboard #left .lim small{grid-column:2/-1;text-align:left;overflow-wrap:anywhere}
+#dashboard #left .card{display:grid;grid-template-columns:minmax(255px,26%) minmax(0,1fr);align-items:center;gap:4px 24px}
+#dashboard #left .name{margin:0}
+#dashboard #left .week{display:grid;grid-template-columns:minmax(70px,1fr) auto;gap:14px;align-items:center;font-size:14px}
+#dashboard #left .card>:nth-child(n+3){grid-column:2}
+@media(max-width:870px){
+  #dashboard #left .card{grid-template-columns:minmax(0,1fr)}
+  #dashboard #left .card>:nth-child(n+3){grid-column:1}
+  :root[data-space=home] body>header{display:grid;grid-template-columns:1fr auto auto auto;gap:7px clamp(4px,2vw,14px)}
+  [data-space=home] #workspaces{grid-column:1/-1;grid-row:2;justify-content:space-evenly;margin:0}
+}
+@media(max-width:460px){
+  [data-space=home] #themeLabel,[data-space=home] #away svg{display:none}
+  [data-space=home] #themePicker{padding-inline:0}
+  #dashboard #left .week{grid-template-columns:1fr;gap:5px}
+}
 #faults{display:flex;flex-wrap:wrap;gap:8px 25px;margin-top:12px}
 #faults strong{font:600 1.15em var(--sans)}
 #nightLog summary,.studyRows>details>summary{cursor:pointer;overflow-wrap:anywhere}
@@ -364,7 +377,6 @@
 .overviewTable tbody tr:focus-within,.overviewTable tbody tr:hover{background:color-mix(in srgb,var(--signal) 4%,transparent)}
 .overviewTable tbody th>b{font-size:16px}
 .overviewTable small{display:block;color:var(--dim);margin-top:4px;font-size:14px;line-height:1.42}
-.overviewTable .studyQuestion{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .overviewTable strong{color:var(--ink)}
 .studyTable thead th:first-child{width:25%}
 .studyTable thead th:nth-child(3){width:27%}

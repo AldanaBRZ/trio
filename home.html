@@ -53,7 +53,7 @@ body.loading>:not(#loading):not(#alert){display:none!important}
     <div id="studies" class="studyRows"></div>
   </section>
   <section id="allowances" class="card" aria-labelledby="lefthead">
-    <div class="row"><h2 id="lefthead">AI limits</h2><small>Remaining <span id="read"></span></small></div>
+    <h2 id="lefthead">AI limits</h2>
     <div id="left"></div>
   </section>
   <section class="card"><h2>Known faults across all studies</h2><div id="faults"></div></section>
@@ -197,20 +197,24 @@ function plan(x) {
     b.onclick = () => act("/do", {do: "revoke", ai: e.ai, row: e.row});
     return el("p", null, "", e.text, " ", b);
   });
-  const rows = x.rows.map(r => {
-    const i = el("i"), u = x.keep > 0 && r.name === "Week" && el("u"), bar = el("span", null, "bar", i, u);
-    i.style.width = r.left + "%"; bar.setAttribute("aria-hidden", "true");
+  const rows = x.rows.concat((x.previous || []).map(r => ({...r, old:true})));
+  const week = rows.find(r => r.name === "Week"), five = rows.find(r => r.name === "5 hours" && r.left < 30);
+  const amount = r => {
+    const reset = typeof r.resets === "string" ? r.resets : r.resets ?
+      new Date(r.resets*1000).toLocaleDateString("en-GB",{weekday:"long"}) + " " + clock(r.resets) : "";
+    const read = r.read || x.read;
+    return (r.old ? "Old · " : "") + r.left + (r === week ? "% of the week left" : "% of 5 hours left") +
+      (reset ? ", renews " + reset : "") + (read ? ", read at " + when(read) : "");
+  };
+  let line = el("small", "No weekly reading yet.");
+  if (week) {
+    const i = el("i"), u = x.keep > 0 && el("u"), bar = el("span", null, "bar", i, u);
+    i.style.width = week.left + "%"; bar.setAttribute("aria-hidden", "true");
     if (u) { u.style.left = `min(${x.keep}%, 100% - 2px)`; u.title = "What you keep"; }
-    const renewal = typeof r.resets === "string" ? r.resets : r.resets ? trioTables.time(r.resets) : "not known";
-    return el("div", null, "lim" + (r.left < Math.max(20, u ? x.keep : 0) ? " low" : ""),
-      el("span", r.name), bar, el("b", r.left + "%"), el("small", "Renews · " + renewal));
-  });
-  const missing = ["Week","5 hours"].filter(name => !x.rows.some(r => r.name === name));
+    line = el("div", null, "week", bar, el("span", amount(week)));
+  }
   return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine),
-    away, ...exceptions, x.warning && el("p", x.warning, "dim"), ...rows,
-    ...missing.map(name => el("p", name + " · not known", "dim")),
-    ...(x.previous || []).map(r => el("p", `Old · ${r.name} ${r.left}% left · read at ${clock(r.read)}`, "dim")),
-    x.renewed && el("small", "The weekly amount rose early on " + trioTables.time(x.renewed) + ". The cause is not known."),
+    line, five && el("small", amount(five)), away, ...exceptions, x.warning && el("p", x.warning, "dim"),
     x.credit && el("p", x.credit, "dim"));
 }
 function needButton(x) {
@@ -222,10 +226,11 @@ function needButton(x) {
 function headline(d) {
   if (d.needs.length) return "Needs you";
   if (d.tables.warnings.length) return "Some requests could not be checked.";
-  const next = d.tables.queue.flatMap(w => w.ask).filter(x => x.from > Date.now()/1000 && !x.after)
-    .sort((a,b) => a.from - b.from)[0];
-  return "Nothing needs you right now." + (next ?
-    " Your yes is needed before " + next.name + " · " + next.what + " (planned for " + trioTables.time(next.from) + ")." : "");
+  const plans = d.tables.queue.flatMap(w => w.ask).filter(x => !x.after && !x.follows);
+  const next = plans.filter(x => x.from > Date.now()/1000).sort((a,b) => a.from - b.from)[0] ||
+    plans.filter(x => !x.from && x.order != null).sort((a,b) => a.order - b.order)[0];
+  const time = next?.from ? ", expected about " + when(next.from) : next?.when ? ", " + next.when : "";
+  return "Nothing needs you right now." + (next ? " Next: a yes for “" + next.what + "” in " + next.name + time + "." : "");
 }
 function draw1() {
   const d = last, data = d.tables, needs = d.needs.filter(x => !x.fault);
@@ -244,8 +249,7 @@ function draw1() {
   trioTables.studies($("studies"), data, r => { location.href = "/studies#" + r.id; });
   const modes = d.modes.filter(c => c.key !== "research");
   draw("modes", modes.map(c => ({...c, bar: c.bar && [c.bar.at, c.bar.round]})), () => modes.map(mode)); progress(d);
-  if (!editing || !$("left").querySelector("input")) draw("left", [d.left.map(x => ({...x, read: 0})), editing], () => d.left.map(plan));
-  const read = d.left.map(x => x.read).filter(Boolean), m = read.length ? Math.floor((Date.now() / 1000 - Math.min(...read)) / 60) : null, t = m === null ? "" : m < 1 ? "read just now" : `read ${m} min ago`; if ($("read").textContent !== t) $("read").textContent = t;
+  if (!editing || !$("left").querySelector("input")) draw("left", [d.left, editing], () => d.left.map(plan));
   const counts = data.faults, history = data.history;
   draw("faults", [counts, data.warnings], () => [
     data.warnings.length && el("small", "Some records may be missing."),
@@ -256,7 +260,9 @@ function draw1() {
     !history.items.length && el("p", "No finished work recorded.")]);
   const p = d.pc, local = p.tools.filter(x => !x.plan), gone = local.filter(x => !x.ready), plans = p.tools.filter(x => x.plan).map(x => x.name);
   draw("pc", p.tools, () => { const dl = el("dl"), row = (a, b) => dl.append(el("dt", a), el("dd", b));
-    if (local.length) row("Film tools", gone.length ? `${local.length - gone.length} ready. Missing: ${gone.map(x => x.name).join(", ")}` : `All ${local.length} ready`); if (plans.length) row("On your plans", plans.join(", ")); return [el("h2", "Your PC"), dl]; });
+    if (local.length) row("Film tools", gone.length ? `${local.length - gone.length} of ${local.length} ready` : `All ${local.length} ready`);
+    for (const x of gone) row(x.name + " missing", x.help);
+    if (plans.length) row("On your plans", plans.join(", ")); return [el("h2", "Your PC"), dl]; });
   $("update").hidden = !d.update;
 }
 let revision = 0;

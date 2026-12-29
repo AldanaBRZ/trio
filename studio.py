@@ -466,7 +466,9 @@ class Studio:
                     {"number": busy["bar"]["step"]} if "bar" in busy else {}),
                 "idle": "" if film or rows else "Start with an idea for a short film.", "at": film["at"] if film and not rows else "", "new": {"text": "New film", "at": "new", "go": ""},
                 "needs": [{"who": "Studio", "text": now["problem"], "at": "", "go": "", "button": "Open"}] if now["problem"] else [], "latest": latest,
-                "tools": [{"name": name, "ready": self.has(t)} for t, name in pc.TOOLS.items()] + [{"name": "FFmpeg", "ready": bool(shutil.which("ffmpeg") or shutil.which("ffmpeg.exe"))}]
+                "tools": [{"name": name, "ready": self.has(t), "help": pc.PURPOSE[t] + " See the Studio setup guide to install it or check its folder."}
+                          for t, name in pc.TOOLS.items()] + [{"name": "FFmpeg", "ready": bool(media.ffmpeg(self.places().get("remotion"))),
+                          "help": "Joins the film and adjusts the sound. Install FFmpeg for Linux or Windows, or check the Remotion installation."}]
                 + [{"name": f"{m.NAME} {m.MAKES}s", "ready": True, "plan": m.AI} for m in MAKERS.values() if m.AI and m.MAKES != "scene"]}
 
     def media(self, folder, *, include_loop=False):

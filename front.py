@@ -165,22 +165,30 @@ def research(look, names, now=None):
             "latest": [{"when": e["at"], "who": s["name"], "text": e["text"], "at": s["id"], "go": ""} for s in here for e in s["events"]]}
 
 
-def left(look, plans, names, credit=None):
+def left(look, plans, names, credit=None, saved=None):
     """What is left of each plan. Only the one that runs out first says for how many rounds it is enough."""
     fable, cost = any(s.get("fable") for s in look["studies"]), look["work"]["cost"]
     out = []
     for a in names:
         x = look["limits"][a]["now"] or {}
         rows, previous = [], []
-        for r in x.get("rows") or []:
+        old = (saved or {}).get(a, {})
+        current = [r for r in x.get("rows") or [] if r["left"] is not None]
+        missing = [r | {"old": True} for r in old.get("rows") or []
+                   if not any(row["name"] == r["name"] for row in current)]
+        for r in current + missing:
             name = r["name"]
             if r["left"] is None or not (name in ("5-hour", "Week") or fable and "fable" in name.lower()):
                 continue
-            item = {"name": UNIT.get(name, name.replace("Week, ", "Week, only ")), "left": round(r["left"])}
+            reset = r.get("resets") or r.get("renewal")
+            read = x.get("windows", {}).get(name) or (None if r.get("old") else x.get("at"))
+            read = read or old.get("windows", {}).get(name) or old.get("at") or x.get("at")
+            item = {"name": UNIT.get(name, name.replace("Week, ", "Week, only ")), "left": round(r["left"]),
+                    "read": read, "resets": None if type(reset) in (int, float) and reset <= time.time() else reset}
             if x.get("failed") or r.get("old") or type(r.get("resets")) in (int, float) and 0 < r["resets"] <= time.time():
-                previous.append(item | {"read": x.get("windows", {}).get(name, x.get("at"))})
+                previous.append(item)
             else:
-                rows.append(item | {"resets": r.get("resets") or r.get("renewal"), "low": r["left"] <= 1})
+                rows.append(item | {"low": r["left"] <= 1})
         out.append({"ai": a, "renewed": look.get("renewed", {}).get(a), "name": names[a], "plan": plans.get(a, ""), "keep": look["plan"]["keep"][a], "rows": rows,
                     "usual": look["plan"]["usual"][a], "until": look["plan"]["until"],
                     "exceptions": [e for e in look["plan"]["exceptions"] if e["ai"] == a],

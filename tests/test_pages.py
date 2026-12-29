@@ -27,7 +27,7 @@ const x={keep:20,usual:20,until:null,exceptions:[],ai:"gpt",name:"GPT",rows:[],r
 const unsaved={}; let editing="", elements=[];
 const named=e=>e, look=async()=>{}, el=(tag,text,cls,...kids)=>{
   const e={tag,textContent:text,cls,kids,dataset:{},setAttribute(){},reportValidity:()=>true,select(){},
-    replaceChildren(...xs){this.kids=xs;},focus(){document.activeElement=this;}};
+    style:{},append(...xs){this.kids.push(...xs);},replaceChildren(...xs){this.kids=xs;},focus(){document.activeElement=this;}};
   elements.push(e);return e;
 };
 const find=tag=>elements.find(e=>e.tag===tag), $=()=>({contains:()=>true,querySelector:find});
@@ -169,10 +169,14 @@ if(calls[1].answer!=="one" || replying)throw Error("Sent to the wrong question")
 
     def test_last_reading_beside_warning(self):
         js(RESERVE + part(HOME, "function plan(x)", "function needButton(") + """
-const clock=t=>"time"+t;
+const clock=t=>"time"+t, when=clock;
 const card=JSON.stringify(plan({...x,warning:"Try again",previous:[{name:"Week",left:13,read:41}]}));
 for(const word of ["Try again","Old","13%","time41"])if(!card.includes(word))throw Error(word);
 if(card.includes("Low:")||card.includes("Runs out"))throw Error("Treated as current");
+if(card.includes("not known"))throw Error("Lost old reading");
+const limits=left=>JSON.stringify(plan({...x,rows:[{name:"Week",left:25,read:12,resets:999},{name:"5 hours",left}]}));
+if(limits(30).includes("5 hours")||!limits(29).includes("29% of 5 hours left"))throw Error("Short window");
+if(!limits(29).includes("25% of the week left, renews")||!limits(29).includes("read at time12"))throw Error("Week");
 """)
         js(RESERVE + part(PAGE, "const usableLimits =", "function limits(") + """
 const clockAt=t=>"time"+t, a="gpt", fable=true, failed={failed:true,warning:"Try again",at:0,
@@ -901,8 +905,10 @@ const tables={queue:[],warnings:[]}, needs=""" + json.dumps(first["needs"]) + ""
 if(headline({tables,needs})!=="Needs you")throw Error("Lost a request");
 if(headline({tables,needs:[]})!=="Nothing needs you right now.")throw Error("False request");
 tables.queue.push({ask:[{from:Date.now()/1000+3600,name:"Seeds",what:"Count"}]});
-const trioTables={time:t=>"later"};
-if(!headline({tables,needs:[]}).includes("Count (planned for later)"))throw Error("Lost planned question");
+const when=t=>"later";
+if(!headline({tables,needs:[]}).includes("Next: a yes for “Count” in Seeds, expected about later"))throw Error("Lost planned question");
+tables.queue[0].ask=[{order:0,when:"tomorrow",name:"Seeds",what:"Count"}];
+if(!headline({tables,needs:[]}).includes("in Seeds, tomorrow."))throw Error("Lost day");
 """)
         q.study().end("Done")
         d = self.h.look()
@@ -959,7 +965,7 @@ if(!headline({tables,needs:[]}).includes("Count (planned for later)"))throw Erro
         self.assertIn("next round reads its result", line)
         self.assertNotIn("Allow new rounds", line)
         s.pause()
-        self.assertIn("once you allow new rounds", known()["missing"])
+        self.assertEqual(known()["missing"], line)
         s.end("Enough")
         self.assertTrue(trio.read_json(s.meta / "ended.json")["full"])
         self.assertEqual(p.look(-1)["ending"]["status"], "Ended without a clear answer")
@@ -1162,6 +1168,45 @@ await act({do:"stop-now"}); if(said)throw Error("Claimed a failed stop");
 saved=true; await act({do:"stop-now"}); if(!said.includes("Asked to stop"))throw Error("No reply");""")
         self.assertIn('$("surekeep").focus()', ask)
 
+    def test_study_actions_and_folds(self):
+        self.assertNotIn('id="holdAction"', part(PAGE, "<header>", "</header>"))
+        self.assertIn('id="run"', part(PAGE, "<header>", "</header>"))
+        self.assertIn('id="holdAction"', part(PAGE, 'id="ans"', 'id="mainchoice"'))
+        self.assertNotIn('d.story.now', part(PAGE, "function studyState(", "function top("))
+        self.assertEqual(part(PAGE, "function known(d)", "const SAYS").count('"main"'), 1)
+        self.assertIn('trioTables.questions($("localQuestions")', PAGE)
+        self.assertIn('id="localQuestions"', part(PAGE, 'id="known"', 'id="knownlist"'))
+        js(RESERVE + part(PAGE, "function tidied(r)", "\n}") + """
+}
+const firstOf=String;
+const items=tidied({left:[{text:"Which tray?"}],fixed:[],gone:[],person:[],added:[],back:[],changes:[]});
+if(items[1].tag!=="details"||items[1].open||!items[1].kids[0].textContent.startsWith("Left, and why"))throw Error("Open list");
+""")
+
+    def test_home_small_screen(self):
+        style = (ROOT / "themes.css").read_text()
+        self.assertNotIn(".studyQuestion{display:-webkit-box", style)
+        self.assertIn("[data-space=home] body>header{display:grid;grid-template-columns:1fr auto auto auto", style)
+        self.assertIn("[data-space=home] #workspaces{grid-column:1/-1;grid-row:2", style)
+        self.assertIn("#needs.clear{background:none;border:0", style)
+
+    def test_film_tool_lookup_and_guidance(self):
+        studio = trio.workspaces.studio
+        folder = self.root / "tools"
+        program = folder / "remotion/node_modules/@remotion/compositor-local/ffmpeg"
+        program.parent.mkdir(parents=True)
+        program.touch(mode=0o700)
+        trio.write_json(self.root / "local.json", {"remotion": str(folder)})
+        with mock.patch.dict(os.environ, PATH=str(self.root)):
+            self.assertEqual(studio.media.ffmpeg(), str(program))
+            program.unlink()
+            self.assertIsNone(studio.media.ffmpeg())
+            windows = self.root / "ffmpeg.exe"
+            windows.touch(mode=0o700)
+            self.assertEqual(studio.media.ffmpeg(), str(windows))
+        self.assertEqual(studio.pc.TOOLS.keys(), studio.pc.PURPOSE.keys())
+        self.assertIn('row(x.name + " missing", x.help)', HOME)
+
     def test_tables_and_drafts_on_refresh(self):
         for page in (HOME, PAGE):
             self.assertIn("trioTables.studies(", page)
@@ -1197,7 +1242,9 @@ const rows=["nothing planned","test running","starts by itself","waits for the p
  question:bad,answer:"yes",sentence:"This is the whole sentence.",basis:"round"}));
 const table=()=>trioTables.studies(box,{studies:rows,warnings:[]},r=>opened=r.id);
 let opened;
+rows[7].questions=2;
 table();
+check(all("summary")[0].textContent.includes("2 questions, no hurry"),"resting questions");
 check(all("span").some(x=>x.textContent==="main"),"main study");
 check(all("small").filter(x=>x.textContent.startsWith("Automatic tests")).length===1,"automatic tests");
 check(all("table").length===3 && all("thead").length===3,"headings");
@@ -1207,14 +1254,27 @@ check(all("summary")[1].textContent==="Ended studies (1) · "+bad&&!all("details
 all("button").at(-1).onclick();check(opened==="s8","open ended study");
 all("details")[0].open=true;all("button")[1].focus();rows[2].detail="Tomorrow.";table();
 check(all("details")[0].open&&all("button")[1]===document.activeElement,"lost focus or fold");
-const task={name:bad,what:"Count",id:"a",state:"running",progress:{done:3,total:7,unit:"trays"}};
+rows[0].next="planned";rows[0].detail="Try later.";rows[4].beside="Read";rows[3].beside="Count";
+rows[3].answer="Yes, clearly.";rows[3].sentence="some grew.";rows[3].check="Check again.";rows[3].source=bad;
+table();
+const tags=all("span").filter(x=>x.className?.startsWith("tag ")&&x.textContent!=="main").map(x=>x.textContent);
+check(tags.join()==="Nothing planned,Test running,Working now,Working now,Working now,Starts by itself,Nothing planned,Nothing planned","marks");
+check(all("strong").some(x=>x.textContent==="Yes, clearly. ")&&all("span").some(x=>x.textContent==="Some grew."),"saved verdict");
+check(all("small").some(x=>x.textContent==="Source · "+bad),"source");
+const task={name:bad,what:"Count",id:"a",state:"running",from:100,until:300,progress:{done:3,total:7,unit:"trays"}};
 const worker={who:"gpt",now:[task],then:[1,2,3,4].map(id=>({...task,id,state:"automatic"})),
- ask:[{...task,state:"needs yes"}],other:[],allOff:true};
+ ask:[{...task,state:"needs yes",wait:"Will need your yes."}],other:[],allOff:true,off:["Other"]};
 trioTables.queue(box,{queue:[worker]},[{ai:"gpt",rows:[{low:true,name:"Week"}]}]);
 check(all("progress").length===1 && all("progress")[0].value===3,"measured progress");
-check(all("summary")[0].textContent==="3 more after that","queue");
-for(const t of ["Now","Then","Needs a yes","Switched off in all studies","At its limit · Week"])
+check(all("summary")[0].textContent==="4 more after that"&&!all("details")[0].open,"queue");
+check(!all("small").some(x=>/off in/i.test(x.textContent)),"switches in queue");
+check(all("small").some(x=>/Since .*Until about/.test(x.textContent)),"start and end");
+for(const t of ["Now","Then","At its limit · Week"])
  check(box.all().some(e=>e.textContent===t),t);
+worker.then=[];worker.now=[{...task,progress:null}];trioTables.queue(box,{queue:[worker]},[]);
+check(!all("progress").length&&!all("small").some(e=>e.textContent==="Nothing planned"),"ask counts as next");
+worker.ask=[];trioTables.queue(box,{queue:[worker]},[]);
+check(all("small").some(e=>e.textContent==="Nothing planned"),"empty row");
 box.replaceChildren();
 const qs=[1,2,3,4].map(i=>({id:"s",name:"Study",fault:"k"+i,seen:[bad,i],text:bad}));
 let sent;const show=rows=>trioTables.questions(box,rows,async q=>{sent=q;return true;});

@@ -394,7 +394,7 @@ class Story:
                 "lead": self.lead, "ideas": sorted(self.proposals), "experiment": bool(
                     alone and self.experiment["status"] == "running"), "ais": {a: self.line(a, busy and not limit, on, rest, working) for a in AIS}}
 
-    def ends(self, working, max_fixes, discuss, now=None):
+    def ends(self, working, max_fixes, discuss, now=None, *, estimate=False):
         """When this round ends, from the lengths of earlier steps in all studies: of the same AI if it
         has done that kind of step three times, else of any. `about`: as usual, `slow`: if the steps
         are slow and all fixes are needed. Past the usual time it says so instead."""
@@ -415,14 +415,20 @@ class Story:
         def times(k):
             mine = by.get((k, self.lead), [])
             return sorted(mine if len(mine) >= 3 else took.get(k, []))
+        mid = lambda k: times(k)[len(times(k)) // 2]
         need = {self.phase, *rest} | ({"fix", "audit"} if left else set())
         if any(len(times(k)) < 2 for k in need):
+            # The queue can show a single estimate before we have a range for every step.
+            if estimate and all(times(k) for k in [self.phase, *rest]):
+                end = self.since + mid(self.phase) + sum(map(mid, rest))
+                if more and times("fix") and times("audit"):
+                    end += more * (mid("fix") + mid("audit"))
+                return {"about": round(end)}
             return {"none": "First round on this PC, so no end time yet."}
         now = now or time.time()
         gone, mine = now - self.since, times(self.phase)
         low, top = (lambda k: times(k)[int(len(times(k)) * .15)]), (lambda k: times(k)[-1 - int(len(times(k)) * .15)])
         out = {"step": BEFORE.get(self.phase) or dict(STEPS).get(self.step) or "This step", "low": round(low(self.phase) / 60), "top": round(top(self.phase) / 60)}
-        mid = lambda k: times(k)[len(times(k)) // 2]
         if gone > top(self.phase):  # nobody knows how long still: from a quarter of its usual time to all of it once more
             late = [now + part + sum(map(f, rest)) + n * (f("fix") + f("audit") if left else 0) for part, f, n in (
                 (mid(self.phase) / 4, mid, more), (top(self.phase), top, left))]
@@ -503,7 +509,8 @@ class Story:
                          "Then the best-scored idea is chosen, after a short discussion if that is on."),
             "reply": ("The authors are answering their critics.", "Then the critics give final scores."),
             "rescore": ("The critics are giving final scores.", "Then the best-scored idea goes ahead."),
-            "work": (f"{lead} is doing the chosen step.", f"Then {others} will try to find mistakes in it."),
+            "work": (f"{lead} builds: {self.title}" if self.title else f"{lead} is working on the plan.",
+                     f"Then {others} will try to find mistakes in it."),
             "audit": (f"{who if working else others} {'is' if len(working or [a for a in on if a != self.lead]) == 1 else 'are'}"
                       f" looking for mistakes in {lead}'s work.",
                       f"If they find a serious one, {lead} has to fix it. If not, the work is kept."
@@ -537,6 +544,9 @@ class Story:
         else:
             does = "is switched off" if a not in on else "rests until " + clock(rest[a]) if rest.get(a) else \
                 "did not finish this step" if me["trouble"] and busy else "is waiting" if busy else "is not working"
+        if a in working and self.title and self.phase in ("work", "fix", "audit"):
+            verb = {"work": "builds", "fix": "repairs", "audit": "checks"}[self.phase]
+            does = (does if self.phase == "audit" and a == self.lead else verb) + ": " + self.title
         return out | {"does": does, "ready": bool(ready)}
 
     def box(self, a, busy, on, rest, working):
@@ -645,7 +655,7 @@ def known(rounds, mains, hand, old_times=None):
     there is an answer. One accepted by the person alone is provisional."""
     good, hand = [r for r in rounds if r["passed"] or r.get("accepted")], hand if isinstance(hand, dict) else {}
     source = next((r for r in good if r["answer"] and answer_ready(r, mains, old_times)), None)
-    answer = source["answer"] if source else ""
+    answer = capitals(source["answer"]) if source else ""
     if source and not source["passed"]:
         answer = "Provisional (accepted by you). " + answer
     by = next((r for r in good if r["findings"]), None)
@@ -932,15 +942,19 @@ def searches(events, since):
     return out
 
 
+def capitals(text):
+    return re.sub(r"(\.\s+)(\w)", lambda x: x[1] + x[2].upper(), text)
+
+
 def plain_answer(text, reason=""):
     """Translate a script's verdict. Leave ordinary sentences alone."""
     m = re.match(r"(?i)^[\s*_#\x60]*(?:verdict[\s*_:\x60=-]+)?(?:can(?:not|'t|’t| not)[ _-]+(?:say|tell|decide|determine)(?:\.?[ _-]+yet)?|"
                  r"inconclusive(?:[ _-]+result)?|unresolved|undecided|unclear|no[ _-]+answer(?:[ _-]+yet)?|"
                  r"indeterminate|(?:not[ _-]+enough|insufficient)[ _-]+(?:data|evidence))(?![a-z0-9])", text)
-    if not m:
-        return text
-    why = text[m.end():].lstrip(" *_\x60:;,.–—-").rstrip("*_\x60") or reason
-    return "Can't tell" + (". " + why if why else "")
+    if m:
+        why = text[m.end():].lstrip(" *_\x60:;,.–—-").rstrip("*_\x60") or reason
+        text = "Can't tell" + (". " + why if why else "")
+    return capitals(text)
 
 
 def reading_wait(text):

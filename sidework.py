@@ -5,7 +5,7 @@ import contextlib, fcntl, heapq, json, os, re, signal, socket, stat, subprocess,
 from pathlib import Path
 from children import ALLOW, environment
 
-WHO = {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini", "card": "The graphics card", "pc": "This PC", "download": "A download"}
+WHO = {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini", "card": "The graphics card", "pc": "This PC", "download": "A download", "studio": "Studio"}
 WHERE = {"trio": "Trio itself", "studio": "Studio"}
 MARK = "TRIO_STEP"  # run_cli puts it into the environment of every AI it starts
 ENTRY = "TRIO_BESIDE"  # the entry that a command belongs to
@@ -380,7 +380,7 @@ def owners(T):
             yield int(pid)
     for study in T.studies():
         meta = Path(study["path"]) / ".trio"
-        if (meta / "clean-now.json").exists() and held(meta / "lock"):
+        if held(meta / "lock"):  # rounds and clean-ups both write their PID while holding this lock
             with contextlib.suppress(ValueError, OSError):
                 yield int((meta / "lock").read_text())
 
@@ -397,12 +397,16 @@ def unknown(T, proc=Path("/proc"), seen={"at": 0, "got": []}):
         p = process(pid, proc)
         if not p or p[0] in with_mark or ai not in WHO:
             continue
-        up, known, script = p[0], False, ""
-        for _ in range(40):
-            q = process(up, proc) if up > 1 else None
+        up, known, script, visited = p[0], pid in runners, "", set()
+        while not known and up > 1 and up not in visited:
+            visited.add(up)
+            if up in runners:
+                known = True
+                break
+            q = process(up, proc)
             if not q:
                 break
-            if up in runners or ours(up, q[1], here, proc):
+            if ours(up, q[1], here, proc):
                 known = True
                 break
             script = script or next((Path(x).name for x in q[1][1:8] if x.endswith(".py")), "")

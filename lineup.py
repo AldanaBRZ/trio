@@ -4,11 +4,19 @@ import json
 import os
 import re
 import secrets
+import time
 
 import sidework
 
 
-WORKERS = ("card", "gpt", "gemini", "claude", "trio")
+WORKERS = ("card", "gpt", "gemini", "claude", "studio", "trio")
+
+
+def workers(text):
+    who = list(dict.fromkeys(w.strip() for w in text.split(",")))
+    if not all(w in WORKERS for w in who):
+        raise ValueError("Choose from " + ", ".join(WORKERS) + ".")
+    return who
 
 
 def worker(who):
@@ -53,7 +61,9 @@ def read(T):
                 if not isinstance(x["run"], str) or sidework.valid(x["run"]) in runs:
                     raise ValueError
                 runs.add(x["run"])
-            elif not (x["who"] in WORKERS and isinstance(x["what"], str) and 0 < len(x["what"]) <= 200
+            elif not (isinstance(x["who"], str) and workers(x["who"]) and isinstance(x["what"], str) and 0 < len(x["what"]) <= 200
+                      and all(isinstance(x.get(k, ""), str) and len(x.get(k, "")) <= 200 for k in ("when", "follows"))
+                      and ("added" not in x or type(x["added"]) in (int, float) and 0 < x["added"] < 1e11)
                       and (x["study"] in sidework.WHERE or re.fullmatch("[0-9a-f]{10}", x["study"]))
                       and x["needs"] in ("yes", "no") and (x["after"] == "" or x["after"] in seen)
                       and (x["from"] is None or type(x["from"]) in (int, float) and 0 < x["from"] < 1e11)
@@ -81,13 +91,29 @@ def bind(T, key, where, who, run):
     with T.workspace_lock(T.home() / "queue.lock"):
         rows = read(T)
         x = find(rows, key)
-        if "run" in x or x["study"] != study_key(T, where) or x["who"] not in map(worker, who):
+        if "run" in x or x["study"] != study_key(T, where) or not set(workers(x["who"])).issubset(map(worker, who)):
             raise ValueError("This entry already started or belongs to different work.")
-        rows[rows.index(x)] = {"id": key, "by": x["by"], "run": run}
+        if "when" in x and not any(y.get("after") == key for y in rows):
+            rows.remove(x)
+        else:
+            rows[rows.index(x)] = {"id": key, "by": x["by"], "run": run}
         T.write_json(T.home() / "queue.json", rows)
 
 
 def arguments(sub):
+    plans = sub.add_parser("planned", help="show plans only, without giving approval or starting work")
+    verbs = plans.add_subparsers(dest="action", required=True)
+    verbs.add_parser("list")
+    verbs.add_parser("drop").add_argument("id")
+    add = verbs.add_parser("add")
+    add.add_argument("--who", required=True, help="one or more workers, separated by commas")
+    add.add_argument("--where", dest="study", required=True)
+    add.add_argument("what")
+    add.add_argument("--when", default="")
+    add.add_argument("--after", dest="follows", default="")
+    add.add_argument("--minutes", type=float)
+    add.add_argument("--needs-yes", dest="needs", action="store_const", const="yes", default="no")
+    add.set_defaults(by=os.getenv(sidework.MARK) or "person", after="", start=None)
     q = sub.add_parser("queue", help="show the queue or edit a note without starting anything")
     verbs = q.add_subparsers(dest="action", required=True)
     verbs.add_parser("list")
@@ -108,7 +134,12 @@ def arguments(sub):
 
 def command(T, a):
     if a.action == "list":
-        print(json.dumps(T.Home(None).tables(), indent=2))
+        if a.cmd == "planned":
+            names = {T.study_id(x["path"]): x["name"] for x in T.studies()}
+            print(json.dumps([x | {"where": names.get(x["study"], x["study"])}
+                              for x in read(T) if "run" not in x], indent=2, ensure_ascii=False))
+        else:
+            print(json.dumps(T.Home(None).tables(), indent=2))
         return
     with T.workspace_lock(T.home() / "queue.lock"):
         rows = read(T)
@@ -118,15 +149,24 @@ def command(T, a):
                 raise ValueError("Use 1 to 200 characters and a duration of at most one day.")
             if a.by not in ("person", *WORKERS):
                 raise ValueError("Say who ordered this with --by.")
-            x = {"id": secrets.token_hex(6), "who": a.who, "what": what, "by": a.by,
+            extra = {}
+            if a.cmd == "planned":
+                extra = {"when": " ".join(a.when.split()), "follows": " ".join(a.follows.split())}
+                if any(len(v) > 200 for v in extra.values()):
+                    raise ValueError("Keep each note within 200 characters.")
+                clock = re.sub(r"^from\s+", "", extra["when"], flags=re.I)
+                if re.fullmatch(r"(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d", clock):
+                    a.start = clock
+                    extra["when"] = ""
+            x = {"id": secrets.token_hex(6), "who": ",".join(workers(a.who)), "what": what, "by": a.by,
                  "study": study_key(T, sidework.place(T, a.study)), "minutes": a.minutes,
-                 "from": start_time(a.start), "needs": a.needs}
+                 "from": start_time(a.start), "needs": a.needs, "added": time.time(), **extra}
         else:
             x = find(rows, a.id)
-            if "run" in x and (a.action == "move" or sidework.held(T.home() / "beside" / (x["run"] + ".lock"))):
+            if "run" in x and (a.action in ("move", "drop") or sidework.held(T.home() / "beside" / (x["run"] + ".lock"))):
                 raise ValueError("This entry has already started.")
             rows.remove(x)
-        if a.action != "remove":
+        if a.action not in ("remove", "drop"):
             at = rows.index(find(rows, a.after)) + 1 if a.after else len(rows) if a.action == "add" else 0
             rows.insert(at, x | {"after": a.after})
         seen = set()

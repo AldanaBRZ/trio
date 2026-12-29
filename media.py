@@ -1,11 +1,13 @@
 """What a maker brought back for a film: is it what was asked for, and can one hear it?"""
 import io
 import json
+from pathlib import Path
 import re
 import shutil
 import struct
 import subprocess
 import wave
+import temporary
 from children import environment
 
 MOST = {"scene": 300_000, "picture": 20_000_000, "sound": 40_000_000, "voice": 40_000_000, "music": 100_000_000, "clip": 200_000_000, "film": 1_000_000_000}
@@ -64,10 +66,26 @@ def scene(data):
 CHECK = {"scene": scene, "picture": picture, "sound": sound, "voice": sound, "music": lambda data: sound(data, 300), "clip": video, "film": video}
 
 
-def even(data, find=shutil.which, run=subprocess.run):
+def ffmpeg(remotion=None):
+    """Use the same installed copy for checking, joining and adjusting sound."""
+    if exe := shutil.which("ffmpeg") or shutil.which("ffmpeg.exe"):
+        return exe
+    if remotion is None:
+        try:
+            remotion = json.loads((temporary.home_path() / "local.json").read_text()).get("remotion")
+        except (OSError, ValueError, AttributeError):
+            return None
+    if isinstance(remotion, str) and remotion:
+        modules = Path(remotion).resolve() / "remotion" / "node_modules"
+        for folder in [modules / ".bin", *sorted((modules / "@remotion").glob("compositor-*"))]:
+            if exe := shutil.which("ffmpeg", path=str(folder)) or shutil.which("ffmpeg.exe", path=str(folder)):
+                return exe
+
+
+def even(data, find=None, run=subprocess.run):
     """A copy of a sound as MP3, as loud as the others. Returns it and what was added, or None and why not.
     ffmpeg gets the sound through a pipe, so that it needs no file, and the original stays as it is."""
-    ff = find("ffmpeg") or find("ffmpeg.exe")
+    ff = (find("ffmpeg") or find("ffmpeg.exe")) if find else ffmpeg()
     if not ff:
         return None, "Not made louder: ffmpeg was not found."
     base = [ff, "-hide_banner", "-nostats", "-f", "wav", "-i", "pipe:0"]

@@ -268,11 +268,15 @@ def checked(v):
     return isinstance(rows, list) and any(isinstance(x, str) and x.strip() and x != byhand.ONLY_READ for x in rows)
 
 
-def checkers(rec):
-    """How many AIs that did not do the work passed it last."""
+def checker_names(rec):
+    """Which AIs that did not do the work passed it last."""
     last = (rec.get("audits") or [{}])[-1]
-    return len({a for a, v in last.items() if v.get("verdict") == "pass" and not v.get("by_hand")
-                and (rec.get("rules", 1) < 2 or checked(v) and not v.get("blocking"))} - {rec.get("lead"), rec.get("made_by")})
+    return {a for a, v in last.items() if v.get("verdict") == "pass" and not v.get("by_hand")
+            and (rec.get("rules", 1) < 2 or checked(v) and not v.get("blocking"))} - {rec.get("lead"), rec.get("made_by")}
+
+
+def checkers(rec):
+    return len(checker_names(rec))
 
 
 def short_of(T, s, id, strict=None):

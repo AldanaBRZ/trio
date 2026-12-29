@@ -2352,6 +2352,11 @@ def save_limits(found):
                 rows[name] = r | {"resets": r["resets"] if isinstance(r["resets"], (int, float)) else None}
                 if isinstance(r["resets"], str):
                     rows[name]["renewal"] = r["resets"]
+                elif not r["resets"] and was:
+                    # A hint for the page only. Never restore a permission for an earlier window.
+                    last = was.get("resets") or was.get("renewal")
+                    if type(last) in (float, int) and last > time.time():
+                        rows[name]["renewal"] = last
                 if r["left"] is not None:
                     times[name] = start
             merged = {"rows": list(rows.values()), "windows": times}
@@ -3408,6 +3413,33 @@ def card_now():
                                         capture_output=True, text=True, timeout=10, check=True).stdout.split()[0]) / 1000, 1)
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
+
+
+def card_report():
+    """A single sample for display only. Keep just the names reported on the card."""
+    def query(fields):
+        return subprocess.run([card_tool(), "--query-" + fields, "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, timeout=5, check=True).stdout.splitlines()
+    try:
+        mb, load = map(int, query("gpu=memory.used,utilization.gpu")[0].split(","))
+        if mb < 0 or not 0 <= load <= 100:
+            raise ValueError
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None, "Can't be read now"
+    names = []
+    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+        for line in query("compute-apps=process_name"):
+            name = re.split(r"[/\\]", line.strip().strip('"'))[-1]
+            if name and name not in names and name.lower() not in ("n/a", "[not found]", "[not supported]"):
+                names.append(name)
+    if names or load:
+        who = " (" + ", ".join(names) + ")" if names else ""
+        text = f"Used by another program{who}, {load}% busy."
+    elif mb:
+        text = f"0% busy. {mb} MB of memory in use."
+    else:
+        text = "Free"
+    return round(mb / 1000, 1), text
 
 
 def card_in_use(limit):
@@ -6369,7 +6401,7 @@ class Page:
         ending = read_ending(s.meta / "ended.json") if s.ended() else None
         paused = s.paused()
         rows = [] if ending else self.part("needs", lambda: self.needs(s, busy, on, asked, story))
-        needs = [r for r in rows or [] if front.action(r)]
+        needs = [r for r in rows or [] if front.action(r) and not r.get("local")]
         notices = [r["text"] for r in rows or [] if not front.action(r)]
         if rows is None:
             notices.append("The questions could not be read. Trio will try again.")
@@ -6386,6 +6418,7 @@ class Page:
             elif told["now"] == "Nothing planned" and s.next_step():
                 told["now"] = "Paused, the next step is planned"
         return {"auto_tests": s.auto_tests(), "pause_id": s.pause_id() if paused else "",
+                "local_questions": [r for r in rows or [] if r.get("local")],
                 "paused": paused, "ending": ending, "needs": needs, "warning": s.warning,
                 "notices": notices, "unread": rows is None}
 
@@ -6571,6 +6604,7 @@ class Page:
         st = self.tell(story, busy, on, rest, len(free), s.cfg["loop"]["max_fixes"], ready, runs,
                        (s.meta / "open.json").exists(), s.paused(), s.option("discuss"), self.limit(s, busy), any(s.auto_tests(j) for j in free))
         state = self.standing(s, story, busy, on, free, st)
+        s.home_needs = state["needs"]
         r = self.current(s, story, free, roles)
         stage = next((x["plain"] or x["name"] for x in r["stages"] if x["status"] == "in progress"), "")
         tests = [f"{x['name']}{' ' + x['kind'].lower() if x['kind'] else ''}, " + (
@@ -6875,7 +6909,7 @@ class Page:
                 known["why"] = "The main test is running."
         else:
             known["missing"] = own or known["missing"]
-        now = [x for x in ("your decision about an experiment" if any(not s.auto_tests(j) for j in asked) else "", known["missing"]) if x]
+        now = [known["missing"]] if known["missing"] else []
         if (c := s.choice_made()) and not c["sent"] and c["how"] != "pause":
             known["decide"] = []
             if not asked and not running:
@@ -6892,8 +6926,7 @@ class Page:
         else:
             behind = self.view.behind(stages, roles)
             if not running and not own and rounds and s.finished_since(rounds[0]["at"]):
-                when = " once you allow new rounds" if s.paused() else ""
-                known["missing"] = f"A test has finished since the last round. The next round reads its result{when}."
+                known["missing"] = "A test has finished since the last round. The next round reads its result."
         # Keep a place for the study's own main measurement, even when a later
         # pilot or a review of other papers supplied all three findings.
         mains = [j for j in reversed(jobs) if j["id"] in verified and s.completed(j)
@@ -6913,6 +6946,9 @@ class Page:
             _, text_, source = tables.knowledge(ME, self, s, roles, changed, rounds)
             if source:
                 known["findings"].append({"text": text_, "checked": source == "round", "basis": "", "source": source})
+        for key in ("answer", "missing", "why"):
+            known[key] = self.view.capitals(known[key])
+        known["findings"] = [f | {"text": self.view.capitals(f["text"])} for f in known["findings"]]
         return {"question": self.view.question(brief), "stages": stages, "note": note, "behind": behind, "known": known,
                 "plain": self.view.section(brief, "In plain words"),
                 "facts": f"{s.state['round']} round{'' if s.state['round'] == 1 else 's'} and {ran} "
@@ -6943,10 +6979,12 @@ class Page:
                             out.append({"short": text, "text": text, "go": ""})
         personal = clean.read(s.meta, strict=True)["person"]
         if personal:
+            resting = upnext.note(ME, s).get("rests") is True
             for f in clean.open_(clean.on_list(s, True)):
                 if f.get("ask"):
                     q = personal[f["id"]]
                     out.append({"fault": f["id"], "seen": [f["ask"], q.get("t")], "later": bool(q.get("later")),
+                                "local": resting or "-S" in f["id"] or f.get("weight") == "detail",
                                 "short": f["ask"], "text": f["ask"], "go": "faults known person"})
         for j in asked:
             try:
@@ -6990,6 +7028,7 @@ class Page:
             if x["ai"] in empty and can_spend(x):
                 continue  # another limit of this AI is empty, so "use it" cannot help
             name, till = NAMES[x["ai"]], f" until {when(x['resets'])}" if x["resets"] else ""
+            reason = x.get("text") or f"{name} has {x['left']}% left"
             decision = self.about_low(s, x, on)
             # Each answer says which question and window it was for, so that a late one cannot count for the next.
             actions = [{"label": w["name"], "ai": x["ai"], "row": x["row"], "asked": x.get("asked")} | (
@@ -6997,10 +7036,10 @@ class Page:
                 {"do": "once", "how": w["how"]}) for w in decision["ways"]]
             if actions:
                 out.append({"short": f"{name} is low. Choose if this round uses it." if can_spend(x) else f"Wait{till} or leave {name} out.",
-                            "text": x["text"] + ", so this study waits" + till + "." + until(x | {"resets": None}, self.limits),
+                            "text": reason + ", so this study waits" + till + "." + until(x | {"resets": None}, self.limits),
                             "go": "", "decision": decision, "ask": actions})
             else:
-                out.append({"short": x["text"] + ".", "text": x["text"] + till + ".", "go": ""})
+                out.append({"short": reason + ".", "text": reason + till + ".", "go": ""})
         # Check for a choice here. Only the open study needs to price the ways to go on.
         n, c = s.state["round"], s.choice_made()
         last = said.get(n)
@@ -7046,9 +7085,11 @@ class Page:
                 if not rec or not isinstance(rec.get("summary"), dict) or not rec["audits"] or not rec.get("proposals") or "lead" not in rec:
                     continue
                 did, last = rec["summary"], rec["audits"][-1]
+                checkers = paper.checker_names(rec)
                 one = rec.get("rules", 1) >= 2 and sum(paper.checked(v) and not v.get("by_hand") for v in last.values()) == 1
                 self.records[p] = (mark, {
-                    "rules": rec.get("rules", 1), "answer_test": did.get("answer_test"), "checkers": paper.checkers(rec),
+                    "rules": rec.get("rules", 1), "answer_test": did.get("answer_test"), "checkers": len(checkers),
+                    "checked_by": self.view.names(checkers) if checkers else "",
                     "stopped": rec.get("stopped"), "audit_note": rec.get("stopped") or ("Only one auditor with tools checked this round." if one else ""),
                     "round": rec["round"], "rule": rec.get("rule") or "full", "why_lead": rec.get("why_lead") or "", "fix_of": rec.get("fix_of"), "lead": rec["lead"], "passed": rec["passed"], "accepted": rec.get("accepted"),
                     "acceptable": " and ".join(NAMES[a] for a, v in last.items() if v.get("verdict") != "pass" or v.get("blocking")) if acceptable(rec) else "",
@@ -7425,7 +7466,7 @@ class Home:
         self.version, self.looker, self.trouble, self.namers = version(), None, "", {}
         self.keeper = None  # the program that runs the night plan
         self.relinks, self.relink_at = 0, 0  # tries to give that program a working link to the Claude credit, and when the next one may be
-        self.card_seen = (0, None)
+        self.card_seen = (0, None, "Can't be read now")
         self.off_list = {}  # studies taken off the list, for Undo: id -> (place, entry)
         import view
         self.view = view
@@ -7519,6 +7560,13 @@ class Home:
         needs.sort(key=lambda x: not x.get("approval"))
         latest = [x | {"path": c["path"]} for c in cards for x in c.pop("latest")]
         data = look["tables"]
+        card = data["queue"][0]
+        waiting = any(x.get("other") for x in card["then"])
+        if not card["now"] and (waiting or not card.get("use")):
+            use = self.card_use()
+            if waiting:
+                use = (card["use"] if use in ("Free", "Can't be read now") else use) + " Trio's tests wait until it is quiet."
+            card["use"] = use
         history = data["history"]
         history["items"].extend(x for x in latest if x["path"] != "/studies" and history["since"] <= x["when"] <= time.time())
         history["items"].sort(key=lambda x: -x["when"])
@@ -7527,13 +7575,27 @@ class Home:
                           "text": "The last stage is done. Which study comes next?", "button": "Choose"})
         account = self.credit.state() if self.credit and self.credit.book.path.exists() else None
         return {"tables": data, "modes": cards, "needs": needs, "latest": history["items"],
-                "left": front.left(look, self.plan_names(), NAMES, account), "pc": self.this_card(look["studies"]) | {"tools": [
+                "left": front.left(look, self.plan_names(), NAMES, account, read_json(home() / "limits.json", {})), "pc": self.this_card(look["studies"]) | {"tools": [
                     x | {"mode": c["name"]} for c in cards for x in c.pop("tools", [])]}, "update": look["update"]}
 
     def plan_names(self):
         """As the companies' tools say it, else as the person wrote it."""
         mine = read_json(home() / "plans.json", {})
         return {a: self.limits.plans.get(a) or mine.get(a, "") for a in AIS}
+
+    def card_use(self):
+        """Only Home asks for a sample. Page requests never wait for the graphics driver."""
+        def update():
+            reading = card_report()
+            with self.guard:
+                self.card_seen = (start, *reading)
+
+        with self.guard:
+            start = time.monotonic()
+            if not self.card_seen[0] or start - self.card_seen[0] >= 30:
+                self.card_seen = (start, *self.card_seen[1:])
+                threading.Thread(target=update, daemon=True).start()
+            return self.card_seen[2]
 
     def this_card(self, studies):
         """Use the same live job locks as the study page, even between rounds."""
@@ -7548,8 +7610,6 @@ class Home:
                     if p.get("state") != "stuck":
                         ends.append(p.get("end") or p.get("told") or 0)
                     far = f"{p['done']} of {p['total']} {p.get('unit') or ''}".strip() if p.get("total") else ""
-        if not who and time.time() - self.card_seen[0] > 20:
-            self.card_seen = time.time(), card_now()
         return {"who": who, "far": far, "end": max(ends, default=0) or None, "waits": waits, "other": None if who else self.card_seen[1]}
 
     def choices(self):
@@ -8775,8 +8835,17 @@ def main():
     sub.add_parser("scout").add_argument("--weekly", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("shorten")
     lineup.arguments(sub)
+    question = sub.add_parser("ask", help="set the short question shown on the study and home pages")
+    question.add_argument("study")
+    question.add_argument("text")
+    result = sub.add_parser("main-result", help="show an answer until its source changes")
+    result.add_argument("study")
+    result.add_argument("answer")
+    result.add_argument("sentence")
+    result.add_argument("--from", dest="source", required=True)
+    result.add_argument("--open", default="")
     extra = sub.add_parser("beside", help="run a command that is not a round, and show it on the pages")
-    extra.add_argument("--entry", help="the queue note this work fulfils")
+    extra.add_argument("--entry", "--planned", help="the queue note this work fulfils")
     extra.add_argument("where", help="a study, or trio, or studio")
     extra.add_argument("what", help="what it is, in plain words")
     extra.add_argument("--who", required=True, help="with commas between them: " + ", ".join(sidework.WHO))
@@ -8860,9 +8929,22 @@ def main():
         credit_link.inherit(a.credit_fd)
     if a.cmd == "doctor":
         return doctor()
-    if a.cmd in ("beside", "beside-result", "queue"):
+    if a.cmd in ("ask", "main-result"):
         try:
-            if a.cmd == "queue":
+            path = sidework.place(ME, a.study)
+            if path in sidework.WHERE:
+                raise ValueError("Choose a study.")
+            if a.cmd == "ask":
+                text = " ".join(a.text.split())
+                if not text.endswith("?") or not 1 < len(text) <= 120:
+                    raise ValueError("Use a question of at most 120 characters ending in a question mark.")
+                return set_look(path, ask=text, hand=True)
+            return tables.save_main(ME, CardStudy(path), a)
+        except (ValueError, OSError, RuntimeError) as e:
+            sys.exit(str(e))
+    if a.cmd in ("beside", "beside-result", "queue", "planned"):
+        try:
+            if a.cmd in ("queue", "planned"):
                 return lineup.command(ME, a)
             if a.cmd == "beside-result":
                 return sidework.note(ME, a.id, a.text, a.file)
