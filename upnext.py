@@ -108,20 +108,21 @@ def note(T, study):
     if (isinstance(got, dict) and type(got.get("after")) is int and got["after"] == study.state["round"]
             and not (study.meta / "open.json").exists() and isinstance(got.get("text"), str)
             and 0 < len(got["text"]) <= 200 and got["text"].strip()):
-        return got
+        return got | {"text": " ".join(got["text"].split())}
     return {}
 
 
-def step(T, study, text=None, rests=False):
+def step(T, study, text=None, rests=False, nothing_planned=False):
     """The next step in today's words. None reads it, "" removes it."""
     f, n = study.meta / "step.json", study.state["round"]
     if text is None:
-        return " ".join(note(T, study).get("text", "").split())
+        return note(T, study).get("text", "")
     text = " ".join(text.split())
     if len(text) > 200:
         raise ValueError("The next step may have at most 200 characters.")
     if text:
         waiting = [j["id"] for j in study.state.get("jobs", []) if j["status"] == "waiting"]
-        T.write_json(f, {"after": n, "text": text, "at": time.time(), "rests": rests, "waiting": waiting})
+        T.write_json(f, {"after": n, "text": text, "at": time.time(), "rests": rests,
+                         "waiting": waiting, "nothing_planned": nothing_planned})
     else:
         f.unlink(missing_ok=True)

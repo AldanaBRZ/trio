@@ -352,7 +352,7 @@
 .overviewTable .working{background:color-mix(in srgb,var(--good) 12%,var(--card));color:var(--good)}
 .overviewTable .auto{background:color-mix(in srgb,var(--signal) 10%,var(--card));color:var(--signal)}
 .overviewTable .waiting{background:var(--warn);color:var(--lowtext)}
-.overviewTable progress{display:block;max-width:100%;width:18em;height:10px;margin:6px 0}
+.overviewTable progress{display:block;max-width:100%;width:18em;margin:6px 0;appearance:none}
 .overviewTable summary{cursor:pointer;color:var(--accent);font-weight:550}
 .overviewTable details,.taskLine+.taskLine{display:block;margin-top:10px}
 .cellHeading{display:none}

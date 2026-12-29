@@ -145,9 +145,12 @@ const trioTables = (() => {
           lines.push((x.from ? "Since " + time(x.from) : "Start not recorded") + ", " + end);
           if (x.progress && x.progress.total > 0 && Number.isFinite(x.progress.done) && x.progress.done >= 0 && x.progress.done <= x.progress.total) {
             const p = x.progress, bar = label(node("progress"), x.what + " · " + x.name);
+            const amount = p.timed ? p.done + "% of " + (x.capped ? "time limit" : "estimated time") + " used"
+              : (p.done + " of " + p.total + " " + p.unit).trimEnd();
             bar.max = p.total; bar.value = p.done;
+            bar.setAttribute("aria-valuetext", amount);
             block.append(bar);
-            lines.push(p.done + " of " + p.total + " " + p.unit);
+            lines.push(amount);
           }
         } else if (["done","failed","stopped"].includes(x.state)) {
           lines.push(x.state + (x.until ? " · " + time(x.until) : ""));

@@ -217,7 +217,7 @@ def item(key, study, what, by, state, *, start=None, until=None, duration="", af
             "until": timestamp(until), "duration": duration, "after": after, "wait": wait, "progress": progress}
 
 
-def running(key, study, what, by, start, now, counts=None, until=None):
+def running(key, study, what, by, start, now, counts=None, until=None, *, timed=False):
     counts = counts or {}
     signal = front.signal(None, counts)
     if signal and all(type(n) in (int, float) and n < 1e15 for n in signal.values()):
@@ -229,6 +229,8 @@ def running(key, study, what, by, start, now, counts=None, until=None):
     else:
         wait = ""
     end = until if type(until) in (float, int) and now < until < 1e11 else None
+    if timed and not signal and end and type(start) in (float, int) and 0 < start <= now:
+        signal = {"done": int(100 * (now - start) / (end - start)), "total": 100, "timed": True}
     return item(key, study, what, by, "running", start=start, until=end, wait=wait, progress=signal)
 
 
@@ -251,7 +253,7 @@ def experiments(s, sid, roles, plan, auto):
                 limit = info.get("deadline") or info["at"] + s.allowed(j) * 60
                 if end > limit:
                     end, p = limit, p | {"capped": True}
-            work = running(uid, sid, name, "unknown", info["at"], now, p, end)
+            work = running(uid, sid, name, "unknown", info["at"], now, p, end, timed=True)
             if p.get("capped"):
                 work["capped"] = True
             yield (0,), who, work
@@ -304,11 +306,12 @@ def round_now(page, s, sid, on, pool, now):
     key = sid + "/round"
     step = front.signal(st, None)
     suffix = f" · step {step['step']} of {len(step['marks'])}" if step else ""
-    calls = [(a, running(key, sid, view.NAMES[a] + " " + x["does"] + suffix, "trio", x["since"], now, until=end))
+    progress = step and dict(done=step["marks"].count("done"), total=len(step["marks"]), unit="steps")
+    calls = [(a, running(key, sid, view.NAMES[a] + " " + x["does"] + suffix, "trio", x["since"], now, progress, end))
              for a, x in st["ais"].items() if x["since"] is not None]
     if not calls:
         what = st["now"] if st["phase"] and st["phase"] != "done" else "Trio is working on the round."
-        calls.append(("trio", running(key, sid, what + suffix, "trio", st["since"] or story.run, now, until=end)))
+        calls.append(("trio", running(key, sid, what + suffix, "trio", st["since"] or story.run, now, progress, end)))
     return calls
 
 
@@ -357,29 +360,29 @@ def cleaning(T, page, s, row, note, now):
     return [((0,), a, running(key, sid, what, "trio", row["clean_start"] or note.get("t"), now, progress, end)) for a in workers or ["trio"]]
 
 
-def written_step(T, s, roles):
+def written_step(T, s, roles, note=None):
     """A test that ended after the note supersedes it, even before collection."""
-    if not (text := s.next_step()):
-        return ""
+    if note is None:
+        note = s.step_note()
+    if not note:
+        return {}
     try:
-        file = s.meta / "step.json"
-        note = T.read_json(file, {})
-        at = note.get("at") or file.stat().st_mtime
+        at = note.get("at") or (s.meta / "step.json").stat().st_mtime
         for job in s.state["jobs"]:
             key = job["id"]
             if roles[key]["state"] in ("done", "no answer yet", "failed"):
                 if key in note.get("waiting", []):
-                    return ""
+                    return {}
                 if job["status"] == "waiting":
                     run = s.meta / "jobs" / f"{key}.json"
                     end = T.read_json(run, {}).get("ended") or run.stat().st_mtime
                 else:
                     end = s.result_time(job, {key: job.get("files", {})})
                 if end >= at:
-                    return ""
+                    return {}
     except FileNotFoundError:
-        return ""
-    return text
+        return {}
+    return note
 
 
 def study(T, house, about, row, plan, pool, snapshot=None):
@@ -508,8 +511,8 @@ def study(T, house, about, row, plan, pool, snapshot=None):
             row.update(next=AUTO, detail=wait)
     elif not first and not need and s.choice_made() and T.chosen(path):
         row.update(next="planned", detail="Your choice is saved for the next round.")
-    if not first and row["next"] == IDLE and (step := written_step(T, s, roles)):
-        row.update(next="planned", detail=step)
+    if not first and row["next"] == IDLE and (note := written_step(T, s, roles)):
+        row.update(next=IDLE if note.get("nothing_planned") is True else "planned", detail=note["text"])
     return tests
 
 
@@ -610,7 +613,7 @@ def beside(T, now, studies, warnings, history):
         uid, by = link.get("id", key), link.get("by", x.get("by", "unknown"))
         states[uid] = x["state"]
         if x["state"] == "running":
-            work = running(uid, sid, x["what"], by, x["began"], now, x, x.get("until"))
+            work = running(uid, sid, x["what"], by, x["began"], now, x, x.get("until"), timed=True)
             if row and not row["ended"]:
                 row["beside"] = x["what"]
         else:

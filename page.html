@@ -182,7 +182,7 @@ body.loading>:not(#loading):not(#alert){display:none!important}.lost #hneeds{dis
 <section class="card" id="others2"><h2>Studies</h2><div id="studies" class="studyRows"></div></section>
 <div id="tiles"><div id="tscout"><div class="thead"><div><h3>Scout</h3><label><input id="tileWeekly" type="checkbox"> Weekly AI search</label><small>Saves immediately. Uses AI plans. No study or graphics card test starts.</small><p id="tscoutsays"></p></div><span class="row"><button id="looknow" class="go">Ask AIs for ideas</button><button id="tscoutopen" class="go" data-part="scout" aria-controls="scout">Open</button></span></div><section id="scout" hidden aria-label="Scout"><p>Once a week the cheaper models look for new topics. You get a list of ideas. It never starts a study.</p><div class="row"><label class="row"><input type="checkbox" id="scouton">Look every</label><select id="scoutday" aria-label="Day of the week"></select><button id="scoutstop" class="stop" hidden>Cancel</button></div><p><span id="scoutmark" class="pill mid" role="status"></span> <span id="scoutsays"></span></p><ol id="scoutsteps" aria-label="Steps of the scout"></ol><div id="scoutais"></div><div id="scoutask"></div><div id="ideas"></div></section></div><div id="tlibrary"><div class="thead"><div><h3>Library</h3><p id="tlibrarysays"></p></div><span class="row"><button id="tlibraryopen" class="go" data-part="library" aria-controls="library">Open</button></span></div><section id="library" hidden aria-label="Library"><p>What each study leaves for the others. They get it as information, not as evidence: a finding needs a new check in the study that uses it.</p><div id="shelf"></div></section></div></div>
 </div>
-<section id="answer" class="card st" aria-label="The answer so far"><div id="knows"><div id="standing" hidden></div><p id="ask"></p><h2 id="ans"></h2><p id="answhy" class="dim"></p>
+<section id="answer" class="card st" aria-label="The answer so far"><div id="knows"><div id="standing" hidden></div><p id="ask"></p><h2 id="ans"></h2><p id="ansmore" hidden></p><p id="answhy" class="dim"></p>
 <details id="answerSource" class="more" hidden><summary>Where this comes from</summary><p id="sourceText"></p></details>
 <div class="row"><span id="holdAction"><small id="holdWhy"></small><small id="holdClean" hidden></small><button id="hold" aria-describedby="holdWhy holdClean"></button></span><span id="mainchoice"></span></div>
 <ul id="finds"></ul><div class="row"><button id="allfinds" class="quiet">Show all findings</button><details class="more"><summary id="moreabout"></summary><div id="about"></div></details>
@@ -582,6 +582,7 @@ function research(r, d) {
   const busy = d.busy, k = r.known, live = d.live.map(p => p.about || "An experiment is running."); if (!changed("research", [r, busy, live, mine])) return;
   $("answer").className = `card st c${mine.color ?? 0}`; $("mypic").replaceChildren(pic(mine, "small")); put("facts", r.facts); put("ask", mine.ask || r.plain || r.question || (d.ending ? "No question." : "No question yet. Press Ask AIs for topics, or write one in the Brief.")); put("moreabout", r.stages.length ? "The exact question and all stages" : "The exact question"); $("moreabout").parentElement.hidden = !r.question;
   put("ans", k.answer || (r.question ? "No answer yet." : "It has no question yet."));
+  put("ansmore", k.more || ""); $("ansmore").hidden = !k.more;
   $("answerSource").hidden = !k.source; put("sourceText", k.source || "");
   const finding = f => {
     const basis = f.basis && (/[.!?]$/.test(f.basis) ? f.basis : f.basis + ".");
@@ -601,8 +602,9 @@ function research(r, d) {
   if (k.word) $("finds").append(el("li", null, "word", el("i"), el("small", k.word)));
   const n = r.behind ? -1 : r.stages.findIndex(x => x.status === "in progress");
   const behind = [r.behind, n < 0 && k.missing].filter(Boolean).join(" ");
-  $("project").hidden = !r.stages.length && !behind; $("answer").classList.toggle("alone", $("project").hidden);
-  put("behind", behind); $("behind").hidden = !behind;
+  $("project").hidden = !r.stages.length && !behind && !k.nothing_planned; $("answer").classList.toggle("alone", $("project").hidden);
+  put("behind", behind); $("behind").hidden = !behind && !k.nothing_planned;
+  if (k.nothing_planned) $("behind").append(behind ? "\n" : "", el("b", "Nothing planned"), "\n", el("small", k.nothing_planned));
   $("stages").replaceChildren(...r.stages.map((x, i) => {
     if (x.status === "unfinished") return el("li", null, "past", el("i", "–"), el("span", (x.plain || x.name) + " · Started but unfinished when the study ended"));
     if (x.status === "not run") return el("li", null, "past", el("i", "–"), el("span", (x.plain || x.name) + " · not run"));
@@ -708,8 +710,10 @@ function summaryText(text) {
     .replace(/[*`#|]+/g, " ").replace(/\s+/g, " ").trim();
 }
 function attempt(r, open, isNew, now) {
-  const c = el("details", null, "try"), mark = el("span", "New", "pill new"), minor = r.audits.flatMap(a => a.minor.map(x => `${who(a.by)}: ${x}`)), i = el("i", r.rule === "first" || r.rule === "small" || r.accepted ? "·" : r.passed ? "✓" : "✕", r.passed ? "good" : ""); c.dataset.round = r.round; c.name = "round-summary"; c.open = open; i.setAttribute("aria-hidden", "true");
-  c.append(el("summary", null, "", i, el("b", "Round " + r.round), el("span", cut(summaryText(r.did || r.short || r.headline), 150), "one"), el("small", null, "end", isNew ? mark : "", (r.passed ? "Passed" : r.accepted ? `Accepted by you with ${count(r.accepted.open, "open note")}` : r.after || "Set aside"))));
+  const early = r.rule === "first" ? "First look" : r.rule === "small" ? "Small check" : "";
+  const outcome = r.passed ? "Passed" : r.accepted ? `Accepted by you with ${count(r.accepted.open, "open note")}` : r.after || "Set aside";
+  const c = el("details", null, "try"), mark = el("span", "New", "pill new"), minor = r.audits.flatMap(a => a.minor.map(x => `${who(a.by)}: ${x}`)), i = el("i", early || r.accepted ? "·" : r.passed ? "✓" : "✕", r.passed ? "good" : ""); c.dataset.round = r.round; c.name = "round-summary"; c.open = open; i.setAttribute("aria-hidden", "true");
+  c.append(el("summary", null, "", i, el("b", "Round " + r.round), el("span", cut(summaryText(r.did || r.short || r.headline), 150), "one"), el("small", null, "end", isNew ? mark : "", early ? early + " · " + outcome : outcome)));
   c.append(el("p", `${r.passed ? "It passed the check." : r.accepted ? `Accepted by you with ${count(r.accepted.open, "open note")}, ${r.accepted.blocked} blocked it. The notes are in the known faults.` : r.cut ? "It was cut off, so it was set aside." : "It was set aside."} ` + (r.fix_of ? `One more fix of round ${r.fix_of}. ` : "") + (r.did && r.short ? r.short : "")), el("small", (r.rule === "first" ? "First look only. It gives an early clue." : r.rule === "small" ? "Audited by the gentler rule for small first checks. What it left open is in the known faults." : r.cut ? "The round ended before the final check." : "The usual checks applied.") + (r.why_lead ? " " + r.why_lead : "")), ...(r.by_hand ? [el("small", "The sentence above was written afterwards, from the summary of this round.")] : []));
   if (summaryText(r.did || r.short || r.headline).length > 150) c.append(md(r.did || r.short || r.headline));
   if (r.audit_note) c.append(el("p", r.audit_note, "dim"));
@@ -1355,12 +1359,13 @@ function place(d) {
 // The AIs that work now stand out, each with what it does. The others go together in one small line. Else the sentence that says why nothing moves
 function team(t) {
   if (!t.plain) return el("p", t.now); const all = Object.keys(NAMES), on = all.filter(a => t.ais[a].since), rest = {};
+  const k = t.steps.findIndex(x => x.mark === "now"), step = k < 0 ? "" : ` · step ${k + 1} of ${t.steps.length}`;
   for (const a of all.filter(a => !on.includes(a) && t.ais[a].does)) { const x = t.ais[a], k = x.ready ? "Done" : ({"is waiting": "Waiting", "is switched off": "Off"})[x.does] || x.does.replace(/^rests until/, "Resting until").replace(/^did not/, "Did not").replace(/^is not/, "Not"); (rest[k] = rest[k] || []).push(who(a)); }
   const says = Object.entries(rest).map(([k, xs]) => `${k}: ${xs.join(", ")}`).join(". ");
-  return el("div", null, "", on.length ? el("div", null, "nowai", ...on.map(a => el("span", null, a, el("b", who(a)), " " + t.ais[a].does))) : el("p", t.now), ...(says ? [el("p", says + ".", "restai")] : []));
+  return el("div", null, "", on.length ? el("div", null, "nowai", ...on.map(a => el("span", null, a, el("b", who(a)), " " + t.ais[a].does + step))) : el("p", t.now + step), ...(says ? [el("p", says + ".", "restai")] : []));
 }
 const kindOf = (t, b) => t.kind + (/^Clean/.test(t.kind) && b && b.now && b.now.of ? `: ${b.now.done} of ${b.now.of} done` : "");
-const stepSays = (t, k) => [t.part, k < 0 ? "" : `step ${k + 1} of ${t.steps.length}: ${t.steps[k].label}` + (t.steps[k].note ? " " + t.steps[k].note : "")].filter(Boolean).join(", ");
+const stepSays = (t, k) => [t.part, k < 0 ? "" : (t.plain ? "" : `step ${k + 1} of ${t.steps.length}: `) + t.steps[k].label + (t.steps[k].note ? " " + t.steps[k].note : "")].filter(Boolean).join(", ");
 // When a working study is done: its round, or its clean-up. {about, slow}, {over}, or {}
 const endWhen = x => { const e = /^Clean/.test(x.story.kind) ? x.board && x.board.now && x.board.now.end : x.story.ends; return Array.isArray(e) ? {about: e[0], slow: e[1], over: e[1] * 1000 < Date.now() + 9e4} : e || {}; };
 const endSays = x => { const e = endWhen(x); if (e.over) return "Later than expected" + (e.late ? `, now about ${span(e.late)}` : ""); if (!e.about) return "No end time yet"; const a = oclock(e.about), b = oclock(e.slow || e.about); return `Ends at about ${a}` + (a === b ? "" : ` to ${b}`); };

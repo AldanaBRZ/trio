@@ -1,5 +1,6 @@
 """Appearance must be shared, local, and faithful to the reported progress."""
 import re, sys, unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,15 +32,20 @@ class Appearance(unittest.TestCase):
             self.assertEqual((kind, data[8:12]), ("image/webp", b"WEBP"))
         self.assertIsNone(app.public("/icons/other.webp", {}))
         self.assertIsNone(app.public("/icons/../icons/journal.webp", {}))
-        for page in workspaces.pages(Path(__file__).resolve().parents[1]).values():
+
+        class Nonces(HTMLParser):
+            def handle_starttag(parser, tag, attrs):
+                if tag in ("script", "style"):  # Ignore the offline result template inside the script.
+                    self.assertEqual([v for k, v in attrs if k == "nonce"], ["{{NONCE}}"], parser.get_starttag_text())
+
+        for page in workspaces.pages(ROOT).values():
             self.assertEqual(page.count('id="appearance"'), 1)
             self.assertIn("root.dataset.theme", page.split("</head>")[0])
             self.assertNotIn("{{THEMES}}", page)
             self.assertNotIn("{{MODE}}", page)
             for name in app.LANDSCAPES:
                 self.assertIn("/" + name, page)
-            for tag in ("script", "style"):
-                self.assertEqual(page.count("<" + tag), page.count("<" + tag + ' nonce="{{NONCE}}"'))
+            Nonces().feed(page)
 
     def test_experiment_count(self):
         for n in (0, 8, 24):

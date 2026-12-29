@@ -135,6 +135,14 @@ class Shown(unittest.TestCase):
 
     def test_the_planned_step_replaces_nothing_planned(self):
         self.assertEqual(self.card()["now"], "Nothing planned")
+        note = "Gemini checks the counts."
+        self.trio("next", self.dir, note, "--nothing-planned")
+        self.assertTrue(upnext.note(trio, trio.Study(self.dir))["nothing_planned"])
+        study = self.page.look(0)
+        self.assertEqual(self.card()["now"], "Nothing planned")
+        self.assertEqual(study["story"]["now"], "Nothing planned")
+        self.assertEqual(study["research"]["known"]["nothing_planned"], note)
+        self.assertFalse(study["research"]["known"]["missing"])
         self.trio("next", self.dir, "Gemini checks the plan on Saturday.")
         got = self.card()
         self.assertEqual(got["now"], "Paused, the next step is planned")

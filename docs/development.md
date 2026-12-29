@@ -31,11 +31,13 @@ so you may have to change them, there or under Settings.
 
     python3 trio.py answer DIR FAULT "Use both groups."
     python3 trio.py next DIR "Wait for more examples." --rests
+    python3 trio.py next DIR "Gemini checks the counts." --nothing-planned
 
 Use the fault ID from the study. An answer closes just that question and records who answered and when.
 It reaches the next round and clean-up without sending a message, starting work or approving a test.
 A next step is a note. With `--rests` the study appears under **Resting studies** until a round begins.
-Replace the note without that flag to clear the mark, or give `""` as the text to remove the note entirely.
+Use `--nothing-planned` to show a note under **Nothing planned**. You can use both flags together.
+Replace the note without a flag to clear that mark, or give `""` as the text to remove the note entirely.
 
     python3 trio.py main-result NAME "Can't tell" "Too few seeds grew." --from JOB --checked "Counted again by GPT and Gemini" --open "Only one tray."
 

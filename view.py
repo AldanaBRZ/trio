@@ -513,7 +513,7 @@ class Story:
                          "Then the best-scored idea is chosen, after a short discussion if that is on."),
             "reply": ("The authors are answering their critics.", "Then the critics give final scores."),
             "rescore": ("The critics are giving final scores.", "Then the best-scored idea goes ahead."),
-            "work": (f"{lead} builds: {self.title}" if self.title else f"{lead} is working on the plan.",
+            "work": (f"{lead} builds the next step.",
                      f"Then {others} will try to find mistakes in it."),
             "audit": (f"{who if working else others} {'is' if len(working or [a for a in on if a != self.lead]) == 1 else 'are'}"
                       f" looking for mistakes in {lead}'s work.",
@@ -538,19 +538,18 @@ class Story:
         me, out = self.ai[a], self.box(a, busy, on, rest, working)
         if busy and self.part.startswith("Clean-up with GPT alone") and a != "gpt" and a in on:
             return out | {"does": "", "text": "Checks later", "ready": False}
-        doing, done = LINES.get(self.phase, ("working", "has finished its part"))
+        doing, done = LINES.get(self.phase, ("is working", "has finished its part"))
         ready = busy and a in on and a not in working and a in self.waves and not me["trouble"] and not rest.get(a) and self.phase in LINES
         if a in working:
-            does = "is correcting a sentence" if self.phase == "audit" and a == self.lead else "is " + doing.format(lead=NAMES.get(self.lead, "the lead"))
+            does = "corrects a sentence" if self.phase == "audit" and a == self.lead else doing
+            if self.phase in BEFORE or self.part.startswith("Clean-up"):
+                does = "is " + does
         elif ready:
             does = "has corrected a sentence" if self.phase == "audit" and a == self.lead else done
             out["text"] = does[0].upper() + does[1:]
         else:
             does = "is switched off" if a not in on else "rests until " + clock(rest[a]) if rest.get(a) else \
                 "did not finish this step" if me["trouble"] and busy else "is waiting" if busy else "is not working"
-        if a in working and self.title and self.phase in ("work", "fix", "audit"):
-            verb = {"work": "builds", "fix": "repairs", "audit": "checks"}[self.phase]
-            does = (does if self.phase == "audit" and a == self.lead else verb) + ": " + self.title
         return out | {"does": does, "ready": bool(ready)}
 
     def box(self, a, busy, on, rest, working):
@@ -594,13 +593,13 @@ LINES = {"sort": ("sorting the known faults", "has sorted the known faults"),
          "recheck": ("checking the repairs", "has checked the repairs"),
          "words": ("putting the last result into plain words", "has put the last result into plain words"),
          "wordscheck": ("checking the plain words", "has checked the plain words"),
-         "propose": ("working out an idea", "has handed in its idea"),
-         "critique": ("criticising the others' ideas", "has criticised the others' ideas"),
-         "reply": ("answering the critics of its own idea", "has answered its critics"),
-         "rescore": ("giving final scores to the others' ideas", "has given its final scores"),
-         "work": ("doing the chosen step", "has done the chosen step"),
-         "fix": ("fixing its work", "has fixed its work"),
-         "audit": ("checking {lead}'s work", "has finished checking")}
+         "propose": ("is working out an idea", "has handed in its idea"),
+         "critique": ("checks the other ideas", "has criticised the others' ideas"),
+         "reply": ("answers the critics", "has answered its critics"),
+         "rescore": ("gives final scores", "has given its final scores"),
+         "work": ("builds the next step", "has done the chosen step"),
+         "fix": ("is fixing its work", "has fixed its work"),
+         "audit": ("checks the work", "has finished checking")}
 
 
 def clock(minutes):
@@ -1217,14 +1216,15 @@ def stages(brief, recorded, good, rules=None, results=None, exists=None):
         " Some entries do not match the brief and are left out." if odd else "")
 
 
-def behind(stages, roles):
+def behind(stages, roles, answered=False):
     """Report a gap without assigning any step to a test or marking a step done."""
     done = [x for x in roles.values() if x["state"] in ("done", "no answer yet")]
     at = max((i for i, x in enumerate(stages, 1) if x["status"] in ("done", "in progress")), default=0)
     if not done or stages and all(x["status"] == "done" for x in stages):
         return ""
     if not stages:
-        return f"{len(done)} test{'s' if len(done) != 1 else ''} done. The steps to an answer are not written down yet."
+        return f"{len(done)} test{'s' if len(done) != 1 else ''} done." + (
+            "" if answered else " The steps to an answer are not written down yet.")
     if not at or any((x["step"] or 0) > at for x in done) or (
             at == 1 and stages[0]["status"] != "done" and not any(x["step"] for x in done)):
         return f"{len(done)} test{'s' if len(done) != 1 else ''} done, the plan has not been brought up to date."

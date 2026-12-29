@@ -163,22 +163,42 @@ class Tables(unittest.TestCase):
         self.assertEqual(self.row()["questions"], 2)
         self.assertNotEqual(self.row()["next"], "waits for the person")
 
-    def test_round_names_the_worker_title_step_and_measured_end(self):
+    def test_round_shows_action_finished_steps_and_measured_end(self):
         s, now = self.s, time.time()
         took = {k: [60, 120] for k in ("work", "audit", "fix")}
         with self.hold(s.meta / "lock"), self.hold(self.home / "turn/lock", s.name), \
                 mock.patch.object(self.house, "times", return_value=(took, {})):
-            for text in ("round 1: proposing", 'round 1: gpt leads "Count the sprouts"', "gpt: working"):
-                trio.append(s.meta / "feed.jsonl", {"who": "trio", "t": now, "text": text})
+            def say(text, **extra):
+                trio.append(s.meta / "feed.jsonl", {"who": "trio", "t": now, "text": text, **extra})
+            say("round 1: proposing")
+            say("", part="Round 1", step="critique")
+            say("", part="Round 1", step="reply")
+            say("gemini: working")
+            reply, = self.worker("gemini")["now"]
+            self.assertEqual(reply["what"], "Gemini answers the critics · step 3 of 7")
+            self.assertEqual(reply["progress"], dict(done=2, total=7, unit="steps"))
+            say("gemini: done")
+            title = "Count the sprouts, " * 8 + "then compare the trays"
+            say(f'round 1: gpt leads "{title}"')
+            self.assertNotIn("sprouts", self.row()["detail"])  # between calls
+            say("gpt: working")
             run, = self.worker("gpt")["now"]
-            self.assertEqual(run["what"], "GPT builds: Count the sprouts · step 4 of 7")
+            self.assertEqual(run["what"], "GPT builds the next step · step 4 of 7")
             self.assertEqual(self.row()["detail"], run["what"])
             self.assertEqual(run["from"], now)
             self.assertGreater(run["until"], now)
-            self.assertIsNone(run["progress"])
+            self.assertEqual(run["progress"], dict(done=3, total=7, unit="steps"))
             took.clear()
             took.update(work=[75], audit=[15])
             self.assertAlmostEqual(self.worker("gpt")["now"][0]["until"], now + 90, delta=1)
+            say("gpt: done")
+            say("", part="Round 1", step="audit")
+            say("gemini: working")
+            self.assertEqual(self.row()["detail"], "Gemini checks the work · step 5 of 7")
+            page = self.house.for_path(str(s.dir))
+            card = page.card(self.house.listed()[0])
+            self.assertEqual(card["story"]["ais"]["gemini"]["does"], "checks the work")
+            self.assertEqual(page.current(s, page.story, [])["title"], title)
 
     def test_verdict_starts_a_sentence(self):
         for start in ("Yes", "No", "Can't tell"):
@@ -247,6 +267,21 @@ class Tables(unittest.TestCase):
         self.result_file(j, "answer.json", {"answer": "Other words."})
         self.assertEqual(current()["answer"], "This result has changed.")
         self.assertNotIn(check, str(current()))
+
+    def test_main_result_keeps_only_the_first_sentence_large(self):
+        s = self.s
+        job = self.job(s)
+        self.finish(s, job)
+        page = self.house.for_path(str(s.dir))
+        first = "Growth was 1.5 cm."
+        for rest in ("Three trays grew. One did not.", ""):
+            text = (first + " " + rest).strip()
+            self.command("main-result", s.name, "Yes, clearly.", text, "--from", job["id"])
+            info = page.current(s, page.view.Story(), [])
+            self.assertEqual(info["known"]["answer"], "Yes, clearly. " + first)
+            self.assertEqual(info["known"].get("more", ""), rest)
+            self.assertEqual(info["behind"], "1 test done.")
+            self.assertEqual(self.row()["sentence"], text)
 
     def test_planned_times_and_by_itself_are_display_only(self):
         args = ("planned", "add", "--who", "gpt", "--where", self.s.name)
@@ -706,12 +741,22 @@ class Tables(unittest.TestCase):
             trio.write_json(self.home / "plan.json", {"work": {"on": True}})
             trio.write_json(f, dict(at=now, status="running"))
             work, = self.worker()["now"]
-            self.assertIsNone(work["progress"])
+            self.assertTrue(work["progress"]["timed"])
             self.assertEqual(work["until"], now+600)
             self.assertEqual(self.row()["next"], "test running")
             later, = self.worker("gpt")["then"]
             self.assertEqual((later["after"], later["from"]), (work["id"], work["until"]))
         self.assertIsNone(trio.card_free_at())
+
+    def test_beside_counts_before_time_and_unknown_progress(self):
+        run = dict(id="1-1", state="running", began=100, where="trio", what="Count seeds", who=["gpt"])
+        with mock.patch.object(sidework, "entries", return_value=[run]), mock.patch.object(time, "time", return_value=130):
+            progress = lambda: self.worker("gpt")["now"][0]["progress"]
+            self.assertIsNone(progress())
+            run.update(until=220)
+            self.assertEqual(progress(), dict(done=25, total=100, timed=True))
+            run.update(done=0, total=4, unit="trays")
+            self.assertEqual(progress(), dict(done=0, total=4, unit="trays"))
 
     def test_every_finish_since_yesterday_evening(self):
         d = sidework.folder(trio)
@@ -788,7 +833,7 @@ class Tables(unittest.TestCase):
                 for msg in ("round 2: proposing", "gpt: working", "gemini: working", "gemini: done"):
                     trio.append(feed, {"who": "trio", "t": time.time(), "text": msg})
                 self.assertEqual(self.row()["next"], "round running")
-                self.assertIsNone(self.worker("gpt")["now"][0]["progress"])
+                self.assertEqual(self.worker("gpt")["now"][0]["progress"], dict(done=0, total=7, unit="steps"))
                 self.assertFalse(self.worker("gemini")["now"])
                 self.assertEqual([x["study"] for x in self.worker("gpt")["then"]], [trio.study_id(str(b.dir))])
                 trio.append(feed, {"who": "trio", "t": time.time(), "text": "gpt: done"})
@@ -1111,6 +1156,10 @@ class Tables(unittest.TestCase):
     def test_written_step_and_planned_note_are_not_automatic(self):
         s = self.s
         s.pause()
+        self.command("next", str(s.dir), "GPT checks the counts.", "--nothing-planned", "--rests")
+        row = self.row()
+        self.assertTrue(row["resting"])
+        self.assertEqual((row["next"], row["detail"]), ("nothing planned", "GPT checks the counts."))
         upnext.step(trio, s, "Compare the trays.")
         self.assertEqual((self.row()["next"], self.row()["detail"]), ("planned", "Compare the trays."))
         self.assertFalse(any(w["then"] for w in self.read()["queue"]))

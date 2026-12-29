@@ -323,6 +323,13 @@ if(summaryText("**Check** [count](https://invalid.test) in results/run/answer.js
             self.assertNotRegex(page, r'new Date\([^;\n]*?\.toLocale(?:Date|Time)?String\("en-US"')
         self.assertIn("Work beside the rounds", PAGE)
 
+    def test_running_study_names_the_worker_and_step_together(self):
+        js(RESERVE + part(PAGE, "function team(", "const kindOf") + """
+const NAMES={gpt:"GPT"}, who=a=>NAMES[a], steps=["done","now","todo"].map(mark=>({mark}));
+const line=team({plain:true,steps,ais:{gpt:{since:1,does:"checks the work"}}}).kids[0].kids[0];
+if(line.kids[0].textContent+line.kids[1]!=="GPT checks the work · step 2 of 3")throw Error("Worker and step");
+""")
+
     def test_current_picture_for_batch(self):
         js("""
 const shots=[{id:"s",shot:"new"}], media=[{shot:"s",makes:"picture",text:"old",state:"done"}];
@@ -522,6 +529,19 @@ if(!box.rndsay.startsWith("Latest 50 of 65. 63 of 65 passed"))throw Error("Wrong
 if(await load()!=="/research")throw Error("Loaded all at once");
 box.rows.find(x=>x.text==="Load 15 older rounds").onclick();
 if(!allRounds || await load()!=="/research?older=1")throw Error("No earlier rounds");""")
+
+    def test_closed_round_explains_the_dot(self):
+        js(RESERVE + part(PAGE, "function attempt(", "let allRounds") + """
+const who=String, summaryText=String, cut=String, long=String, list=()=>[], problems=()=>[], count=n=>n+" open note";
+const row=(rule,passed=true,accepted=null)=>attempt({rule,passed,accepted,round:1,did:"Counted.",
+  audits:[],points:[],weak:[],steps:[]},false,false).kids[0].kids;
+for(const [rule,word] of [["first","First look"],["small","Small check"],["full",""]]){
+  const line=row(rule);
+  if(line[0].textContent!==(word?"·":"✓")||!line[3].kids.join("").includes(word)||
+     !line[3].kids.join("").includes("Passed"))throw Error(rule);
+}
+if(!row("full",false,{open:1})[3].kids.join("").includes("Accepted by you"))throw Error("Lost acceptance");
+""")
 
     def test_round_numbers(self):  # 42
         p = self.study()
@@ -1267,7 +1287,12 @@ if(!$("all").textContent.includes("1 more needs you"))throw Error("Wrong count")
 const pic=()=>{}; mine={}; $("moreabout").parentElement={}; $("answer").classList={toggle(){}};
 research({known:{findings:[]},question:"Rain?",stages:[{name:"Count",status:"not run"}]}, {...d,live:[]});
 if($("ans").textContent!=="No answer yet.")throw Error("Answer changed");
+$("behind").append=(...xs)=>$("behind").kids=xs;
+research({known:{answer:"Yes. 1.5 cm.",more:"Only in one tray.",nothing_planned:"GPT checks.",findings:[]},stages:[]}, {live:[]});
+if($("ans").textContent!=="Yes. 1.5 cm."||$("ansmore").hidden||$("ansmore").textContent!=="Only in one tray.")throw Error("More");
+if($("project").hidden||$("behind").kids[1].textContent!=="Nothing planned"||$("behind").kids.at(-1).textContent!=="GPT checks.")throw Error("Note");
 research({known:{answer:"Can't tell. Too few drops.",source:"<b>",findings:[]},question:"Rain?",stages:[{name:"Count",status:"not run"}]}, {...d,live:[]});
+if(!$("ansmore").hidden||$("ansmore").textContent)throw Error("Old result");
 if($("ans").textContent!=="Can't tell. Too few drops."||$("sourceText").textContent!=="<b>"||$("answerSource").hidden)throw Error("Main result");
 const step=$("stages").kids[0];
 if(step.className!=="past"||!step.kids[1].textContent.includes("not run"))throw Error("Still coming");
@@ -1306,7 +1331,7 @@ yes=true; await b.onclick(); if(asked!==2||sent.do!=="make-main"||sent.id!=="a")
 if(mainChoice(s,{how:"turns"}).length||mainChoice(past,w).length||mainChoice({...s,missing:true},w).length)
  throw Error("Ineligible study");
 w.main="a"; others({...d,studies:[s,other,{id:"d",missing:true,needs:[]}]});
-if($("mainchoice").kids[0].textContent!=="Main"||$("endnext").hidden||$("nextmain").value||
+if($("mainchoice").kids[0].textContent!=="This is the main study, so it goes first."||$("endnext").hidden||$("nextmain").value||
  $("nextmain").kids.map(x=>x.value).join()!==",b")throw Error("Next main");
 w.main=null;howCard(d);
 const select=$("howmore").kids[0].kids[0];
@@ -1502,6 +1527,7 @@ const worker={who:"gpt",now:[task],then:[1,2,3,4].map(id=>({...task,id,state:"au
  ask:[{...task,state:"needs yes",wait:"Will need your yes."}],other:[],allOff:true,off:["Other"]};
 trioTables.queue(box,{queue:[worker]},[{ai:"gpt",rows:[{low:true,name:"Week"}]}]);
 check(all("progress").length===1 && all("progress")[0].value===3,"measured progress");
+check(all("progress")[0]["aria-label"].includes("Count")&&all("progress")[0]["aria-valuetext"]==="3 of 7 trays","bar label");
 check(all("summary")[0].textContent==="4 more after that"&&!all("details")[0].open,"queue");
 check(!all("small").some(x=>/off in/i.test(x.textContent)),"switches in queue");
 check(all("small").some(x=>x.textContent.startsWith("Since 16:37, until about 17:42")),"start and end");
@@ -1514,7 +1540,9 @@ check(all("small").some(x=>x.textContent.startsWith(approved)),"approved wait");
 check(all("small").some(x=>x.textContent===saved),"written approval");
 for(const t of ["Now","Then","At its limit · Week"])
  check(box.all().some(e=>e.textContent===t),t);
-worker.then=[];worker.now=[{...task,progress:null}];trioTables.queue(box,{queue:[worker]},[]);
+worker.now=[{...task,progress:{done:25,total:100,timed:true}}];trioTables.queue(box,{queue:[worker]},[]);
+check(all("progress")[0]["aria-valuetext"]==="25% of estimated time used","time bar");
+worker.then=[];worker.now=[{...task,progress:null,until:null}];trioTables.queue(box,{queue:[worker]},[]);
 check(!all("progress").length&&!all("small").some(e=>e.textContent==="Nothing planned"),"ask counts as next");
 worker.ask=[];trioTables.queue(box,{queue:[worker]},[]);
 check(all("small").some(e=>e.textContent==="Nothing planned"),"empty row");

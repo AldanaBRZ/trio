@@ -4135,9 +4135,13 @@ class Study:
             return "starts " + saved["starts"] if saved.get("starts") else "is approved and needs a start"
         return "can start with a round without asking you" if self.auto_tests(job) else "waits for your approval"
 
+    def step_note(self):
+        """A running round or its question takes precedence over an earlier note."""
+        return {} if self.busy() or self.asks() else upnext.note(ME, self)
+
     def next_step(self):
-        """The next step in today's words, unless a round works or asks for something, which is newer."""
-        return "" if self.busy() or self.asks() else upnext.step(ME, self)
+        note = self.step_note()
+        return "" if note.get("nothing_planned") is True else note.get("text", "")
 
     def asks(self):
         """What the newest try to start a round wrote down, answered or not."""
@@ -6968,7 +6972,11 @@ class Page:
         ran = sum(s.completed(j) for j in jobs)
         rounds = self.rounds(s)
         known = self.known_result(s, roles, verified, rounds)
-        own = s.next_step()  # newer than the words of the last round
+        step_note = s.step_note()
+        if step_note.get("nothing_planned") is True:
+            step_note = tables.written_step(ME, s, roles, step_note)
+        own = step_note.get("text", "")  # newer than the words of the last round
+        ended = s.ended()
         running = any(x["state"] == "running" for x in roles.values())
         if running:
             known.update(missing="", decide=[])
@@ -6983,24 +6991,29 @@ class Page:
                 now = ["the next round with the saved choice"]
         if known["decide"] and not now:  # nothing asks them yet, so "from you" must not stand first
             now = ["the next round, which prepares it"]
+        if step_note.get("nothing_planned") is True and now == [own]:
+            now = []
+            if not (asked or runs or ended):
+                known["nothing_planned"] = own
         known["missing"] = "Missing: " + ", then ".join((x if x == own else x[0].lower() + x[1:]).rstrip(".") for x in now) + "." if now else ""
-        if s.ended():
+        if ended:
             known.update(missing="", decide=[])
             for stage in stages:
                 if stage["status"] != "done":
                     stage["status"] = "unfinished" if stage["status"] == "in progress" else "not run"
-            behind = ""
-        else:
-            behind = self.view.behind(stages, roles)
-            if not running and not own and rounds and s.finished_since(rounds[0]["at"]):
-                known["missing"] = "A test has finished since the last round. The next round reads its result."
+        elif not running and not own and rounds and s.finished_since(rounds[0]["at"]):
+            known["missing"] = "A test has finished since the last round. The next round reads its result."
         s.summary = top = tables.summary(ME, self, s, roles, changed, rounds)
         source = top.get("source") if top["basis"] == "main" or not known["answer"] else None
         if source:
             verdict = top["answer"]
             prefix = "" if verdict == "none" else verdict + (" " if verdict.endswith((".", "!", "?")) else ". ")
-            text_ = prefix + top["sentence"]
+            first, *more = re.split(r"(?<=[.!?])\s+", self.view.capitals(top["sentence"]), maxsplit=1)
+            text_ = prefix + first
+            if more:
+                known["more"] = more[0]
             known.update(answer=text_[:1].upper() + text_[1:], source=source, why="Test result · not checked by a round")
+        behind = "" if ended else self.view.behind(stages, roles, bool(known["answer"]))
         same = {known["answer"].casefold().rstrip(".")}
         if source:
             same.add(top["sentence"].casefold().rstrip("."))
@@ -8991,6 +9004,7 @@ def main():
     answer.add_argument("text")
     after.add_argument("dir")
     after.add_argument("--rests", action="store_true", help="show this study under Resting studies")
+    after.add_argument("--nothing-planned", action="store_true", help="show the note under Nothing planned")
     after.add_argument("text", help='at most 200 characters, "" removes it')
     for c in ("name", "init", "pitch", "run", "clean", "jobs", "approve", "accept", "decline", "say", "end", "reopen", "status", "ui",
               "on", "off"):
@@ -9080,7 +9094,7 @@ def main():
     if a.cmd in ("row", "next", "answer"):
         try:
             if a.cmd == "next":
-                upnext.step(ME, s, a.text, a.rests)
+                upnext.step(ME, s, a.text, a.rests, a.nothing_planned)
             elif a.cmd == "answer":
                 clean.decide(ME, s, a.fault, a.text)
             elif a.out:
