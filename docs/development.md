@@ -37,6 +37,10 @@ It reaches the next round and clean-up without sending a message, starting work 
 A next step is a note. With `--rests` the study appears under **Resting studies** until a round begins.
 Replace the note without that flag to clear the mark, or give `""` as the text to remove the note entirely.
 
+    python3 trio.py main-result NAME "Can't tell" "Too few seeds grew." --from JOB --checked "Counted again by GPT and Gemini" --open "Only one tray."
+
+The study and Home show the same result until the named test or file changes. Both notes are optional.
+
 ## Queue notes
 
 `python3 trio.py queue list` shows the queue and studies. A note records a plan. It never gives approval or starts a command.
@@ -46,6 +50,8 @@ Replace the note without that flag to clear the mark, or give `""` as the text t
     python3 trio.py queue move ID
     python3 trio.py queue move ID --after OTHER_ID
     python3 trio.py queue remove ID
+    python3 trio.py planned add --who gpt --where NAME "Count again" --when 23:00 --by-itself
+    python3 trio.py row DIR JOB --request REQUEST --starts "once the card is quiet"
 
 Use the printed note ID. Workers are `card`, `gpt`, `gemini`, `claude` and `trio` (including processor work and downloads).
 Omit `--study` for Trio itself. A clock time means its next occurrence in local time. You can also give a date
@@ -54,7 +60,9 @@ with `YYYY-MM-DDTHH:MM`. After an hour without a start the note says overdue. Mo
 
 When starting work [beside the rounds](research.md#work-beside-the-rounds), put `--entry ID` before `--` in the
 usual command. The worker and study must match. The note follows that run through success, failure or interruption.
-An approved test in the written row still needs a start. Only a waiting runner or an automatic plan can start work by itself.
+Use `row DIR JOB` to see the request. Record it only after the person approves that exact test.
+Without `--starts`, the approved test waits for the person to start it. Use `--starts` or `--by-itself`
+only when another program will start the work. Neither option starts or schedules anything.
 
 The authenticated `GET /tables` returns `Home.tables()`. Use text nodes for every string. Each worker has
 `now`, `then`, `ask` (needs a yes) and `other` (finished, overdue, blocked or unknown). Dates are Unix seconds,

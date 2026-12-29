@@ -183,6 +183,7 @@ body.loading>:not(#loading):not(#alert){display:none!important}.lost #hneeds{dis
 <div id="tiles"><div id="tscout"><div class="thead"><div><h3>Scout</h3><label><input id="tileWeekly" type="checkbox"> Weekly AI search</label><small>Saves immediately. Uses AI plans. No study or graphics card test starts.</small><p id="tscoutsays"></p></div><span class="row"><button id="looknow" class="go">Ask AIs for ideas</button><button id="tscoutopen" class="go" data-part="scout" aria-controls="scout">Open</button></span></div><section id="scout" hidden aria-label="Scout"><p>Once a week the cheaper models look for new topics. You get a list of ideas. It never starts a study.</p><div class="row"><label class="row"><input type="checkbox" id="scouton">Look every</label><select id="scoutday" aria-label="Day of the week"></select><button id="scoutstop" class="stop" hidden>Cancel</button></div><p><span id="scoutmark" class="pill mid" role="status"></span> <span id="scoutsays"></span></p><ol id="scoutsteps" aria-label="Steps of the scout"></ol><div id="scoutais"></div><div id="scoutask"></div><div id="ideas"></div></section></div><div id="tlibrary"><div class="thead"><div><h3>Library</h3><p id="tlibrarysays"></p></div><span class="row"><button id="tlibraryopen" class="go" data-part="library" aria-controls="library">Open</button></span></div><section id="library" hidden aria-label="Library"><p>What each study leaves for the others. They get it as information, not as evidence: a finding needs a new check in the study that uses it.</p><div id="shelf"></div></section></div></div>
 </div>
 <section id="answer" class="card st" aria-label="The answer so far"><div id="knows"><div id="standing" hidden></div><p id="ask"></p><h2 id="ans"></h2><p id="answhy" class="dim"></p>
+<details id="answerSource" class="more" hidden><summary>Where this comes from</summary><p id="sourceText"></p></details>
 <div class="row"><span id="holdAction"><small id="holdWhy"></small><small id="holdClean" hidden></small><button id="hold" aria-describedby="holdWhy holdClean"></button></span><span id="mainchoice"></span></div>
 <ul id="finds"></ul><div class="row"><button id="allfinds" class="quiet">Show all findings</button><details class="more"><summary id="moreabout"></summary><div id="about"></div></details>
 <details id="endstudy" class="more"><summary>End study</summary>
@@ -367,7 +368,7 @@ const renewal = r => {
 };
 function allLimits(name, d, reading) {
   if (d?.failed || d?.warning) return [el("small", d.warning || "What is left could not be read."), ...(d.rows || []).filter(r => r.left !== null).map(r =>
-    el("p", `Old · ${r.name} ${Math.round(r.left)}% left · read at ${clockAt(d.windows?.[r.name] || d.at)}`, "dim"))];
+    el("p", `${r.name} ${Math.round(r.left)}% left · read at ${clockAt(d.windows?.[r.name] || d.at)}`, "dim"))];
   const out = [];
   for (const r of d && d.rows || []) {
     const row = el("div"), known = r.left !== null && usableLimits(d).includes(r); row.append(el("span", r.name === "5-hour" ? "5 hours" : r.name));
@@ -580,7 +581,8 @@ function openAt(where) { if (where === "hand") return $("needs").scrollIntoView(
 function research(r, d) {
   const busy = d.busy, k = r.known, live = d.live.map(p => p.about || "An experiment is running."); if (!changed("research", [r, busy, live, mine])) return;
   $("answer").className = `card st c${mine.color ?? 0}`; $("mypic").replaceChildren(pic(mine, "small")); put("facts", r.facts); put("ask", mine.ask || r.plain || r.question || (d.ending ? "No question." : "No question yet. Press Ask AIs for topics, or write one in the Brief.")); put("moreabout", r.stages.length ? "The exact question and all stages" : "The exact question"); $("moreabout").parentElement.hidden = !r.question;
-  put("ans", !r.question ? "It has no question yet." : k.answer || "No answer yet.");
+  put("ans", k.answer || (r.question ? "No answer yet." : "It has no question yet."));
+  $("answerSource").hidden = !k.source; put("sourceText", k.source || "");
   const finding = f => {
     const basis = f.basis && (/[.!?]$/.test(f.basis) ? f.basis : f.basis + ".");
     const note = f.source === "test" ? "The test’s own result."
@@ -594,7 +596,7 @@ function research(r, d) {
   };
   const found = [...k.findings.slice(0, live.length ? 2 : 3).map(finding),
     ...live.slice(0, 1).map(t => ["now", t, "Being measured now."])];
-  put("answhy", !r.question ? "" : [k.why, ""].filter(Boolean).join(" ")); $("answhy").hidden = !$("answhy").textContent;
+  put("answhy", r.question || k.answer ? k.why || "" : ""); $("answhy").hidden = !$("answhy").textContent;
   $("finds").replaceChildren(...found.map(([m, t, b]) => { const i = el("i"); i.setAttribute("aria-hidden", "true"); return el("li", null, m, i, el("div", null, "", el("p", summaryText(t)), el("small", b))); })); $("allfinds").hidden = !d.round;
   if (k.word) $("finds").append(el("li", null, "word", el("i"), el("small", k.word)));
   const n = r.behind ? -1 : r.stages.findIndex(x => x.status === "in progress");
@@ -1572,7 +1574,7 @@ function requestLine(n) {
 }
 function homeView(d) {
   homeWork = d.work; sinceCard(d);
-  trioTables.studies($("studies"), d.tables, r => go(r.id));
+  trioTables.studies($("studies"), d.tables, r => go(r.id), act);
   trioTables.questions($("decisions"), d.needs.filter(n => n.fault), act);
   queueMicrotask(() => liveHome(d)); for (const s of d.studies) if (s.ended) hasEnded(s.id, s.name, s.ended, !document.hidden); d.studies.forEach(s => { s.live = s.live || []; });
   limitsPill(d); quickCard(d); nightCard(d); if (!changed("home", {...d, limits: null, tables: null, studies: d.studies.map(s => ({...s, live: s.live.map(p => [p.id, p.attempt]), story: s.story && {...s.story, since: 0, ais: Object.entries(s.story.ais).map(([a, x]) => [a, !!x.since, x.does])}}))}) && !(waits && !still())) { if (d.scout.busy) scoutCard(d.scout); return; } if ($("needs").nextElementSibling !== $("home")) $("home").before($("needs")); $("update").hidden = !d.update;

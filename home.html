@@ -202,13 +202,13 @@ function plan(x) {
     b.onclick = () => act("/do", {do: "revoke", ai: e.ai, row: e.row});
     return el("p", null, "", e.text, " ", b);
   });
-  const rows = x.rows.concat((x.previous || []).map(r => ({...r, old:true})));
+  const rows = x.rows.concat(x.previous || []);
   const week = rows.find(r => r.name === "Week"), five = rows.find(r => r.name === "5 hours" && r.left < 30);
   const amount = r => {
     const reset = typeof r.resets === "string" ? r.resets : r.resets ?
       new Date(r.resets*1000).toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"}) + " " + clock(r.resets) : "";
     const read = r.read || x.read;
-    return (r.old ? "Old · " : "") + r.left + (r === week ? "% of the week left" : r === five ? "% of 5 hours left" : "% left · " + r.name) +
+    return r.left + (r === week ? "% of the week left" : r === five ? "% of 5 hours left" : "% left · " + r.name) +
       (reset ? ", renews " + reset : "") + (read ? ", read at " + when(read) : "");
   };
   let line = el("small", "No weekly reading yet.");
@@ -253,7 +253,7 @@ function draw1() {
   }));
   trioTables.questions($("decisions"), d.needs.filter(x => x.fault), q => act("/do", q));
   trioTables.queue($("queue"), data, d.left);
-  trioTables.studies($("studies"), data, r => { location.href = "/studies#" + r.id; });
+  trioTables.studies($("studies"), data, r => { location.href = "/studies#" + r.id; }, q => act("/do", q));
   const modes = d.modes.filter(c => c.key !== "research");
   draw("modes", modes.map(c => ({...c, bar: c.bar && [c.bar.at, c.bar.round]})), () => modes.map(mode)); progress(d);
   if (!editing || !$("left").querySelector("input")) draw("left", [d.left, editing], () => d.left.map(plan));

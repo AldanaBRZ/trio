@@ -15,6 +15,9 @@ def path(T):
 def read(T):
     rows = T.read_json(path(T), [])
     fit = [x for x in rows if isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("study", "job", "request"))] if isinstance(rows, list) else []
+    for x in fit:
+        if not isinstance(x.get("starts"), str) or not x["starts"].strip() or len(x["starts"]) > 200:
+            x.pop("starts", None)
     return list({(x["study"], x["job"]): x for x in fit}.values())
 
 
@@ -42,14 +45,18 @@ def holds(study, x):
     return approved(study, x) is not None
 
 
-def add(T, study, job, request):
+def add(T, study, job, request, starts=""):
     """Only for a test that the person has approved. `request` is what they saw; if it changed since, their yes does not count."""
+    starts = " ".join(starts.split()).rstrip(".")
+    if len(starts) > 200:
+        raise ValueError("Describe the start in at most 200 characters.")
     with changing(T):  # a no takes the same lock, so neither can slip in between
         j = next((j for j in study.waiting() if j["id"] == job), None)
         if not j:
             raise ValueError(f"no waiting experiment called {job}")
         study.approval(j, request or "")
-        T.write_json(path(T), without(T, study, job) + [{"study": str(study.dir), "job": job, "request": request, "at": time.time()}])
+        row = dict(study=str(study.dir), job=job, request=request, at=time.time(), starts=starts)
+        T.write_json(path(T), without(T, study, job) + [row])
 
 
 def without(T, study, job):
@@ -79,7 +86,7 @@ def places(T, study, asked, describe=False):
         if request := approved(s, x):
             open_.append((x, request.get("cpu")))
     mine = {j["id"]: j.get("request") for j in asked if "error" not in j}  # the page names the request that it shows
-    return {x["job"]: says((n, len(open_)), cpu) if describe else (n, len(open_)) for n, (x, cpu) in enumerate(open_, 1)
+    return {x["job"]: says((n, len(open_)), cpu, x.get("starts")) if describe else (n, len(open_)) for n, (x, cpu) in enumerate(open_, 1)
             if x["study"] == str(study.dir) and x["job"] in mine and mine[x["job"]] in (None, x["request"])}
 
 
@@ -87,10 +94,13 @@ def waiting(cpu=False):
     return "Approved, waiting for the " + ("processor" if cpu else "graphics card")
 
 
-def says(place=None, cpu=False):
-    """A written yes has no runner yet, even if the card is free."""
+def says(place=None, cpu=False, starts=""):
+    """Only an explicit note says that another program will start the test."""
+    if starts:
+        return "The approved test starts " + starts
     n, of = place or (1, 1)
-    return waiting(cpu) + (f" ({n} of {of} in the row)" if of > 1 else "") + ". Start in Experiments"
+    approved = "Approved for the " + ("processor" if cpu else "graphics card")
+    return approved + (f" ({n} of {of} in the row)" if of > 1 else "") + ". Start in Experiments"
 
 
 def note(T, study):

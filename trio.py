@@ -3438,16 +3438,12 @@ def memory_report():
     names = []
     with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
         for line in query("compute-apps=process_name"):
-            name = re.split(r"[/\\]", line.strip().strip('"'))[-1]
-            if name and name not in names and name.lower() not in ("n/a", "[not found]", "[not supported]"):
+            path = line.strip().strip('"')
+            name = re.split(r"[/\\]", path)[-1]
+            if name and name not in names and path.lower() not in ("n/a", "[not found]", "[not supported]"):
                 names.append(name)
-    if names or load:
-        who = " (" + ", ".join(names) + ")" if names else ""
-        text = f"Used by another program{who}, {load}% busy."
-    elif mb:
-        text = f"0% busy. {mb} MB of memory in use."
-    else:
-        text = "Free"
+    who = " (" + ", ".join(names) + ")" if names else ""
+    text = ("Quiet" if load < 15 else "Used by another program" + who) + f", {load}% busy."
     return report | {"used": round(mb * 1024**2 / 1e9, 1), "use": text}
 
 
@@ -4114,9 +4110,7 @@ class Study:
             job = next((j for j in self.waiting() if j["id"] == a["job"]), None)
             if not job:
                 return ""
-            return f"It needs the result of the experiment {a['job']}, which " + (
-                "is approved and needs a start." if self.has_yes(a["job"]) else
-                "can start with a round without asking you." if self.auto_tests(job) else "waits for your approval.")
+            return f"It needs the result of the experiment {a['job']}, which " + self.waiting_for(job) + "."
         return "It asks you: " + a["text"] if self.question(a) else ""
 
     def question(self, a=None):
@@ -4129,9 +4123,17 @@ class Study:
         if not any(m.get("answer") == key for m in self.messages()):
             return a | {"id": key}
 
+    def saved_approval(self, job):
+        return next((x for x in upnext.read(ME) if x["study"] == str(self.dir) and x["job"] == job
+                     and upnext.holds(self, x)), None)
+
     def has_yes(self, job):
-        """Whether the person has approved this test already and it waits in the row."""
-        return any(x["study"] == str(self.dir) and x["job"] == job and upnext.holds(self, x) for x in upnext.read(ME))
+        return bool(self.saved_approval(job))
+
+    def waiting_for(self, job):
+        if saved := self.saved_approval(job["id"]):
+            return "starts " + saved["starts"] if saved.get("starts") else "is approved and needs a start"
+        return "can start with a round without asking you" if self.auto_tests(job) else "waits for your approval"
 
     def next_step(self):
         """The next step in today's words, unless a round works or asks for something, which is newer."""
@@ -6992,8 +6994,19 @@ class Page:
             behind = self.view.behind(stages, roles)
             if not running and not own and rounds and s.finished_since(rounds[0]["at"]):
                 known["missing"] = "A test has finished since the last round. The next round reads its result."
-        # Keep a place for the study's own main measurement, even when a later
-        # pilot or a review of other papers supplied all three findings.
+        s.summary = top = tables.summary(ME, self, s, roles, changed, rounds)
+        source = top.get("source") if top["basis"] == "main" or not known["answer"] else None
+        if source:
+            verdict = top["answer"]
+            prefix = "" if verdict == "none" else verdict + (" " if verdict.endswith((".", "!", "?")) else ". ")
+            text_ = prefix + top["sentence"]
+            known.update(answer=text_[:1].upper() + text_[1:], source=source, why="Test result · not checked by a round")
+        same = {known["answer"].casefold().rstrip(".")}
+        if source:
+            same.add(top["sentence"].casefold().rstrip("."))
+        if known["answer"]:
+            known["findings"] = [f for f in known["findings"] if f["text"].casefold().rstrip(".") not in same]
+        # Keep the main measurement among the findings unless it is already the headline.
         mains = [j for j in reversed(jobs) if j["id"] in verified and s.completed(j)
                  and (role := roles[j["id"]])["role"] == "main" and not role["small"] and not role["first"]]
         if mains:
@@ -7002,17 +7015,18 @@ class Page:
             result = s.test_result(j, verified)
             text_ = (self.view.result_line(result) if result["explanation"]
                      else result["answer"] or (result["words"] or {}).get("why"))
-            if text_:
+            if text_ and source != key and source not in verified[key] and text_.casefold().rstrip(".") not in same:
                 name = roles[key]["name"]
-                main = {"text": text_, "basis": "Main test · " + (key if name == "This test" else name),
+                main = {"text": text_, "basis": "Main test" if name == "This test" else "Main test · " + name,
                         "source": "test", "checked": False}
                 known["findings"] = [main] + [x for x in known["findings"] if x["text"] != text_][:2]
-        if not known["answer"] and not known["findings"] and not changed:
-            _, text_, source = tables.knowledge(ME, self, s, roles, changed, rounds)
-            if source:
-                known["findings"].append({"text": text_, "checked": source == "round", "basis": "", "source": source})
+        if not known["answer"] and not known["findings"] and not changed and top["basis"]:
+            known["findings"].append({"text": top["sentence"], "checked": top["basis"] == "round",
+                                      "basis": "", "source": top["basis"]})
         for key in ("answer", "missing", "why"):
             known[key] = self.view.capitals(known[key])
+        if source and "check" in top:
+            known["why"] = top["check"]
         known["findings"] = [f | {"text": self.view.capitals(f["text"])} for f in known["findings"]]
         return {"question": self.view.question(brief), "stages": stages, "note": note, "behind": behind, "known": known,
                 "plain": self.view.section(brief, "In plain words"),
@@ -7453,6 +7467,10 @@ class Page:
             if not job:
                 raise ValueError("That experiment is no longer waiting.")
             request = s.approval(job, q.get("request"))["request"]
+            if q.get("saved"):
+                saved = s.saved_approval(job["id"])
+                if not saved or saved.get("starts") or saved["request"] != q.get("request"):
+                    raise ValueError("The approval changed. Check the test in Experiments.")
             (s.meta / "jobs").mkdir(exist_ok=True)
             with self.guard, open(s.meta / "jobs" / f"{job['id']}.log", "w") as log:
                 self.kids[job["id"]] = subprocess.Popen(
@@ -7633,11 +7651,13 @@ class Home:
         data = look["tables"]
         memory = self.read_memory()
         card = data["queue"][0]
-        waiting = any(x.get("other") for x in card["then"])
+        waiting = any(x.get("approved") for x in card["then"])
         if not card["now"] and (waiting or not card.get("use")):
             use = memory.get("use", "Can't be read now")
+            if card.get("use") and (use == "Can't be read now" or not any(x.get("other") for x in card["then"])):
+                use = card["use"]
             if waiting:
-                use = (card["use"] if use in ("Free", "Can't be read now") else use) + " Trio will check again."
+                use = use.rstrip(".") + ". Trio's test waits until it is quiet."
             card["use"] = use
         history = data["history"]
         history["items"].extend(x for x in latest if x["path"] != "/studies" and history["since"] <= x["when"] <= time.time())
@@ -8931,6 +8951,7 @@ def main():
     result.add_argument("sentence")
     result.add_argument("--from", dest="source", required=True)
     result.add_argument("--open", default="")
+    result.add_argument("--checked", default="", help="say who checked the result and how")
     extra = sub.add_parser("beside", help="run a command that is not a round, and show it on the pages")
     extra.add_argument("--entry", "--planned", help="the queue note this work fulfils")
     extra.add_argument("where", help="a study, or trio, or studio")
@@ -8961,6 +8982,7 @@ def main():
     line.add_argument("dir")
     line.add_argument("job")
     line.add_argument("--request", help="the request that the person approved; without it, this shows the present one")
+    line.add_argument("--starts", default="", help="show when another program will start this approved test")
     line.add_argument("--out", action="store_true", help="take it out of the row again")
     after = sub.add_parser("next", help="say in today's words what this study waits for, until its next round")
     answer = sub.add_parser("answer", help="save a decision on a known fault without starting work")
@@ -9064,7 +9086,7 @@ def main():
             elif a.out:
                 upnext.drop(ME, s, a.job)
             elif a.request:
-                upnext.add(ME, s, a.job, a.request)
+                upnext.add(ME, s, a.job, a.request, a.starts)
             else:
                 j = next((j for j in s.waiting() if j["id"] == a.job), None)
                 if not j:
@@ -9169,8 +9191,7 @@ def main():
                     k.terminate()
                     k.wait(30)
         for j in s.waiting():
-            say(f"experiment {j['id']} " + ("is approved and needs a start" if s.has_yes(j["id"]) else
-                "can run with a round without asking you" if s.auto_tests(j) else "waits for your approval"))
+            say(f"experiment {j['id']} " + s.waiting_for(j))
     elif a.cmd == "clean":
         clean.go(ME, s, a.night, a.small, a.kept, a.check)
     elif a.cmd == "accept":

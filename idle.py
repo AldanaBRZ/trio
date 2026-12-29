@@ -71,6 +71,19 @@ def ready_again(T, s, data, was):
     return time.time() >= retry
 
 
+def available(T, s, rows):
+    """Current weeks above reserve, without refreshing limits or consuming wake files."""
+    keep, now = T.plan()["keep"], time.time()
+    left = {a: r["left"] for a, xs in rows.items() for r in xs
+            if r["name"] == "Week" and r["left"] is not None and r["left"] > keep[a] and not r.get("old")
+            and (not r["resets"] or r["resets"] > now)}
+    for a in T.clean.low(T, list(left), rows):
+        left.pop(a, None)
+    awake = [a for a in T.AIS if not s.is_off(a) and a not in s.state.get("out", [])
+             and (s.state["rest"].get(a, 0) <= now or (s.meta / f"wake-{a}").exists())]
+    return awake, left
+
+
 def preview(T, s, limits, digest):
     """What a pause or a switch could allow. Read saved limits only. In particular,
     awake() consumes wake files and the scheduler's readings can contact providers."""
@@ -95,19 +108,13 @@ def preview(T, s, limits, digest):
     if (pending or alone) and T.locked(T.home() / "repairs.lock"):
         return {}
     rows = limits.rows()
-    left = {a: r["left"] for a, xs in rows.items() for r in xs
-            if r["name"] == "Week" and r["left"] is not None and not r.get("old")
-            and (not r["resets"] or r["resets"] > time.time())}
-    keep = T.plan()["keep"]
-    short = T.clean.low(T, list(left), rows)
-    awake = [a for a in T.AIS if not s.is_off(a) and a not in s.state.get("out", [])
-             and (s.state["rest"].get(a, 0) <= time.time() or (s.meta / f"wake-{a}").exists())]
+    awake, left = available(T, s, rows)
 
     def roles(on):
-        good = [a for a in by_week(on, left, least) if a not in short]
+        good = by_week(on, left, least)
         if pending or alone:
-            gpt = "gpt" in good and left["gpt"] > keep["gpt"]
-            others = [a for a in good if a != "gpt" and left[a] > keep[a]]
+            gpt = "gpt" in good
+            others = [a for a in good if a != "gpt"]
             if pending and others and (gpt or len(others) > 1) and not (prepare and resume):
                 return f"{T.NAMES[others[0]]} checks GPT’s repairs"
             if prepare and gpt:
@@ -133,7 +140,8 @@ def preview(T, s, limits, digest):
             if s.is_off(a) and a not in s.state.get("out", []):
                 if after := roles([x for x in T.AIS if x in awake or x == a]):
                     switches[a] = after
-    return {"pause": current, "switch": switches}
+    # A possible start merits a warning before a switch, but only a known team belongs in the queue.
+    return {"pause": current, "switch": switches, "ready": current if rows else ""}
 
 
 def next_(T, order, last, done, skip=(), only=False, beside=0):

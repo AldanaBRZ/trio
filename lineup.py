@@ -63,6 +63,7 @@ def read(T):
                 runs.add(x["run"])
             elif not (isinstance(x["who"], str) and workers(x["who"]) and isinstance(x["what"], str) and 0 < len(x["what"]) <= 200
                       and all(isinstance(x.get(k, ""), str) and len(x.get(k, "")) <= 200 for k in ("when", "follows"))
+                      and isinstance(x.get("by_itself", False), bool)
                       and ("added" not in x or type(x["added"]) in (int, float) and 0 < x["added"] < 1e11)
                       and (x["study"] in sidework.WHERE or re.fullmatch("[0-9a-f]{10}", x["study"]))
                       and x["needs"] in ("yes", "no") and (x["after"] == "" or x["after"] in seen)
@@ -112,7 +113,9 @@ def arguments(sub):
     add.add_argument("--when", default="")
     add.add_argument("--after", dest="follows", default="")
     add.add_argument("--minutes", type=float)
-    add.add_argument("--needs-yes", dest="needs", action="store_const", const="yes", default="no")
+    start = add.add_mutually_exclusive_group()
+    start.add_argument("--needs-yes", dest="needs", action="store_const", const="yes", default="no")
+    start.add_argument("--by-itself", action="store_true", help="show that another program starts this work")
     add.set_defaults(by=os.getenv(sidework.MARK) or "person", after="", start=None)
     q = sub.add_parser("queue", help="show the queue or edit a note without starting anything")
     verbs = q.add_subparsers(dest="action", required=True)
@@ -154,6 +157,7 @@ def command(T, a):
                 extra = {"when": " ".join(a.when.split()), "follows": " ".join(a.follows.split())}
                 if any(len(v) > 200 for v in extra.values()):
                     raise ValueError("Keep each note within 200 characters.")
+                extra["by_itself"] = a.by_itself
                 clock = re.sub(r"^from\s+", "", extra["when"], flags=re.I)
                 if re.fullmatch(r"(?:\d{4}-\d\d-\d\d[T ])?\d\d:\d\d", clock):
                     a.start = clock

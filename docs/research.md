@@ -320,7 +320,8 @@ The pause button and the AI switches show who could repair and check the study. 
 into the study once the other AI passes it. Look for **Starts by itself** in the queue.
 You can also start a clean-up yourself or choose **Allow GPT to prepare repairs while paused**.
 
-**Waits for you** means the test needs your decision. A saved approval still needs a start in **Experiments**.
+**Waits for you** means the test needs your decision or your start. For an approved test, press
+**Start when ready** on Home or in **Experiments**. If another program will start it, the study can show when.
 An approved test already waiting for the graphics card or processor starts by itself, even while rounds are paused.
 If a test finished since the last round, the next round reads its result.
 

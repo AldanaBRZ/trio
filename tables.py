@@ -62,12 +62,13 @@ def source(s, name, verified, digest):
 
 
 def save_main(T, s, a):
-    answer, sentence, left = (" ".join(v.split()) for v in (a.answer, a.sentence, a.open))
-    if not answer or not sentence or max(map(len, (answer, sentence, left))) > 160:
+    answer, sentence, left, checked = (" ".join(v.split()) for v in (a.answer, a.sentence, a.open, a.checked))
+    if not answer or not sentence or max(map(len, (answer, sentence, left, checked))) > 160:
         raise ValueError("Give an answer and a sentence. Use at most 160 characters for each part.")
     page = T.Page(str(s.dir))
     name, stamp, _ = source(s, a.source, s.verified(page.digest), page.digest)
-    T.write_json(s.meta / "main-result.json", dict(answer=answer, sentence=sentence, source=name, stamp=stamp, open=left))
+    T.write_json(s.meta / "main-result.json", dict(answer=answer, sentence=sentence, source=name, stamp=stamp,
+                                                  open=left, checked=checked))
 
 
 def main_result(T, page, s, row, changed, rounds):
@@ -80,21 +81,22 @@ def main_result(T, page, s, row, changed, rounds):
         name, stamp, job = source(s, saved["source"], verified, page.digest)
         if stamp != saved["stamp"]:
             raise ValueError
-        check = "No separate check is recorded."
-        if job:
+        check = saved.get("checked", "")
+        if job and not check:
             words = T.inwords.show(s, T, job, verified)
             if words and words["by"] and words["check"] and words["check"] != words["by"]:
-                check = f'{words["check"]} checked the explanation by {words["by"]}.'
+                check = f'{words["check"]} checked the explanation'
             else:
                 ended = s.result_time(next(j for j in s.state["jobs"] if j["id"] == job), verified)
                 for r in rounds:
                     if r["passed"] and r["answer_test"] == job and r["checked_by"] and 0 < ended < (r["began"] or 0):
-                        check = r["checked_by"] + " checked the round that reported this result."
+                        check = r["checked_by"] + " checked the round that reported this result"
                         break
         row.update(answer=saved["answer"], sentence=saved["sentence"], source=name,
-                   check=check + (" Still open · " + saved["open"] if saved.get("open") else ""))
+                   check=" · ".join(filter(None, (check, saved.get("open")))))
     except (ValueError, KeyError, TypeError, OSError, RuntimeError):
-        row.update(answer="none", sentence="This result has changed.", source=(saved.get("source") if isinstance(saved, dict) else ""))
+        row.update(answer="none", sentence="This result has changed.", check="",
+                   source=(saved.get("source") if isinstance(saved, dict) else ""))
     row["basis"] = "main"
     return True
 
@@ -116,7 +118,7 @@ def findings(kept, files, measured):
     return measured or other or ("none", whole(kept["did"]) or NONE[1], "")
 
 
-def knowledge(T, page, s, roles, changed, rounds):
+def knowledge(T, page, s, roles, changed, rounds, row):
     """Only the newest kept account can answer the study. A test can report its
     own outcome, even before the next round, but a pilot cannot answer the brief."""
     if changed:
@@ -177,14 +179,17 @@ def knowledge(T, page, s, roles, changed, rounds):
         words = current["words"]
         if current["label"] in ("Not read yet", "Stopped by an error"):
             return "none", current["label"] + ". " + current["explanation"], "test"
+        result = whole(current["answer"])
+        why = whole((words or {}).get("why"))
+        if roles[key]["role"] == "main" and (current["label"] == "Can't tell" or
+                current["label"] == "Finished" and (result or why or current["reading"])):
+            row["source"] = key
         if current["reading"] and not words:
             return "none", current["answer"], "test"
         if current["label"] == "Can't tell":
-            return "can't tell", current["answer"].removeprefix("Can't tell").lstrip(". ") or whole(
-                (words or {}).get("why")) or current["explanation"], "test"
-        if words and (why := whole(words["why"])):
+            return "can't tell", current["answer"].removeprefix("Can't tell").lstrip(". ") or why or current["explanation"], "test"
+        if why:
             return "none", why, "test"
-        result = whole(current["answer"])
         if fresh:
             return "none", result or "The latest test awaits a checked explanation.", "test"
         if result:
@@ -192,6 +197,17 @@ def knowledge(T, page, s, roles, changed, rounds):
     if not kept:
         kept = next((r for r in rounds if r["passed"] and r["rule"] == "full" and r["did"]), None)
     return findings(kept, {}, None) if kept else NONE
+
+
+def summary(T, page, s, roles, changed, rounds):
+    """The same verified result for the study and its row on Home."""
+    row = {}
+    if not main_result(T, page, s, row, changed, rounds):
+        row["answer"], row["sentence"], row["basis"] = knowledge(T, page, s, roles, changed, rounds, row)
+    if row["answer"] != "none":
+        text = row["sentence"]
+        row["sentence"] = text[:1].upper() + text[1:]
+    return row
 
 
 def item(key, study, what, by, state, *, start=None, until=None, duration="", after="", wait="", progress=None):
@@ -243,7 +259,7 @@ def experiments(s, sid, roles, plan, auto):
             wait = info.get("why") or ""
             waiting = item(uid, sid, name, "unknown", "automatic", start=info.get("until"), wait=wait,
                            duration=view.few(s.handed_in(j).get("time"), 18))
-            waiting["approved"] = upnext.waiting(cpu)
+            waiting["approved"] = upnext.says(starts="when the processor is free" if cpu else "once the card is quiet") + "."
             if info.get("other") and not cpu:
                 waiting["other"] = True
             yield (1, not info.get("other"), not cpu and path != plan["main"], info["at"]), who, waiting
@@ -251,23 +267,29 @@ def experiments(s, sid, roles, plan, auto):
         key = j["id"]
         if key in live or roles[key]["state"] != "waiting":
             continue
-        n, request = plan["yes"].get((path, key), (None, None))
+        n, saved = plan["yes"].get((path, key), (None, {}))
         try:
             approval = s.approval(j)
         except (ValueError, KeyError, TypeError, OSError):
             approval = None
         who = "trio" if approval and approval.get("cpu") else "card"
+        written = bool(approval and n is not None and saved["request"] == approval["request"])
         if not approval:
             state, wait = "unknown", "The request cannot be checked."
-        elif n is not None and request == approval["request"]:
-            state, wait = "approved", upnext.says(cpu=approval.get("cpu")) + "."
+        elif written:
+            state = "automatic" if saved.get("starts") else "approved"
+            wait = upnext.says(cpu=approval.get("cpu"), starts=saved.get("starts")) + "."
         elif n is None and s.auto_tests(j):
             state, wait = ("automatic" if auto else "planned"), "When a round starts or ends."
         else:
             state, wait = "needs yes", "The request changed and needs a new yes." if n is not None else ""
-        yield (2, n) if state == "approved" else (3, state != "automatic"), who, item(
-            f"{sid}/{key}", sid, roles[key]["name"], "person" if state == "approved" else "trio",
-            state, duration=view.few((approval or {}).get("asked", {}).get("time"), 18), wait=wait)
+        work = item(f"{sid}/{key}", sid, roles[key]["name"], "person" if written else "trio",
+                    state, duration=view.few((approval or {}).get("asked", {}).get("time"), 18), wait=wait)
+        if written and state == "automatic":
+            work.update(approved=wait, wait="")
+        elif state == "approved":
+            work["start"] = dict(id=key, request=approval["request"], cpu=bool(approval.get("cpu")))
+        yield (2, n) if written else (3, state != "automatic"), who, work
 
 
 def round_now(page, s, sid, on, pool, now):
@@ -373,11 +395,7 @@ def study(T, house, about, row, plan, pool, snapshot=None):
         raise ValueError(s.warning)
     rounds = page.rounds(s)
     roles, changed = s.roles(rounds), s.changed_results(page.digest)
-    if not main_result(T, page, s, row, changed, rounds):
-        row["answer"], row["sentence"], row["basis"] = knowledge(T, page, s, roles, changed, rounds)
-    if row["answer"] != "none":
-        text = row["sentence"]
-        row["sentence"] = text[:1].upper() + text[1:]
+    row.update(getattr(snapshot, "summary", None) or summary(T, page, s, roles, changed, rounds))
     row["resting"] = upnext.note(T, s).get("rests") is True
     row["off"] = [a for a in T.AIS if s.is_off(a)]
     row["limits"] = {a: wake for a, wake in s.state["rest"].items()
@@ -424,11 +442,12 @@ def study(T, house, about, row, plan, pool, snapshot=None):
     tidy = path in night.get("clean", []) and not row["paused"]
     if not busy and not ticket and row["paused"] and path in plan.get("idle_order", []):
         preview = s.cleanup if hasattr(s, "cleanup") else T.idle.preview(T, s, page.limits, page.digest)
-        if team := preview.get("pause"):
+        if team := preview.get("ready"):
             plan["cleanups"][path] = sid, team
     if not busy and not ticket and tidy:
         run = clean.started(T, s, night["since"], night.get("clean_small", False))
-        if not run["why"] and not clean.why_not(T, s, run, page.digest):
+        awake, left = T.idle.available(T, s, page.limits.rows())
+        if len(left.keys() & awake) >= 2 and not run["why"] and not clean.why_not(T, s, run, page.digest):
             tests.append(((6, len(plan["auto"])), "trio", item(sid + "/clean", sid, "Clean up known faults",
                           "trio", "automatic", wait="When there is room for a clean-up.")))
             row.update(next=AUTO, detail="A clean-up can start when there is room.")
@@ -442,15 +461,15 @@ def study(T, house, about, row, plan, pool, snapshot=None):
     elif first and first["state"] == "planned":
         row.update(next="planned", detail=first["what"])
     elif first and first["state"] == "approved":
-        row.update(next="approved", detail=first["what"] + " · " + first["wait"])
+        row.update(next=PERSON, detail=first["what"] + " · Approved", start=first["start"])
     elif first:
         row.update(next=AUTO if first["state"] == "automatic" else IDLE,
-                   detail=first["what"] + " · " + first["approved"] if first.get("approved") else first["wait"])
+                   detail=first.get("approved") or first["wait"])
 
-    live = first and first["state"] in ("running", "automatic")
-    if turn or live and not (ticket or active and not done and not blocked):
+    test_first = first and first["state"] in ("running", "automatic", "approved")
+    if turn or test_first and not (ticket or active and not done and not blocked):
         return tests
-    if not live and (need or any(x["state"] == "needs yes" for _, _, x in tests)):
+    if not test_first and (need or any(x["state"] == "needs yes" for _, _, x in tests)):
         detail = need.get("test") or need["short"] if need else "A test needs your yes."
         row.update(next=PERSON, detail="Choose whether to try again." if need and need.get("retry") else detail)
     if blocked and not ticket:
@@ -485,10 +504,10 @@ def study(T, house, about, row, plan, pool, snapshot=None):
             tests.append((rank, a, item(sid + "/round", sid, what, "person" if ticket else "trio",
                                         "automatic", start=start if start > now else None, duration=length,
                                         after=prior["id"] if prior else "", wait=wait)))
-        if not live and (row["next"] != PERSON or ticket or limit):
+        if not test_first and (row["next"] != PERSON or ticket or limit):
             row.update(next=AUTO, detail=wait)
     elif not first and not need and s.choice_made() and T.chosen(path):
-        row.update(detail="Your choice is saved for the next round.")
+        row.update(next="planned", detail="Your choice is saved for the next round.")
     if not first and row["next"] == IDLE and (step := written_step(T, s, roles)):
         row.update(next="planned", detail=step)
     return tests
@@ -512,7 +531,7 @@ def schedule(T, now):
     last = (status.get("idle") or {}).get("path")
     return {"now": now, "main": main, "auto": auto, "why": why, "tickets": T.queue(), "night": n,
             "idle_order": sorted(w["order"], key=lambda p: p != last) if n else [], "cleanups": {},
-            "working": T.at_work().values(), "yes": {(x["study"], x["job"]): (i, x["request"])
+            "working": T.at_work().values(), "yes": {(x["study"], x["job"]): (i, x)
                                                     for i, x in enumerate(upnext.read(T))}}
 
 
@@ -601,13 +620,14 @@ def beside(T, now, studies, warnings, history):
     for x in sidework.unaccounted(sidework.unknown(T), runs.values(), studies.values()):
         yield (0,), lineup.worker(x["ai"]), running(f"unknown/{x['ai']}/{x['began']}", "trio",
                                                     "Unidentified work", "unknown", x["began"], now)
+    earliest = {}
     for order, x in enumerate(notes):
         if "run" in x:
             continue
         sid, after, start = x["study"], x["after"], x["from"]
         row = studies.get(sid)
-        state = "needs yes" if x["needs"] == "yes" else "planned"
-        wait = "A plan only." if state == "needs yes" else "A plan only. Needs a manual start."
+        state = "needs yes" if x["needs"] == "yes" else "automatic" if x.get("by_itself") else "planned"
+        wait = ""
         if sid not in sidework.WHERE and (not row or row["missing"] or row["ended"]):
             state, wait = "unknown", "The study is missing or ended."
         elif "when" not in x and start and now - start > 3600:
@@ -616,8 +636,10 @@ def beside(T, now, studies, warnings, history):
             state, wait = "blocked", "The preceding work did not finish successfully."
         elif states.get(after) == "done":
             after = ""
-        if row and row["next"] == IDLE and state != "unknown":
-            row.update(next="planned", detail=x["what"])
+        if row and state != "unknown" and row["next"] in (IDLE, "planned"):
+            rank = (bool(after or x.get("follows")), start or now, order)
+            if sid not in earliest or rank < earliest[sid][0]:
+                earliest[sid] = rank, state, x["what"]
         states[x["id"]] = state
         work = item(x["id"], sid, x["what"], x["by"], state, start=start, after=after, wait=wait,
                     duration=T.in_words(x["minutes"]) if x["minutes"] else "")
@@ -626,6 +648,9 @@ def beside(T, now, studies, warnings, history):
             work["since"] = x["added"]
         for who in lineup.workers(x["who"]):
             yield (7,), who, work
+    for sid, (_, state, what) in earliest.items():
+        if studies[sid]["next"] == IDLE or state == "automatic":
+            studies[sid].update(next=AUTO if state == "automatic" else "planned", detail=what)
 
 
 def read(T, house, snapshots=None):
@@ -685,7 +710,7 @@ def read(T, house, snapshots=None):
             if row["next"] == PERSON and row["detail"] == x["what"]:
                 if row.get("beside"):  # the label now says "Working now"
                     row["detail"] = line
-            elif line != row["detail"]:
+            elif status != row["detail"] and not (x.get("start") and x["start"] == row.get("start")):
                 row.setdefault("tests", []).append(line)
         part = ("now" if state == "running" else "ask" if state == "needs yes" else
                 "then" if state in ("automatic", "approved", "planned") else "other")

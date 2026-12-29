@@ -95,7 +95,7 @@ class Tables(unittest.TestCase):
     def row(self):
         return self.read()["studies"][0]
 
-    def test_only_open_decisions_wait_for_you(self):
+    def test_only_open_decisions_and_manual_starts_wait_for_you(self):
         self.s.pause()
         upnext.step(trio, self.s, "Read the notes.")
         self.assertNotEqual(self.row()["next"], "waits for the person")
@@ -104,7 +104,40 @@ class Tables(unittest.TestCase):
         job = self.job(self.s)
         self.assertEqual(self.row()["next"], "waits for the person")
         upnext.add(trio, self.s, job["id"], self.s.approval(job)["request"])
-        self.assertNotEqual(self.row()["next"], "waits for the person")
+        self.assertEqual(self.row()["next"], "waits for the person")
+        self.assertEqual(self.row()["start"]["id"], job["id"])
+
+    def test_watcher_and_manual_start_before_recount(self):
+        s = self.s
+        job = self.job(s)
+        request = s.approval(job)["request"]
+        row = ("row", str(s.dir), job["id"], "--request", request)
+        page = self.house.for_path(str(s.dir))
+        with mock.patch.object(subprocess, "Popen") as run:
+            self.command("planned", "add", "--who", "gpt", "--where", s.name, "Count again", "--after", "the test")
+            self.command(*row)
+            manual = self.row()
+            self.assertEqual(manual["next"], "waits for the person")
+            start = dict(do="approve", saved=True, **manual["start"])
+            self.command(*row, "--starts", "once the card is quiet")
+            auto = self.row()
+            self.assertEqual((auto["next"], auto["detail"]), ("starts by itself", "The approved test starts once the card is quiet."))
+            self.assertFalse(auto.get("tests") or auto.get("start"))
+            self.assertEqual(self.worker()["then"][0]["state"], "automatic")
+            self.assertNotIn("Start in Experiments", page.row(s, [job])[job["id"]])
+            self.assertEqual(s.waiting_for(job), "starts once the card is quiet")
+            with self.hold(s.meta / "jobs/r1-water.lock"):
+                trio.write_json(s.meta / "jobs/r1-water.json", dict(status="running", at=time.time()))
+                self.assertEqual((self.row()["next"], self.row()["detail"]), ("test running", "Does water help?"))
+            self.assertRaises(ValueError, page.do, start)
+            self.command(*row)
+            self.assertRaises(ValueError, page.do, start | {"request": "changed"})
+            upnext.drop(trio, s, job["id"])
+            self.assertRaises(ValueError, page.do, start)
+            self.command(*row)
+            run.assert_not_called()
+            page.do(start)
+            self.assertEqual(run.call_args.args[0][-3:], [job["id"], "--request", request])
 
     def test_resting_and_minor_questions_keep_their_answer_fields(self):
         s = self.s
@@ -175,8 +208,7 @@ class Tables(unittest.TestCase):
         self.record(s, 2, did="Counted the trays.")
         row = self.row()
         self.assertEqual((row["answer"], row["sentence"], row["source"]), ("Yes, clearly.", "Dry soil.", j["id"]))
-        self.assertIn("Check the second tray.", row["check"])
-        self.assertIn("No separate check", row["check"])
+        self.assertEqual(row["check"], "Check the second tray.")
         file = s.meta / "rounds/002.json"
         r = trio.read_json(file)
         r["summary"]["answer_test"] = j["id"]
@@ -193,6 +225,40 @@ class Tables(unittest.TestCase):
         self.assertEqual(self.row()["sentence"], "New evidence.")
         (s.dir / "BRIEF.md").write_text("A different question.")
         self.assertEqual(self.row()["sentence"], "This result has changed.")
+
+    def test_main_answer_and_check_on_both_pages(self):
+        s = self.s
+        j = self.job(s)
+        self.finish(s, j, "unclear")
+        text = "Too few seeds grew."
+        self.result_file(j, "answer.json", {"answer": "Can't tell. " + text})
+        page = self.house.for_path(str(s.dir))
+        current = lambda: page.current(s, page.view.Story(), [])["known"]
+        self.assertEqual(current()["answer"], "Can't tell. " + text)
+        self.record(s, 2, findings=[dict(text=text, basis="A count"), dict(text="The soil was dry.", basis="Notes")])
+        check = "Counted again by GPT and Gemini"
+        self.command("main-result", s.name, "Can't tell", text, "--from", j["id"], "--checked", check, "--open", "Only one tray.")
+        row, known = self.row(), current()
+        self.assertEqual(known["answer"], row["answer"] + ". " + row["sentence"])
+        self.assertEqual(known["source"], j["id"])
+        self.assertEqual(known["why"], row["check"])
+        self.assertEqual(row["check"], check + " · Only one tray.")
+        self.assertEqual([x["text"] for x in known["findings"]], ["The soil was dry."])
+        self.result_file(j, "answer.json", {"answer": "Other words."})
+        self.assertEqual(current()["answer"], "This result has changed.")
+        self.assertNotIn(check, str(current()))
+
+    def test_planned_times_and_by_itself_are_display_only(self):
+        args = ("planned", "add", "--who", "gpt", "--where", self.s.name)
+        with mock.patch.object(subprocess, "Popen", side_effect=AssertionError):
+            self.command(*args, "Read notes", "--when", "2030-01-02T10:00")
+            self.assertEqual(self.row()["next"], "planned")
+            upnext.step(trio, self.s, "Read the count.")
+            self.command(*args, "Count seeds", "--when", "2030-01-01T23:00", "--by-itself")
+            self.assertEqual((self.row()["next"], self.row()["detail"]), ("starts by itself", "Count seeds"))
+            self.assertEqual([(x["state"], x["wait"]) for x in self.worker("gpt")["then"]],
+                             [("planned", ""), ("automatic", "")])
+            self.assertFalse(upnext.read(trio))
 
     def test_plans_are_notes_and_leave_on_start_or_drop(self):
         add = ("planned", "add", "--where", "studio")
@@ -211,7 +277,7 @@ class Tables(unittest.TestCase):
                 note, = self.worker(w)["ask"]
                 self.assertEqual(note["since"], entries[0]["added"])
                 self.assertTrue(note["from"] and note["duration"])
-                self.assertNotIn("approved", note["wait"].lower())
+                self.assertFalse(note["wait"])
         self.command("beside", "--planned", key, "studio", "Compare two cuts", "--who", "gpt,studio",
                      "--minutes", "12", "--", sys.executable, "-c", "pass")
         self.assertEqual(json.loads(self.command("planned", "list")), [])
@@ -221,9 +287,23 @@ class Tables(unittest.TestCase):
         self.s.pause()
         fault = dict(id="c1-K1", by="gpt", text="Missing count", place="", when="", round=1, **{"pass": 1})
         trio.write_json(self.s.meta / "clean.json", {"new": [fault]})
-        trio.write_json(self.home / "plan.json", {"work": {"on": True, "tidy": True}})
+        trio.write_json(self.home / "plan.json", {"work": {"on": True, "tidy": True}, "keep": {"gpt": 60}})
+        self.assertEqual(self.row()["next"], "nothing planned")
+        def limits(left):
+            trio.save_limits({a: dict(tried=time.time(), failed=False, rows=[dict(name="Week", left=v, resets=None)])
+                              for a, v in (("gemini", 80), ("gpt", left))})
+        limits(60)
+        self.assertFalse(any(w["then"] for w in self.read()["queue"]))
+        limits(61)
         self.assertEqual(self.worker("trio")["then"][0]["what"], "Clean up known faults")
         self.assertEqual(self.row()["next"], "starts by itself")
+        self.s.pause(False)
+        trio.write_json(self.home / "night.json", dict(on=True, since=time.time(), until=time.time()+3600,
+                        studies=[], clean=[str(self.s.dir)]))
+        self.assertEqual(self.row()["next"], "starts by itself")
+        limits(59)
+        self.assertEqual(self.row()["next"], "nothing planned")
+        self.assertFalse(any(w["then"] for w in self.read()["queue"]))
 
     def test_only_the_next_paused_cleanup_is_in_the_queue(self):
         first, second = self.make("Shoots"), self.s
@@ -263,8 +343,11 @@ class Tables(unittest.TestCase):
         self.assertEqual(text.count(program), 1)
         self.assertNotIn("folder", text)
         self.assertNotIn("/", text)
-        with mock.patch.object(subprocess, "run", side_effect=[mock.Mock(stdout="0, 0, 500"), mock.Mock(stdout=""), OSError()]):
-            self.assertEqual(trio.memory_report()["use"], "Free")
+        for load in (0, 7, 14, 15, 37):
+            with mock.patch.object(subprocess, "run", side_effect=[mock.Mock(stdout=f"10, {load}, 500"), mock.Mock(stdout="N/A")]):
+                label = "Quiet" if load < 15 else "Used by another program"
+                self.assertEqual(trio.memory_report()["use"], f"{label}, {load}% busy.")
+        with mock.patch.object(subprocess, "run", side_effect=OSError):
             self.assertEqual(trio.memory_report()["use"], "Can't be read now")
         with mock.patch.object(trio.threading, "Thread") as thread, mock.patch.object(
                 trio, "memory_report", return_value={"pc": 8, "card": 4, "use": text}) as probe, mock.patch.object(
@@ -367,11 +450,10 @@ class Tables(unittest.TestCase):
             if later:
                 self.record(s, 3, findings=[dict(text=f"Report {n} on seeds.", basis="https://example.org/article") for n in range(3)])
             known = page.current(s, page.view.Story(), [])["known"]
-            self.assertFalse(known["answer"])
-            top = known["findings"][0]
-            self.assertIn("water", top["basis"])
-            self.assertEqual(top["text"], "The seeds grew faster.")
-            self.assertEqual(self.row()["sentence"], top["text"])
+            self.assertEqual(known["answer"], "The seeds grew faster.")
+            self.assertEqual(known["source"], main["id"])
+            self.assertNotIn(known["answer"], str(known["findings"]))
+            self.assertEqual(self.row()["sentence"], known["answer"])
         (s.dir / "results/r1-water/answer.json").write_text("{}")
         self.assertNotIn("grew faster", json.dumps(page.current(s, page.view.Story(), [])))
 

@@ -7,10 +7,12 @@ const trioTables = (() => {
     if (cls) e.className = cls;
     return e;
   };
-  const time = t => new Date(t * 1000).toLocaleString("en-GB", {
-    day:"numeric", month:"short", hour:"2-digit", minute:"2-digit",
-    year:new Date(t * 1000).getFullYear() === new Date().getFullYear() ? undefined : "numeric"
-  });
+  const time = t => {
+    const date = new Date(t * 1000), now = new Date();
+    return date.toLocaleString("en-GB", {hour:"2-digit", minute:"2-digit",
+      ...(date.toDateString() === now.toDateString() ? {} : {day:"numeric", month:"short"}),
+      year:date.getFullYear() === now.getFullYear() ? undefined : "numeric"});
+  };
   const label = (element, text) => { element.setAttribute("aria-label", text); return element; };
   const note = text => node("small", text);
   const mark = (text, tone) => node("span", text, "tag " + tone);
@@ -69,30 +71,43 @@ const trioTables = (() => {
     if (r.next === "test running") return ["Test running", "working", 1];
     if (r.beside || ["round running","clean-up running","clean-up stopping"].includes(r.next)) return ["Working now", "working", 2];
     if (r.next === "starts by itself") return ["Starts by itself", "auto", 3];
-    if (r.next === "approved") return ["Needs a start", "waiting", 4];
     if (r.next === "waits for the person") return ["Waits for you", "waiting", 4];
     if (r.next === "planned") return ["Planned", "idle", 5];
     return ["Nothing planned", "idle", 5];
   };
   const capital = text => text.replace(/(^|\.\s+)(\p{Ll})/gu, (_, gap, letter) => gap + letter.toUpperCase());
-  function studies(box, data, open) {
+  function studies(box, data, open, send) {
     render(box, [data.studies, data.warnings], () => {
       const rows = [...data.studies], rank = r => r.main ? 0 : state(r)[2];
       rows.sort((a,b) => rank(a) - rank(b));
       const group = (name, list) => table(name, ["Study", "What we know so far", "What happens next", "Action"], list.map(r => {
         const b = label(node("button", "Open", "go"), "Open " + r.name);
         b.dataset.focus = r.id; b.onclick = () => open(r);
+        const start = r.start && node("button", "Start when ready", "go");
+        if (start) {
+          label(start, "Start the approved test for " + r.name + " when ready");
+          start.dataset.focus = r.id + "/start";
+          start.onclick = async () => {
+            const {id, request, cpu} = r.start;
+            if (!confirm(r.name + " · " + r.detail + "\nStart this approved test when the " +
+                         (cpu ? "processor" : "graphics card") + " is ready?")) return;
+            start.disabled = true;
+            try { await send({do:"approve", study:r.id, id, request, saved:true}); }
+            finally { start.disabled = false; }
+          };
+        }
         const [title, tone] = state(r);
         const detail = r.beside ? [r.detail, r.beside].filter(Boolean).join(" · ") :
           r.detail || (r.paused ? "New rounds are paused." : "No next step is recorded.");
         const question = note(r.question); question.className = "studyQuestion"; question.title = r.question;
         const answer = r.answer !== "none" && node("strong", capital(r.answer) + (/[.!?]$/.test(r.answer) ? " " : ". "));
+        const sentence = node("span", capital(r.sentence));
+        if (r.source) sentence.title = r.source;
         return [
           [node("b", r.name), r.main && mark("main", "priority"), question,
            r.auto_tests && !r.ended && note("Automatic tests can run without asking you.")],
-          [answer, node("span", capital(r.sentence)), sources[r.basis] && note(sources[r.basis]),
-           r.source && note("Source · " + r.source), r.check && note(r.check)],
-          [r.ended ? note(detail) : mark(title, tone), !r.ended && note(detail), ...(r.tests || []).map(note)], [b]
+          [answer, sentence, sources[r.basis] && note(sources[r.basis]), r.check && note(r.check)],
+          [r.ended ? note(detail) : mark(title, tone), !r.ended && note(detail), start, ...(r.tests || []).map(note)], [b]
         ];
       }), "studyTable");
       const out = data.warnings.map(x => node("p", x, "bad"));
@@ -119,36 +134,36 @@ const trioTables = (() => {
       if (week && a.keep > 0 && week.left <= a.keep && !a.exceptions?.some(e => e.row === "Week"))
         saved[a.ai] = "Saves its week" + (week.resets ? " until " + (typeof week.resets === "string" ? week.resets : time(week.resets)) : "") + ", " + week.left + "% left";
     }
-    render(box, [data.queue, low, saved], () => {
+    render(box, [data.queue, low, saved, new Date().toDateString()], () => {
       const names = new Map();
       for (const w of data.queue) for (const x of [...w.now,...w.then,...w.ask,...w.other]) names.set(x.id, x.what);
       function task(x) {
         const block = node("div", null, "taskLine"), lines = [];
         block.append(node("b", x.name), " · ", x.what);
         if (x.state === "running") {
-          lines.push(x.from ? "Since " + time(x.from) : "Start not recorded");
+          const end = x.until ? (x.capped ? "time limit " : "until about ") + time(x.until) : "end not known";
+          lines.push((x.from ? "Since " + time(x.from) : "Start not recorded") + ", " + end);
           if (x.progress && x.progress.total > 0 && Number.isFinite(x.progress.done) && x.progress.done >= 0 && x.progress.done <= x.progress.total) {
             const p = x.progress, bar = label(node("progress"), x.what + " · " + x.name);
             bar.max = p.total; bar.value = p.done;
             block.append(bar);
             lines.push(p.done + " of " + p.total + " " + p.unit);
           }
-          lines.push(x.until ? (x.capped ? "Time limit " : "Until about ") + time(x.until) : "End not known");
         } else if (["done","failed","stopped"].includes(x.state)) {
           lines.push(x.state + (x.until ? " · " + time(x.until) : ""));
         } else {
-          if (x.since) lines.push("Planned since " + time(x.since));
           if (x.approved) lines.push(x.approved);
-          if (x.state === "automatic") lines.push("Starts by itself");
+          const automatic = x.state === "automatic" && x.order == null;
+          if (automatic && !x.approved) lines.push("Starts by itself");
           if (x.state === "needs yes") lines.push("Waits for you");
           if (x.when) lines.push(x.when);
           if (x.follows) lines.push("After " + x.follows);
           if (x.after) lines.push("After " + (names.get(x.after) || "the preceding work"));
-          if (x.from) lines.push((x.state === "automatic" ? "Earliest expected start " : "From ") + time(x.from));
-          if (x.duration) lines.push(x.duration);
+          if (x.from) lines.push((automatic ? "Earliest expected start " : "From ") + time(x.from));
+          if (x.duration && x.order == null) lines.push(x.duration);
         }
         if (x.wait && !x.other) lines.push(x.wait);
-        block.append(note(lines.join(" · ")));
+        if (lines.length) block.append(note(lines.join(" · ")));
         return block;
       }
       return [table("The queue", ["Worker", "Now", "Then"], data.queue.map(w => {
@@ -157,7 +172,7 @@ const trioTables = (() => {
           .sort((a,b) => (a.order ?? -1) - (b.order ?? -1));
         if (low[w.who]?.length) who.push(note("At its limit · " + low[w.who].join(", ")));
         for (const x of w.rests || []) who.push(note(x.name + " waits until " + time(x.until)));
-        if (!now.length) now.push(note(w.use || saved[w.who] || (w.who === "card" ? "Can't be read now" : "No work recorded.")));
+        if (!now.length) now.push(note(w.use || saved[w.who] || (w.who === "card" ? "Can't be read now" : "Nothing right now.")));
         then.push(items.length ? task(items[0]) : note("Nothing planned"));
         if (items.length > 1) then.push(fold(w.who + "then", (items.length - 1) + " more after that", ...items.slice(1).map(task)));
         const past = w.other.filter(x => ["done","failed","stopped"].includes(x.state));

@@ -68,7 +68,7 @@ class Pages(unittest.TestCase):
     def home(self):
         studio = mock.Mock()
         studio.front.return_value = dict(needs=[], latest=[], tools=[dict(name="FFmpeg", ready=False, help="Check the folder.")])
-        with mock.patch.object(self.h, "read_memory", return_value={"pc": 8, "card": 3, "use": "Free"}):
+        with mock.patch.object(self.h, "read_memory", return_value={"pc": 8, "card": 3, "use": "Quiet, 7% busy."}):
             return self.h.front({"/api/studio": studio})
 
     def test_home_combines_queue_limits_and_pc(self):
@@ -77,7 +77,7 @@ class Pages(unittest.TestCase):
         trio.write_json(self.root / "renewed.json", {"gpt": now})
         data = self.home()
         self.assertEqual(data["pc"]["memory"], {"pc": 8, "card": 3})
-        self.assertEqual(data["tables"]["queue"][0]["use"], "Free")
+        self.assertEqual(data["tables"]["queue"][0]["use"], "Quiet, 7% busy.")
         self.assertTrue(any(x.get("help") == "Check the folder." for x in data["pc"]["tools"]))
         gpt = next(x for x in data["left"] if x["ai"] == "gpt")
         self.assertEqual(gpt["previous"][0]["resets"], now+3600)  # no fresh reading from the page yet
@@ -140,13 +140,18 @@ studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Err
             self.assertEqual(task["state"], state)
             if state == "needs yes":
                 self.assertEqual((row["next"], row["detail"]), ("waits for the person", "Is it wet?"))
+            elif state == "approved":
+                self.assertEqual((row["next"], row["start"]["id"]), ("waits for the person", j["id"]))
             else:
-                self.assertIn(label, row["detail"])
+                self.assertEqual((row["next"], row["detail"]), ("starts by itself", task["approved"]))
+                self.assertFalse(row.get("tests") or row.get("start"))
+                if who == "card":
+                    self.assertEqual(queue["use"], "Quiet, 7% busy. Trio's test waits until it is quiet.")
             self.assertIn(label, study["story"]["now"])
             self.assertEqual(any(n.get("approval") for n in home["needs"]), state == "needs yes")
             job, = study["jobs"]
             if state == "automatic":
-                self.assertEqual(task["approved"], label)
+                self.assertIn("processor" if who == "trio" else "card", task["approved"])
                 self.assertEqual(job["run"]["wait"], label)
             elif state == "approved":
                 self.assertIn(label, task["wait"])
@@ -158,11 +163,11 @@ studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Err
         s.pause()
         check("needs yes", "Waits for you")
         trio.upnext.add(trio, s, j["id"], s.approval(j)["request"])
-        check("approved", "Approved, waiting for the graphics card. Start in Experiments")
+        check("approved", "Approved for the graphics card. Start in Experiments")
         with mock.patch.object(trio, "processor", return_value={"cores": 1, "bytes": 2**30}):
             check("needs yes", "Waits for you", "trio")
             trio.upnext.add(trio, s, j["id"], s.approval(j)["request"])
-            check("approved", "Approved, waiting for the processor. Start in Experiments", "trio")
+            check("approved", "Approved for the processor. Start in Experiments", "trio")
         trio.upnext.add(trio, s, j["id"], s.approval(j)["request"])
         j["commit"] = "changed"
         s.save()
@@ -187,9 +192,9 @@ studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Err
         trio.upnext.add(trio, s, a["id"], s.approval(a)["request"])
         data = self.home()
         row, = data["tables"]["studies"]
-        self.assertEqual((row["next"], row["detail"]), ("waits for the person", "Is it cold?"))
+        self.assertEqual((row["next"], row["start"]["id"]), ("waits for the person", a["id"]))
         line, = row["tests"]
-        self.assertIn("Is it wet? · Approved, waiting for the graphics card", line)
+        self.assertEqual(line, "Is it cold? · Waits for you")
         card = data["tables"]["queue"][0]
         self.assertEqual([x["what"] for x in card["ask"]], ["Is it cold?"])
         self.assertEqual([x["what"] for x in card["then"]], ["Is it wet?"])
@@ -341,7 +346,8 @@ if(missing("picture").length!==0)throw Error("New text");
         js(RESERVE + part(HOME, "function plan(x)", "function needButton(") + """
 const clock=t=>"time"+t, when=clock, trioTables={time:clock};
 const card=JSON.stringify(plan({...x,warning:"Try again",previous:[{name:"Week",left:13,read:41}]}));
-for(const word of ["Try again","Old","13%","time41"])if(!card.includes(word))throw Error(word);
+for(const word of ["Try again","13%","time41"])if(!card.includes(word))throw Error(word);
+if(card.includes("Old ·"))throw Error("Old label");
 if(card.includes("Low:")||card.includes("Runs out"))throw Error("Treated as current");
 if(card.includes("not known"))throw Error("Lost old reading");
 const limits=left=>JSON.stringify(plan({...x,rows:[{name:"Week",left:25,read:12,resets:999},{name:"5 hours",left}]}));
@@ -360,7 +366,8 @@ function quick(x) {
 }
 for(const rows of [allLimits(a,failed),quick(failed)]) {
  const words=JSON.stringify(rows);
- for(const word of ["Try again","Old","0%","40%","time41","time81"])if(!words.includes(word))throw Error(word);
+ for(const word of ["Try again","0%","40%","time41","time81"])if(!words.includes(word))throw Error(word);
+ if(words.includes("Old ·"))throw Error("Old label");
  if(words.includes("other")||words.includes("Low:"))throw Error("Not an old reading");
 }
 """)
@@ -1260,6 +1267,8 @@ if(!$("all").textContent.includes("1 more needs you"))throw Error("Wrong count")
 const pic=()=>{}; mine={}; $("moreabout").parentElement={}; $("answer").classList={toggle(){}};
 research({known:{findings:[]},question:"Rain?",stages:[{name:"Count",status:"not run"}]}, {...d,live:[]});
 if($("ans").textContent!=="No answer yet.")throw Error("Answer changed");
+research({known:{answer:"Can't tell. Too few drops.",source:"<b>",findings:[]},question:"Rain?",stages:[{name:"Count",status:"not run"}]}, {...d,live:[]});
+if($("ans").textContent!=="Can't tell. Too few drops."||$("sourceText").textContent!=="<b>"||$("answerSource").hidden)throw Error("Main result");
 const step=$("stages").kids[0];
 if(step.className!=="past"||!step.kids[1].textContent.includes("not run"))throw Error("Still coming");
 $("endform").reset=()=>{}; $("endreason").value="Enough"; $("endnote").value=ending.note;
@@ -1459,7 +1468,7 @@ const rows=["nothing planned","test running","starts by itself","waits for the p
  "clean-up running","nothing planned","nothing planned","nothing planned"].map((next,id)=>({
  next,id:"s"+id,name:id===8?bad:"Study "+id,main:id===6,auto_tests:id===5,resting:id===7,ended:id===8,
  question:bad,answer:"yes",sentence:"This is the whole sentence.",basis:"round"}));
-const table=()=>trioTables.studies(box,{studies:rows,warnings:[]},r=>opened=r.id);
+const table=()=>trioTables.studies(box,{studies:rows,warnings:[]},r=>opened=r.id,q=>started=q);
 let opened;
 rows[7].questions=2;
 table();
@@ -1481,20 +1490,27 @@ check(tags.join()==="Nothing planned,Test running,Working now,Working now,Workin
 rows[3].beside="";rows[3].detail="Count";table();
 check(all("span").some(x=>x.textContent==="Waits for you"),"study without approval");
 check(all("strong").some(x=>x.textContent==="Yes, clearly. ")&&all("span").some(x=>x.textContent==="Some grew."),"saved verdict");
-check(all("small").some(x=>x.textContent==="Source · "+bad),"source");
-const task={name:bad,what:"Count",id:"a",state:"running",from:100,until:300,progress:{done:3,total:7,unit:"trays"}};
+check(!all("small").some(x=>x.textContent.startsWith("Source ·"))&&all("span").some(x=>x.title===bad&&x.textContent==="Some grew."),"source");
+let started, yes=false;const confirm=()=>yes;
+rows[3].start={id:"test",request:"seen"};table();
+const start=all("button").find(b=>b.textContent==="Start when ready");
+await start.onclick();check(!started,"cancelled start");
+yes=true;await start.onclick();check(started.study==="s3"&&started.request==="seen"&&started.id==="test"&&started.saved,"wrong test");
+const today=(h,m)=>new Date().setHours(h,m,0,0)/1000;
+const task={name:bad,what:"Count",id:"a",state:"running",from:today(16,37),until:today(17,42),progress:{done:3,total:7,unit:"trays"}};
 const worker={who:"gpt",now:[task],then:[1,2,3,4].map(id=>({...task,id,state:"automatic"})),
  ask:[{...task,state:"needs yes",wait:"Will need your yes."}],other:[],allOff:true,off:["Other"]};
 trioTables.queue(box,{queue:[worker]},[{ai:"gpt",rows:[{low:true,name:"Week"}]}]);
 check(all("progress").length===1 && all("progress")[0].value===3,"measured progress");
 check(all("summary")[0].textContent==="4 more after that"&&!all("details")[0].open,"queue");
 check(!all("small").some(x=>/off in/i.test(x.textContent)),"switches in queue");
-check(all("small").some(x=>/Since .*Until about/.test(x.textContent)),"start and end");
+check(all("small").some(x=>x.textContent.startsWith("Since 16:37, until about 17:42")),"start and end");
+check(trioTables.time(100).length>5,"missing date");
 check(all("small").some(x=>x.textContent.includes("Waits for you")),"missing approval");
-const approved="Approved, waiting for the graphics card", saved="Approved, waiting for the graphics card. Start in Experiments.";
+const approved="The approved test starts once the card is quiet.", saved="Approved for the graphics card. Start in Experiments.";
 worker.then=[{...task,state:"automatic",approved},{...task,state:"approved",from:null,wait:saved}];
 trioTables.queue(box,{queue:[worker]},[{ai:"gpt",rows:[{low:true,name:"Week"}]}]);
-check(all("small").some(x=>x.textContent.includes(approved+" · Starts by itself")),"approved wait");
+check(all("small").some(x=>x.textContent.startsWith(approved)),"approved wait");
 check(all("small").some(x=>x.textContent===saved),"written approval");
 for(const t of ["Now","Then","At its limit · Week"])
  check(box.all().some(e=>e.textContent===t),t);
@@ -1502,6 +1518,9 @@ worker.then=[];worker.now=[{...task,progress:null}];trioTables.queue(box,{queue:
 check(!all("progress").length&&!all("small").some(e=>e.textContent==="Nothing planned"),"ask counts as next");
 worker.ask=[];trioTables.queue(box,{queue:[worker]},[]);
 check(all("small").some(e=>e.textContent==="Nothing planned"),"empty row");
+worker.now=[]; worker.then=[{...task,state:"automatic",order:0,from:today(23,0),since:100,duration:"20 min"}];
+trioTables.queue(box,{queue:[worker]},[]);
+check(all("small").map(x=>x.textContent).join()==="Nothing right now.,From 23:00","watcher plan");
 box.replaceChildren();
 const qs=[1,2,3,4].map(i=>({id:"s",name:"Study",fault:"k"+i,seen:[bad,i],text:bad}));
 let sent;const show=rows=>trioTables.questions(box,rows,async q=>{sent=q;return true;});

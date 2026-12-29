@@ -571,7 +571,7 @@ class Integration(unittest.TestCase):
                     patch.object(t.time, "sleep"):
                 self.assertEqual(t.limits_gpt(None)[1], expected)
 
-    def test_same_login_separate_api(self):
+    def login(self):
         srv, link, _ = self.t.make_server(None, ports=(0,))
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
@@ -599,6 +599,25 @@ class Integration(unittest.TestCase):
         key = {"X-Trio-Key": page.split('KEY = "')[1].split('"')[0]}
         self.assertIn(key["X-Trio-Key"], fetch("/", cookie)[2])
         self.assertEqual(fetch("/api/studio", cookie)[0], 403)
+        return srv, fetch, key
+
+    def test_home_addresses_with_film_and_study(self):
+        srv, fetch, key = self.login()
+        srv.house.limits.refresh = lambda *a: None
+        srv.house.read_memory = lambda: {}
+        srv.house.new("Seeds", "Do seeds sprout sooner?")
+        self.assertEqual(fetch("/api/studio", key, {"do": "create", "film": film()})[0], 200)
+        for path in ("/home", "/tables", "/front", "/credit"):
+            with self.subTest(path=path):
+                status, _, body = fetch(path, key)
+                self.assertEqual(status, 200, body)
+                if path == "/front":
+                    data = json.loads(body)
+                    self.assertEqual(data["tables"]["studies"][0]["name"], "Seeds")
+                    self.assertTrue(any(x.get("film") for x in data["modes"]))
+
+    def test_same_login_separate_api(self):
+        srv, fetch, key = self.login()
         self.assertEqual(fetch("/api/studio", key | {"Host": "invalid"})[0], 403)
         reply = fetch("/api/studio", key, {"do": "create", "film": film()})
         self.assertEqual(reply[0], 200, reply[2])
