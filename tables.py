@@ -295,23 +295,28 @@ def experiments(s, sid, roles, plan, auto):
 
 
 def round_now(page, s, sid, on, pool, now):
-    story = page.follow(s.meta / "feed.jsonl")
-    story.pool = pool()
-    st = page.tell(story, True, on, {}, 0, s.cfg["loop"]["max_fixes"], True, (),
-                   (s.meta / "open.json").exists(), s.paused(), s.option("discuss"))
+    st = getattr(s, "round_story", None)
+    if not st:
+        story = page.follow(s.meta / "feed.jsonl")
+        story.pool = pool()
+        st = page.tell(story, True, on, {}, 0, s.cfg["loop"]["max_fixes"], True, (),
+                       (s.meta / "open.json").exists(), s.paused(), s.option("discuss"))
     ends = st["ends"] or {}
-    if ends.get("none"):
-        ends = story.ends(True, s.cfg["loop"]["max_fixes"], s.option("discuss"), estimate=True)
     end = ends.get("about") or (ends.get("late") or [None])[0]
     key = sid + "/round"
     step = front.signal(st, None)
     suffix = f" · step {step['step']} of {len(step['marks'])}" if step else ""
     progress = step and dict(done=step["marks"].count("done"), total=len(step["marks"]), unit="steps")
-    calls = [(a, running(key, sid, view.NAMES[a] + " " + x["does"] + suffix, "trio", x["since"], now, progress, end))
+
+    def task(what, since):
+        title = what.rstrip(". ") + suffix if suffix else what
+        return running(key, sid, title, "trio", since, now, progress, end) | {"round_end": ends}
+
+    calls = [(a, task(view.NAMES[a] + " " + x["does"], x["since"]))
              for a, x in st["ais"].items() if x["since"] is not None]
     if not calls:
         what = st["now"] if st["phase"] and st["phase"] != "done" else "Trio is working on the round."
-        calls.append(("trio", running(key, sid, what + suffix, "trio", st["since"] or story.run, now, progress, end)))
+        calls.append(("trio", task(what, st["since"] or page.story.run)))
     return calls
 
 
@@ -357,7 +362,8 @@ def cleaning(T, page, s, row, note, now):
         what += " · " + counts["apart"]
     row.update(next="clean-up running", detail=what, cleaning=workers, clean_start=(note.get("run") or {}).get("t"))
     end = (counts.get("end") or [None])[-1]
-    return [((0,), a, running(key, sid, what, "trio", row["clean_start"] or note.get("t"), now, progress, end)) for a in workers or ["trio"]]
+    return [((0,), a, running(key, sid, what, "trio", row["clean_start"] or note.get("t"), now, progress, end)
+             | {"clean_end": counts.get("end") or []}) for a in workers or ["trio"]]
 
 
 def written_step(T, s, roles, note=None):
@@ -407,6 +413,10 @@ def study(T, house, about, row, plan, pool, snapshot=None):
     row["questions"] = sum(group.get("person", 0) for group in row["faults"].values())
     row["events"] = recent(T, page, s, roles, rounds, plan["since"], changed)
     if row["ended"]:
+        # Its unresolved faults remain on file, but there is no form to answer them.
+        for group in row["faults"].values():
+            group["open"] += group.pop("person", 0)
+        row["questions"] = 0
         ending = T.read_json(s.meta / "ended.json", {}) or {}
         if row["basis"] != "main" and not changed and (learned := whole(ending.get("learned"))):
             row.update(answer="none", sentence=learned, basis="")
@@ -414,9 +424,6 @@ def study(T, house, about, row, plan, pool, snapshot=None):
         return []
 
     now, busy = plan["now"], s.busy()
-    if busy and (note := clean_now(T, s)):
-        tests = list(experiments(s, sid, roles, plan, False))
-        return tests + cleaning(T, page, s, row, note, now)
     on = [a for a in T.AIS if a not in row["off"]]
     if not hasattr(s, "home_needs"):
         story = page.recalled(s, page.follow(s.meta / "feed.jsonl"), busy)
@@ -425,6 +432,11 @@ def study(T, house, about, row, plan, pool, snapshot=None):
         free = [j for j in asked if j["id"] not in approved]
         requests = page.part("needs", lambda: page.needs(s, busy, on, free, story), [])
         s.home_needs = [n for n in requests if front.action(n) and not n.get("local")]
+        s.local_questions = [n for n in requests if n.get("local")]
+    row["local_questions"] = s.local_questions
+    if busy and (note := clean_now(T, s)):
+        tests = list(experiments(s, sid, roles, plan, False))
+        return tests + cleaning(T, page, s, row, note, now)
     need = next(iter(s.home_needs), None)
     limit = page.limit(s, busy)
     turn = busy and not limit and about["name"] in plan["working"]

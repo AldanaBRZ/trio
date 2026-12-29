@@ -159,9 +159,42 @@ class Tables(unittest.TestCase):
         self.assertNotEqual(self.row()["next"], "waits for the person")
         local = page.look(-1)["local_questions"]
         self.assertEqual({q["fault"] for q in local}, set(ids))
+        self.assertEqual(self.row()["local_questions"], local)
+        self.assertEqual(self.house.look()["tables"]["studies"][0]["local_questions"], local)
         page.do({"do": "answer-fault", "fault": local[0]["fault"], "seen": local[0]["seen"], "text": "Both."})
         self.assertEqual(self.row()["questions"], 2)
+        self.assertEqual(self.row()["local_questions"], local[1:])
         self.assertNotEqual(self.row()["next"], "waits for the person")
+        s.end("Finished.")
+        self.assertEqual(self.read()["faults"]["person"], 0)
+
+    def test_small_remarks_ready_for_repair(self):
+        s = self.s
+        self.record(s, 1)
+        file = s.meta / "rounds/001.json"
+        r = trio.read_json(file)
+        r["audits"][0]["gemini"]["minor"] = ["One.", "Two.", "Three."]
+        trio.write_json(file, r)
+        trio.write_json(s.meta / "clean.json", {"pending": {"r1-S1": {}}, "sorted": {"r1-S2": {"weight": "detail"}}})
+        page = self.house.for_path(str(s.dir))
+        with mock.patch.object(trio.clean, "locked", return_value=True):
+            cl = page.cleaning(s)
+            self.assertEqual(cl["cost_small"]["n"] - cl["cost"]["n"], 1)
+        self.assertEqual(page.cleaning(s)["cost_small"]["n"], 2)
+
+    def test_repair_wait_names_ai_and_minimum(self):
+        s = self.s
+        s.pause()
+        s.set_option("alone", True)
+        fault = dict(id="c1-K1", by="gpt", text="Missing count", place="", when="", round=1, **{"pass": 1})
+        trio.write_json(s.meta / "clean.json", {"new": [fault]})
+        trio.save_limits({a: dict(tried=time.time(), failed=False, rows=[dict(name="Week", left=20, resets=None)])
+                          for a in trio.AIS})
+        with mock.patch.object(trio, "readings", return_value=trio.Limits().rows()):
+            wait = trio.idle.next_(trio, [str(s.dir)], None, {}, only=True)
+        self.assertIsNone(wait["path"])
+        self.assertIn("GPT has 20% of its week left and needs at least 30%", wait["why"])
+        self.assertIn("Gemini has 20% of its week left", trio.idle.repair_wait(trio, s, True))
 
     def test_round_shows_action_finished_steps_and_measured_end(self):
         s, now = self.s, time.time()
@@ -187,6 +220,10 @@ class Tables(unittest.TestCase):
             self.assertEqual(self.row()["detail"], run["what"])
             self.assertEqual(run["from"], now)
             self.assertGreater(run["until"], now)
+            self.assertGreater(run["round_end"]["slow"], run["until"])
+            self.house.limits.refresh = lambda *a: None
+            home = self.house.look()
+            self.assertEqual(home["studies"][0]["story"]["ends"], run["round_end"])
             self.assertEqual(run["progress"], dict(done=3, total=7, unit="steps"))
             took.clear()
             took.update(work=[75], audit=[15])
@@ -423,6 +460,45 @@ class Tables(unittest.TestCase):
         self.s.save()
         return rel
 
+    def test_logbook_uses_test_name_and_recorded_end(self):
+        s = self.s
+        j = self.job(s)
+        self.finish(s, j)
+        self.result_file(j, "answer.json", dict(answer="**Verdict: three grew.**"))
+        trio.append(s.meta / "logbook.jsonl", dict(kind="Test", id=j["id"], at=time.time(), state="Finished",
+                                                  asks="This test", result="**Verdict: three grew.**"))
+        page = self.house.for_path(str(s.dir))
+        row = page.logbook(s)[0]
+        self.assertEqual((row["asks"], row["at"]), ("Does water help?", 150))
+        self.assertIn("three grew", row["result"].lower())
+        self.assertNotIn("**", row["result"])
+        j.pop("ended")
+        self.record(s, 1)
+        row = page.logbook(s)[0]
+        self.assertEqual((row["asks"], row["at"]), (j["id"], 0))
+        self.result_file(j, "run.json", dict(exit=0, started="1970-01-01T00:02:00+00:00", seconds=50))
+        self.assertEqual(page.logbook(s)[0]["at"], 170)
+
+    def test_failure_with_a_reason_is_not_an_inconclusive_answer(self):
+        s = self.s
+        j = self.job(s)
+        self.finish(s, j, "failed")
+        self.result_file(j, "run.json", dict(exit=1))
+        page = self.house.for_path(str(s.dir))
+        for saved in [dict(answer="Can't tell. The model took too long to load."),
+                      dict(answer="Stopped.", reason="The model took too long to load.")]:
+            self.result_file(j, "answer.json", saved)
+            result = page.ended(s)[0]
+            self.assertEqual(result["label"], "Stopped by an error")
+            self.assertIn("took too long", result["answer"] + result["explanation"])
+            self.assertNotIn("cause not known", result["explanation"])
+            self.assertNotIn("Can't tell", result["answer"])
+        self.result_file(j, "answer.json", {})
+        rel = f"results/{j['id']}/summary.md"
+        (s.dir / rel).write_text("**Verdict: Stopped because the model took too long to load.**")
+        j["files"][rel] = page.digest(s.dir / rel)
+        self.assertNotIn("cause not known", page.ended(s)[0]["explanation"])
+
     def test_finished_reading_replaces_requests_even_in_old_logbook(self):
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
         s = self.s
@@ -436,6 +512,7 @@ class Tables(unittest.TestCase):
         (s.meta / "words").mkdir()
         trio.write_json(s.meta / "words/r1-water.json", dict(words=words, by="gpt", check="gemini"))
         self.assertEqual(page.ended(s)[0]["label"], "Not read yet")
+        self.assertNotIn("Can't tell", page.ended(s)[0]["answer"])
         log = s.meta / "logbook.jsonl"
         trio.append(log, dict(kind="Test", id=j["id"], state="Finished", result=wait, means=wait, next=wait, at=151))
         old = log.read_bytes()

@@ -389,7 +389,7 @@ class Story:
         if limit:
             now, then, steps, since, plain, kind = limit, "The round goes on by itself when it can.", [], None, False, ""
         part = re.sub(r", \d{4}-\d\d-\d\d \d\d:\d\d$", "", self.part) if self.part.startswith("Clean-up") else self.part
-        return {"now": now, "limit": limit, "plain": plain, "kind": kind, "next": then, "ends": None if between or limit else self.ends(working, max_fixes, discuss), "steps": steps, "part": part, "title": self.title,
+        return {"now": now, "limit": limit, "plain": plain, "kind": kind, "next": then, "ends": None if between or limit else self.ends(working, max_fixes, discuss, estimate=True), "steps": steps, "part": part, "title": self.title,
                 "who": names(working) if working else "", "since": since if busy or alone else None,
                 "outcome": self.outcome, "phase": self.phase if self.part and not limit else "",
                 "lead": self.lead, "ideas": sorted(self.proposals), "experiment": bool(
@@ -419,7 +419,7 @@ class Story:
         mid = lambda k: times(k)[len(times(k)) // 2]
         need = {self.phase, *rest} | ({"fix", "audit"} if left else set())
         if any(len(times(k)) < 2 for k in need):
-            # The queue can show a single estimate before we have a range for every step.
+            # The pages can show a single estimate before we have a range for every step.
             if estimate and all(times(k) for k in [self.phase, *rest]):
                 end = self.since + mid(self.phase) + sum(map(mid, rest))
                 if more and times("fix") and times("audit"):
@@ -612,9 +612,13 @@ FIELDS = (("overturn", r"overturn|falsif"), ("evidence", r"evidence|source"),
           ("confidence", r"confiden|how sure|certainty"), ("status", r"^status"), ("claim", r"^claim"))
 
 
+def unmark(text):
+    return " ".join(re.sub(r"\*\*|`|^[-*#]+ ", "", text.strip(), flags=re.M).split())
+
+
 def sentence(text):
     """The first sentence of a text, without the marks of Markdown."""
-    text = " ".join(re.sub(r"\*\*|`|^[-*#]+ ", "", text.strip(), flags=re.M).split())
+    text = unmark(text)
     m = re.match(r".{12,}?[.!?](?=\s+[A-Z(\"'“]|$)", text)
     return m[0] if m else text
 
@@ -758,7 +762,8 @@ def of_step(jobs):
     for r, one in (("check", "check"), ("pilot", "pilot"), ("main", "main run"), ("", "experiment")):
         if mine := [j["state"] for j in jobs if j["role"] == r]:
             order = ("done", "running", "waiting", "no answer yet", "failed", "not run")
-            count = [f"{mine.count(x)} {x}" for x in dict.fromkeys((*order, *mine)) if x in mine]
+            count = [f"{n} " + ("answers recorded" if n > 1 and x == "answer recorded" else x)
+                     for x in dict.fromkeys((*order, *mine)) if (n := mine.count(x))]
             out.append(f"{len(mine)} {one}{'s' if len(mine) > 1 else ''}: {', '.join(count)}" if len(mine) > 1
                        else f"1 {one}: {mine[0]}")
     return ". ".join(out)
@@ -981,7 +986,14 @@ def result_line(result):
     return " ".join(x for x in (result["answer"], result["explanation"]) if x) or result["label"] + "."
 
 
-def test_state(complete, unclear, code, progress, answer, words, reading, planned):
+def result_answer(label, text):
+    text = plain_answer(unmark(text))
+    if label != "Can't tell" and text.startswith("Can't tell"):
+        text = text[len("Can't tell"):].lstrip(". ")
+    return text
+
+
+def test_state(complete, unclear, code, progress, answer, words, reading, planned, reason=""):
     """What the saved run establishes, independently of any later description."""
     if not complete:
         if isinstance(code, str) and code.startswith("stopped by Trio: the approved time"):
@@ -998,9 +1010,11 @@ def test_state(complete, unclear, code, progress, answer, words, reading, planne
                     return "Answer recorded", "The test saved its answer. " + note, True
                 return "Not finished", "The script ended early. " + note, bool(answer)
             return "Not finished", "The script ended without a complete record of the result.", False
+        reason = reason or re.search(r"\b(because|due to|took too long|timed out|ran out of|failed to|could not load)\b",
+                                     answer + " " + (words or {}).get("why", ""), re.I)
         if type(code) is int and 0 < code < 128:
-            return "Stopped by an error", "The script stopped with an error. The result is incomplete (cause not known).", False
-        return "Not finished", "The test stopped early, cause not known.", False
+            return "Stopped by an error", "The script stopped with an error. The result is incomplete" + ("." if reason else " (cause not known)."), False
+        return "Not finished", "The test stopped early" + ("." if reason else ", cause not known."), False
     if complete and (missing := [p for p in (progress or {}).get("parts", []) if p["done"] < p["total"]]):
         parts = ", ".join(f"{p['name']} ({p['done']} of {p['total']})" for p in missing)
         return "Not finished", f"The test ended with incomplete counts for {parts}. Check the missing items.", False
@@ -1009,7 +1023,7 @@ def test_state(complete, unclear, code, progress, answer, words, reading, planne
     if not reading and (planned or reading_wait(answer) or reading_wait((words or {}).get("why", ""))):
         return "Not read yet", "The replies still need to be read before there is a result.", False
     if unclear or answer.startswith("Can't tell") or (words or {}).get("answer") == "cannot say":
-        return "Can't tell", "The test finished without a clear answer.", False
+        return "Can't tell", "The test finished, but the result does not settle the question.", False
     return "Finished", "", False
 
 
@@ -1022,8 +1036,11 @@ def claims(text):
         nonlocal loose
         if title and (fields.get("evidence") or fields.get("confidence") or fields.get("status")
                       or fields.get("claim")):
-            found.append({"title": re.sub(r"\*\*|`", "", title), "text": fields.get("claim") or
-                          "\n".join(body).strip(), "status": status(title, fields),
+            claim = fields.get("claim") or "\n".join(body).strip()
+            mark = status(title, fields)
+            if mark != "overturned" and any(re.match(r"\W*first look, not proof\b", s, re.I) for s in (title, claim)):
+                mark = "first"
+            found.append({"title": re.sub(r"\*\*|`", "", title), "text": claim, "status": mark,
                           **{k: fields.get(k, "") for k in ("evidence", "confidence", "overturn")}})
         elif body and any(re.search(r"\w", b) for b in body):
             loose = True

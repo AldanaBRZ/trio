@@ -235,17 +235,18 @@ studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Err
         self.assertNotIn("hold(s)", rows)
         self.assertIn("this plan only", rows)
         js("""
-let order, picked, sent;
+let order, picked, sent, notes=[];
 const boxes={}, button={}, document={querySelector:()=>picked?.checked,activeElement:{blur(){}}},
  $=id=>boxes[id]??={querySelector:()=>button,replaceChildren(){},
    querySelectorAll:()=>id==="nightpaused" && picked?.checked?[picked]:[]},
- el=tag=>tag==="input"?(picked={dataset:{}}):{}, autoNote=()=>[], act=q=>sent=q;
+ el=(tag,text)=>tag==="input"?(picked={dataset:{}}):notes.push(text), autoNote=()=>[], act=q=>sent=q;
 """ + rows + part(PAGE, '$("nightform").onsubmit', "function hundred(") + """
-const study={id:"a", name:"A", paused:true, pause_id:"one"}, d={studies:[study],work:{order:["a"]}};
+const study={id:"a", name:"A", paused:true, turn:true, pause_id:"one"}, d={studies:[study],work:{order:["a"]}};
 nightRows(d);
-if(picked.checked || !button.disabled)throw Error("Selected automatically");
+if(!notes.includes("Working now. Later rounds are paused."))throw Error("Missing current round");
+if(picked.checked || !button.disabled || $("nightwhy").hidden)throw Error("Selected automatically");
 picked.checked=true; $("nightpaused").onchange(); nightRows(d);
-if(sent || button.disabled || !picked.checked)throw Error("Changed the pause before Start");
+if(sent || button.disabled || !picked.checked || !$("nightwhy").hidden)throw Error("Changed the pause before Start");
 await $("nightform").onsubmit({preventDefault(){}});
 if(sent.do!=="night-start" || sent.studies[0]!=="a" || sent.tonight.a!=="one")throw Error("Missing study");
 study.pause_id="two"; nightRows(d);
@@ -313,6 +314,7 @@ if(calls.length!==1 || !calls[0].on || calls[0].day!==3 || calls[0].do!=="scout"
         js(part(PAGE, "function summaryText(", "function attempt(") + """
 if(summaryText("**Check** [count](https://invalid.test) in results/run/answer.json")!=="Check count in a study file")
   throw Error("Raw heading");
+if(summaryText("Uses the GPU.")!=="Uses the graphics card.")throw Error("Hardware");
 """)
         self.assertIn('k.name = "map-claim"', PAGE)
         self.assertIn('c.name = "round-summary"', PAGE)
@@ -326,7 +328,7 @@ if(summaryText("**Check** [count](https://invalid.test) in results/run/answer.js
     def test_running_study_names_the_worker_and_step_together(self):
         js(RESERVE + part(PAGE, "function team(", "const kindOf") + """
 const NAMES={gpt:"GPT"}, who=a=>NAMES[a], steps=["done","now","todo"].map(mark=>({mark}));
-const line=team({plain:true,steps,ais:{gpt:{since:1,does:"checks the work"}}}).kids[0].kids[0];
+const line=team({plain:true,steps,ais:{gpt:{since:1,does:"checks the work."}}}).kids[0].kids[0];
 if(line.kids[0].textContent+line.kids[1]!=="GPT checks the work · step 2 of 3")throw Error("Worker and step");
 """)
 
@@ -728,6 +730,22 @@ if(/\\[item\\]|<script|https?:/i.test(file) || !file.includes("Read by AIs") || 
         self.assertNotIn(".num{display:grid", PAGE)
         self.assertIn(".stepnum{display:grid", PAGE)
 
+    def test_narrow_rounds_library_and_results(self):
+        self.assertIn("#rnds .end{grid-column:2;grid-row:3", PAGE)
+        self.assertIn("#tlibraryopen{min-width:max-content;white-space:nowrap", PAGE)
+        self.assertIn(".grp b{white-space:nowrap;flex:none", PAGE)
+        self.assertIn("#results .md{grid-template-columns:minmax(0,1fr)}", PAGE)
+        self.assertIn(".tablebox{overflow-x:auto", PAGE)
+
+    def test_first_look_claim_and_study_wording(self):
+        view = self.study().view
+        claims, _ = view.claims("### Count\n- **Claim:** First look, not proof. More grew.\n- **Status:** solid\n")
+        self.assertEqual(claims[0]["status"], "first")
+        self.assertIn("Dotted means a first look", PAGE)
+        self.assertIn("2 answers recorded", view.of_step([dict(role="check", state="answer recorded")] * 2))
+        run = dict(passes=[], start=0, t=1, reason="you switched it off")
+        self.assertEqual(trio.clean.report(run, [])["why"], "You switched it off")
+
     def test_auto_tests_are_visible_and_retries_still_ask(self):
         p = self.study()
         self.assertFalse(p.look(0)["auto_tests"])
@@ -741,6 +759,8 @@ if(/\\[item\\]|<script|https?:/i.test(file) || !file.includes("Read by AIs") || 
             need, = p.needs(s, False, trio.AIS, [{"id": "again", "retry": "test"}], p.view.Story())
             self.assertTrue(need["approval"])
         self.assertIn("d.auto_tests", part(PAGE, "function runNote(", '$("rounds").oninput'))
+        self.assertIn("No test starts without your yes.", part(PAGE, "function runNote(", '$("rounds").oninput'))
+        self.assertIn("No test starts without your yes unless the study has Automatic tests on.", PAGE)
         self.assertIn("autoNote(s)", part(PAGE, "function nightRows(", "function nightFaults("))
 
     def test_shares_wait_for_save(self):
@@ -1149,11 +1169,20 @@ if(calls.length!==1 || calls[0].on || calls[0].portions.a!==70) throw Error("Sav
 const tables={queue:[],warnings:[]}, needs=""" + json.dumps(first["needs"]) + """;
 if(headline({tables,needs})!=="Needs you")throw Error("Lost a request");
 if(headline({tables,needs:[]})!=="Nothing needs you right now.")throw Error("False request");
+tables.faults={person:3};
+if(headline({tables,needs:[]})!=="Nothing urgent. 3 questions can wait.")throw Error("Resting questions");
 tables.queue.push({ask:[{from:Date.now()/1000+3600,name:"Seeds",what:"Count"}]});
 const when=t=>"later";
 if(!headline({tables,needs:[]}).includes("Next: a yes for “Count” in Seeds, expected about later"))throw Error("Lost planned question");
 tables.queue[0].ask=[{order:0,when:"tomorrow",name:"Seeds",what:"Count"}];
 if(!headline({tables,needs:[]}).includes("in Seeds, tomorrow."))throw Error("Lost day");
+let items,focused;
+const group={}, question={parentElement:{closest:()=>group},querySelector:()=>({focus:()=>focused=true})};
+const document={querySelectorAll:()=>[question]},draw=(k,d,f)=>items=f(),el=tag=>({tag});
+const data=tables, counts=tables.faults;
+""" + part(HOME, 'draw("faults"', 'draw("nightItems"') + """
+items.find(x=>x.tag==="button").onclick();
+if(!focused||!group.open||!question.open)throw Error("Hidden answer field");
 """)
         q.study().end("Done")
         d = self.h.look()
@@ -1495,7 +1524,7 @@ const rows=["nothing planned","test running","starts by itself","waits for the p
  question:bad,answer:"yes",sentence:"This is the whole sentence.",basis:"round"}));
 const table=()=>trioTables.studies(box,{studies:rows,warnings:[]},r=>opened=r.id,q=>started=q);
 let opened;
-rows[7].questions=2;
+rows[7].questions=2;rows[7].next="planned";
 table();
 check(all("summary")[0].textContent.includes("2 questions, no hurry"),"resting questions");
 check(all("span").some(x=>x.textContent==="main"),"main study");
@@ -1511,7 +1540,7 @@ rows[0].next="planned";rows[0].detail="Try later.";rows[4].beside="Read";rows[3]
 rows[3].answer="Yes, clearly.";rows[3].sentence="some grew.";rows[3].check="Check again.";rows[3].source=bad;
 table();
 const tags=all("span").filter(x=>x.className?.startsWith("tag ")&&x.textContent!=="main").map(x=>x.textContent);
-check(tags.join()==="Nothing planned,Test running,Working now,Working now,Working now,Starts by itself,Planned,Nothing planned","marks");
+check(tags.join()==="Nothing planned,Test running,Working now,Working now,Working now,Starts by itself,Planned,Resting","marks");
 rows[3].beside="";rows[3].detail="Count";table();
 check(all("span").some(x=>x.textContent==="Waits for you"),"study without approval");
 check(all("strong").some(x=>x.textContent==="Yes, clearly. ")&&all("span").some(x=>x.textContent==="Some grew."),"saved verdict");
@@ -1521,6 +1550,12 @@ rows[3].start={id:"test",request:"seen"};table();
 const start=all("button").find(b=>b.textContent==="Start when ready");
 await start.onclick();check(!started,"cancelled start");
 yes=true;await start.onclick();check(started.study==="s3"&&started.request==="seen"&&started.id==="test"&&started.saved,"wrong test");
+rows[7].local_questions=[{fault:"a",text:bad,seen:[bad,3],local:true}];table();
+check(all("summary").some(x=>x.textContent==="Study 7 · "+bad),"question without a study");
+const field=all("textarea")[0];field.value="Both.";rows[0].detail="Later.";table();
+check(all("textarea")[0]===field,"lost resting draft");
+await all("form")[0].onsubmit({preventDefault(){}});
+check(started.study==="s7"&&started.fault==="a"&&started.text==="Both.","wrong reply");
 const today=(h,m)=>new Date().setHours(h,m,0,0)/1000;
 const task={name:bad,what:"Count",id:"a",state:"running",from:today(16,37),until:today(17,42),progress:{done:3,total:7,unit:"trays"}};
 const worker={who:"gpt",now:[task],then:[1,2,3,4].map(id=>({...task,id,state:"automatic"})),
@@ -1542,6 +1577,10 @@ for(const t of ["Now","Then","At its limit · Week"])
  check(box.all().some(e=>e.textContent===t),t);
 worker.now=[{...task,progress:{done:25,total:100,timed:true}}];trioTables.queue(box,{queue:[worker]},[]);
 check(all("progress")[0]["aria-valuetext"]==="25% of estimated time used","time bar");
+worker.now=[{...task,what:"Count · step 4 of 7",round_end:{about:today(18,13),slow:today(19,0)},progress:{done:3,total:7,unit:"steps"}}];
+trioTables.queue(box,{queue:[worker]},[]);
+const times=all("small").map(x=>x.textContent).join();
+check(times.includes("This round ends at about 18:15 to 19:00.")&&!times.includes("3 of 7 steps")&&all("progress").length===1,"round");
 worker.then=[];worker.now=[{...task,progress:null,until:null}];trioTables.queue(box,{queue:[worker]},[]);
 check(!all("progress").length&&!all("small").some(e=>e.textContent==="Nothing planned"),"ask counts as next");
 worker.ask=[];trioTables.queue(box,{queue:[worker]},[]);

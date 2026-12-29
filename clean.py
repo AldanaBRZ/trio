@@ -271,8 +271,9 @@ def report(run, faults, tried=None):
         says += ". Claude used credit for " + n(len(paid), "check", "checks")
     word = lambda i: (f := by.get(i)) and (f.get("plain") or f["text"] or f["full"][:200]) or i
     counts = [x for p in run["passes"] for x in p["recounts"]]
+    why = run.get("reason") or ENDS.get(run.get("why"), "")
     return {"t": run["t"], "end": run.get("ended", 0), "night": bool(run.get("night")), "passes": len(run["passes"]), "says": says + ".",
-            "why": run.get("reason") or ENDS.get(run.get("why"), ""), "changes": [x["plain"] for x in counts if x["changes"]],
+            "why": why[:1].upper() + why[1:], "changes": [x["plain"] for x in counts if x["changes"]],
             "same": sum(x["counted"] and not x["changes"] for x in counts),
             "fixed": [word(i) for i in fixed], "added": [word(i) for i in added],
             "gone": [{"text": word(i), "why": by[i]["gone"]["why"] if i in by and by[i].get("gone") else ""} for i in gone],
@@ -796,7 +797,9 @@ def cost(T, s, story, faults, ais, small=False):
     data = read(s.meta)
     new, fix = todo(faults, data)
     if small:
-        new, fix = ([*a, *b] for a, b in zip((new, fix), todo(s.small(), data)))
+        remarks, repairs = todo(s.small(), data)
+        new += remarks
+        fix += [f for f in repairs if not locked(s, f)]
     n = len(new) + len(fix)
     step = lambda k, other: story.took.get(k) if len(story.took.get(k) or []) > 1 else story.took.get(other)
     mid = lambda v: sorted(v)[len(v) // 2] / 60 if v else None
