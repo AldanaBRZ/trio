@@ -1,0 +1,204 @@
+// Home and Research share the same study rows and personal decisions.
+// All study content, including worker names and questions, goes into text nodes.
+const trioTables = (() => {
+  const node = (tag, text, cls) => {
+    const e = document.createElement(tag);
+    if (text != null) e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+  };
+  const time = t => new Date(t * 1000).toLocaleString("en-GB", {
+    day:"numeric", month:"short", hour:"2-digit", minute:"2-digit",
+    year:new Date(t * 1000).getFullYear() === new Date().getFullYear() ? undefined : "numeric"
+  });
+  const label = (element, text) => { element.setAttribute("aria-label", text); return element; };
+  const note = text => node("small", text);
+  const mark = (text, tone) => node("span", text, "tag " + tone);
+
+  // Leave identical rows in place. If a count changes, keep the folds and focus.
+  function render(box, data, build) {
+    const key = JSON.stringify(data);
+    if (box.lastView === key) return;
+    const active = box.contains(document.activeElement) && document.activeElement.dataset.focus;
+    const opened = new Set([...box.querySelectorAll("details[open]")].map(e => e.dataset.fold));
+    const nodes = build();
+    box.replaceChildren(...nodes);
+    box.lastView = key;
+    for (const e of box.querySelectorAll("details")) e.open = opened.has(e.dataset.fold);
+    if (active) [...box.querySelectorAll("[data-focus]")].find(e => e.dataset.focus === active)?.focus({preventScroll:true});
+  }
+  function fold(key, title, ...items) {
+    const details = node("details"), summary = node("summary", title);
+    details.dataset.fold = summary.dataset.focus = key;
+    details.append(summary, ...items);
+    return details;
+  }
+  function table(name, heads, rows, cls) {
+    const t = label(node("table", null, "overviewTable " + cls), name);
+    t.setAttribute("role", "table");
+    const tr = cells => {
+      const row = node("tr");
+      row.setAttribute("role", "row");
+      row.append(...cells);
+      return row;
+    };
+    const head = node("thead"), body = node("tbody");
+    head.append(tr(heads.map(text => {
+      const th = node("th", text);
+      th.scope = "col"; th.setAttribute("role", "columnheader");
+      return th;
+    })));
+    for (const cells of rows) body.append(tr(cells.map((children, i) => {
+      const cell = node(i ? "td" : "th");
+      cell.setAttribute("role", i ? "cell" : "rowheader");
+      if (!i) cell.scope = "row";
+      else if (heads[i] !== "Action") {
+        const heading = node("span", heads[i], "cellHeading");
+        heading.setAttribute("aria-hidden", "true");
+        cell.append(heading);
+      }
+      cell.append(...children.filter(Boolean));
+      return cell;
+    })));
+    t.append(head, body);
+    return t;
+  }
+  const sources = {test:"Test result · not checked by a round", beside:"Work beside the rounds · not checked by a round",
+                   reading:"From other people’s papers"};
+  const states = {
+    "test running": ["Test running", "working", 1], "round running": ["Round running", "working", 1],
+    "clean-up running": ["Clean-up running", "working", 1], "clean-up stopping": ["Clean-up running", "working", 1],
+    "starts by itself": ["Starts by itself", "auto", 2], "waits for the person": ["Waits for you", "waiting", 3],
+    planned: ["Waits for you", "waiting", 3], "nothing planned": ["Nothing planned", "idle", 4]
+  };
+  function studies(box, data, open) {
+    render(box, [data.studies, data.warnings], () => {
+      const rows = [...data.studies], rank = r => r.main ? 0 : r.beside ? 1 : states[r.next][2];
+      rows.sort((a,b) => rank(a) - rank(b));
+      const group = (name, list) => table(name, ["Study", "What we know so far", "What happens next", "Action"], list.map(r => {
+        const b = label(node("button", "Open", "go"), "Open " + r.name);
+        b.dataset.focus = r.id; b.onclick = () => open(r);
+        const [title, tone] = states[r.next];
+        const detail = r.beside ? "Running now · " + r.beside + (r.detail ? " · " + r.detail : "") :
+          r.detail || (r.paused ? "New rounds are paused." : "No next step is recorded.");
+        const question = note(r.question); question.className = "studyQuestion"; question.title = r.question;
+        const answer = r.answer !== "none" && node("strong", r.answer[0].toUpperCase() + r.answer.slice(1) + ". ");
+        return [
+          [node("b", r.name), r.main && mark("main", "priority"), question],
+          [answer, node("span", r.sentence), sources[r.basis] && note(sources[r.basis])],
+          [r.ended ? note(detail) : mark(title, tone), !r.ended && note(detail)], [b]
+        ];
+      }), "studyTable");
+      const out = data.warnings.map(x => node("p", x, "bad"));
+      const active = rows.filter(r => !r.ended && !r.resting);
+      out.push(active.length ? group("Studies", active) : note("No active studies."));
+      for (const [name, list] of [["Resting studies", rows.filter(r => r.resting && !r.ended)],
+                                  ["Ended studies", rows.filter(r => r.ended)]]) {
+        const names = list.map(r => r.name).join(", ");
+        out.push(fold(name, name + " (" + list.length + ")" + (names ? " · " + names : ""),
+                      list.length ? group(name, list) : note("None.")));
+      }
+      return out;
+    });
+  }
+
+  const workers = {card:"Graphics card", gpt:"GPT", gemini:"Gemini", claude:"Claude", trio:"Trio itself"};
+  function queue(box, data, limits) {
+    const low = Object.fromEntries(limits.map(a => [a.ai, a.rows.filter(x => x.low).map(x => x.name)]));
+    render(box, [data.queue, low], () => {
+      const names = new Map();
+      for (const w of data.queue) for (const x of [...w.now,...w.then,...w.ask,...w.other]) names.set(x.id, x.what);
+      function task(x) {
+        const block = node("div", null, "taskLine"), lines = [];
+        block.append(node("b", x.name), " · ", x.what);
+        if (x.state === "running") {
+          if (x.progress) {
+            const p = x.progress, bar = label(node("progress"), x.what + " · " + x.name);
+            bar.max = p.total; bar.value = p.done;
+            block.append(bar);
+            lines.push(p.done + " of " + p.total + " " + p.unit);
+          }
+          lines.push(x.until ? (x.capped ? "Time limit " : "Until about ") + time(x.until) : "End not known");
+        } else if (["done","failed","stopped"].includes(x.state)) {
+          lines.push(x.state + (x.until ? " · " + time(x.until) : ""));
+        } else {
+          if (x.state === "automatic") lines.push("Starts by itself");
+          if (x.after) lines.push("After " + (names.get(x.after) || "the preceding work"));
+          if (x.from) lines.push((x.state === "automatic" ? "Earliest expected start " : "From ") + time(x.from));
+          if (!x.after && !x.from && (!x.wait || x.other)) lines.push("Start not known");
+          lines.push(x.duration || "Length not known");
+        }
+        if (x.wait && !x.other) lines.push(x.wait);
+        block.append(note(lines.join(" · ")));
+        return block;
+      }
+      const list = (w, key, title) => {
+        const items = w[key], out = [];
+        if (!items.length) return out;
+        if (title) out.push(node("b", title, "queueGroup"));
+        out.push(task(items[0]));
+        if (items.length > 1) out.push(fold(w.who + key, (items.length - 1) + " more after that", ...items.slice(1).map(task)));
+        return out;
+      };
+      return [table("The queue", ["Worker", "Now", "Then"], data.queue.map(w => {
+        const who = [node("b", workers[w.who])], now = w.now.map(task), then = list(w, "then");
+        if (w.allOff) who.push(note("Switched off in all studies"));
+        else if (w.off?.length) who.push(note("Off in " + w.off.join(", ")));
+        if (low[w.who]?.length) who.push(note("At its limit · " + low[w.who].join(", ")));
+        for (const x of w.rests || []) who.push(note(x.name + " waits until " + time(x.until)));
+        if (!now.length) now.push(note(w.use || (w.who === "card" ? "No recorded test. Other use is unknown." : "No work recorded.")));
+        if (!then.length) then.push(note("No next start known."));
+        then.push(...list(w, "ask", "Needs a yes"));
+        if (w.other.length) then.push(fold(w.who + "other", "Other entries (" + w.other.length + ")", ...w.other.map(task)));
+        return [who, now, then];
+      }), "workTable")];
+    });
+  }
+
+  // Keep the actual input, including its cursor and selection, while other requests change.
+  function questions(box, rows, send) {
+    const drafts = box.drafts ||= new Map();
+    const old = new Map([...box.children].map(e => [e.dataset.key, e]));
+    const wanted = new Set();
+    for (const q of rows) {
+      const id = q.at || q.id, name = q.who || q.name, key = JSON.stringify([id, q.fault, q.seen]);
+      wanted.add(key);
+      let item = old.get(key);
+      if (!item) {
+        item = fold(key, name + " · " + q.text);
+        item.dataset.key = key; item.open = !q.later;
+        const form = node("form"), input = label(node("textarea"), name + " · " + q.text);
+        input.value = drafts.get(key) || "";
+        input.required = true; input.maxLength = 2000; input.rows = 2;
+        const save = label(node("button", "Save answer", "main"), "Save answer for " + name + " · " + q.text);
+        const later = label(node("button", "Later"), "Later · " + name + " · " + q.text);
+        later.type = "button";
+        const reply = async defer => {
+          if (save.disabled) return;
+          if (!defer && !input.value.trim()) { input.focus(); return; }
+          save.disabled = later.disabled = true;
+          try {
+            const ok = await send({do:defer ? "later-fault" : "answer-fault", study:id, fault:q.fault,
+                                   seen:q.seen, text:defer ? "" : input.value});
+            if (ok && defer) { item.open = false; item.firstChild.focus(); }
+            if (ok && !defer) { drafts.delete(key); item.remove(); }
+          } finally { save.disabled = later.disabled = false; }
+        };
+        form.onsubmit = e => { e.preventDefault(); reply(false); };
+        later.onclick = () => reply(true);
+        form.append(input, save, later, note("Saved with the fault. No message is sent and no work starts."));
+        item.append(form); box.append(item);
+      }
+      const title = (q.later ? "Later · " : "") + name + " · " + q.text;
+      if (item.firstChild.textContent !== title) item.firstChild.textContent = title;
+    }
+    for (const [key, item] of old) if (!wanted.has(key)) {
+      // A damaged record can disappear for one poll. A draft belongs only to the same question.
+      const text = item.querySelector("textarea").value;
+      if (text) drafts.set(key, text);
+      item.remove();
+    }
+    box.hidden = !rows.length;
+  }
+  return {studies, queue, questions, time};
+})();

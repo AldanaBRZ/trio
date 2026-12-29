@@ -77,21 +77,28 @@ def places(T, study, asked):
 
 def says(place):
     n, of = place
-    return "Approved, waits for its turn" + (f" ({n} of {of} in the row)" if of > 1 else "")
+    return "Approved, needs a start" + (f" ({n} of {of} in the row)" if of > 1 else "")
 
 
-def step(T, study, text=None):
+def note(T, study):
+    got = T.read_json(study.meta / "step.json", {})
+    if (isinstance(got, dict) and type(got.get("after")) is int and got["after"] == study.state["round"]
+            and not (study.meta / "open.json").exists() and isinstance(got.get("text"), str)
+            and 0 < len(got["text"]) <= 200 and got["text"].strip()):
+        return got
+    return {}
+
+
+def step(T, study, text=None, rests=False):
     """The next step in today's words. None reads it, "" removes it."""
     f, n = study.meta / "step.json", study.state["round"]
     if text is None:
-        got = T.read_json(f, {})
-        fits = isinstance(got, dict) and got.get("after") == n and not (study.meta / "open.json").exists()
-        text = got.get("text") if fits and type(got["after"]) is int else ""
-        return " ".join(text.split()) if isinstance(text, str) and len(text) <= 200 else ""
+        return " ".join(note(T, study).get("text", "").split())
     text = " ".join(text.split())
     if len(text) > 200:
         raise ValueError("The next step may have at most 200 characters.")
     if text:
-        T.write_json(f, {"after": n, "text": text, "at": time.time()})
+        waiting = [j["id"] for j in study.state.get("jobs", []) if j["status"] == "waiting"]
+        T.write_json(f, {"after": n, "text": text, "at": time.time(), "rests": rests, "waiting": waiting})
     else:
         f.unlink(missing_ok=True)

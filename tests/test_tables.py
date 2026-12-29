@@ -92,6 +92,178 @@ class Tables(unittest.TestCase):
     def row(self):
         return self.read()["studies"][0]
 
+    def test_passed_result_survives_old_file_times_and_preparation(self):
+        s = self.s
+        job = self.job(s)
+        self.finish(s, job)
+        path = "results/r1-water/run.json"
+        run = s.dir / path
+        trio.write_json(run, {"started": "1970-01-01T00:02:00+00:00", "seconds": 30, "exit": 0})
+        job["files"][path] = self.house.for_path(str(s.dir)).digest(run)
+        job.pop("ended")
+        self.record(s, 2, answer="Yes. Sprouts appeared sooner.", answer_test=job["id"])
+        prep = dict(id="r3-soil", script="jobs/soil.sh", status="waiting", commit="abc")
+        s.state["jobs"].append(prep)
+        self.finish(s, prep)
+        prep["ended"] = 350
+        for role in ("check", "pilot"):
+            self.record(s, 3, [{"script": prep["script"], "role": role}])
+            self.record(s, 4, passed=False, answer="No. A draft.", answer_test=job["id"])
+            os.utime(run)
+            row = self.row()
+            self.assertEqual((row["answer"], row["sentence"], row["basis"]), ("yes", "Sprouts appeared sooner.", "round"))
+            self.assertFalse(any("Does water" in x["text"] for x in self.read()["history"]["items"]))
+            self.record(s, 4, findings=[{"text": "No shoots survived.", "basis": "results/r1-water/answer.json"}])
+            self.assertEqual(self.row()["sentence"], "No shoots survived.")
+
+    def test_file_time_alone_cannot_validate_an_answer(self):
+        s = self.s
+        job = self.job(s)
+        self.finish(s, job)
+        job.pop("ended")
+        self.record(s, 2, answer="Yes. Sprouts appeared sooner.", answer_test=job["id"])
+        os.utime(s.dir / "results/r1-water/run.json", (100, 100))
+        self.assertEqual(self.row()["answer"], "none")
+        os.utime(s.dir / "results/r1-water/run.json")
+        self.assertEqual(self.row()["answer"], "none")
+        self.assertFalse(any("Does water" in x["text"] for x in self.read()["history"]["items"]))
+
+    def test_fresh_questions_and_fault_totals(self):
+        s = self.s
+        s.pause()
+        ids = ["c1-K1", "c1-K2", "c1-K3", "c1-K4"]
+        faults = [dict(id=k, by="gpt", text="Missing count", place="", when="", round=1, **{"pass": 1}) for k in ids]
+        trio.write_json(s.meta / "clean.json", {"new": faults, "pending": {ids[2]: {}}, "fixed": {ids[3]: {"t": 1}},
+                          "person": {k: {"ask": "Which tray " + k + "?", "t": 1} for k in ids[:2] + ids[3:]}})
+        self.make("Shoots")
+        page = self.house.for_path(str(s.dir))
+        def needs():
+            return trio.front.needs([page.card(self.house.listed()[0])])
+        before = trio.clean.read(s.meta)
+        q, other = needs()
+        self.assertEqual([q["fault"], other["fault"]], ids[:2])
+        self.assertEqual(self.read()["faults"], dict(open=0, checked=1, pending=1, person=2, closed=0))
+        action = {"fault": q["fault"], "seen": q["seen"]}
+        with mock.patch.object(subprocess, "Popen", side_effect=AssertionError):
+            page.do(action | {"do": "later-fault"})
+            self.assertTrue(needs()[0]["later"])
+            with self.assertRaises(ValueError):
+                page.do(action | {"do": "answer-fault", "seen": ["Wrong?", 1], "text": "No."})
+            page.do(action | {"do": "answer-fault", "text": "Use <both>."})
+            with self.assertRaises(ValueError):
+                page.do(action | {"do": "answer-fault", "text": "Again."})
+            self.assertEqual([n["fault"] for n in needs()], [ids[1]])
+            with mock.patch.object(sys, "argv", ["trio.py", "answer", str(s.dir), ids[1], "The second."]):
+                trio.main()
+            trio.clean.save(trio, s, before)  # a pass that started before the two answers
+        self.assertFalse(needs())
+        self.assertFalse(s.messages())
+        self.assertTrue(s.paused())
+        self.assertFalse(upnext.read(trio))
+        self.assertEqual(self.read()["faults"], dict(open=2, checked=1, pending=1, person=0, closed=0))
+        decision = trio.clean.read(s.meta)["person"][ids[0]]
+        self.assertEqual((decision["by"], decision["answer"]), ("person", "Use <both>."))
+        self.assertGreater(decision["answered"], 1)
+        for word in (q["text"], "Use <both>.", "The second."):
+            self.assertIn(word, trio.clean.decisions(s.meta))
+        with mock.patch.object(trio.byhand, "offered", return_value=True), \
+                mock.patch.object(trio.byhand, "ask", return_value={"ready": True}) as hand:
+            for s.phase in ("propose", "repair"):
+                s.call("gemini", s.dir, "Task", "ready")
+                task = hand.call_args.args[5]
+                for word in (q["text"], "Use <both>.", "The second."):
+                    self.assertIn(word, task)
+
+    def test_no_old_request_after_read_error_or_answer(self):
+        s = self.s
+        p = self.house.for_path(str(s.dir))
+        s.pause()
+        trio.write_json(s.meta / "asks.json", {"after": 0, "read": 0, "text": "Which tray?"})
+        card = lambda: p.card(self.house.listed()[0])
+        self.assertEqual([n["go"] for n in card()["needs"]], ["say"])
+        s.tell("Both.")
+        with mock.patch.object(p, "needs", side_effect=ValueError), mock.patch.object(p, "odd"):
+            self.assertTrue(card()["unread"])
+            self.assertFalse(card()["needs"])
+        self.assertFalse(card()["needs"])
+        self.assertNotIn("Run 1 round", card()["next"])
+
+    def test_rest_is_explicit_and_switches_are_visible(self):
+        s = self.s
+        s.pause()
+        s.switch("gemini", False)
+        self.assertFalse(self.row()["resting"])
+        self.assertTrue(self.worker("gemini")["allOff"])
+        with mock.patch.object(sys, "argv", ["trio.py", "next", str(s.dir), "Rest until spring.", "--rests"]):
+            trio.main()
+        self.assertTrue(self.row()["resting"])
+        self.assertEqual(self.row()["detail"], "Rest until spring.")
+        self.record(s, 1)
+        self.assertFalse(self.row()["resting"])
+
+    def test_only_unrecorded_workers_are_unknown(self):
+        now = time.time()
+        sight = [{"ai": a, "began": now, "by": "helper.py"} for a in ("gpt", "gemini", "claude")]
+        run = dict(id="1-1", state="running", began=now - 5, where="trio", what="Count seeds", who=["gpt"])
+        trio.write_json(self.s.meta / "clean-now.json", dict(t=now, step="repair", lead="gemini"))
+        with self.hold(self.s.meta / "lock"), mock.patch.object(sidework, "entries", return_value=[run]), \
+                mock.patch.object(sidework, "unknown", return_value=sight):
+            self.assertEqual([x["what"] for x in self.worker("gpt")["now"]], ["Count seeds"])
+            self.assertEqual(len(self.worker("gemini")["now"]), 1)
+            self.assertEqual(self.worker("claude")["now"][0]["what"], "Unidentified work")
+
+    def test_card_wait_reports_the_actual_obstacle(self):
+        self.job(self.s)
+        f = self.s.meta / "jobs/r1-water.json"
+        with self.hold(f.with_suffix(".lock")), self.hold(self.home / "card/lock", "Seeds"):
+            trio.write_json(f, dict(at=time.time(), status="waiting", other=True, why="Another program uses the card."))
+            row = self.worker()
+            self.assertEqual(row["use"], "Another program uses the card.")
+            self.assertFalse(row["now"])
+            self.assertEqual(row["then"][0]["state"], "automatic")
+
+    def test_deadline_and_main_test_in_progress(self):
+        s = self.s
+        job = self.job(s)
+        p = self.house.for_path(str(s.dir))
+        f = s.meta / "jobs/r1-water.json"
+        now = time.time()
+        with self.hold(f.with_suffix(".lock")):
+            trio.write_json(f, dict(at=now, status="running", deadline=now+120, progress=dict(
+                end=now+1000, plan=[now+200, now+500], moved={"from": now+700, "to": now+1000})))
+            current = p.current(s, p.view.Story(), [])["known"]
+            self.assertIn("is running", current["why"])
+            self.assertFalse(current["missing"])
+            work, = self.worker()["now"]
+            self.assertTrue(work["capped"])
+            self.assertEqual(work["until"], now+120)
+            self.assertEqual(trio.card_free_at(), now+120)
+            self.assertFalse(p.live(s)[0]["moved"])
+        self.assertIsNone(trio.card_free_at())
+
+    def test_every_finish_since_yesterday_evening(self):
+        d = sidework.folder(trio)
+        start = self.read()["history"]["since"]
+        self.assertEqual(time.localtime(start).tm_hour, 20)
+        for i in range(8):
+            trio.write_json(d / f"{i+1}-1.json", dict(where=str(self.s.dir), who=["pc"], what="Count seeds",
+                state="failed" if i == 2 else "done", began=start-10, ended=start+i-1, result="A whole sentence."))
+        rows = self.read()["history"]["items"]
+        self.assertEqual([x["when"] for x in rows], [start+i for i in reversed(range(7))])
+        self.assertIn("failed", rows[-2]["text"])
+        self.assertIn("A whole sentence.", rows[0]["text"])
+
+    def test_limits_keep_words_and_both_windows(self):
+        text = "Jan 2, 2027, 3pm (Europe/Berlin)"
+        self.assertIsInstance(trio.claude_time(text), float)
+        trio.save_limits({"gpt": {"tried": time.time(), "failed": False, "rows": [
+            dict(name="Week", left=30, resets=text), dict(name="5-hour", left=0, resets=None)]}})
+        now = trio.read_json(self.home / "limits.json")["gpt"]
+        look = dict(plan=self.house.plan(), limits={"gpt": dict(now=now, reading=False)}, studies=[], work=dict(cost=[]))
+        row, = trio.front.left(look, {}, {"gpt": "GPT"})
+        self.assertEqual([(x["name"], x["resets"]) for x in row["rows"]], [("Week", text), ("5 hours", None)])
+        self.assertTrue(row["rows"][1]["low"])
+
     def test_tables_use_existing_page_key(self):
         # Exercise only the GET handler, with no socket, background services or tools.
         with mock.patch.object(trio, "Server") as server, mock.patch.object(trio.temporary, "sweep"), \
@@ -196,6 +368,13 @@ class Tables(unittest.TestCase):
         self.assertEqual(self.worker()["then"][0]["state"], "planned")
         trio.write_json(self.home / "plan.json", {"work": {"on": True}})
         self.assertEqual(self.worker()["then"][0]["state"], "automatic")
+        page = self.house.for_path(str(s.dir))
+        needs = lambda: page.card(self.house.listed()[0])["needs"]
+        self.assertFalse(needs())
+        trio.write_json(upnext.path(trio), [dict(study=str(s.dir), job=job["id"], request="before")])
+        self.assertTrue(needs()[0]["approval"])
+        self.assertEqual(self.worker()["ask"][0]["state"], "needs yes")
+        trio.write_json(upnext.path(trio), [])
         job["retry"] = "earlier"
         s.save()
         self.assertEqual(self.worker()["ask"][0]["state"], "needs yes")
@@ -431,6 +610,10 @@ class Tables(unittest.TestCase):
         row = self.row()
         self.assertEqual((row["answer"], row["sentence"], row["basis"]), ("none", "Nine seeds sprouted.", "beside"))
         self.assertFalse(any(w["other"] for w in self.read()["queue"]))
+        page = self.house.for_path(str(self.s.dir))
+        with mock.patch.object(page.limits, "refresh"):
+            found, = page.look(-1)["research"]["known"]["findings"]
+        self.assertEqual((found["text"], found["checked"]), ("Nine seeds sprouted.", False))
         j = self.job(self.s)
         self.finish(self.s, j)
         result(8, 200, "Another count.")

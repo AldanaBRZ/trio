@@ -37,25 +37,34 @@ body.loading>:not(#loading):not(#alert){display:none!important}
   <div id="welcomeText">
     <p id="today"></p>
     <h1 id="greeting"></h1>
-    <p id="overview"></p>
-    <div id="shortcuts" class="row"></div>
   </div>
 </section>
 <div id="update" class="card row" hidden><span>A new version of Trio is installed. Loading it does not stop a running round.</span><button id="loadnew" class="main">Load it</button></div>
 <div id="alert" class="card" role="alert" hidden></div>
-<section id="needs" class="card" aria-label="Needs you" hidden></section>
+<section id="needs" class="card" aria-label="Needs you">
+  <h2 id="needsTitle"></h2>
+  <div id="requests"></div>
+  <div id="decisions" class="decisions"></div>
+</section>
 <main id="dashboard">
-  <div id="modes"></div>
+  <section class="card" aria-labelledby="queueTitle"><h2 id="queueTitle">The queue</h2><div id="queue"></div></section>
+  <section class="card" aria-labelledby="studyTitle">
+    <div class="row"><h2 id="studyTitle">Studies</h2><a id="create" class="b go" href="/studies#all">New study</a></div>
+    <div id="studies" class="studyRows"></div>
+  </section>
   <section id="allowances" class="card" aria-labelledby="lefthead">
     <div class="row"><h2 id="lefthead">AI limits</h2><small>Remaining <span id="read"></span></small></div>
     <div id="left"></div>
   </section>
-  <section id="latest" class="card" aria-label="Recent activity"></section>
+  <section class="card"><h2>Known faults across all studies</h2><div id="faults"></div></section>
+  <details class="card" id="nightLog"><summary>Last night</summary><div id="nightItems"></div></details>
+  <div id="modes"></div>
   <section id="pc" class="card" aria-label="Your PC"></section>
 </main>
 <p id="heard" role="status" class="dim" hidden></p>
 <dialog id="set" aria-labelledby="sethead"><div class="row"><h2 id="sethead">Settings</h2><button id="setshut">Close</button></div><div id="setbody"></div></dialog>
 <dialog id="sure" aria-labelledby="sureq"><form method="dialog"><h2 id="sureq"></h2><p id="suretext"></p><div class="row"><button value="" autofocus>Cancel</button><button id="sureyes" class="main" value="yes"></button></div></form></dialog>
+<!--TABLES-->
 <script nonce="{{NONCE}}">
 (() => { "use strict";
 const KEY = "{{KEY}}", $ = id => document.getElementById(id), NAMES = {claude: "Claude", gpt: "GPT", gemini: "Gemini"};
@@ -74,7 +83,7 @@ function to(e, path, x) { e.href = path + (x.at ? "#" + x.at : ""); e.onclick = 
 const link = (text, cls, path, x) => to(el("a", text, cls), path, x);
 function ask(title, text, yes) { $("sureq").textContent = title; $("suretext").textContent = text; $("sureyes").textContent = yes; const d = $("sure"); d.returnValue = ""; return new Promise(done => { d.onclose = () => done(d.returnValue === "yes"); d.showModal(); }); }
 
-let last = null, more = false, editing = "", pictures = {};
+let last = null, editing = "", pictures = {};
 // what has the focus keeps it when its card is drawn anew
 function draw(id, seen, make) { if (!changed(id, seen)) return; const box = $(id), at = box.contains(document.activeElement) && document.activeElement.dataset.k; box.replaceChildren(...make().filter(Boolean)); if (at) { const e = [...box.querySelectorAll("[data-k]")].find(x => x.dataset.k === at); if (e) e.focus({preventScroll: true}); } }
 const named = (e, k) => { e.dataset.k = k; return e; };
@@ -82,19 +91,6 @@ function picture(film, id) {
   const img = el("img"), k = film + "/" + id; img.alt = "";
   if (!pictures[k]) pictures[k] = fetch(`/api/studio?id=${film}&media=${id}`, {headers: {"X-Trio-Key": KEY}}).then(r => r.ok ? r.blob() : Promise.reject()).then(b => URL.createObjectURL(b));
   pictures[k].then(u => { img.src = u; }, () => { delete pictures[k]; img.remove(); }); return img;
-}
-// A count is measurable. A round shows the steps themselves instead of an invented percentage.
-function signal(m) {
-  if (!m) return null;
-  if (m.marks) {
-    const strip = el("span", null, "phaseStrip", ...m.marks.map(mark => el("i", null, mark)));
-    strip.setAttribute("aria-hidden", "true");
-    return strip;
-  }
-  const bar = el("progress", null, "sampleCount");
-  bar.max = m.total; bar.value = m.done;
-  bar.setAttribute("aria-label", "Experiment progress");
-  return bar;
 }
 function emblem(color) {
   const shape = svg("svg", {viewBox:"0 0 44 44", "aria-hidden":"true"});
@@ -111,12 +107,8 @@ function emblem(color) {
 function rowLink(c, r) {
   const a = link(null, "studyLine", c.path, r);
   a.style.setProperty("--tone", "var(--i" + Number(r.color) + ",var(--signal))");
-  const phase = r.signal && r.signal.step ? " · Step " + r.signal.step + " of " + r.signal.marks.length : "";
-  const state = c.key === "research" && !r.quiet && el("span", r.active ? "Running" : "Waiting", "state" + (r.active ? " busy" : ""));
-  a.append(emblem(r.color),
-    el("span", null, "studyText", el("b", r.name), r.star && el("small", "Main"), el("small", r.now + phase), signal(r.signal)),
-    el("span", null, "timing", state, r.until && el("small", "Est. " + five(r.until))));
-  if (r.paused) a.title = "No new round starts until you press Go on.";
+  a.append(emblem(r.color), el("span", null, "studyText", el("b", r.name), el("small", r.now)));
+  if (r.until) a.append(el("small", "Until about " + when(r.until)));
   a.dataset.k = r.at;
   return a;
 }
@@ -130,47 +122,20 @@ function greet() {
     $("greeting").replaceChildren(nickname ? "Good " + part + ", " : "Good ", el("em", (nickname || part) + "."));
   }
 }
-function welcome(d) {
-  greet();
-  const card = d.modes.find(c => c.key === "research"), n = d.needs.length;
-  const mine = card.rows.filter(r => !r.other), other = card.rows.length - mine.length;
-  const running = mine.filter(r => r.active).length, waiting = mine.length - running;
-  const status = [running && (running === 1 ? "1 study running" : running + " studies running"),
-    waiting && (waiting === 1 ? "1 study waiting" : waiting + " studies waiting"),
-    other && (other === 1 ? "1 other task" : other + " other tasks"),
-    ...d.modes.filter(c => c.bar).map(c => c.name + " · " + c.says),
-    n && (n === 1 ? "1 item needs you" : n + " items need you")].filter(Boolean);
-  const text = status.length ? status.join(" · ") : card.says + " · No active work";
-  if ($("overview").textContent !== text) $("overview").textContent = text;
-  draw("shortcuts", [n, card.path, card.new, card.at], () => {
-    const fresh = named(link("+  New study", "b " + (n ? "go" : "main"), card.path, card.new), "create");
-    if (!n) return [fresh, named(link("View studies", "b go", card.path, card), "view")];
-    const review = named(el("button", n === 1 ? "Review request" : "Review requests", "main"), "review");
-    review.onclick = () => {
-      const first = $("needs").querySelector("a, button");
-      if (first) { first.focus({preventScroll:true}); $("needs").scrollIntoView({block:"start"}); }
-    };
-    return [review, fresh];
-  });
-}
+to($("create"), "/studies", {at:"all", go:"new"});
 function mode(c) {
   const icon = svg("svg", {class: "ico", viewBox: "0 0 24 24", "aria-hidden": "true"}); icon.append(svg("path", {d: ICON[c.key] || "M4 4h16v16H4z"}));
-  const studies = c.key === "research";
-  const open = named(link(studies ? "View all →" : "Open " + c.name + " →", "moreLink", c.path, c), c.key + "open");
-  const create = !studies && named(link(c.new.text, "b go", c.path, c.new), c.key + "new");
+  const open = named(link("Open " + c.name + " →", "moreLink", c.path, c), c.key + "open");
+  const create = named(link(c.new.text, "b go", c.path, c.new), c.key + "new");
   const box = el("section", null, "card mode", el("div", null, "head", icon,
-    el("div", null, "", el("h2", studies ? "Studies" : c.name), !studies && el("small", c.says)), open));
+    el("div", null, "", el("h2", c.name), el("small", c.says)), open));
   box.dataset.mode = c.key;
   box.setAttribute("aria-label", c.name);
-  const other = c.rows.filter(r => r.other);
-  for (const r of c.rows.filter(r => !r.other).concat(c.quiet || [])) box.append(rowLink(c, r));
-  if (other.length) box.append(el("h3", "Outside the studies"), ...other.map(r => rowLink(c, r)));
+  for (const r of c.rows) box.append(rowLink(c, r));
   const f = c.film; if (f) box.append(el("div", null, "film", ...f.pictures.map(p => picture(f.at, p)), el("div", null, "", el("b", f.name), el("br"), el("small", `${f.seconds} seconds` + (f.shots ? `, ${f.shots} shots` : "") + (c.bar ? "" : `. Last changed ${when(f.when)}`)))));
   if (c.bar) { const b = c.bar, i = el("i"), stop = named(el("button", "Stop", "stop"), "stop"), says = el("p"); i.id = "filmbar"; says.id = "filmsays"; stop.onclick = async () => { if (await ask("Stop this?", "What is made already stays.", "Stop it")) act("/api/" + c.key, {do: "stop", id: b.at, round: b.round}); }; const track = el("span", null, "bar", i);
     track.setAttribute("role", "progressbar"); track.setAttribute("aria-label", "Studio progress");
     box.append(track, el("div", null, "row", says, stop)); }
-  if (c.no_main) box.append(el("p", null, "row", el("span", "No main study is chosen."),
-    link("Choose one", "moreLink", c.path, {at: "all", go: "main"})));
   if (c.idle) box.append(el("p", c.idle, "dim"));
   if (create) box.append(create);
   return box;
@@ -232,10 +197,21 @@ function plan(x) {
     b.onclick = () => act("/do", {do: "revoke", ai: e.ai, row: e.row});
     return el("p", null, "", e.text, " ", b);
   });
-  const rows = x.rows.map(r => { const i = el("i"), u = x.keep > 0 && r.name === "Week" && el("u"), bar = el("span", null, "bar", i, u), low = r.left < Math.max(20, u ? x.keep : 0); i.style.width = r.left + "%"; if (u) { u.style.left = `min(${x.keep}%, 100% - 2px)`; u.title = "What you keep"; } return el("div", null, "lim" + (low ? " low" : ""), el("span", r.name), bar, el("b", (low ? "Low: " : "") + r.left + "%"), el("small", !r.resets || r.resets < Date.now() / 1000 ? "" : typeof r.resets === "string" ? "Full again " + r.resets : `Full again ${day(r.resets) === day(Date.now() / 1000) ? "at " : ""}${when(r.resets)}`)); });
-  return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine), away, ...exceptions, ...(rows.length ? rows : [el("p", x.warning || (x.reading ? "Reading what is left..." : "What is left: not reported"), "dim")]),
+  const rows = x.rows.map(r => {
+    const i = el("i"), u = x.keep > 0 && r.name === "Week" && el("u"), bar = el("span", null, "bar", i, u);
+    i.style.width = r.left + "%"; bar.setAttribute("aria-hidden", "true");
+    if (u) { u.style.left = `min(${x.keep}%, 100% - 2px)`; u.title = "What you keep"; }
+    const renewal = typeof r.resets === "string" ? r.resets : r.resets ? trioTables.time(r.resets) : "not known";
+    return el("div", null, "lim" + (r.left < Math.max(20, u ? x.keep : 0) ? " low" : ""),
+      el("span", r.name), bar, el("b", r.left + "%"), el("small", "Renews · " + renewal));
+  });
+  const missing = ["Week","5 hours"].filter(name => !x.rows.some(r => r.name === name));
+  return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine),
+    away, ...exceptions, x.warning && el("p", x.warning, "dim"), ...rows,
+    ...missing.map(name => el("p", name + " · not known", "dim")),
     ...(x.previous || []).map(r => el("p", `Old · ${r.name} ${r.left}% left · read at ${clock(r.read)}`, "dim")),
-    x.rounds !== null && el("p", x.rounds ? `Runs out first: enough for about ${x.rounds} more ${x.rounds === 1 ? "round" : "rounds"}` : "Runs out first: not enough for another round", "what"), x.credit && el("p", x.credit, "dim"));
+    x.renewed && el("small", "The weekly amount rose early on " + trioTables.time(x.renewed) + ". The cause is not known."),
+    x.credit && el("p", x.credit, "dim"));
 }
 function needButton(x) {
   if (!x.retry) return link(x.button, "b main", x.path, x);
@@ -243,45 +219,51 @@ function needButton(x) {
   b.onclick = async () => { b.disabled = true; if (await act("/do", {do: "retry", id: x.retry, study: x.at})) link("", "", x.path, x).click(); b.disabled = false; };
   return b;
 }
-function groupNeeds(rows) {
-  const groups = new Map();
-  for (const x of rows) {
-    const reason = x.mode + " · " + x.text;
-    if (!groups.has(reason)) groups.set(reason, []);
-    groups.get(reason).push(x);
-  }
-  return [...groups].flatMap(([reason, group]) => [
-    ...(group.length > 1 ? [el("p", reason)] : []),
-    ...group.map(x => {
-      const key = "need" + x.path + x.at, b = named(needButton(x), key);
-      b.setAttribute("aria-label", b.textContent + " · " + x.who);
-      const name = el("span", null, "", group.length === 1 && el("small", x.mode + ": "), el("b", x.who), group.length === 1 && ", " + x.text);
-      return el("div", null, "need", name, b,
-        ...(x.also || []).flatMap((n, i) => [el("span", n.short), n.retry && named(needButton({...x, ...n}), key + "-" + i)]));
-    })
-  ]);
+function headline(d) {
+  if (d.needs.length) return "Needs you";
+  if (d.tables.warnings.length) return "Some requests could not be checked.";
+  const next = d.tables.queue.flatMap(w => w.ask).filter(x => x.from > Date.now()/1000 && !x.after)
+    .sort((a,b) => a.from - b.from)[0];
+  return "Nothing needs you right now." + (next ?
+    " Your yes is needed before " + next.name + " · " + next.what + " (planned for " + trioTables.time(next.from) + ")." : "");
 }
 function draw1() {
-  const d = last, n = d.needs, shown = more ? n : n.slice(0, 3);
-  welcome(d); $("needs").hidden = !n.length; trioTitle("", n.length);
-  draw("needs", [n, more], () => {
-    const b = named(el("button", more ? "Show fewer" : `and ${n.length - 3} more`, "quiet"), "more");
-    b.setAttribute("aria-expanded", String(more)); b.onclick = () => { more = !more; draw1(); };
-    return [el("h2", "Needs you"), ...groupNeeds(shown), n.length > 3 && b];
-  });
-  draw("modes", d.modes.map(c => ({...c, bar: c.bar && [c.bar.at, c.bar.round]})), () => d.modes.map(mode)); progress(d);
+  const d = last, data = d.tables, needs = d.needs.filter(x => !x.fault);
+  greet();
+  trioTitle("", d.needs.length);
+  const title = headline(d);
+  if ($("needsTitle").textContent !== title) $("needsTitle").textContent = title;
+  $("needs").classList.toggle("clear", !d.needs.length);
+  draw("requests", needs, () => needs.map((x, i) => {
+    const b = named(needButton(x), [x.at, x.text, i].join("/"));
+    b.setAttribute("aria-label", b.textContent + " · " + x.who + " · " + x.text);
+    return el("div", null, "need", el("span", null, "", el("b", x.who), " · " + x.text), b);
+  }));
+  trioTables.questions($("decisions"), d.needs.filter(x => x.fault), q => act("/do", q));
+  trioTables.queue($("queue"), data, d.left);
+  trioTables.studies($("studies"), data, r => { location.href = "/studies#" + r.id; });
+  const modes = d.modes.filter(c => c.key !== "research");
+  draw("modes", modes.map(c => ({...c, bar: c.bar && [c.bar.at, c.bar.round]})), () => modes.map(mode)); progress(d);
   if (!editing || !$("left").querySelector("input")) draw("left", [d.left.map(x => ({...x, read: 0})), editing], () => d.left.map(plan));
   const read = d.left.map(x => x.read).filter(Boolean), m = read.length ? Math.floor((Date.now() / 1000 - Math.min(...read)) / 60) : null, t = m === null ? "" : m < 1 ? "read just now" : `read ${m} min ago`; if ($("read").textContent !== t) $("read").textContent = t;
-  draw("latest", [d.latest, day(Date.now() / 1000)], () => [el("h2", "Recent activity"), ...(d.latest.length ? d.latest.map((x, k) => { const a = named(link(null, "line", x.path, x), "new" + k); a.append(el("small", when(x.when)), el("span", null, "", el("b", x.who), "  " + x.text)); a.title = x.text; return a; }) : [el("p", "Nothing yet.", "dim")])]);
+  const counts = data.faults, history = data.history;
+  draw("faults", [counts, data.warnings], () => [
+    data.warnings.length && el("small", "Some records may be missing."),
+    ...Object.entries({checked:"checked and fixed", pending:"waiting for a check", open:"open", person:"for you", closed:"closed otherwise"})
+      .map(([k, text]) => el("span", null, "", el("strong", counts[k]), " " + text))]);
+  draw("nightItems", history, () => [el("p", "Since " + trioTables.time(history.since), "dim"),
+    ...history.items.map(x => el("p", null, "", el("small", when(x.when)), " · ", el("b", x.who), " · ", x.text)),
+    !history.items.length && el("p", "No finished work recorded.")]);
   const p = d.pc, local = p.tools.filter(x => !x.plan), gone = local.filter(x => !x.ready), plans = p.tools.filter(x => x.plan).map(x => x.name);
-  draw("pc", [p, p.end && five(p.end)], () => { const dl = el("dl"), row = (a, b) => dl.append(el("dt", a), el("dd", b));
-    row("Graphics card", p.who ? (p.far ? `Test of ${p.who}: ${p.far}` : `Used by ${p.who}`) + (p.end ? `, until about ${five(p.end)}` : "") : p.other === null ? "Not found" : p.other > 5 ? `Used by another program (${Math.round(p.other)} GB)` : "Free"); if (p.waits.length) row("Waits for it", p.waits.join(", "));
+  draw("pc", p.tools, () => { const dl = el("dl"), row = (a, b) => dl.append(el("dt", a), el("dd", b));
     if (local.length) row("Film tools", gone.length ? `${local.length - gone.length} ready. Missing: ${gone.map(x => x.name).join(", ")}` : `All ${local.length} ready`); if (plans.length) row("On your plans", plans.join(", ")); return [el("h2", "Your PC"), dl]; });
   $("update").hidden = !d.update;
 }
+let revision = 0;
 async function look() {
-  try { last = await api("/front"); draw1(); $("loading").hidden = true; document.body.classList.remove("loading"); if (lost) problem(""); lost = false; }
-  catch (e) { lost ||= Date.now(); $("loading").hidden = true; problem("Trying to reach Trio again…" + (Date.now() - lost > 40000 ? " If you closed its window, double-click Trio." : "")); throw e; }
+  const request = ++revision;
+  try { const data = await api("/front"); if (request !== revision) return; last = data; draw1(); $("needs").hidden = false; $("loading").hidden = true; document.body.classList.remove("loading"); if (lost) problem(""); lost = false; }
+  catch (e) { if (request !== revision) return; $("needs").hidden = true; lost ||= Date.now(); $("loading").hidden = true; problem("Trying to reach Trio again…" + (Date.now() - lost > 40000 ? " If you closed its window, double-click Trio." : "")); throw e; }
 }
 
 function credit(c) {

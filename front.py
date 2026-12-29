@@ -22,15 +22,15 @@ def idle(here, w):
     then = "" if w["on"] else " Then press Start for automatic rounds."
     if all(s.get("paused") for s in here):
         if len(here) == 1:
-            return here[0].get("now", "Nothing planned") + ". Press Go on to continue." + then
-        return "No new rounds start until you press Go on in a study." + then
+            return here[0].get("now", "Nothing planned") + ". Press Allow new rounds to continue." + then
+        return "No new rounds start until you press Allow new rounds in a study." + then
     line = [by[i] for i in w["line"] if i in by and not by[i].get("paused")]
     if w.get("how") == "one" and (main := by.get(w.get("main"))):
         if main.get("close"):
             return f"{main['name']} has finished. Choose another study or start a new one."
         if not w.get("others", True):
             if main.get("paused"):
-                return f"Press Go on in {main['name']} or choose another study." + then
+                return f"Press Allow new rounds in {main['name']} or choose another study." + then
             line = [main]
     for s in line:
         if s.get("limit"):
@@ -51,7 +51,7 @@ def idle(here, w):
             if not s.get("close"):
                 return f"Write a question in the brief for {s['name']}."
         if paused := next((s for s in here if s.get("paused") and not s.get("close")), None):
-            return f"Press Go on in {paused['name']} to continue." + then
+            return f"Press Allow new rounds in {paused['name']} to continue." + then
         return "All stages are done. Start a new study to go on."
     if w["on"] or any(s["queued"] for s in line):
         for s in line:
@@ -64,16 +64,14 @@ def idle(here, w):
     return "Rounds wait until you start a study. Press Start for automatic rounds."
 
 
+def action(n):
+    return not n.get("answered") and (n.get("go") or n.get("ask") or n.get("hand") or n.get("action"))
+
+
 def needs(here):
-    """One line per study. Keep all approvals in front, even on a short list."""
-    rows = []
-    for s in here:
-        if not s.get("ending") and s["needs"]:
-            first, *rest = s["needs"]
-            row = first | {"id": s["id"], "name": s["name"]}
-            if more := [n for n in rest if "retry" in n]:
-                row["also"] = more
-            rows.append(row)
+    """Keep distinct questions separate. Status reports stay on the study page."""
+    rows = [n | {"id": s["id"], "name": s["name"]} for s in here if not s.get("ending")
+            for n in s["needs"] if action(n)]
     return sorted(rows, key=lambda x: not x.get("approval"))
 
 
@@ -162,7 +160,7 @@ def research(look, names, now=None):
     return {"says": f"{n} {'study' if n == 1 else 'studies'} working" if n else f"{len(here)} {'study' if len(here) == 1 else 'studies'}",
             "no_main": w["how"] == "one" and not main,
             "rows": rows, "quiet": quiet, "idle": "" if rows else "Nothing is running. " + (look.get("idle") or idle(here, w)), "at": "all", "new": {"text": "New study", "at": "all", "go": "new"},
-            "needs": [{"who": x["name"], "text": x["short"], "at": x["id"], "go": x["go"], "approval": bool(x.get("approval")), "retry": x.get("retry"), "also": x.get("also", []),
+            "needs": [{"who": x["name"], "text": x["short"], "at": x["id"], "go": x["go"], "approval": bool(x.get("approval")), "retry": x.get("retry"), **{k: x[k] for k in ("fault", "seen", "later") if k in x},
                        "button": {"say": "Answer", "": "Open"}.get(x["go"], "Read and decide")} for x in needs(here)],
             "latest": [{"when": e["at"], "who": s["name"], "text": e["text"], "at": s["id"], "go": ""} for s in here for e in s["events"]]}
 
@@ -179,11 +177,11 @@ def left(look, plans, names, credit=None):
             if r["left"] is None or not (name in ("5-hour", "Week") or fable and "fable" in name.lower()):
                 continue
             item = {"name": UNIT.get(name, name.replace("Week, ", "Week, only ")), "left": round(r["left"])}
-            if x.get("failed"):
+            if x.get("failed") or r.get("old") or type(r.get("resets")) in (int, float) and 0 < r["resets"] <= time.time():
                 previous.append(item | {"read": x.get("windows", {}).get(name, x.get("at"))})
             else:
-                rows.append(item | {"resets": r["resets"]})
-        out.append({"ai": a, "name": names[a], "plan": plans.get(a, ""), "keep": look["plan"]["keep"][a], "rows": rows,
+                rows.append(item | {"resets": r.get("resets") or r.get("renewal"), "low": r["left"] <= 1})
+        out.append({"ai": a, "renewed": look.get("renewed", {}).get(a), "name": names[a], "plan": plans.get(a, ""), "keep": look["plan"]["keep"][a], "rows": rows,
                     "usual": look["plan"]["usual"][a], "until": look["plan"]["until"],
                     "exceptions": [e for e in look["plan"]["exceptions"] if e["ai"] == a],
                     "read": x.get("at"), "reading": look["limits"][a]["reading"], "warning": x.get("warning"),

@@ -173,7 +173,7 @@ This is off by default. Switch it on for a paused study and press
 GPT can repair up to eight faults in one step when they name separate files. Trio checks the actual
 changed paths and tries the repairs individually if it cannot separate them. Repairs sharing a file
 get separate checks. Each repair stays on `repairs-to-check` in the study's own repository. Even a fault GPT says is gone
-stays open. Switching the option off or pressing **Go on** leaves the repairs there for checking.
+stays open. Switching the option off or pressing **Allow new rounds** leaves the repairs there for checking.
 Press **Check them now**, or let the next clean-up with two available AIs check them. Only what another
 AI passes goes into the study. If a round has already fixed the fault, Trio drops the waiting repair.
 If a repair no longer fits, the list says why.
@@ -234,12 +234,22 @@ Claude's five hours are used up.
 If Trio cannot read what is left of a plan, it waits and tries again after 15 seconds, then less and less
 often, up to every five minutes. Look at "Needs you" if that goes on.
 
+### On Home
+
+**Needs you** lists each decision separately. Use **Save answer** for a question about a known fault.
+It leaves the answer with the fault for the next round and clean-up. It starts nothing. Choose **Later**
+to fold up the question and open it again when ready.
+
+**The queue** shows current work, the next starts and what needs your yes. **Studies** is the same list
+as in Research. A study rests only when marked as resting. A pause alone stops new rounds.
+**Last night** shows recorded finishes since 20:00 yesterday.
+
 ### How should they work?
 
-Choose **One study**, **Take turns** or **In batches**. Press **Start** for automatic rounds.
+Choose **Main study first**, **Take turns** or **In batches**. Press **Start** for automatic rounds.
 
-In **One study**, the study marked **Main** goes first when several need the AIs or the graphics card.
-Use **Make main** on its card or **Make this the main study** on its page. Running rounds, pauses, shares and order stay as they are.
+In **Main study first**, the study marked **Main** goes first when several need the AIs or the graphics card.
+Open the study and choose **Put this study first**. Running rounds, pauses, shares and order stay as they are.
 **No main study** gives each study a turn in the saved order.
 
 The others may work while the main study waits for a test or for you. When it finishes its last stage,
@@ -253,7 +263,9 @@ If you choose shares instead of equal turns, the study that is furthest below it
 
 ### While I'm away
 
-While I'm away starts rounds one after another until a time that you choose, also after each reset.
+The end time stops new starts under this plan. Work already running can finish later.
+Daytime automatic starts can resume, and separate clean-up settings can include other paused studies.
+The main study goes first if selected. Saved choices, turns, shares and availability affect the order.
 You choose the studies, how far each AI may be used, and what happens when one gets that
 low. They work in the way that you set on the page of all studies. The main study gets the next round whenever it can use one. The others work when it waits for you,
 or for an experiment that takes longer than a round. Your saved limits hold again afterwards. Home shows how much
@@ -280,13 +292,12 @@ After two failed audits in a row, a study stops and asks how to go on.
 
 ### Pause
 
-Pause, on each study's card and on its page. The current round finishes. Until you press **Go on**,
-no new round starts, and Pause also stops clean-ups you didn't choose. Even when studies run by themselves,
+On the study's page, choose **No new rounds after this one**. The current round finishes. Until you press **Allow new rounds**,
+no new round starts. Pausing also stops clean-ups you didn't choose. Even when studies run by themselves,
 a paused study is cleaned up only if you start a clean-up, turn on **Always clean up one paused study**,
 or choose **Let GPT repair now, others check later** for it. What you chose for the next round stays saved.
 
-While paused, the page says if a test is running, waiting for its turn, or needs you. Otherwise it says
-**Nothing planned**. If a test finished since the last round, the next round reads its result.
+While paused, the page says if a test is running, waiting for its turn, or needs you. A saved approval still needs a start in **Experiments**. If a test finished since the last round, the next round reads its result.
 
 Open **End study** below the answer. Give a reason. You can add what you learned, what would
 reopen it and a note on the write-up. Each takes one line of up to 200 characters. Finish any round

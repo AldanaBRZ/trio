@@ -413,21 +413,30 @@ class Studio:
         """Studio's card on Trio's first page: the newest film, what is made now, and what happened last."""
         now, latest, films = self.get({}), [], []
         with self.guard:
-            for f in now["films"][:12]:
+            for f in now["films"]:
                 try:
                     folder = self.folder(f["id"])
-                    film, made = read(folder / "film.json"), [x for x in self.media(folder) if x["state"] == "done"]
-                    plans = [r.stat().st_mtime for r in folder.glob("round-*.json") if not r.is_symlink()]
+                    film, media = read(folder / "film.json"), self.media(folder, include_loop=True)
+                    made = [x for x in media if x["state"] == "done" and not x.get("loop")]
+                    plans = [r for r in folder.glob("round-*.json") if not r.is_symlink()]
                 except (KeyError, OSError, TypeError, ValueError):
                     continue
                 films.append((f, film, made))
                 here = {"who": f["title"] or "New film", "at": f["id"], "go": ""}
-                latest += [here | {"when": x["time"], "text": "The draft film is ready."} for x in made if x["makes"] == "film"]
-                for makes in dict.fromkeys(x["makes"] for x in made if x["makes"] not in ("film", "words")):
-                    same = [x["time"] for x in made if x["makes"] == makes]
-                    n = sum(max(same) - t < 3600 for t in same)
-                    latest.append(here | {"when": max(same), "text": f"{n} {makes if n == 1 or makes == 'music' else makes + 's'} made."})
-                latest += [here | {"when": max(plans), "text": "The AIs have handed in their plans."}] if plans else []
+                for x in media:
+                    if x.get("state") not in ("done", "stopped", "failed", "unknown"):
+                        continue
+                    text = ("The draft film is ready." if x["makes"] == "film" else x["makes"].capitalize() + " ready.") if x["state"] == "done" else (
+                        x["makes"].capitalize() + " · " + x["state"])
+                    latest.append(here | {"when": x.get("ended") or x["time"], "text": text})
+                for r in plans:
+                    try:
+                        status = read(r).get("status")
+                        text = {"reviewed": "The AIs reviewed the plan.", "partial": "Part of the plan is ready.",
+                                "stopped": "Planning stopped."}.get(status, "Planning ended.")
+                        latest.append(here | {"when": r.stat().st_mtime, "text": text})
+                    except (OSError, ValueError, AttributeError):
+                        continue
         busy = now["active"]
         at = next((x for x in films if busy and x[0]["id"] == busy["id"]), films[0] if films else None)
         film = None
@@ -464,7 +473,7 @@ class Studio:
         """Write down how an order went, in the film's own list."""
         folder = self.folder(ident)
         with self.guard:  # the person may put a file on a shot while something is made
-            write(folder / "media.json", [entry, *(x for x in self.media(folder, include_loop=True) if x["id"] != entry["id"])])
+            write(folder / "media.json", [entry | {"ended": time.time()}, *(x for x in self.media(folder, include_loop=True) if x["id"] != entry["id"])])
 
     def downloads(self):
         try:

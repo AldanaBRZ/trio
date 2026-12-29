@@ -436,8 +436,8 @@ class Story:
         who = names(working)
         if self.paused and (not busy or self.experiment):
             return ("Test running, no new round after it" if self.experiment and self.experiment["status"] == "running" else
-                    "Approved test waits for its turn" if self.experiment else "Next step waits for you" if jobs or self.question else
-                    "Nothing planned"), "No new round starts until you press Go on."
+                    "Approved test waits for its turn" if self.experiment else "Next step waits for you" if jobs or self.question and not self.answered else
+                    "Nothing planned"), "No new round starts until you press Allow new rounds."
         if self.experiment and (not busy or self.waiting):
             x = self.experiment
             name = x.get("name", "This test")
@@ -447,9 +447,9 @@ class Story:
             return card_wait(x)
         if not busy:
             if self.question:
-                return "They stopped because they have a question for you.", (
-                    "Your answer is saved. Press \"Run 1 round\" to go on." if self.answered else
-                    "Answer it in the message box, then press \"Run 1 round\".")
+                if self.answered:
+                    return "Your answer is saved.", "They read it in the next round."
+                return "They have a question for you.", "Answer it in the message box."
             if not self.ready and self.outcome != "pitched":
                 return ("This study has no question yet.", "Press Pitch topics and they will suggest "
                         "some, or write your own in the Brief tab.")

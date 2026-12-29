@@ -705,21 +705,18 @@ if(!row.includes('"Main"')||row.includes('"Waiting"'))throw Error(row);
         self.assertFalse(first["quiet"] or first["rows"])
         self.assertNotIn("Rain", json.dumps(first))
         self.assertEqual(a["ending"]["status"], "Ended early")
-        js("""const card=""" + json.dumps(first) + """;
-card.key="research";
-const box={}, $=()=>box, draw=()=>{}, greet=()=>{}, signal=()=>null, emblem=()=>null,
- link=()=>({dataset:{},style:{setProperty(){}},append(...kids){this.kids=kids;}}),
- el=(tag,text,cls,...kids)=>({tag,text,kids});
-""" + part(HOME, "function welcome(", "function mode(") + part(HOME, "function rowLink(", "let nickname") + """
-welcome({modes:[card],needs:card.needs});
-if(box.textContent!=="1 item needs you")throw Error(box.textContent);
-welcome({modes:[card],needs:[]});
-if(box.textContent!=="1 study · No active work")throw Error(box.textContent);
+        js(part(HOME, "function headline(", "function draw1(") + """
+const tables={queue:[],warnings:[]}, needs=""" + json.dumps(first["needs"]) + """;
+if(headline({tables,needs})!=="Needs you")throw Error("Lost a request");
+if(headline({tables,needs:[]})!=="Nothing needs you right now.")throw Error("False request");
+tables.queue.push({ask:[{from:Date.now()/1000+3600,name:"Seeds",what:"Count"}]});
+const trioTables={time:t=>"later"};
+if(!headline({tables,needs:[]}).includes("Count (planned for later)"))throw Error("Lost planned question");
 """)
         q.study().end("Done")
         d = self.h.look()
         self.assertFalse(d["needs"] or d["work"]["line"] or d["work"]["active"])
-        self.assertNotIn("Go on", d["idle"])
+        self.assertNotIn("Allow new rounds", d["idle"])
         self.assertNotIn("wait", front.research(d, trio.NAMES)["idle"])
         self.assertEqual(front.research(d, trio.NAMES)["says"], "0 studies")
 
@@ -753,7 +750,7 @@ if(box.textContent!=="1 study · No active work")throw Error(box.textContent);
         s = p.study()
         f = self.record(s, 1, summary=dict(missing="Count drops.", experiments=[dict(role="main", script="a.sh")]))
         os.utime(f, (100, 100))
-        job = dict(id="r1-a", script="a.sh", status="finished")
+        job = dict(id="r1-a", script="a.sh", status="finished", ended=110)
         s.state.update(round=1, jobs=[job])
         s.save()
         run = s.dir / "results/r1-a/run.json"
@@ -768,9 +765,9 @@ if(box.textContent!=="1 study · No active work")throw Error(box.textContent);
         self.assertNotIn("drops", line)
         self.assertIn("A test has finished", line)
         self.assertIn("next round reads its result", line)
-        self.assertNotIn("Go on", line)
+        self.assertNotIn("Allow new rounds", line)
         s.pause()
-        self.assertIn("when you press Go on", known()["missing"])
+        self.assertIn("once you allow new rounds", known()["missing"])
         s.end("Enough")
         self.assertTrue(trio.read_json(s.meta / "ended.json")["full"])
         self.assertEqual(p.look(-1)["ending"]["status"], "Ended early")
@@ -779,6 +776,7 @@ if(box.textContent!=="1 study · No active work")throw Error(box.textContent);
         s.pause(False)
         f = self.record(s, 2, began=130, summary=dict(answer="Three drops.", missing="Try another day."))
         os.utime(f, (140, 140))
+        os.utime(run)  # copying the result later does not turn it into a new test
         s.state.update(round=2)
         s.save()
         self.assertIn("another day", known()["missing"])
@@ -800,7 +798,7 @@ if(box.textContent!=="1 study · No active work")throw Error(box.textContent);
             card, = d["studies"]
             study = p.look(-1)["story"]
             self.assertEqual((card["now"], study["now"]), (text, text))
-            self.assertIn("until you press Go on", study["next"])
+            self.assertIn("until you press Allow new rounds", study["next"])
             home = front.research(d, trio.NAMES)
             self.assertEqual((home["quiet"] + home["rows"])[0]["now"], text)
         says("Nothing planned")
@@ -829,14 +827,14 @@ const study="a", boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.kids
  document={createElement:tag=>({tag,dataset:{},append(...kids){this.kids=kids;}})};
 let sent; const act=async q=>{sent=q;return true};
 """ + part(PAGE, "const el =", "const svg =") + part(PAGE, "function endLinesOf(", "function top(")
-           + part(PAGE, "function progressOf(", "let homeWork") + part(PAGE, "function others(", '$("new").onsubmit')
+           + part(PAGE, "function mainChoice(", "let homeWork") + part(PAGE, "function others(", '$("new").onsubmit')
            + part(PAGE, "function research(", "const put2 =") + """
 const ending={text:"Ended early · <b>",note:"https://example.invalid/<i>"};
 const d={id:"a",now:ending.text,ending,story:{now:ending.text},needs:[]};
 studyState(d);
 for(const k of ["run","hold","pitch","endstudy"])if(!$(k).hidden)throw Error(k);
-if($("reopen").hidden||hold(d).textContent!=="Reopen"||progressOf(d).length!==1)throw Error("Next");
-if(status(d,[])[0]!==ending.text)throw Error("Not ended");
+if($("reopen").hidden)throw Error("Next");
+if(!$("holdAction").hidden)throw Error("Not ended");
 const [line,note]=$("standing").kids;
 if(line.textContent!==ending.text||note.tag!=="small"||!note.textContent.includes(ending.note))throw Error("Text");
 await $("reopen").onclick();if(sent.do!=="reopen")throw Error("Reopen");
@@ -844,7 +842,7 @@ let mine;others({studies:[{id:"b",needs:[{}]}],endings:[d],work:{how:"one",main:
 if(!$("all").textContent.includes("1 more needs you"))throw Error("Wrong count");
 const pic=()=>{}; mine={}; $("moreabout").parentElement={}; $("answer").classList={toggle(){}};
 research({known:{findings:[]},question:"Rain?",stages:[{name:"Count",status:"not run"}]}, {...d,live:[]});
-if($("ans").textContent!=="We don't know yet.")throw Error("Answer changed");
+if($("ans").textContent!=="No answer yet.")throw Error("Answer changed");
 const step=$("stages").kids[0];
 if(step.className!=="past"||!step.kids[1].textContent.includes("not run"))throw Error("Still coming");
 $("endform").reset=()=>{}; $("endreason").value="Enough"; $("endnote").value=ending.note;
@@ -862,11 +860,11 @@ const boxes={}, $=id=>boxes[id], put=(k,t)=>$(k).textContent=t, study="a",
    remove(){delete boxes[this.id];},set innerHTML(x){throw Error("HTML");}})};
 let sent, mine, asked=0, yes=false;
 const ask=async (title,words)=>{asked++; if(title!==s.name+" goes first from now on."||
- words.join()!=="Nothing starts by itself while it is paused.")throw Error(title);return yes;},
+ words.join()!=="This keeps the current settings for automatic rounds.")throw Error(title);return yes;},
  act=async q=>sent=q;
 """ + part(PAGE, "const el =", "const svg =") + part(PAGE, "const same =", "// a sheet")
            + part(PAGE, "function endLinesOf(", "function studyState(")
-           + part(PAGE, "function hold(s)", "let homeWork") + part(PAGE, "function others(", '$("new").onsubmit')
+           + part(PAGE, "function mainChoice(", "let homeWork") + part(PAGE, "function others(", '$("new").onsubmit')
            + part(PAGE, "let seenAt =", "function tidyCard(") + """
 for(const id of ["home","mainchoice","all","nextmain","endnext","how","howgo","howline","howform","howback",
  "ways","howmore","howcost"])boxes[id]=el("div");
@@ -874,17 +872,9 @@ $("home").append=e=>boxes[e.id]=e;
 const bad="<img onerror=alert(1)>", s={name:bad,id:"a",needs:[]}, other={id:"b",name:"Wind",needs:[]},
  past={...s,id:"c",question:bad+"?",ending:{text:"Answered · "+bad,learned:bad,reopen_if:bad,note:bad}},
  w={how:"one",main:"b",order:["a","b"],cost:[],many:1}, d={studies:[s,other],endings:[past],work:w,plan:{shares:[]}};
-endedStudies([]); if($("endedstudies"))throw Error("Empty section");
-endedStudies([past]);
-const box=$("endedstudies"), [summary,row]=box.kids;
-if(box.open||box.tag!=="details"||summary.textContent!=="Ended studies (1)")throw Error("Heading");
-const [line,...words]=row.kids;
-if(!words.every(e=>e.textContent.includes(bad))||words.length!==5||line.kids[0].textContent!==bad)throw Error("Data");
-await line.kids[1].onclick();if(sent.do!=="reopen"||sent.study!=="c")throw Error("Wrong study");
-endedStudies([]); if($("endedstudies"))throw Error("Empty after reopening");
 sent=null; others(d);
 const [b]=$("mainchoice").kids;
-if(b.className!=="quiet"||b.textContent!=="Make this the main study"||!$("endnext").hidden)throw Error("Offer");
+if(b.className!=="quiet"||b.textContent!=="Put this study first"||!$("endnext").hidden)throw Error("Offer");
 await b.onclick(); if(asked!==1||sent)throw Error("Cancelled");
 yes=true; await b.onclick(); if(asked!==2||sent.do!=="make-main"||sent.id!=="a")throw Error("Save");
 if(mainChoice(s,{how:"turns"}).length||mainChoice(past,w).length||mainChoice({...s,missing:true},w).length)
@@ -906,15 +896,15 @@ if(sent.on!==false||sent.main!=="a"||sent.order)throw Error("Did more than save"
     def test_paused_or_waiting(self):  # 30
         w = dict(line=["a", "b"], on=True, why={}, kinds={})
         studies = [dict(id=i, name=i, paused=True, queued=False, needs=[]) for i in w["line"]]
-        self.assertIn("No new rounds start until you press Go on", front.idle(studies, w))
+        self.assertIn("No new rounds start until you press Allow new rounds", front.idle(studies, w))
         studies[1].update(paused=False, limit="Waits for GPT's limit.")
         self.assertIn("goes on", front.idle(studies, w))
         studies[1].update(limit="", ready=False, can_work=False)
         self.assertIn("brief", front.idle(studies, w))
-        self.assertIn("Go on", front.idle(studies, w | dict(how="one", main="a", others=False)))
+        self.assertIn("Allow new rounds", front.idle(studies, w | dict(how="one", main="a", others=False)))
         studies[1].update(ready=True, close=True)
         self.assertNotIn("All stages", front.idle(studies, w))
-        self.assertIn("Go on", front.idle(studies, w))
+        self.assertIn("Allow new rounds", front.idle(studies, w))
         form = part(PAGE, 'function howCard(', 'function tidyCard(')
         self.assertIn('s.paused', form)
         js("""let draft=null,draftOf="",changing=false;
@@ -980,30 +970,73 @@ await act({do:"stop-now"}); if(said)throw Error("Claimed a failed stop");
 saved=true; await act({do:"stop-now"}); if(!said.includes("Asked to stop"))throw Error("No reply");""")
         self.assertIn('$("surekeep").focus()', ask)
 
-    def test_three_requests(self):  # 37
+    def test_tables_and_drafts_on_refresh(self):
         for page in (HOME, PAGE):
-            self.assertIn("and $", page)
-            self.assertIn("groupNeeds(", page)
-            self.assertIn(".slice(0, 3)", page)
-            group = part(page, "function groupNeeds(", "function draw1(" if page == HOME else "function homeView(")
-            js('''const el=(tag,text,cls,...kids)=>({tag,textContent:text,kids,setAttribute(){}}),
- named=x=>x, needButton=()=>el("button","Open"), files=()=>"";
-const rows=Array.from({length:36},(_,id)=>({id,at:id,mode:"Study",name:"N"+id+"!",who:"N"+id+"!",text:"Needs rain"}));
-''' + group + '''for(const n of [3,36]){
- const out=JSON.stringify(groupNeeds(rows.slice(0,n)));
- if(out.split("Needs rain").length!==2) throw Error("Repeated reason");
- for(let i=0;i<36;i++)if(out.includes("N"+i+"!")!==(i<n))throw Error("Wrong names");
-}''')
-        self.assertNotIn("Math.max(3, n.filter", HOME)
-        js("""let moreNeeds=false;
-const needs=Array.from({length:36},(_,id)=>({id})),total=36,stopped=false,groupNeeds=rows=>rows,
- box={replaceChildren(...kids){this.kids=kids;}}, $=()=>box,
- el=(tag,text,cls,...kids)=>({text,kids,setAttribute(){},focus(){}});
-""" + part(PAGE, "  const listNeeds = ()", "  homeStudies = d.studies") + """
-const toggle=()=>box.kids.at(-1).kids[0];
-if(box.kids.length!==4 || toggle().text!=="and 33 more")throw Error("Not the first three");
-toggle().onclick(); if(box.kids.length!==37)throw Error("Not all");
-toggle().onclick(); if(box.kids.length!==4)throw Error("Cannot fold");""")
+            self.assertIn("trioTables.studies(", page)
+            self.assertIn("trioTables.questions(", page)
+            self.assertNotIn("Review request", page)
+        js("""let looking, finish, calls=0;
+const look1=()=>++calls===1?new Promise(resolve=>finish=resolve):Promise.resolve();
+""" + part(PAGE, "function look(afterChange", "async function look1()") + """
+look();const afterSave=look(true);
+finish();await afterSave;
+if(calls!==2)throw Error("Read the questions before saving the answer");""")
+        js((ROOT / "tables.js").read_text() + """
+class Element {
+  constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.textContent="";}
+  get firstChild(){return this.children[0];}
+  set innerHTML(text){throw Error("HTML");}
+  setAttribute(k,v){this[k]=v;}
+  append(...xs){for(const x of xs){if(typeof x==="object") x.parent=this;this.children.push(x);}}
+  replaceChildren(...xs){this.children=[];this.append(...xs);}
+  remove(){this.parent.children=this.parent.children.filter(x=>x!==this);}
+  focus(){document.activeElement=this;}
+  all(){return [this,...this.children.flatMap(x=>x instanceof Element?x.all():[])];}
+  contains(x){return this.all().includes(x);}
+  querySelector(q){return this.querySelectorAll(q)[0];}
+  querySelectorAll(q){return this.all().slice(1).filter(x=>q==="[data-focus]"?x.dataset.focus:
+    q==="details[open]"?x.tag==="details"&&x.open:x.tag===q);}
+}
+const document={createElement:tag=>new Element(tag)}, box=new Element("div"), bad="<img onerror=alert(1)>";
+const check=(ok,msg)=>{if(!ok)throw Error(msg);}, all=q=>box.querySelectorAll(q);
+const rows=["nothing planned","test running","starts by itself","waits for the person","round running",
+ "clean-up running","nothing planned","nothing planned","nothing planned"].map((next,id)=>({
+ next,id:"s"+id,name:id===8?bad:"Study "+id,main:id===6,resting:id===7,ended:id===8,
+ question:bad,answer:"yes",sentence:"This is the whole sentence.",basis:"round"}));
+const table=()=>trioTables.studies(box,{studies:rows,warnings:[]},r=>opened=r.id);
+let opened;
+table();
+check(all("table").length===3 && all("thead").length===3,"headings");
+check(all("button").map(x=>x.dataset.focus).join()==="s6,s1,s4,s5,s2,s3,s0,s7,s8","order");
+check(all("button").every(b=>b.textContent==="Open"&&b["aria-label"].startsWith("Open ")),"only open");
+check(all("summary")[1].textContent==="Ended studies (1) · "+bad&&!all("details")[1].open,"ended");
+all("button").at(-1).onclick();check(opened==="s8","open ended study");
+all("details")[0].open=true;all("button")[1].focus();rows[2].detail="Tomorrow.";table();
+check(all("details")[0].open&&all("button")[1]===document.activeElement,"lost focus or fold");
+const task={name:bad,what:"Count",id:"a",state:"running",progress:{done:3,total:7,unit:"trays"}};
+const worker={who:"gpt",now:[task],then:[1,2,3,4].map(id=>({...task,id,state:"automatic"})),
+ ask:[{...task,state:"needs yes"}],other:[],allOff:true};
+trioTables.queue(box,{queue:[worker]},[{ai:"gpt",rows:[{low:true,name:"Week"}]}]);
+check(all("progress").length===1 && all("progress")[0].value===3,"measured progress");
+check(all("summary")[0].textContent==="3 more after that","queue");
+for(const t of ["Now","Then","Needs a yes","Switched off in all studies","At its limit · Week"])
+ check(box.all().some(e=>e.textContent===t),t);
+box.replaceChildren();
+const qs=[1,2,3,4].map(i=>({id:"s",name:"Study",fault:"k"+i,seen:[bad,i],text:bad}));
+let sent;const show=rows=>trioTables.questions(box,rows,async q=>{sent=q;return true;});
+show(qs);
+check(all("textarea").length===4,"questions lost");
+const input=all("textarea")[1];input.value="a draft";input.focus();show(qs.slice(1));
+check(all("textarea")[0]===input && document.activeElement===input,"lost input");
+await all("button")[1].onclick();
+check(sent.do==="later-fault"&&!box.firstChild.open && input.value==="a draft","later");
+box.firstChild.open=true;all("form")[0].onsubmit({preventDefault(){}});await Promise.resolve();
+check(sent.do==="answer-fault"&&sent.study==="s"&&sent.fault==="k2"&&sent.text==="a draft","wrong answer");
+check(all("textarea").length===2,"saved question stayed open");
+all("textarea")[0].value="keep";show([]);show(qs.slice(2));
+check(all("textarea")[0].value==="keep","temporary read error lost a draft");
+show([{...qs[2],seen:["Changed",4]}]);check(!all("textarea")[0].value,"draft moved to a new question");
+""")
 
     def test_stuck_line(self):  # 38
         live = part(PAGE, "function liveLine(", "const memoryBack")

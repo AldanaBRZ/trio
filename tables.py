@@ -3,6 +3,7 @@
 Only the existing feed cursor, round records and file digests are cached. Neither a proposal
 nor the last good page is evidence that a step is still ahead of us.
 """
+import datetime as dt
 import functools
 import re
 import time
@@ -16,7 +17,7 @@ import upnext
 import view
 
 
-NONE = "none", "There is no checked answer yet.", ""
+NONE = "none", "No answer yet.", ""
 UNKNOWN = "none", "The latest result could not be checked.", ""
 IDLE = "nothing planned"
 PERSON = "waits for the person"
@@ -70,16 +71,20 @@ def knowledge(T, page, s, roles, changed, rounds):
         return UNKNOWN
     if s.state["round"] and (not rounds or rounds[0]["round"] != s.state["round"]):
         return UNKNOWN
-    kept = next((r for r in rounds if T.kept(r)), None)
-    since = (kept or {}).get("began") or (kept or {}).get("at", 0)
+    kept = next((r for r in rounds if r["passed"] and r["rule"] not in ("small", "first")
+                 and (r["answer"] or r["findings"])), None)
+    since = (kept or {}).get("began") or 0
+    verified = s.verified(changed=changed)
     ended = []
     for j in s.state["jobs"]:
+        role = roles[j["id"]]
+        if role["small"] or role["first"] or role["role"] == "check":
+            continue
         if j["status"] == "waiting" and (s.job_now(j["id"]) or {}).get("status") in T.ENDED:
-            return "none", "The latest test has ended and its result is waiting to be checked.", "test"
+            if not kept:
+                return "none", "The latest test has ended and its result is waiting to be checked.", "test"
         if j["status"] in T.ENDED:
-            run = s.dir / "results" / j["id"] / "run.json"
-            end = j.get("ended") or (run.stat().st_mtime if run.is_file() else 0)
-            ended.append((end, j))
+            ended.append((s.result_time(j, verified), j))
     ended.sort(key=lambda pair: pair[0])
     at = ended[-1][0] if ended else 0
     for run in reversed(clean.read(s.meta)["runs"]):
@@ -88,20 +93,24 @@ def knowledge(T, page, s, roles, changed, rounds):
                 for count in step.get("recounts", []):
                     if count.get("changes"):
                         return "can't tell", whole(count.get("plain")) or "A check changed the result.", "test"
-    verified = s.verified(changed=changed)
-    fresh = bool(ended) and (not at or at >= since)
-    if kept and not fresh:
+    if kept:
         known = page.known_result(s, roles, verified, [kept])
         if known["answer"]:
-            if not kept["passed"]:
-                return "none", "The answer you accepted still has open objections.", "round"
             return (*answer(known["answer"]), "round")
-
-    # A new failure or inconclusive result must be visible. For a later round
-    # without a verdict, find the newest usable evidence behind its findings.
+        # A passed finding about a result already taken in outranks a test's own words.
+        files = {f for end, job in ended if end < since for f in verified.get(job["id"], {})}
+        match = findings(kept, files, ("", "", ""))
+        if match[2]:
+            return match
+    fresh = not kept or bool(at and at >= since)
+    # A pilot cannot replace a round's result. An older, unlabelled test
+    # cannot replace an original finding either, but can supplement a reading.
+    own = kept and not fresh and findings(kept, {}, None)[2] == "round"
     for _, job in reversed(ended):
         key = job["id"]
         files = verified.get(key)
+        if (kept and roles[key]["role"] == "pilot") or (own and not roles[key]["role"]):
+            continue
         if failed(page, s, job):
             if fresh:
                 return "none", "The latest test failed.", "test"
@@ -109,10 +118,6 @@ def knowledge(T, page, s, roles, changed, rounds):
         if not files:
             if fresh:
                 return UNKNOWN
-            continue
-        if roles[key]["small"] or roles[key]["first"]:
-            if fresh:
-                return "none", "The latest check cannot establish a result for the study.", "test"
             continue
         words = inwords.show(s, T, key, verified)
         if s.no_answer(job) or words and words["answer"] == "cannot say":
@@ -123,10 +128,10 @@ def knowledge(T, page, s, roles, changed, rounds):
         result = whole(view.answer(T.read_json(s.dir / f))) if f in files else ""
         if fresh:
             return "none", result or "The latest test awaits a checked explanation.", "test"
-        # A pilot can supply a measurement, never replace a later account of
-        # what the round did with a verdict on the study.
-        if result and (kept["findings"] or roles[key]["role"] != "pilot"):
+        if result:
             return findings(kept, files, ("none", result, "test"))
+    if not kept:
+        kept = next((r for r in rounds if r["passed"] and r["rule"] == "full" and r["did"]), None)
     return findings(kept, {}, None) if kept else NONE
 
 
@@ -164,14 +169,19 @@ def experiments(s, sid, roles, plan, auto):
         who, name = "trio" if cpu else "card", roles[key]["name"]
         uid = f"{sid}/{key}"
         if info["status"] == "running":
-            p = info.get("progress") or {}
+            p = s.test_progress(j, info)
             end = p.get("end") or (p.get("plan") or [None])[-1]
-            yield (0,), who, running(uid, sid, name, "unknown", info["at"], now, p, end)
+            work = running(uid, sid, name, "unknown", info["at"], now, p, end)
+            if p.get("capped"):
+                work["capped"] = True
+            yield (0,), who, work
         else:
             wait = info.get("why") or ("Waiting for the processor." if cpu else "Waiting for the graphics card.")
-            yield (1, not info.get("other"), not cpu and path != plan["main"], info["at"]), who, item(
-                uid, sid, name, "unknown", "automatic", start=info.get("until"), wait=wait,
-                duration=view.few(s.handed_in(j).get("time"), 18))
+            waiting = item(uid, sid, name, "unknown", "automatic", start=info.get("until"), wait=wait,
+                           duration=view.few(s.handed_in(j).get("time"), 18))
+            if info.get("other") and not cpu:
+                waiting["other"] = True
+            yield (1, not info.get("other"), not cpu and path != plan["main"], info["at"]), who, waiting
     for j in s.waiting():
         key = j["id"]
         if key in live or roles[key]["state"] != "waiting":
@@ -249,21 +259,30 @@ def cleaning(T, page, s, row, note, now):
         # One of several checkers may already have finished this very step.
         workers = [a for a in workers if a not in story.waves or story.ai[a]["working"]]
     what = view.LINES[step][0].capitalize() if workers else "Finishing the clean-up"
-    row.update(next="clean-up running", detail=what)
-    return [((0,), a, running(key, sid, what, "trio", note.get("t"), now, progress)) for a in workers or ["trio"]]
+    row.update(next="clean-up running", detail=what, cleaning=workers, clean_start=(note.get("run") or {}).get("t"))
+    end = (counts.get("end") or [None])[-1]
+    return [((0,), a, running(key, sid, what, "trio", note.get("t"), now, progress, end)) for a in workers or ["trio"]]
 
 
-def written_step(s, roles):
+def written_step(T, s, roles):
     """A test that ended after the note supersedes it, even before collection."""
     if not (text := s.next_step()):
         return ""
     try:
-        at = (s.meta / "step.json").stat().st_mtime_ns
+        file = s.meta / "step.json"
+        note = T.read_json(file, {})
+        at = note.get("at") or file.stat().st_mtime
         for job in s.state["jobs"]:
             key = job["id"]
             if roles[key]["state"] in ("done", "no answer yet", "failed"):
-                run = s.meta / "jobs" / f"{key}.json" if job["status"] == "waiting" else s.dir / "results" / key / "run.json"
-                if run.is_file() and run.stat().st_mtime_ns >= at:
+                if key in note.get("waiting", []):
+                    return ""
+                if job["status"] == "waiting":
+                    run = s.meta / "jobs" / f"{key}.json"
+                    end = T.read_json(run, {}).get("ended") or run.stat().st_mtime
+                else:
+                    end = s.result_time(job, {key: job.get("files", {})})
+                if end >= at:
                     return ""
     except FileNotFoundError:
         return ""
@@ -284,6 +303,12 @@ def study(T, house, about, row, plan, pool):
     rounds = page.rounds(s)
     roles, changed = s.roles(rounds), s.changed_results(page.digest)
     row["answer"], row["sentence"], row["basis"] = knowledge(T, page, s, roles, changed, rounds)
+    row["resting"] = upnext.note(T, s).get("rests") is True
+    row["off"] = [a for a in T.AIS if s.is_off(a)]
+    row["limits"] = {a: wake for a, wake in s.state["rest"].items()
+                     if wake > plan["now"] and not (s.meta / f"wake-{a}").exists()}
+    row["faults"] = clean.board(T, s, False)["counts"]
+    row["events"] = recent(T, page, s, roles, rounds, plan["since"], changed)
     if row["ended"]:
         ending = T.read_json(s.meta / "ended.json", {}) or {}
         if not changed and (learned := whole(ending.get("learned"))):
@@ -295,7 +320,7 @@ def study(T, house, about, row, plan, pool):
     if busy and (note := clean_now(T, s)):
         tests = list(experiments(s, sid, roles, plan, False))
         return tests + cleaning(T, page, s, row, note, now)
-    on = [a for a in T.AIS if not s.is_off(a)]
+    on = [a for a in T.AIS if a not in row["off"]]
     turn = busy and about["name"] in plan["working"]
     ticket = path in plan["tickets"]
     active = path in plan["auto"] and not row["paused"]
@@ -363,7 +388,9 @@ def study(T, house, about, row, plan, pool):
             row.update(next=PERSON, detail="Choose whether to try again.")
         elif s.choice_made() and T.chosen(path):
             row.update(next=PERSON, detail="Your choice is saved for the next round.")
-    if row["next"] == IDLE and (step := written_step(s, roles)):
+    if row["next"] == IDLE and any(c.get("person") for c in row["faults"].values()):
+        row.update(next=PERSON, detail="A known fault needs your decision.")
+    if row["next"] == IDLE and (step := written_step(T, s, roles)):
         row.update(next="planned", detail=step)
     return tests
 
@@ -388,14 +415,54 @@ def schedule(T, now):
                                                     for i, x in enumerate(upnext.read(T))}}
 
 
-def beside(T, now, studies, warnings):
+def recent(T, page, s, roles, rounds, since, changed):
+    """Use the log's original round times when available, including after a later acceptance."""
+    s.known()
+    events = []
+    for r in rounds:
+        at = s.ended_at.get(r["round"], r["at"])
+        if at >= since:
+            outcome = "passed" if r["passed"] else "was accepted with open notes" if r["accepted"] else "was set aside"
+            events.append((at, f"Round {r['round']} {outcome}. " + (r["did"] or r["short"])))
+    verified = s.verified(changed=changed)
+    for j in s.state["jobs"]:
+        if j["status"] in T.ENDED and (at := s.result_time(j, verified)) >= since:
+            key = j["id"]
+            outcome = "Could not tell." if s.no_answer(j) else "Finished." if s.completed(j) else page.ran(s, key, verified)["why"]
+            path = f"results/{key}/answer.json"
+            if path in verified.get(key, {}):
+                outcome += " " + view.answer(T.read_json(s.dir / path))
+            events.append((at, roles[key]["name"] + " " + outcome))
+        elif j["status"] == "waiting" and (info := s.job_now(j["id"])) and info["status"] in T.ENDED:
+            if (at := info.get("ended") or 0) >= since:
+                events.append((at, roles[j["id"]]["name"] + " The test ended. Its result has yet to be collected."))
+    for run in clean.read(s.meta, strict=True)["runs"]:
+        if (at := run.get("ended") or 0) >= since:
+            fixed = sum(len(p.get("fixed", [])) for p in run["passes"])
+            pending = sum(len(p.get("person", [])) for p in run["passes"])
+            events.append((at, f"Clean-up ended. {fixed} fixed, {pending} referred to you."))
+    return events
+
+
+def result(x):
+    if x["state"] == "done" and (text := whole(x.get("result"))) and text != "Finished.":
+        return text
+    return ""
+
+
+def other_result(T, path):
+    return max(((x.get("ended") or x["began"], text) for x in sidework.entries(T, history="all")
+                if x["where"] == path and (text := result(x))), default=(0, ""))[1]
+
+
+def beside(T, now, studies, warnings, history):
     """Include side work once, even if it fulfils a note, and never resurrect a lost runner."""
     # A study's only result may predate the home page's recent history.
     need = {k for k, row in studies.items() if not row["missing"] and row["basis"] in ("", "reading")
             and row["sentence"] != UNKNOWN[1] and (not row["ended"] or row["sentence"] == NONE[1])}
     # The writer binds first, then publishes the run. Read in reverse order so a
     # concurrent start cannot appear both here and under the old pending note.
-    runs = {x["id"]: x for x in sidework.entries(T, history="all" if need else False)}
+    runs = {x["id"]: x for x in sidework.entries(T, history="all")}
     try:
         notes = lineup.read(T)
     except ValueError as e:
@@ -413,9 +480,12 @@ def beside(T, now, studies, warnings):
         link = links.get(key, {})
         sid = lineup.study_key(T, x["where"])
         row = studies.get(sid)
-        if sid in need and x["state"] == "done":
-            end, text = x.get("ended") or x["began"], whole(x.get("result"))
-            if text and text != "Finished." and type(end) in (int, float) and newest.get(sid, 0) < end < 1e11:
+        if x["state"] != "running" and (end := x.get("ended")) and history["since"] <= end <= now:
+            history["items"].append({"when": end, "who": (row or {}).get("name") or sidework.WHERE.get(sid, "Other work"),
+                                     "text": " · ".join(filter(None, [x["what"], x["state"], x.get("result")]))})
+        if sid in need and (text := result(x)):
+            end = x.get("ended") or x["began"]
+            if type(end) in (int, float) and newest.get(sid, 0) < end < 1e11:
                 row.update(answer="none", sentence=text, basis="beside")
                 newest[sid] = end
         if not link and x["state"] != "running":
@@ -424,13 +494,13 @@ def beside(T, now, studies, warnings):
         states[uid] = x["state"]
         if x["state"] == "running":
             work = running(uid, sid, x["what"], by, x["began"], now, x, x.get("until"))
-            if row and not row["ended"] and row["next"] in (IDLE, "planned"):
-                row.update(next="work running", detail=x["what"])
+            if row and not row["ended"]:
+                row["beside"] = x["what"]
         else:
             work = item(uid, sid, x["what"], by, x["state"], start=x["began"], until=x.get("ended"))
         for who in dict.fromkeys(lineup.worker(w) for w in x["who"] if isinstance(w, str)):
             yield (0,), who, work
-    for x in sidework.unknown(T):
+    for x in sidework.unaccounted(sidework.unknown(T), runs.values(), studies.values()):
         yield (0,), lineup.worker(x["ai"]), running(f"unknown/{x['ai']}/{x['began']}", "trio",
                                                     "Unidentified work", "unknown", x["began"], now)
     for x in notes:
@@ -464,6 +534,9 @@ def read(T, house):
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         warnings.append("The order of studies could not be read.")
         plan = dict(now=now, main=None, auto=[], why={}, tickets=[], working=[], yes={})
+    yesterday = dt.datetime.fromtimestamp(now).date() - dt.timedelta(days=1)
+    plan["since"] = dt.datetime.combine(yesterday, dt.time(20)).timestamp()
+    history = {"since": plan["since"], "items": []}
     pool = functools.cache(house.times)
     for x in sorted(listed, key=lambda x: x["path"] != plan["main"]):
         sid = x["id"]
@@ -477,7 +550,7 @@ def read(T, house):
             row.update(missing=True, next=PERSON, detail="This study could not be read.")
             warnings.append(f"{row['name']} could not be read.")
     try:
-        entries.extend(beside(T, now, studies, warnings))
+        entries.extend(beside(T, now, studies, warnings, history))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         warnings.append("Some work beside the rounds could not be read.")
     workers = {w: {"who": w, "now": [], "then": [], "ask": [], "other": []} for w in lineup.WORKERS}
@@ -494,5 +567,25 @@ def read(T, house):
                 x["after"] = preceding
             preceding = x["id"]
         workers[who][part].append(x)
+    totals = dict(checked=0, pending=0, open=0, person=0, closed=0)
+    for row in studies.values():
+        for group in row.pop("faults", {}).values():
+            for k, count in group.items():
+                totals[{"fixed": "checked", "doing": "open"}.get(k, k)] += count
+        history["items"].extend({"when": t, "who": row["name"], "text": text}
+                                for t, text in row.pop("events", []) if t <= now)
+    history["items"].sort(key=lambda x: -x["when"])
+    card = workers["card"]
+    if not card["now"]:
+        if other := next((x for x in card["then"] if x.get("other")), None):
+            card["use"] = other["wait"]
+        elif holder := T.Line.holder("card"):
+            card["use"] = holder + " has the card. End not known."
+    for a in T.AIS:
+        here = [r for r in studies.values() if not r["missing"] and not r["ended"]]
+        workers[a]["off"] = [r["name"] for r in here if a in r["off"]]
+        workers[a]["allOff"] = bool(here) and len(workers[a]["off"]) == len(here)
+        workers[a]["rests"] = [{"name": r["name"], "until": r["limits"][a]} for r in here if a in r["limits"]]
     return {"queue": [r for w, r in workers.items() if w != "trio" or any(r[k] for k in ("now", "then", "ask", "other"))],
+            "history": history, "faults": totals,
             "studies": [studies[x["id"]] for x in listed], "warnings": warnings}

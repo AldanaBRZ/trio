@@ -321,6 +321,7 @@ def view(T, ids):
     for x in entries(T):
         home = {"at": ids[x["where"]][0], "name": ids[x["where"]][1]} if x["where"] in ids else {"at": "", "name": WHERE.get(x["where"], "A study that is not in the list")}
         out["live" if x["state"] == "running" else "past"].append(shown(x) | home | {"key": x["where"] if x["where"] in WHERE else home["at"]})
+    out["unknown"] = unaccounted(out["unknown"], out["live"])
     out["live"].sort(key=lambda x: x["until"] or 0)
     return out
 
@@ -352,11 +353,11 @@ def process(pid, proc=Path("/proc")):
         return None
 
 
-def marked(pid, proc=Path("/proc")):
+def marked(pid, proc=Path("/proc"), key=MARK):
     """Which AI Trio started here. Nothing else of the environment is kept: it can hold secrets."""
     try:
         for x in (proc / str(pid) / "environ").read_bytes().split(b"\0"):
-            if x.startswith(MARK.encode() + b"="):
+            if x.startswith(key.encode() + b"="):
                 return x.partition(b"=")[2].decode("ascii", "replace")
     except OSError:
         pass
@@ -372,6 +373,18 @@ def ours(pid, cmd, here, proc):
         return False
 
 
+def owners(T):
+    """The runner PID also works when a helper belongs to a different copy of Trio."""
+    for f in (T.home() / "beside").glob("*-*.lock"):
+        if (pid := f.stem.split("-")[-1]).isdigit() and held(f):
+            yield int(pid)
+    for study in T.studies():
+        meta = Path(study["path"]) / ".trio"
+        if (meta / "clean-now.json").exists() and held(meta / "lock"):
+            with contextlib.suppress(ValueError, OSError):
+                yield int((meta / "lock").read_text())
+
+
 def unknown(T, proc=Path("/proc"), seen={"at": 0, "got": []}):
     """AI steps whose start leads back to none of Trio's programs: a script that forgot its entry, or a step
     that its program left behind. Trio cannot see work in a browser, or downloads without an entry."""
@@ -379,6 +392,7 @@ def unknown(T, proc=Path("/proc"), seen={"at": 0, "got": []}):
         return seen["got"]
     out, here = [], Path(T.HERE).resolve()
     with_mark = {int(d.name): a for d in proc.glob("[0-9]*") if (a := marked(d.name, proc))}
+    runners = set(owners(T)) if with_mark else set()
     for pid, ai in with_mark.items():
         p = process(pid, proc)
         if not p or p[0] in with_mark or ai not in WHO:
@@ -388,17 +402,28 @@ def unknown(T, proc=Path("/proc"), seen={"at": 0, "got": []}):
             q = process(up, proc) if up > 1 else None
             if not q:
                 break
-            if ours(up, q[1], here, proc):
+            if up in runners or ours(up, q[1], here, proc):
                 known = True
                 break
             script = script or next((Path(x).name for x in q[1][1:8] if x.endswith(".py")), "")
             up = q[0]
+        if not known and (entry := marked(pid, proc, ENTRY)) and re.fullmatch(r"[0-9]+-[0-9]+", entry):
+            known = held(T.home() / "beside" / (entry + ".lock"))
         if not known:
             out.append({"ai": ai, "names": WHO[ai], "by": one_line(script, 60), "began": started(p[2], proc)})
     out.sort(key=lambda x: x["began"] or 0)
     if proc == Path("/proc"):
         seen.update(at=time.time(), got=out)
     return out
+
+
+def unaccounted(sightings, entries, studies=()):
+    """A marked child can lose its parent or run under a different copy of Trio.
+    Don't count an overlapping sighting as another job. Keep earlier sightings."""
+    active = [(w, x["began"]) for x in entries if x["state"] == "running" for w in x["who"]]
+    active.extend((w, s.get("clean_start") or 0) for s in studies for w in s.get("cleaning", []))
+    return [x for x in sightings if not any(
+        w == x["ai"] and (not x["began"] or x["began"] >= start - 2) for w, start in active)]
 
 
 def started(ticks, proc=Path("/proc")):

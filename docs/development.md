@@ -26,6 +26,16 @@ copy, put the missing line back if you can, and move the `.damaged` files out of
 Model names are in `.trio/config.toml` in each study. The defaults are what one person's plans offered in December 2026,
 so you may have to change them, there or under Settings.
 
+## Decisions and next steps
+
+    python3 trio.py answer DIR FAULT "Use both groups."
+    python3 trio.py next DIR "Wait for more examples." --rests
+
+Use the fault ID from the study. An answer closes just that question and records who answered and when.
+It reaches the next round and clean-up without sending a message, starting work or approving a test.
+A next step is a note. With `--rests` the study appears under **Resting studies** until a round begins.
+Replace the note without that flag to clear the mark, or give `""` as the text to remove the note entirely.
+
 ## Queue notes
 
 `python3 trio.py queue list` shows the queue and studies. A note records a plan. It never gives approval or starts a command.

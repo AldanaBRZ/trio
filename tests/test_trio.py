@@ -3201,14 +3201,14 @@ n.run()
         studies = []
         for i in range(8):
             asked = [{"id": "r1-test", "script": "jobs/test.sh"}] if i >= 4 else []
-            needs = self.p.needs(self.s, False, ["gpt"], asked, story)
+            needs = self.p.needs(self.s, False, ["gpt", "claude"], asked, story)
             studies.append({"id": i, "name": str(i), "needs": needs, "working": False, "turn": False,
                             "queued": False, "live": [], "events": [], "story": None})
         rows = trio.front.needs(studies)
-        self.assertEqual([(x["id"], x["go"]) for x in rows], [(i, "Experiments") for i in range(4, 8)] + [(i, "say") for i in range(4)])
+        self.assertEqual([(x["id"], x["go"]) for x in rows], [(i, "Experiments") for i in range(4, 8)] + [(i, "say") for i in range(8)])
         self.assertTrue(all(x["approval"] for x in rows[:4]))
         d = trio.front.research(self.h.look() | {"studies": studies}, trio.NAMES)
-        self.assertEqual([x["at"] for x in d["needs"]], [4, 5, 6, 7, 0, 1, 2, 3])
+        self.assertEqual([x["at"] for x in d["needs"]], [4, 5, 6, 7, *range(8)])
 
     def test_retry_needs_another_yes(self):
         s = self.s
@@ -3273,10 +3273,9 @@ n.run()
         s.save()
         look = self.h.look()
         for data in (look, trio.front.research(look, trio.NAMES)):
-            row, = data["needs"]
+            row, other = data["needs"]
             self.assertTrue(row["approval"])
             self.assertIn("Is it blue?", row["text"])
-            other, = row["also"]
             self.assertIn("Is it round?", other["text"])
             self.assertIn("ran out of memory", other["text"])
             self.assertEqual(other["retry"], "r1-a")
@@ -3503,7 +3502,7 @@ n.run()
         self.s.pause(True)
         trio.change_plan(work=trio.work() | {"on": True})
         d = self.h.look()
-        self.assertEqual((d["idle"], d["work"]["active"]), ("Nothing planned. Press Go on to continue.", False))
+        self.assertEqual((d["idle"], d["work"]["active"]), ("Nothing planned. Press Allow new rounds to continue.", False))
         self.s.pause(False)
         s = self.h.look()["studies"][0]
         s["needs"] = [{"go": "goon"}]
@@ -3886,7 +3885,7 @@ with credit_link.ask("audit", "opus") as (data, check):
             return real(s, *a)
         with unittest.mock.patch.object(view.Story, "state", odd), unittest.mock.patch.object(self.m.Page, "needs", side_effect=KeyError("x")), unittest.mock.patch.object(self.m.Page, "ended", side_effect=ValueError("y")), contextlib.redirect_stderr(io.StringIO()) as said:
             code, body = look()[:2]; x = json.loads(body); look()
-        self.assertEqual((code, x["name"], x["needs"], x["ended"], x["ais"] == d["ais"]), (200, d["name"], d["needs"], d["ended"], True)); self.assertIn("can't be shown", x["story"]["now"]); self.assertEqual(said.getvalue().count("what happens now"), 1)
+        self.assertEqual((code, x["name"], x["needs"], x["ended"], x["ais"] == d["ais"]), (200, d["name"], [], [], True)); self.assertIn("can't be shown", x["story"]["now"]); self.assertEqual(said.getvalue().count("what happens now"), 1)
         with unittest.mock.patch.object(self.m.Page, "card", side_effect=ValueError("y")), contextlib.redirect_stderr(io.StringIO()): self.assertEqual(self.req("GET", "/home")[0], 200)
 
     def test_trio_looks_like_an_app(self):

@@ -341,11 +341,11 @@ def with_log(T, s, ref, p, rows, out):
 
 
 def save(T, s, data):
-    T.write_json(s.meta / "clean.json", data)
+    clean.save(T, s, data)
     old = data.get("branch")
     branch(s, data)
     if old != data.get("branch"):
-        T.write_json(s.meta / "clean.json", data)
+        clean.save(T, s, data)
 
 
 def finish(T, s, job):

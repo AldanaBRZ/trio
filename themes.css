@@ -336,3 +336,69 @@
 }
 /* Who works now: white on a slightly deeper tone by day. At night the tones are light, so the text stays dark. */
 [data-theme="day"] .nowai span{color:#fff;background:color-mix(in srgb,var(--me) 90%,#000)}
+
+/* The first page and the same study list on Research. */
+[data-space=home] #welcome{min-height:0;padding:0;margin-inline:0}
+[data-space=home] #welcomeText{padding:18px 0;max-width:100%;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center}
+[data-space=home] #greeting{font-size:clamp(25px,2.5vw,36px);margin:0}
+[data-space=home] #welcome::after{display:none}
+[data-space=home] #needs.clear{background:var(--card);border-color:var(--line)}
+[data-space=home] #needs.clear h2{font:600 16px/1.5 var(--sans);letter-spacing:normal;color:var(--ink)}
+[data-space=home] #dashboard{grid-template-columns:minmax(0,1fr);gap:18px}
+#dashboard :is(.mode[data-mode],#allowances,#pc){grid-area:auto;order:0}
+#dashboard #left{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:8px 26px}
+#dashboard #left .lim:has(small:not(:empty)){grid-template-columns:62px minmax(0,1fr) auto}
+#dashboard #left .lim small{grid-column:2/-1;text-align:left;overflow-wrap:anywhere}
+#faults{display:flex;flex-wrap:wrap;gap:8px 25px;margin-top:12px}
+#faults strong{font:600 1.15em var(--sans)}
+#nightLog summary,.studyRows>details>summary{cursor:pointer;overflow-wrap:anywhere}
+#nightLog summary{font:normal 1.45em var(--serif)}
+#nightItems p,.studyRows>details{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#nightItems p:first-child{margin-top:10px;border:none}
+#studies.studyRows{display:block;min-width:0}
+.studyRows>details>summary{font-weight:550;color:var(--dim)}
+.overviewTable{width:100%;border-spacing:0;border-collapse:collapse;table-layout:fixed;margin:12px 0;line-height:1.45}
+.overviewTable :is(th,td){text-align:left;vertical-align:top;padding:15px 16px;border:0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;white-space:normal;font:normal 15px/1.45 var(--sans)}
+.overviewTable thead th,.cellHeading{font:600 13px/1.4 var(--sans);letter-spacing:.025em;color:var(--dim);background:var(--soft);padding-block:10px}
+.overviewTable tbody tr:last-child>*{border-bottom:0}
+.overviewTable tbody tr:focus-within,.overviewTable tbody tr:hover{background:color-mix(in srgb,var(--signal) 4%,transparent)}
+.overviewTable tbody th>b{font-size:16px}
+.overviewTable small{display:block;color:var(--dim);margin-top:4px;font-size:14px;line-height:1.42}
+.overviewTable .studyQuestion{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.overviewTable strong{color:var(--ink)}
+.studyTable thead th:first-child{width:25%}
+.studyTable thead th:nth-child(3){width:27%}
+.studyTable thead th:last-child{width:104px}
+.workTable thead th:first-child{width:19%}
+.overviewTable .tag{font:600 13px/1.6 var(--sans);display:inline-block;padding:1px 9px;border-radius:20px;background:var(--soft);color:var(--dim)}
+.overviewTable .priority{margin-left:8px;color:var(--accent)}
+.overviewTable .working{background:color-mix(in srgb,var(--good) 12%,var(--card));color:var(--good)}
+.overviewTable .auto{background:color-mix(in srgb,var(--signal) 10%,var(--card));color:var(--signal)}
+.overviewTable .waiting,.queueGroup{background:var(--warn);color:var(--lowtext)}
+.overviewTable progress{display:block;max-width:100%;width:18em;height:10px;margin:6px 0}
+.overviewTable summary{cursor:pointer;color:var(--accent);font-weight:550}
+.overviewTable details,.taskLine+.taskLine,.queueGroup{display:block;margin-top:10px}
+.queueGroup{width:fit-content;padding:2px 6px;border-radius:5px;font-size:13px;margin-bottom:4px}
+.cellHeading{display:none}
+.decisions details{border-top:1px solid var(--line);padding-block:12px;overflow-wrap:anywhere}
+.decisions summary{cursor:pointer;font-weight:600}
+.decisions form{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-top:10px}
+.decisions textarea{flex:1 1 360px;min-width:0;width:100%;max-width:100%;color:var(--ink);background:var(--card);padding:10px;font:inherit;border:1px solid var(--stroke)}
+.decisions small{color:var(--dim);flex-basis:100%}
+#holdAction,#mainchoice{display:grid;gap:4px;justify-items:start;max-width:100%}
+#holdAction small,#mainchoice small{color:var(--dim);max-width:38ch;white-space:normal}
+#holdAction button,#mainchoice button{white-space:normal}
+#quick .lim small{white-space:normal;overflow-wrap:anywhere}
+#hlimits{flex-wrap:wrap}
+@media(max-width:800px){
+  .overviewTable,.overviewTable tbody,.overviewTable tr,.overviewTable :is(th,td){display:block;width:100%}
+  .overviewTable thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+  .overviewTable tbody tr{padding:12px 0;border-top:1px solid var(--stroke)}
+  .overviewTable tbody :is(th,td){padding:6px 0;border:0}
+  .overviewTable .cellHeading{display:block;margin:0 0 4px;background:none;padding:0}
+  #quick .lim{grid-template-columns:52px minmax(0,1fr) 64px}
+  #quick .lim small{grid-column:2/-1}
+  #hbar,#hlimits,#hlimits>span{min-width:0;max-width:100%;white-space:normal}
+  #hbar{flex-wrap:wrap}
+  #sharelist{grid-template-columns:minmax(0,1fr)}
+}

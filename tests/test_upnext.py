@@ -37,8 +37,8 @@ class Upnext(unittest.TestCase):
             upnext.add(trio, s, j, {"r1": "aa", "r2": "bb"}[j])
         self.assertEqual(upnext.places(trio, self.a, self.a.waiting()), {"r1": (2, 2)})
         self.assertEqual(upnext.places(trio, self.b, self.b.waiting()), {"r2": (1, 2)})  # r3 has no yes, so it still asks
-        self.assertEqual(upnext.says((2, 2)), "Approved, waits for its turn (2 of 2 in the row)")
-        self.assertEqual(upnext.says((1, 1)), "Approved, waits for its turn")
+        self.assertEqual(upnext.says((2, 2)), "Approved, needs a start (2 of 2 in the row)")
+        self.assertEqual(upnext.says((1, 1)), "Approved, needs a start")
 
     def test_a_test_that_began_makes_room_and_a_changed_one_asks_again(self):
         for s, j in ((self.a, "r1"), (self.b, "r2")):
@@ -125,6 +125,7 @@ class Shown(unittest.TestCase):
         (s.dir / "BRIEF.md").write_text("# Brief\n\n## Question\nDoes it rain?\n")
         s.pause()
         self.page = trio.Page(self.dir)
+        self.page.limits.refresh = lambda *a: None
 
     def trio(self, *args):
         return subprocess.run([sys.executable, "-B", str(ROOT / "trio.py"), *map(str, args)], check=True, capture_output=True, text=True, timeout=50)
@@ -155,7 +156,7 @@ class Shown(unittest.TestCase):
         s = trio.Study(self.dir)
         trio.write_json(s.meta / "asks.json", {"after": s.state["round"], "read": len(s.messages()), "text": "Which city?"})
         for got in (self.card(), self.page.look(0)):
-            self.assertEqual([n["text"].split("\n")[0] for n in got["needs"]], ["They ask: Which city?"])
+            self.assertEqual([n["text"].split("\n")[0] for n in got["needs"]], ["Which city?"])
             self.assertEqual((got.get("story") or got)["now"], "Next step waits for you")
         job = {"id": "r1-rain", "script": "jobs/rain.sh", "commit": "aa", "status": "waiting"}
         with mock.patch.object(trio.Study, "waiting", lambda s: [job]), mock.patch.object(trio.Study, "request_for", lambda s, j: (None, {"asks": "Does it rain?"})), \
@@ -177,7 +178,7 @@ class Shown(unittest.TestCase):
                 self.assertEqual(self.card()["now"], before["now"])  # in doubt it asks again, whatever it showed before
             s = trio.Study(self.dir)
             trio.write_json(s.meta / "asks.json", {"after": s.state["round"], "read": 0, "job": "r1-rain"})
-            self.assertIn("is approved and waits for its turn", s.stuck())
+            self.assertIn("is approved and needs a start", s.stuck())
             with self.assertRaisesRegex(ValueError, "approved test waits"):
                 s.end("Enough")
             (s.meta / "asks.json").unlink()
@@ -198,8 +199,8 @@ class Shown(unittest.TestCase):
             with mock.patch.object(trio, "FEED"), mock.patch.object(Path, "mkdir", broken), self.assertRaises(InterruptedError):
                 s.run_job(job)
             self.assertEqual(self.card()["now"], before["now"])  # the start used up the yes
-        self.assertEqual((after["now"], after["needs"]), ("Approved, waits for its turn", []))
-        self.assertIn("approved, waiting", after["tests"][0])
+        self.assertEqual((after["now"], after["needs"]), ("Approved, needs a start", []))
+        self.assertIn("approved, needs a start", after["tests"][0])
 
 
 if __name__ == "__main__":

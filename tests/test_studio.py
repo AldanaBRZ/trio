@@ -51,6 +51,18 @@ class StudioTest(unittest.TestCase):
         self.p = self.service.do({"do": "create", "film": film()})["film"]
         self.ident = self.p["id"]
 
+    def test_home_includes_each_finish_and_stopped_plan(self):
+        for i in range(13):
+            self.service.do({"do": "create", "film": film(f"Film {i}")})
+        for i in range(5):
+            self.service.note(self.ident, dict(id=str(i), time=1, makes="picture", state="done"))
+        studio.write(self.service.folder(self.ident) / "round-1.json", {"status": "stopped"})
+        rows = self.service.front()["latest"]
+        self.assertEqual(len(rows), 6)
+        self.assertTrue(all(x["when"] > 1 for x in rows))
+        self.assertIn("Planning stopped.", [x["text"] for x in rows])
+        self.assertFalse(self.calls)
+
     def fake(self, ai, cfg, directory, prompt, field, minutes, poll, rules):
         self.calls.append((ai, field, prompt, directory, rules))
         if field == "shots":
@@ -1006,7 +1018,7 @@ note("closed " + script)
         self.assertEqual(self.s.films(), [])  # far too quick to be true, so the next estimate does not learn from it
         self.assertEqual((card["film"]["shots"], len(card["film"]["pictures"]), card["bar"], card["says"]), (2, 2, None, "2 films"))
         self.assertIn("The draft film is ready.", [x["text"] for x in card["latest"]])
-        self.assertIn("2 pictures made.", [x["text"] for x in card["latest"]])
+        self.assertEqual([x["text"] for x in card["latest"]].count("Picture ready."), 2)
         self.assertTrue(all(x["ready"] for x in card["tools"] if x["name"] == "Kokoro"))
         self.assertEqual(draft.between(100, [0.8, 1.2]), [76, 132])
         self.assertEqual(pc.pictured("A bus stop in the rain."), "A bus stop in the rain. Without writing: all signs, screens and labels are blank.")

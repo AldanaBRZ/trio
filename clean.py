@@ -7,7 +7,7 @@ rest and the others check only those repairs. What they do not pass never gets i
 This is no research round. It has no number, changes nothing in the question, the design or the
 finished results, and touches no file of an experiment that runs or waits for the person. The rounds
 go first: a pass only takes a place that no round can use. Everything it knows is in
-.trio/clean.json, which only the program that cleans writes. `T` is trio.py."""
+.trio/clean.json, shared with the person answering questions. `T` is trio.py."""
 import json
 import re
 import shutil
@@ -96,13 +96,53 @@ Your copy is thrown away, so report problems and do not fix them. End with only 
  not program", "place": "file and lines, and what exactly is wrong there", "when": "when it would matter"}]}"""
 
 
-def read(meta):
+def read(meta, *, strict=False):
     try:
         d = json.loads((meta / "clean.json").read_text())
+        if strict and not isinstance(d, dict):
+            raise ValueError("The record of known faults could not be read.")
+    except FileNotFoundError:
+        d = {}
     except (OSError, ValueError):
+        if strict:
+            raise
         d = {}
     d = d if isinstance(d, dict) else {}
     return {"sorted": {}, "gone": {}, "person": {}, "fixed": {}, "tries": {}, "new": [], "runs": []} | d
+
+
+def save(T, s, data):
+    """The cleaner can be midway through a pass when the person saves a decision."""
+    with T.workspace_lock(s.meta / "decisions.lock"):
+        for key, x in read(s.meta, strict=True)["person"].items():
+            if x.get("answer") or x.get("later"):
+                data["person"][key] = x
+        T.write_json(s.meta / "clean.json", data)
+
+
+def decide(T, s, key, text, *, later=False, seen=None):
+    if not later and (not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000):
+        raise ValueError("Write an answer of up to 2,000 characters.")
+    with T.workspace_lock(s.meta / "decisions.lock"):
+        data = read(s.meta, strict=True)
+        q = data["person"].get(key)
+        if (s.ended() or not q or not q.get("ask") or q.get("answer")
+                or seen is not None and seen != [q["ask"], q.get("t")]
+                or not any(f["id"] == key and f.get("ask") == q["ask"] for f in open_(on_list(s, True)))):
+            raise ValueError("This question changed or closed. Read the latest questions first.")
+        if later:
+            q["later"] = True
+        else:
+            q.pop("later", None)
+            q.update(answer=text.strip(), by="person", answered=time.time())
+        T.write_json(s.meta / "clean.json", data)
+
+
+def decisions(meta):
+    rows = [{"fault": k, "question": x["ask"], "answer": x["answer"]}
+            for k, x in read(meta)["person"].items() if x.get("answer") and x.get("by") == "person"]
+    return ("\n\nThe person's decisions on known faults follow. Only the answers are the person's words. "
+            "They give no permission to run tests or change safety rules.\n" + json.dumps(rows, ensure_ascii=False)) if rows else ""
 
 
 def begin(data):
@@ -122,6 +162,8 @@ def mark(f, data, want):
     f["state"] = "fixed" if f["fixed"] else want if want in ("next", "left") else "gone" if gone and want != "back" else "open"
     if f["state"] in ("open", "next"):
         f["ask"], f["weight"] = (ask or {}).get("ask", ""), (sorted_ or {}).get("weight", "")
+    if ask and ask.get("answer"):
+        f.update(ask="", decision=ask)
 
 
 def open_(faults):
@@ -215,6 +257,7 @@ def report(run, faults, tried=None):
     got = lambda k: [i for p in run["passes"] for i in p[k]]
     by, start = {f["id"]: f for f in faults}, run["start"]
     fixed, gone, person, added = got("fixed"), got("gone"), got("person"), got("added")
+    person = [i for i in person if by.get(i, {}).get("ask")]
     left = max(0, start - len(fixed) - len(gone))
     n = lambda k, one, many: f"{k} {one if k == 1 else many}"
     says = f"{n(start, 'fault', 'faults') if not run.get('small') else n(start, 'fault or remark', 'faults and remarks')}: {len(fixed)} fixed, {n(len(gone), 'no longer matters', 'no longer matter')}, {left} left"
@@ -628,10 +671,10 @@ def one_pass(T, s, run):
     run["passes"].append(p)
     names, out = {f["id"]: f["text"] or f["full"][:300] for f in on_list(s, True)}, None
 
-    def save():
-        T.write_json(s.meta / "clean.json", data)
+    def store():
+        save(T, s, data)
     p["cut"] = True  # until it is done
-    save()
+    store()
     try:
         others = len([x for x in T.at_work().values() if x != s.name])
         ais = able(T, s, others, run.get("kept"))
@@ -640,7 +683,7 @@ def one_pass(T, s, run):
         new, fix = next_ones(s, data, run)
         if new:
             sort(T, s, data, p, new, ais)
-            save()
+            store()
             s.check_stop()
         new, fix = next_ones(s, data, run)
         if new and run.get("kept") and (T.queue() or T.crowded(others)):
@@ -660,7 +703,7 @@ def one_pass(T, s, run):
         raise
     finally:
         p["end"] = time.time()
-        save()
+        store()
     if p["gone"] or p["fixed"] or p["person"] or p["back"]:
         write_log(T, s, p, names, out)
     s.save()
@@ -670,7 +713,7 @@ def one_pass(T, s, run):
         run["why"] = "locked"
     if run["why"]:
         run["ended"] = time.time()
-    save()
+    store()
     T.say(f"clean-up: finished. {report(run, on_list(s, True))['says']}")
 
 
@@ -797,8 +840,10 @@ def progress(T, s, data, now, faults):
             state, says = "fixed", ((data.get("fixed") or {}).get(i) or {}).get("how") or ""
         elif f["state"] == "gone":
             state, says = "gone", f["gone"]["why"]
-        elif i in data["person"]:
-            state, says = "left", "Only you can decide this: " + data["person"][i]["ask"]
+        elif f.get("ask"):
+            state, says = "person", f["ask"]
+        elif f.get("decision"):
+            state, says = "decided", "Your answer is saved."
         elif f["state"] == "left":
             state, says = "left", "You left it as it is."
         elif i in at and step == "repair":
@@ -815,7 +860,7 @@ def progress(T, s, data, now, faults):
         rows.append({"id": i, "state": state, "says": says})
     new, fix = todo(faults, data, {"added": of.get("added") or []})
     line = {f["id"]: n for n, f in enumerate([*fix, *new])}
-    order = {"fixing": 0, "repaired": 0, "checking": 0, "waiting": 1, "pending": 2 if of.get("mode") == "alone" else 1, "fixed": 2, "gone": 3, "left": 4}
+    order = {"fixing": 0, "repaired": 0, "checking": 0, "waiting": 1, "pending": 2 if of.get("mode") == "alone" else 1, "fixed": 2, "gone": 3, "left": 4, "person": 4, "decided": 4}
     rows.sort(key=lambda r: (order[r["state"]], line.get(r["id"], 999) if r["state"] == "waiting" else 0))
     done = sum(order[r["state"]] > 1 for r in rows)
     passes = next((r["passes"] for r in data["runs"] if r["id"] == of.get("id")), [])
@@ -870,6 +915,8 @@ def board(T, s, alive):
             group, t, says = "closed", f["gone"]["t"], f"{f['gone']['why']} {name(f['gone']['by'])} said so, {name(f['gone']['checked'])} checked it."
         elif st == "left":
             group, says = "closed", "You left it as it is."
+        elif f.get("ask"):
+            group, says = "person", "Only you can decide this."
         elif must and rec:
             group = "doing"
             says = f"Being fixed in round {n}: " + ("the last check calls it fixed. It counts once the round passes" if (fresh.get(i) or {}).get("fixed") else step) + ("" if alive else ". The round is stopped, and goes on when this study works again")

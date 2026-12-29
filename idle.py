@@ -93,6 +93,7 @@ def next_(T, order, last, done, skip=(), only=False, beside=0):
                     continue
             if T.later.enabled(s) or T.later.waiting(s, data):
                 if T.locked(T.home() / "repairs.lock"):
+                    some, low = True, "Another repair is still running."
                     continue
                 some = True
                 if T.later.enabled(s) and T.later.todo(s, data, small) and T.later.gpt(T, s, beside) or (
@@ -105,4 +106,4 @@ def next_(T, order, last, done, skip=(), only=False, beside=0):
         if len(ais) > 1:
             return {"path": path, "do": do, "asks": asks, "why": ""}
         low = low or f"{s.name}: {why}"
-    return {"path": None, "do": "", "asks": asks, "why": low if some else "Nothing is left that it can do in the paused studies."}
+    return {"path": None, "do": "", "asks": asks, "why": low if some else "No paused study is ready for another clean-up right now."}

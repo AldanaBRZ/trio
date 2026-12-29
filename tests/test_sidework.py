@@ -300,7 +300,8 @@ class Beside(unittest.TestCase):
 
     def test_the_top_line_of_a_study_agrees(self):
         trio.init(self.study, None); s = trio.Study(self.study); s.pause()
-        look = trio.Page(self.study).look(-1)
+        with mock.patch.object(trio.Limits, "refresh"):
+            look = trio.Page(self.study).look(-1)
         self.assertEqual(look["story"]["now"], "Nothing planned")
         self.assertEqual(sidework.head(look, [])["story"], look["story"])
         self.assertEqual(sidework.head(look, [{"id": "1"}])["story"]["now"], "Working beside the rounds")
