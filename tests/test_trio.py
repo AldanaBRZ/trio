@@ -3679,7 +3679,7 @@ with credit_link.ask("audit", "opus") as (data, check):
         self.assertIn("jobs/pilot.sh", self.main_jobs()); self.assertEqual((self.d / "notes.md").read_text(), "by hand"); self.assertEqual(len(self.calls()), n)  # no AI was asked
         log = (self.d / "LOG.md").read_text(); self.assertIn("accepted by the person with 1 open note", log); self.assertIn("did not pass its audit", log); self.assertIn("- Open: seed is wrong", log)
         d = self.look(); self.assertIsNone(d["goon"]); self.assertEqual([j["id"] for j in d["jobs"]], ["r1-pilot"]); self.assertFalse((self.d / "results/r1-pilot").exists()); x = json.loads(self.req("GET", "/research")[1])["rounds"][0]; self.assertEqual((x["accepted"]["open"], x["passed"]), (1, False))
-        self.assertIn("You accepted", d["story"]["now"]); s = trio.Study(self.d); self.assertEqual([(k["aside"], k["state"]) for k in s.known() if "seed" in k["full"]], [(False, "open")]); self.assertEqual((s.held_up(), s.failures()), ("", []))
+        self.assertEqual(d["story"]["now"], "Waits for you"); s = trio.Study(self.d); self.assertEqual([(k["aside"], k["state"]) for k in s.known() if "seed" in k["full"]], [(False, "open")]); self.assertEqual((s.held_up(), s.failures()), ("", []))
         self.assertIn("cannot be accepted", self.cli("accept", "1", ok=False)); self.assertEqual(len(self.state()["jobs"]), 1); self.cli("run", "--rounds", "1"); self.assertEqual(self.state()["round"], 2)
     def test_accept_is_done_again_after_a_cut(self):
         (self.ctl / "advice").write_text(json.dumps(self.SMALL)); old = self.parked(); s = trio.Study(self.d); s.lock()
@@ -3785,7 +3785,7 @@ with credit_link.ask("audit", "opus") as (data, check):
         self.assertEqual((look()["needs"], research()["claims"], research()["loose"], research()["results"], research()["rounds"]), ([], [], False, [], []))
         self.cli("run", "--rounds", "1"); d = look()
         self.assertEqual([n["go"] for n in d["needs"]], ["Experiments"]); self.assertEqual(d["jobs"][0]["about"], "Runs the pilot. One minute.\nCounts against: a flat line."); self.assertEqual((d["jobs"][0]["card"]["what"][:15], d["jobs"][0]["card"]["full"]), ("Runs the pilot.", False))
-        self.assertEqual([x["mark"] for x in d["story"]["steps"]], ["done"] * 5 + ["skipped", "done"]); self.assertIn("passed the audit", d["story"]["now"])
+        self.assertEqual([x["mark"] for x in d["story"]["steps"]], ["done"] * 5 + ["skipped", "done"]); self.assertEqual(d["story"]["now"], "Waits for you")
         x = research()["rounds"][0]; self.assertEqual((x["plain"], x["passed"], x["lead"], x["fixes"]), ("They tried a thing.", True, "gemini", 0))
         self.cli("approve", "r1-pilot"); self.assertEqual(look()["needs"], []); c = research()["results"][0]; self.assertEqual((c["ok"], c["answer"], c["charts"][0]["series"][0]["points"][0]["n"]), (True, "It was 42.", 5))
         (self.d / "results/r1-pilot/chart.json").write_text("{}"); self.assertIn("after the experiment had ended", look()["needs"][0]["text"]); c = research()["results"][0]; self.assertEqual((c["ok"], c["answer"], c["charts"]), (False, "", []))
@@ -4034,7 +4034,7 @@ class Many(Web):
 
     def test_many_keep_some_for_yourself(self):
         self.fast(); self.plan({"claude": 20, "gpt": 40, "gemini": 20}); a = self.go(self.ds[0], "run", "--rounds", "1"); n = self.until(lambda: self.one("study")["needs"])
-        self.assertEqual(len(n), 1); self.assertRegex(n[0]["text"], r"^GPT has \d\d% of its week left, and you keep 40% for yourself, so this study waits until \w+ \d\d:\d\d\.( You have a free reset that expires .*\.)?$"); self.assertFalse((self.ctl / "calls").exists())
+        self.assertEqual(len(n), 1); self.assertRegex(n[0]["text"], r"^GPT has \d\d% of its week left, and you keep 40% for yourself, so this study waits until \w+ \d\d:\d\d\.( You can renew your limit early for free\. This offer ends .*\.)?$"); self.assertFalse((self.ctl / "calls").exists())
         self.assertEqual([x["label"] for x in n[0]["ask"]], ["Use GPT for this round", "Leave GPT out of this round", "Use GPT down to 1% until it resets"]); self.assertIn("Waits for GPT's limit, until about", self.one("study")["now"])
         b = self.go(self.ds[1], "run", "--rounds", "1"); self.until(lambda: self.one("b")["needs"]); post = lambda name, x: self.assertEqual(self.req("POST", "/do", {"study": self.ids[name], **{k: v for k, v in x.items() if k != "label"}})[0], 200)
         post("b", next(x for x in self.one("b")["needs"] if "ask" in x)["ask"][1]); self.assertEqual(b.wait(60), 0); self.assertNotIn("gpt", {c["ai"] for c in self.calls()}); self.assertIsNone(a.poll())
@@ -4330,7 +4330,7 @@ class Many(Web):
 
     def test_many_scout_asks_about_low_credits(self):
         self.plan({"claude": 0, "gpt": 40, "gemini": 0}); lim = self.srv.house.limits; self.until(lambda: lim.last.get("gpt") and not lim.last["gpt"].get("failed")); lim.last["gpt"]["resets"] = {"count": 1, "expire": [time.time() + 9999]}
-        a = self.until(lambda: self.scouting()["ask"])[0]; self.assertRegex(a["text"], r"GPT has \d\d% of its week left, and you keep 40% for yourself\. It resets .*\. You have a free reset that expires .*\."); row = {"ai": "gpt", "row": a["row"], "resets": a["resets"]}
+        a = self.until(lambda: self.scouting()["ask"])[0]; self.assertRegex(a["text"], r"GPT has \d\d% of its week left, and you keep 40% for yourself\. It resets .*\. You can renew your limit early for free\. This offer ends .*\."); row = {"ai": "gpt", "row": a["row"], "resets": a["resets"]}
         for bad in ({"how": "x"}, {"how": "use", "row": "Year"}, {"how": "use", "ai": "me"}): self.assertEqual(self.do(do="scout-say", **row | bad), 400)
         self.assertEqual(self.do(do="scout-say", how="leave", **row), 200); self.assertEqual(self.scouting()["ask"][0]["said"], "leave"); self.assertEqual(self.do(do="scout-say", how="use", **row), 200); self.assertEqual(self.do(do="look-now"), 200); r = self.until(lambda: (x := self.scouting())["note"] and not x["busy"] and x, 30)
         self.assertEqual((r["note"], {i["by"] for i in r["ideas"]}), ("6 new ideas.", {"claude", "gpt", "gemini"})); self.assertEqual(self.scouting()["ask"][0]["said"], ""); self.assertEqual(self.do(do="scout-say", how="until", **row), 200); self.assertEqual((self.scouting()["ask"], self.m.too_low(["gpt"])), ([], []))  # the answer counts for rounds too
@@ -4369,7 +4369,7 @@ class Many(Web):
         self.assertEqual((x["total"], x["unit"], x["failed"], x["part"], x["part_done"], x["of"], x["state"]), (20, "replies", 1, "3 passes", 5, 2, "running")); self.assertGreater(x["end"], time.time()); self.assertNotIn("SECRET", json.dumps([look()["live"], self.home()])); self.assertEqual(self.one("study")["live"][0]["done"], 5)
         (out / "progress.json").write_text("{half"); time.sleep(3); self.assertEqual(look()["live"][0]["done"], 5)  # a file that cannot be read changes nothing
         f = self.d / ".trio/jobs/r1-pilot.json"; info = json.loads(f.read_text()); info["progress"]["state"] = "stuck"; f.write_text(json.dumps(info)); self.assertIn("looks stuck", look()["needs"][0]["text"].lower())
-        (self.ctl / "slow").unlink(); self.until(lambda: look()["ended"]); x = look(); self.assertLess(abs(x["ended"][0].pop("at") - time.time()), 60); self.assertEqual((x["ended"], x["live"], x["needs"]), ([{"id": "r1-pilot", "name": "This test", "ok": True, "unclear": False, "why": "", "answer": "It was 42."}], [], []))
+        (self.ctl / "slow").unlink(); self.until(lambda: look()["ended"]); x = look(); self.assertLess(abs(x["ended"][0].pop("at") - time.time()), 60); self.assertEqual((x["ended"], x["live"], x["needs"]), ([{"id": "r1-pilot", "name": "This test", "ok": True, "unclear": False, "why": "", "answer": "It was 42.", "label": "Finished", "explanation": "", "answered": False}], [], []))
 
     def test_many_a_chosen_fix_goes_first(self):
         m, (a, b, c) = self.m, map(str, self.ds); N = m.Night(); [(d / "BRIEF.md").write_text("a question") for d in self.ds]
