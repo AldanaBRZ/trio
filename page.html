@@ -928,8 +928,8 @@ function hasEnded(id, name, xs, quiet) {
   for (const x of xs) if (!old.has(x.id) && !quiet) tell(`${name}: ${x.name} ` + (x.unclear ? "Finished: can't tell yet. " : x.ok ? "has ended. " : "failed. ") + (x.answer || x.why || "Open the Experiments tab to read what came out."), `end ${id} ${x.id}`);
 }
 function jobs(xs) {
-  const open = xs.filter(j => !j.run).length; put("tab-Experiments", "Experiments" + (open ? ` (${open} waiting)` : "")); if (!changed("jobs", xs)) return;
-  $("jobs").replaceChildren(...xs.map(j => { if (j.run) return going(j); const b = el("button", "Approve and run", "main"); b.onclick = () => { if (confirm(`${j.name}\nRun this test on your PC now?\n\nIt runs in the protected area described here. ${j.card.cpu || "It can use the graphics card."}`)) act({do: "approve", id: j.id, request: j.request}); };
+  const open = xs.filter(j => !j.run && !j.row).length; put("tab-Experiments", "Experiments" + (open ? ` (${open} waiting)` : "")); if (!changed("jobs", xs)) return;
+  $("jobs").replaceChildren(...xs.map(j => { if (j.run) return going(j); const b = el("button", j.row ? "Run it now" : "Approve and run", j.row ? "" : "main"); b.onclick = () => { if (confirm(`${j.name}\nRun this test on your PC now?\n\nIt runs in the protected area described here. ${j.card.cpu || "It can use the graphics card."}`)) act({do: "approve", id: j.id, request: j.request}); };
     const no = stopper("Don't run it"), why = el("textarea"), box = el("div", null, "no"), sure = stopper("Decline it", "stop sure"), back = el("button", "Cancel"), lab = el("label", "Why not? Optional, the AIs read it in the next round.", "", why); box.hidden = true; box.append(lab, el("div", null, "row", sure, back));
     no.onclick = () => { box.hidden = false; why.focus(); }; back.onclick = () => { box.hidden = true; no.focus(); }; sure.onclick = () => act({do: "decline", id: j.id, reason: why.value});
     if (j.error) return el("section", null, "sum", el("h2", j.name), el("p", j.error), no, box, fold("The script", 0, el("pre", j.text)));
@@ -998,7 +998,7 @@ function approval(j, yes, no, box) {
   const remarks = j.audits.flatMap(a => [...a.blocking, ...a.minor].map(x => el("li", null, "", el("b", who(a.by) + ": "), long(x, 110))));
   const li = xs => el("ul", null, "", ...xs), top = brief(j)[0], faultsOf = () => li(j.known.map(f => el("li", null, "", f.text, ...(f.when ? [el("small", " Matters when: " + f.when)] : []), ...(f.aside ? [el("small", " (from a round that was set aside, not checked again)")] : []))));
   const means = all.length && all.some(x => !know.includes(x)) ? fold("What the result would mean", all.length, li(all.map(x => el("li", x)))) : null, see = el("button", `See the ${all.length} possible results`, "quiet"); see.onclick = () => { means.open = true; means.scrollIntoView({block: "center"}); means.querySelector("summary").focus({preventScroll: true}); };
-  return el("section", null, "sum deal", el("h2", title), ...(j.first ? [el("p", null, "", el("span", "First look, checked by one AI. Not proof.", "pill mid"), )] : []), ...(j.first && j.known.length ? [fold(`${count(j.known.length, "known fault")} in its script could affect the result`, 0, faultsOf())] : []), ...(why && !late ? [el("p", why)] : []), el("p", line, "says"),
+  return el("section", null, "sum deal", el("h2", title), ...(j.row ? [el("p", j.row + ". You have said yes to it already.", "says")] : []), ...(j.first ? [el("p", null, "", el("span", "First look, checked by one AI. Not proof.", "pill mid"), )] : []), ...(j.first && j.known.length ? [fold(`${count(j.known.length, "known fault")} in its script could affect the result`, 0, faultsOf())] : []), ...(why && !late ? [el("p", why)] : []), el("p", line, "says"),
     ...(k.loading ? [el("p", k.loading)] : []),
     ...(k.reading ? [el("p", k.reading)] : []),
     el("div", null, "two", choice2(yes, "It starts on your PC now."), choice2(no, "The study goes on without this answer.")), box,

@@ -41,6 +41,7 @@ class Pages(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ, TRIO_HOME=str(self.root)))
         self.enterContext(mock.patch.object(trio, "readings", return_value={}))
         self.enterContext(mock.patch.object(trio, "subprocess", spec=[]))
+        self.enterContext(mock.patch.object(trio, "windows", return_value=None))  # it would ask Windows for its hours
         self.h = trio.Home(None)
         self.h.limits.refresh = lambda *a: None
         self.enterContext(mock.patch.object(trio.sidework, "unknown", return_value=[]))  # other programs of this PC

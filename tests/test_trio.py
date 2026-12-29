@@ -2819,14 +2819,14 @@ class Pages(Base):
     def test_simultaneous_declines_keep_their_reasons(self):
         s = self.s
         s.state["jobs"] = [{"id": name, "status": "waiting"} for name in ("red", "blue")]
-        together, replace = threading.Barrier(2), Path.replace
+        together = threading.Barrier(2)
 
-        def both_written(tmp, dest):
+        def decline(*a):  # both begin at the same moment, and one waits for the other's lock
             together.wait(3)
-            return replace(tmp, dest)
+            s.decline(*a)
 
-        with mock.patch.object(Path, "replace", both_written), trio.cf.ThreadPoolExecutor(2) as pool:
-            list(pool.map(s.decline, ["red", "blue"], ["Too long", "Too short"]))
+        with trio.cf.ThreadPoolExecutor(2) as pool:
+            list(pool.map(decline, ["red", "blue"], ["Too long", "Too short"]))
         self.assertEqual([s.declined(i) for i in ("red", "blue")], ["Too long", "Too short"])
 
     def test_distinct_scripts_keep_distinct_ids(self):
@@ -3431,6 +3431,19 @@ n.run()
             trio.write_json(f, value)
             self.assertFalse(trio.no_answer(out))
             f.write_bytes(was)
+        # Some of its runs were cut off: no error, and no complete answer either.
+        trio.write_json(out / "progress.json", {"parts": [{"done": 3, "total": 4}]})
+        files = {str(f.relative_to(self.d)): self.p.digest(f) for f in out.iterdir()}
+        s.state["jobs"] = [{"id": "r1-test", "status": "failed", "script": "jobs/test.sh", "files": files}]
+        s.save()
+        self.assertIn("It ended before everything was done.", self.p.ran(s, "r1-test")["why"])
+        trio.write_json(out / "progress.json", {"parts": [{"done": "4", "total": 4}]})  # it does not say how far it was
+        s.state["jobs"][0]["files"] = {str(f.relative_to(self.d)): self.p.digest(f) for f in out.iterdir()}
+        self.assertNotIn("before everything", self.p.ran(s, "r1-test")["why"])
+        trio.write_json(out / "run.json", {"exit": 1})
+        s.state["jobs"][0]["files"] = {str(f.relative_to(self.d)): self.p.digest(f) for f in out.iterdir()}
+        s.save()
+        self.assertIn("The script stopped with an error.", self.p.ran(s, "r1-test")["why"])
 
     def test_completed_test_awaiting_collection(self):
         s = self.s

@@ -1,0 +1,97 @@
+"""What a resting study waits for, in words that are true now. Two notes, both only shown:
+
+- the row: tests that the person has already approved, in the order in which they will run. Such a test no longer asks
+  for a yes. Being in the row starts nothing. The yes is for exactly the request that was shown, with its script and
+  what it may read, and it ends when the test starts, is taken back or is declined.
+- the next step of one study, written after its last round. It ends when a new round begins.
+"""
+import contextlib, fcntl, time
+
+
+def path(T):
+    return T.home() / "row.json"
+
+
+def read(T):
+    rows = T.read_json(path(T), [])
+    fit = [x for x in rows if isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("study", "job", "request"))] if isinstance(rows, list) else []
+    return list({(x["study"], x["job"]): x for x in fit}.values())
+
+
+@contextlib.contextmanager
+def changing(T):
+    """One at a time, so that two programs do not lose each other's line."""
+    with open(T.home() / "row.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def holds(study, x):
+    """Whether this yes still counts: the test waits, and its request is the one that got the yes. If in doubt, it asks again."""
+    try:
+        return any(j["id"] == x["job"] and study.approval(j)["request"] == x["request"] for j in study.waiting())
+    except Exception:  # an unreadable request never has a yes
+        return False
+
+
+def add(T, study, job, request):
+    """Only for a test that the person has approved. `request` is what they saw; if it changed since, their yes does not count."""
+    with changing(T):  # a no takes the same lock, so neither can slip in between
+        j = next((j for j in study.waiting() if j["id"] == job), None)
+        if not j:
+            raise ValueError(f"no waiting experiment called {job}")
+        study.approval(j, request or "")
+        T.write_json(path(T), without(T, study, job) + [{"study": str(study.dir), "job": job, "request": request, "at": time.time()}])
+
+
+def without(T, study, job):
+    return [x for x in read(T) if (x["study"], x["job"]) != (str(study.dir), job)]
+
+
+def drop(T, study, job, also=None):
+    """The yes ends. `also` is done under the same lock, after it."""
+    with changing(T):
+        if path(T).exists():
+            T.write_json(path(T), without(T, study, job))
+        if also:
+            also()
+
+
+def places(T, study, asked):
+    """{test: (its place, how many)} for the tests in `asked`. A test that has begun, was declined or was changed does not count."""
+    rows = read(T)
+    if not any(x["study"] == str(study.dir) for x in rows):
+        return {}
+    open_ = []
+    for x in rows:
+        try:
+            s = study if x["study"] == str(study.dir) else T.Study(x["study"])
+        except (Exception, SystemExit):  # a study that is gone holds nobody up
+            continue
+        if holds(s, x):
+            open_.append(x)
+    mine = {j["id"]: j.get("request") for j in asked if "error" not in j}  # the page names the request that it shows
+    return {x["job"]: (n, len(open_)) for n, x in enumerate(open_, 1)
+            if x["study"] == str(study.dir) and x["job"] in mine and mine[x["job"]] in (None, x["request"])}
+
+
+def says(place):
+    n, of = place
+    return "Approved, waits for its turn" + (f" ({n} of {of} in the row)" if of > 1 else "")
+
+
+def step(T, study, text=None):
+    """The next step in today's words. None reads it, "" removes it."""
+    f, n = study.meta / "step.json", study.state["round"]
+    if text is None:
+        got = T.read_json(f, {})
+        fits = isinstance(got, dict) and got.get("after") == n and not (study.meta / "open.json").exists()
+        text = got.get("text") if fits and type(got["after"]) is int else ""
+        return " ".join(text.split()) if isinstance(text, str) and len(text) <= 200 else ""
+    text = " ".join(text.split())
+    if len(text) > 200:
+        raise ValueError("The next step may have at most 200 characters.")
+    if text:
+        T.write_json(f, {"after": n, "text": text, "at": time.time()})
+    else:
+        f.unlink(missing_ok=True)
