@@ -1,70 +1,79 @@
 // The project conversation shares Studio's authenticated requests, editor and media player.
 const projectPage=(()=>{
-  const words=$("projectWords"), kind=$("projectKind"), send=$("projectSend"), log=$("projectHistory");
+  const words=$("projectWords"), send=$("projectSend"), log=$("projectHistory");
+  const question=$("askQuestion"), plan=$("suggestPlan");
   const waiting="Waiting for Studio and Research to finish.";
   const phases={answer:"Answer",proposal:"Proposal",criticism:"Criticism",plan:"Common plan"};
   const states={changed:"Plan replaced",later:"Set aside",stopped:"Stopped",interrupted:"Stopped",
     running:"Under way",stopping:"Stopping",finished:"Plan ended"};
   let data=null, generation=0, draftId="", parent="", sending=false, previous="", nowMark="", watchMark="";
+  let kind="work", automatic=true;
   const drafts=new Map();
   function say(value="",error=false){
     const note=$("projectNotice");
     note.hidden=!value;note.textContent=value;note.classList.toggle("error",error);
   }
   function cost(){
-    const team=data?.team||[], work=kind.value==="work";
-    const rates=team.filter(a=>data.estimates[a]).map(a=>names[a]+" about "+data.estimates[a]+"%");
+    const team=data?.team||[], work=kind==="work";
+    if(work && team.length===1)return "A plan needs at least two AIs. You can still ask a question.";
+    const rates=team.filter(a=>data.estimates[a]).map(a=>{
+      const share=data.estimates[a];
+      return names[a]+(share<.5?" under half a percent":" about "+Math.round(share*2)/2+"%");
+    });
     return !team.length?"No AI is switched on.":(work?
       listed(team.map(a=>names[a]))+" · Up to "+(team.length+2)+" text requests for a plan. ":
       team.length===1?"One request to "+names[team[0]]+". ":
       "One request to one AI. If it can’t answer, the others can try once each. ")+
       (rates.length?"Past share of the week per request — "+rates.join(", ")+". ":"")+
-      "Your reserves apply. No film starts.";
+      "Stops at the share you keep. No film starts.";
   }
   function controls(){
-    const work=kind.value==="work";
+    const work=kind==="work";
+    question.setAttribute("aria-pressed",!work);plan.setAttribute("aria-pressed",work);
     $("changing").hidden=!parent;
     $("suggestions").hidden=!!parent;
     $("planLimits").hidden=!work;
     $("sendCost").textContent=!data?"Checking who is on…":data.talking?"Wait for the current discussion to end.":cost();
-    send.disabled=sending || !data?.team.length || !words.value.trim() || !!data.talking;
-    words.disabled=sending;kind.disabled=sending || !!parent;
+    send.disabled=sending || !data || data.team.length<(work?2:1) || !words.value.trim() || !!data.talking;
+    words.disabled=sending;question.disabled=plan.disabled=sending || !!parent;
     for(const id of ["planWeek","planMinutes","cancelChange"])$(id).disabled=sending;
     for(const b of $("suggestions").children)b.disabled=sending;
   }
   function edit(m,focus=true){
-    parent=m?.id||"";draftId=ident();words.value="";say();automatic=true;
+    parent=m?.id||"";draftId=ident();words.value="";say();automatic=true;kind="work";
     if(m){
       $("changing").firstElementChild.textContent="Change “"+m.plan.headline+"”";
       $("planWeek").value=m.plan.limits.week;$("planMinutes").value=m.plan.limits.minutes;
-      kind.value="work";
-    }else kind.value="question";
+    }
     words.placeholder=m?"What should change?":"Tell the project what you want…";
     controls();if(focus)words.focus();
   }
   $("cancelChange").onclick=()=>edit(null);
   $("projectMenu").addEventListener("click",e=>{if(e.target.closest("button"))$("projectMenu").open=false;});
-  let automatic=true;
   words.oninput=()=>{
-    if(!parent && (automatic || !words.value)){
-      automatic=true;
+    if(!parent && automatic){
       const request=/^\s*(?:can|could|will|would) you (?:please )?(make|create|redo|change|update|improve|shorten|plan)\b/i.test(words.value);
       const question=/[?？]\s*$|^\s*(what|when|who|why|where|how|which|is|are|has|have|did|does)\b/i.test(words.value);
-      kind.value=question && !request?"question":"work";
+      kind=question && !request?"question":"work";
     }
     draftId=ident();controls();
   };
-  kind.onchange=()=>{automatic=false;draftId=ident();controls();};
+  function choose(value){
+    if(kind!==value)draftId=ident();
+    kind=value;automatic=false;controls();
+  }
+  question.onclick=()=>choose("question");plan.onclick=()=>choose("work");
+  $("planWeek").oninput=$("planMinutes").oninput=()=>{draftId=ident();};
   for(const b of $("suggestions").children)b.onclick=()=>{
-    words.value=b.textContent.replace(/…$/," ");automatic=true;words.oninput();words.focus();
+    words.value=b.textContent.replace(/…$/," ");words.oninput();words.focus();
   };
   send.onclick=async()=>{
     if(send.disabled || !data)return;
-    const id=here, work=kind.value==="work";
+    const id=here, work=kind==="work";
     if(work && (!$("planWeek").checkValidity() || !$("planMinutes").checkValidity())){
       $("planLimits").open=true;$("planWeek").reportValidity();$("planMinutes").reportValidity();return;
     }
-    const q={do:parent?"project-change":"project-send",id,parent,message:draftId,kind:kind.value,
+    const q={do:parent?"project-change":"project-send",id,parent,message:draftId,kind,
       text:words.value,team:data.team,minutes:+$("planMinutes").value,week:+$("planWeek").value};
     sending=true;controls();say();
     try{
@@ -115,6 +124,7 @@ const projectPage=(()=>{
     box.append(make("summary","How they decided"));
     for(const c of m.calls){
       const r=c.reply;
+      if(m.plan && c.phase==="plan" && r)continue;
       let line=c.error || (m.state==="talking"?"Waiting for a reply…":"Reply unknown. No repeat request.");
       if(typeof r==="string")line=r;
       else if(r)line=[r.headline,r.why,...r.films.map(f=>f.title+" · "+f.change)].join("\n");
@@ -124,6 +134,7 @@ const projectPage=(()=>{
   }
   function offer(m,opened){
     const p=m.plan,n=p.films.length, limits=p.limits, box=make("div","","offer stack");
+    box.id="plan-"+m.id;
     box.append(make("h3",p.headline),make("p",p.why));
     const films=make("ol"), exact=make("details"), directions=make("ol");
     exact.id="directions-"+m.id;exact.open=opened.has(exact.id);
@@ -131,9 +142,10 @@ const projectPage=(()=>{
     for(const f of p.films){
       const li=make("li"), full=make("li");
       li.append(make("strong",(f.id?"":"New film · ")+f.title),make("span"," · Film: "+f.seconds+" s","small"));
-      if(f.short)li.append(make("p",f.short));
+      if(f.short)li.append(make("p",(f.first?"Make this film for the first time from its shot list. ":"")+f.short));
       films.append(li);
-      full.append(make("strong",f.title),make("p",f.change));directions.append(full);
+      const lines=f.change.replace(/\s+(?=[[(]?\d+(?:\.\d+)?s?\s*[-–—]\s*\d+(?:\.\d+)?\s*s\b)/gi,"\n");
+      full.append(make("strong",f.title),make("p",lines));directions.append(full);
     }
     box.append(films,exact);
     const jobs=make("div","","jobs small");
@@ -143,7 +155,8 @@ const projectPage=(()=>{
     }
     box.append(jobs,make("p","Working time: up to "+limits.minutes+" min per film · Up to "+limits.week+"% of each AI’s week per film."+
       (n>1?" Across "+n+" films, up to "+(n*limits.minutes)+" min and "+(n*limits.week)+"% each.":"")+
-      " One request can go over. One film at a time. Research goes first. No paid tools. Old versions stay.","small"));
+      " A step in progress may go slightly over. One film at a time. Waits while Research works. No paid tools."+
+      (p.films.some(f=>f.id && !f.first)?" Old versions stay.":""),"small"));
     if(m.state==="plan"){
       const row=make("div","","row"),feedback=make("small");
       feedback.setAttribute("role","status");
@@ -163,11 +176,16 @@ const projectPage=(()=>{
           check.disabled=true;feedback.textContent="Start when the current work ends.";
         }
       }
-      row.append(start,feedback,button("Change the plan",()=>edit(m)),action("Not now","project-later",m,feedback,"quiet mini"));
+      row.append(start,feedback,button("Ask for changes",()=>edit(m)),action("Set aside","project-later",m,feedback,"quiet mini"));
       box.append(row);
     }else{
       const skipped=m.results?.filter(r=>r.status==="stopped").length;
       box.append(make("strong",states[m.state]+(skipped?" · "+many(skipped,"film")+" stopped":"")));
+      if(m.state==="later"){
+        const row=make("div","","row"),feedback=make("small");
+        feedback.setAttribute("role","status");
+        row.append(action("Bring back","project-restore",m,feedback),feedback);box.append(row);
+      }
     }
     return box;
   }
@@ -183,17 +201,21 @@ const projectPage=(()=>{
       const article=make("article","","stack"), person=make("div","","person");
       article.id="msg-"+m.id;
       person.append(make("small","You · "+day(m.time)),make("p",m.text));
-      const rule=button("Keep as a rule",()=>keepRule(m),"mini quiet");
-      rule.title="Add your words to the shared details for you to check and save.";
-      person.append(rule);article.append(person);
+      if(m.kind==="work"){
+        const rule=button("Use for all films",()=>keepRule(m));
+        rule.title="Copy to the rules for you to check and save.";
+        person.append(rule);
+      }
+      article.append(person);
       if(m.answer)article.append(make("p",m.answer,"common"));
       const failed=[...new Set(m.calls.filter(c=>c.error || !c.reply && m.state!=="talking").map(c=>names[c.ai]))];
       if(failed.length)article.append(make("small","Some replies are missing from "+listed(failed)+"."));
-      if(m.plan)article.append(offer(m,opened));
+      const card=m.plan && offer(m,opened);
+      if(card)article.append(card);
       if(m.note)article.append(make("p",m.note,"muted"));
       if(m.state==="talking")article.append(make("p",state.active?waiting:m.kind==="question"?"Looking into your question…":"Working out a plan…","muted"));
       if(m.calls.length && (m.kind==="work" || m.calls.length>1)){
-        const box=discussion(m);box.open=opened.has(box.id);article.append(box);
+        const box=discussion(m);box.open=opened.has(box.id);(card||article).append(box);
       }
       log.append(article);
     }
@@ -207,13 +229,16 @@ const projectPage=(()=>{
       log.scrollTop=log.scrollHeight;
     }else log.scrollTop=scroll;
   }
+  function owns(a){
+    return !!(view==="project" && here && a && (a.batch?.project===here || inProject(here).some(f=>f.id===a.id)));
+  }
   function rightNow(){
     const a=state.active, talk=data.messages.find(m=>m.state==="talking");
-    const mine=a && (a.batch?.project===here || inProject(here).some(f=>f.id===a.id));
+    const mine=owns(a);
     const m=data.messages.find(m=>m.id===a?.batch?.message);
     const pending=talk?.calls.filter(c=>!c.reply && !c.error);
-    const mark=JSON.stringify([a?.round,a?.step,a?.waiting,a?.why,a?.bar,m?.state,mine,pending,talk?.id]);
-    $("active").hidden=!a || !!mine;
+    const plans=data.messages.filter(x=>x.state==="plan").map(x=>[x.id,x.plan.headline]);
+    const mark=JSON.stringify([a?.round,a?.step,a?.waiting,a?.why,a?.bar,m?.state,mine,pending,talk?.id,plans]);
     if(mark===nowMark)return;
     nowMark=mark;
     const box=$("projectNow"), feedback=make("small");
@@ -241,7 +266,15 @@ const projectPage=(()=>{
       const row=make("div","","row");
       row.append(make("span",a?waiting:label),action("Stop discussion","project-stop",talk,feedback,"mini stop"));box.append(row);
     }
-    if(!mine && !talk)box.append(make("p",data.messages.some(x=>x.state==="plan")?"A plan is waiting for you.":"Nothing running in this project.","muted"));
+    if(plans.length){
+      box.append(make("p",many(plans.length,"plan")+" waiting for you","muted"));
+      for(const [id,title] of plans){
+        const link=make("a",title);
+        link.href="#plan-"+id;
+        link.onclick=e=>{e.preventDefault();$("plan-"+id).scrollIntoView({block:"start"});};
+        box.append(link);
+      }
+    }else if(!mine && !talk)box.append(make("p","Nothing running in this project.","muted"));
     box.append(feedback);
   }
   function releaseWatch(){
@@ -257,7 +290,7 @@ const projectPage=(()=>{
     if(watchMark===mark)return;
     watchMark=mark;releaseWatch();
     const box=$("watchList"),more=make("details"),rest=make("div","","stack");
-    if(!data.ready.length)box.append(make("p","New versions will appear here.","muted"));
+    if(!data.ready.length)box.append(make("p","Finished films appear here.","muted"));
     for(const [i,f] of data.ready.entries()){
       const row=make("div","","stack"),top=make("div","","spread");
       const play=button("▶ Play",async()=>{
@@ -283,13 +316,13 @@ const projectPage=(()=>{
       data=reply;
       $("projectIntro").textContent=data.team.length===3?"You talk to the project. The three AIs decide together which films need work and who does what.":
         data.team.length===2?"You talk to the project. "+listed(data.team.map(a=>names[a]))+" decide together which films need work and who does what.":
-        "You talk to the project. Making films needs at least two AIs.";
+        data.team.length?"Only "+names[data.team[0]]+" is switched on.":"No AI is switched on.";
       controls();conversation();rightNow();watch();
     }catch(e){if(n===generation)say(e.message,true);}
   }
   function leave(){
     ++generation;
-    if(words.value)drafts.set(here,{text:words.value,kind:kind.value,parent,draftId,
+    if(words.value)drafts.set(here,{text:words.value,kind,automatic,parent,draftId,
       minutes:$("planMinutes").value,week:$("planWeek").value});
     else drafts.delete(here);
     releaseWatch();data=null;previous=watchMark=nowMark="";log.replaceChildren();$("projectNow").replaceChildren();
@@ -297,12 +330,12 @@ const projectPage=(()=>{
   function open(){
     if(!here)return;
     const draft=drafts.get(here);
-    words.value=draft?.text||"";kind.value=draft?.kind||"question";automatic=!draft;
+    words.value=draft?.text||"";kind=draft?.kind||"work";automatic=draft?.automatic??true;
     draftId=draft?.draftId||ident();parent=draft?.parent||"";
     $("planWeek").value=draft?.week??3;$("planMinutes").value=draft?.minutes??30;$("planLimits").open=false;
-    $("changing").firstElementChild.textContent="Change the plan";
+    $("changing").firstElementChild.textContent="Ask for changes";
     words.placeholder=parent?"What should change?":"Tell the project what you want…";
     say();controls();load();
   }
-  return {open,leave,load};
+  return {open,leave,load,owns};
 })();

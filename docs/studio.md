@@ -111,44 +111,50 @@ fixed request count across all turns.
 ## Projects
 
 Open a project to talk about all its films. You can start with an empty project.
-**Right now** shows what is happening and what comes next. **Ready for you to watch**
-has a player for the latest saved version of each film. Open **All films** for the
-individual editors, in number order. **More options** lets you rename the project,
-import an exported film, open a blank film or remove the project. Removing a project
-keeps its films under **Other films**. You can move a film from its brief.
+**Right now** shows current work and links to each waiting plan. **Ready for you to watch**
+has a player for the latest saved version of each film. **All films** lists the
+films in number order, including those with only a written shot list. **More options**
+lets you rename or remove the project, import an exported film or open a blank
+film. Removing a project keeps its films under **Other films**. You can move a
+film from its brief.
 
 ### Ask a question or get a plan
 
-Type a message or pick a suggestion. Check the choice below your words before sending.
+Type a message or pick a suggestion. The choice above the box starts at **Suggest a plan**
+and follows your words until you choose for yourself.
 The first time you send a message in a project, check that the team's subscriptions
 have paid extras and automatic purchases off. Studio remembers that check for this
 project for 30 days. It asks again if the team changes.
 
-- **Answer a question** asks the available AI with the most of its week left above
-  your reserve. Studio checks the latest readings when it is ready to ask. An AI
+- **Ask a question** asks the available AI with the most of its week left above
+  your reserve or 20%, whichever is higher. Studio checks just before asking. An AI
   without a weekly reading comes last. If one cannot answer, the others can try once each.
-- **Suggest a plan** checks the whole team's limits, asks for ideas at the same time,
-  then asks for one criticism and one common plan. That takes up to five text
-  requests with three AIs or four with two.
+- **Suggest a plan** needs at least two AIs. Studio checks their limits, asks for
+  ideas at the same time, then asks for one criticism and one common plan. That
+  takes up to five text requests with three AIs or four with two.
   Open **How they decided** to see their discussion and any missing replies. If the
   final answer fails, Studio shows a saved proposal if it has one.
 
-The page shows a rough share of the week per request when it has
-seen a drop between readings in this project. Other use can affect that number.
-Studio leaves out an AI switched off in every registered study. With no studies it
-starts with all three. Every request waits for its turn and checks the usual reserves.
-You can send a message during a film. It waits for the current work to end.
+The page estimates the share of the week per request from drops between readings,
+rounded to the nearest half percent. Other use can affect that number.
+Studio ignores missing study folders and leaves out an AI switched off in every
+study. With no studies it starts with all three. Each request waits for its turn
+and checks the usual reserves. You can send a message during a film. It waits for
+the current work to end.
 
 The AIs get the message, recent conversation, shared details, parts of the written
-briefs and openings, and a summary of saved versions. Screening notes and footage
-stay out of these discussions. A message is saved before the first request. After a
-restart Studio can finish the discussion without repeating a request that may have
-gone out. **Stop discussion** keeps your message.
+briefs and openings, picture and sound counts and which films you can watch.
+Plans name each film by title or code and say when it will be made for the first
+time from its shot list. Screening notes and footage stay out of these discussions.
+Studio saves your message before the first request. After a restart it can finish
+the discussion without repeating a request that may have gone out.
+**Stop discussion** keeps your message.
 
 ### Decide about a plan
 
-**Send** makes no film. **Change the plan** takes another sentence and asks for a
-new proposal. The old plan stays in the conversation. **Not now** sets it aside.
+**Send** makes no film. **Ask for changes** takes another sentence and asks for a
+new proposal. **Set aside** keeps a plan in the conversation. **Bring back** checks
+the plan, films, shared details, team and prices again. It starts no work.
 Each new plan shows the length of each film and what viewers will notice. Open
 **Exact directions** to read the full instructions, including on older plans.
 **Start** is disabled while making films from project plans is switched off, as it
@@ -160,7 +166,7 @@ when they are folded away.
 The jobs on the plan tell each writer what to focus on during planning and review.
 The loop chooses tools for individual pieces. Before sending a wish, open **Film
 limits** to set working time and a share of each AI’s week per film. The plan shows the
-total for all films. Waiting counts and a single request can go over. Research tests
+total for all films. Waiting counts and a step in progress may go slightly over. Research tests
 go first on the graphics card. Project plans cannot place paid orders.
 
 Studio checks the plan, team, shared details, films and prices again before starting.
@@ -170,8 +176,8 @@ attention stops the plan. Originals and older versions stay on disk.
 
 ### Keep a rule
 
-Open **What the project knows** for style, characters, voices, rules, music, audience,
-format and languages. **Keep as a rule** copies your message there for you to edit.
+Open **Rules for all films** for style, characters, voices, rules, music, audience,
+format and languages. **Use for all films** copies a wish there for you to edit.
 Press **Save** to keep changes. To forget something, clear it and save. These are
 the same details older projects kept under **The same in every film**. New films use
 them and the AIs get them when planning. Existing films stay as they are.

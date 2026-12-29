@@ -112,6 +112,19 @@ def in_order(title):
     return [(0, int(x), "") if x.isdigit() else (1, 0, x) for x in re.split(r"(\d+)", title.casefold()) if x.strip()]
 
 
+def film_material(film, takes):
+    """Count shots with matching takes as on the editor's film list."""
+    counts = {}
+    editor = [t for t in takes if not t.get("loop")]
+    for kind, field in (("picture", "shot"), ("sound", "fx")):
+        needed = [s for s in film["cut"]["shots"] if s[field]]
+        n = sum(bool(draft.latest(editor, s.get("id"), kind, text=s[field])) for s in needed)
+        counts[kind] = n, len(needed)
+    written = not any(n for n, _ in counts.values()) and not any(
+        t["state"] == "done" and (t.get("loop") or t["makes"] in ("film", "clip", "voice", "music")) for t in takes)
+    return counts, written
+
+
 def review(answer, letters):
     rows = answer.get("reviews") if isinstance(answer, dict) else None
     if not isinstance(rows, dict) or set(rows) != set(letters):
@@ -301,24 +314,32 @@ class Studio:
     def resume(self):
         """After a restart: a plan that waited goes on, one that was working is reported as stopped."""
         with self.guard:
-            if not self.desk.current:
-                self.desk.resume()
-            if not self.kept.is_file() or self.loop and self.active:
+            if self.kept.is_file() and not self.active:
+                self.resume_film()
+            self.desk.resume()
+
+    def resume_film(self):
+        with self.lock(self.root / ".edit"):
+            if not self.kept.is_file():
                 return
+            old = None
             try:
                 old = read(self.kept)
+                if old.get("loop") and not self.loop:
+                    return
+                if not old.get("loop") and not {"draft", "make", "waiting"}.intersection(old):
+                    raise ValueError
                 film = read(self.folder(old["id"]) / "film.json")
-            except (KeyError, OSError, TypeError, ValueError):
-                self.kept.unlink(missing_ok=True)
+            except (AttributeError, KeyError, OSError, TypeError, ValueError):
+                if isinstance(old, dict) and not old.get("loop") and "waiting" in old:
+                    self.kept.unlink(missing_ok=True)
                 self.problem = "A plan was interrupted, and its film is not there any more."
                 return
             if old.get("loop"):
-                if self.loop:
-                    try:
-                        with self.lock(self.root / ".edit"):
-                            self.loop.start(film, restart=key(old["round"]))
-                    except (KeyError, OSError, TypeError, ValueError):
-                        self.problem = "Could not reopen the film plan. Your saved work is still there."
+                try:
+                    self.loop.start(film, restart=key(old["round"]))
+                except (KeyError, OSError, RuntimeError, TypeError, ValueError):
+                    self.problem = "Could not reopen the film plan. Your saved work is still there."
                 return
             if "draft" in old:
                 source = old.get("source", film)  # older drafts kept only the version
@@ -419,22 +440,19 @@ class Studio:
                                 "New plans" if ready else "No plans saved")
                         except (OSError, ValueError, AttributeError):
                             planning = "Could not read the last round"
+                    written, movie_note = False, ""
                     try:
-                        takes = self.media(path)
-                        shots = film["cut"]["shots"]
-                        counts = []
-                        for kind, field in (("picture", "shot"), ("sound", "fx")):
-                            needed = [s for s in shots if s[field]]
-                            if needed:
-                                n = sum(bool(draft.latest(takes, s.get("id"), kind, text=s[field])) for s in needed)
-                                counts.append(f"{n} of {len(needed)} {kind}" + ("s" if len(needed) != 1 else ""))
-                        state = ", ".join(counts) or "No picture or sound directions yet"
-                        if movie := next((x for x in takes if x["makes"] == "film"), None):
-                            state += " · " + ("Draft saved" if movie["state"] == "done" else "Last draft unfinished")
+                        takes = self.media(path, include_loop=True)
+                        counts, written = film_material(film, takes)
+                        state = ", ".join(f"{n} of {total} {kind}" + ("s" if total != 1 else "")
+                                          for kind, (n, total) in counts.items() if total) or "No picture or sound directions yet"
+                        if movie := next((x for x in takes if not x.get("loop") and x["makes"] == "film"), None):
+                            movie_note = "Draft saved" if movie["state"] == "done" else "Last draft unfinished"
                     except (OSError, ValueError, TypeError, KeyError, AttributeError):
                         state = "Could not check the saved pieces"
                     items.append({"id": path.name, **{k: film[k] for k in ("title", "format", "seconds", "updated")}, "project": "",
-                                  "plans": ready, "state": " · ".join(filter(None, (planning, state)))})
+                                  "plans": ready, "state": " · ".join(filter(None, (planning, state, movie_note))),
+                                  **({"written": True, "planning": " · ".join(filter(None, (planning, movie_note)))} if written else {})})
                 except (KeyError, OSError, TypeError, ValueError):
                     broken += 1
             shelf, lost = self.shelf(items)

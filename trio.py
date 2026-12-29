@@ -8420,7 +8420,7 @@ def studio_call(ai, folder, prompt, stop, apps=()):
 
 def studio_team():
     """Home switches an AI off everywhere by switching it off in each study."""
-    folders = [Path(x["path"]) / ".trio" for x in studies()]
+    folders = [f for x in studies() if (f := Path(x["path"]) / ".trio").is_dir()]
     return [a for a in AIS if not folders or any(not (f / f"off-{a}").exists() for f in folders)]
 
 
@@ -8524,7 +8524,7 @@ def studio_budget(team, *, weeks=None, reserves=None):
             list(pool.map(limits.read, ask_now))
     keep, models = plan(own=True)["keep"], studio_models()
     if reserves is not None:
-        reserves.update({a: keep[a] for a in team})
+        reserves.update({a: max(KEEP, keep[a]) for a in team})
     for ai in ask_now:
         info, floor = limits.last.get(ai, {}), lambda r: max(KEEP, kept_of(r["name"], keep[ai]))
         rows = [r for r in info.get("rows", []) if r["left"] is not None

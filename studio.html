@@ -73,12 +73,14 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 .offer li+li{margin-top:6px}
 .offer .jobs{display:flex;flex-wrap:wrap;gap:2px 16px}
 .offer small:empty{display:none}
+#projectHistory .primary:disabled{background:var(--line);border-color:var(--line);color:var(--dim);opacity:.8}
 #projectHistory details p{margin:8px 0}
 #projectHistory article+article,#compose{border-top:1px solid var(--line);padding-top:16px}
 #compose{gap:10px}
 #suggestions{gap:6px}
 #suggestions button{color:var(--accent);border-radius:18px}
-#projectKind{width:auto;font-size:14px}
+#projectKind{gap:6px}
+#projectKind [aria-pressed=true]{background:var(--ink);color:var(--card)}
 #planLimits[open]{flex-basis:100%}
 #watchList video{width:100%}
 #watchList .stack{gap:6px}
@@ -125,19 +127,19 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
           <button class="mini">What's new?</button>
         </div>
         <div class="spread" id="changing" hidden><strong></strong><button class="mini" id="cancelChange">Cancel change</button></div>
-        <textarea id="projectWords" rows="3" maxlength="2000" aria-label="Tell the project what you want" placeholder="Tell the project what you want…"></textarea>
         <div class="row">
-          <select id="projectKind" aria-label="What should the project do?">
-            <option value="question">Answer a question</option>
-            <option value="work">Suggest a plan</option>
-          </select>
-          <details id="planLimits" hidden><summary>Film limits</summary>
+          <div class="row" id="projectKind" role="group" aria-label="What should the project do?">
+            <button class="mini" id="askQuestion" aria-pressed="false">Ask a question</button>
+            <button class="mini" id="suggestPlan" aria-pressed="true">Suggest a plan</button>
+          </div>
+          <details id="planLimits"><summary>Film limits</summary>
             <div class="grid">
               <label>Working time per film (min)<input id="planMinutes" type="number" min="1" max="1440" value="30" required></label>
               <label>% of each week per film<input id="planWeek" type="number" min="1" max="100" value="3" required></label>
             </div>
           </details>
         </div>
+        <textarea id="projectWords" rows="3" maxlength="2000" aria-label="Tell the project what you want" placeholder="Tell the project what you want…"></textarea>
         <div class="row">
           <small id="sendCost" class="grow">Checking who is on…</small>
           <button class="primary" id="projectSend" disabled>Send</button>
@@ -149,7 +151,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
       <section id="rightNow" class="card stack"><h2>Right now</h2><div id="projectNow" class="stack" role="status"></div></section>
       <section id="watchBox" class="card stack"><h2>Ready for you to watch</h2><div id="watchList" class="stack"></div></section>
       <details id="samebox" class="card">
-        <summary>What the project knows<small id="sameshort"></small></summary>
+        <summary>Rules for all films<small id="sameshort"></small></summary>
         <div class="stack">
           <p class="small">New films start with these details. The AIs use them when they plan here. Clear a field and save to forget it. Your films stay as they are.</p>
           <label>Style, characters, voices and rules<textarea id="same-about" rows="4" maxlength="6000" placeholder="For example, paper cut-outs, warm light and a calm voice."></textarea></label>
@@ -767,7 +769,7 @@ const day=t=>new Date(t*1000).toDateString()===new Date().toDateString()?clock(t
 const many2=(n,w)=>n+" "+w+(n===1?"":"s");
 function place(v){
   if(view==="project" && v!=="project")projectPage.leave();
-  view=v;$("active").hidden=!state.active;$("shelf").hidden=v!=="shelf";$("inside").hidden=v!=="project";document.querySelector("main").hidden=v!=="film";$("new").hidden=v!=="film";}
+  view=v;$("active").hidden=!state.active || projectPage.owns(state.active);$("shelf").hidden=v!=="shelf";$("inside").hidden=v!=="project";document.querySelector("main").hidden=v!=="film";$("new").hidden=v!=="film";}
 function doingNow(films){const a=state.active;return a&&films.some(f=>f.id===a.id)?(a.waiting?"Waits: ":a.draft?"Making a draft film: ":a.make?"Making pictures or sounds: ":"Planning: ")+a.title+(a.bar&&!a.waiting?", ready at about "+clock(a.bar.end):""):"";}
 function card(name,lines,open,on){const b=button(name,open,"");for(const x of on.filter(Boolean))b.append(make("small",x,"on"));for(const x of lines)b.append(make("small",x));return b;}
 function homes(){
@@ -786,10 +788,14 @@ function shelf(){
     $("inside").classList.toggle("loose",!here);
     for(const id of ["projectIntro","conversation","rightNow","watchBox"])$(id).hidden=!here;
     $("filmCount").textContent=films.length;
-    box.replaceChildren(...films.map(f=>card(f.title,[f.format+"  ·  "+f.seconds+" s","Changed "+day(f.updated)],()=>openFilm(f.id).catch(fail),[doingNow([f]),f.state])));
+    box.replaceChildren(...films.map(f=>{
+      const written=here && f.written, lines=[f.format+"  ·  "+f.seconds+" s","Changed "+day(f.updated)];
+      if(written)lines.unshift("Written, not made yet");
+      return card(f.title,lines,()=>openFilm(f.id).catch(fail),[doingNow([f]),written?f.planning:f.state]);
+    }));
     if(!films.length)box.append(make("p","No film here yet.","muted"));
     if(p&&here&&(sameOf!==here || !sameDirty() && JSON.stringify(sameBase)!==JSON.stringify(p.same))){if(sameOf!==here)$("samebox").open=false;sameOf=here;sameBase=p.same;for(const k of SAMES)$("same-"+k).value=p.same[k];$("sameSave").disabled=true;$("sameSaid").textContent="";}
-    if(p?.same)$("sameshort").textContent=Object.values(p.same).some(Boolean)?"":"Empty";
+    if(p?.same)$("sameshort").textContent=Object.values(p.same).some(Boolean)?"":"None yet";
   }
   if(at>=0)box.children[at]?.focus({preventScroll:true});
 }
@@ -850,7 +856,7 @@ document.querySelectorAll(".import").forEach(b=>{b.onclick=()=>$("projectFile").
 async function refresh(){
   const n=++requestNo,d=await request();if(n!==requestNo)return;
   state=d;shelf();list();controls();if(view==="film")trioTitle(saved?"Studio, "+saved.title:"Studio");
-  $("active").hidden=!d.active;
+  $("active").hidden=!d.active || projectPage.owns(d.active);
   $("status").textContent=d.problem||(d.unreadable?d.unreadable+" unavailable film(s) · Check local files":d.google.on?"Google tools cost extra per use.":"Your plans, this PC and optional paid tools");
   if(d.active){const w=d.active.why?null:d.active.waiting&&d.active.step!=="Stopping";
     if(d.active.why&&d.active.step!=="Stopping"){$("activity").textContent=d.active.title+" · Waits. "+d.active.why.why+(d.active.why.end?", until about "+clock(d.active.why.end):"")+".";$("stop").textContent="Stop waiting";}
@@ -879,7 +885,7 @@ async function refresh(){
   if(view==="project" && here)await projectPage.load();
 }
 function canLeave(){
-  if(sameDirty())return confirmAction("Leave unsaved edits?","“What the project knows” has changes that are not saved.","Leave without saving");
+  if(sameDirty())return confirmAction("Leave unsaved edits?","“Rules for all films” has changes that are not saved.","Leave without saving");
   return !dirty||confirmAction("Leave unsaved edits?","Save your changes first to keep them in this film.","Leave without saving");
 }
 async function openFilm(id){

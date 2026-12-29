@@ -166,6 +166,8 @@ class FilmLoop:
             if (job.get("id"), job.get("round")) != (ident, restart):
                 return
             d = self.load(ident, restart)
+            if job.get("batch") != d.get("batch"):
+                raise ValueError("This film belongs to a different plan.")
         else:
             if q["do"] == "loop-done":
                 d = self.load(ident, q.get("round"))
@@ -260,7 +262,7 @@ class FilmLoop:
             s.active = active
             s.thread = threading.Thread(target=self.worker, args=(owner,), daemon=True)
             s.thread.start()
-        except (RuntimeError, OSError):
+        except BaseException:
             owner.close()
             s.active = s.thread = self.data = None
             raise
@@ -282,8 +284,10 @@ class FilmLoop:
         s, d, weeks = self.s, self.data, {}
         letters = loop.team(d)
         if d.get("batch") and not set(d["authors"].values()) <= set(s.desk.team()):
-            d.update(status="paused", reason="The team changed. Check who is on before continuing.")
-            raise InterruptedError
+            with s.guard:
+                self.check()
+                d.update(status="paused", reason="The team changed. Check who is on before continuing.")
+                raise InterruptedError
         s.stage("Checking what is left")
         no = s.budget([d["authors"][a] for a in letters], weeks=weeks) or {}
         with s.guard:
