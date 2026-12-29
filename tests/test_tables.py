@@ -1,0 +1,580 @@
+"""A read-only home page, on invented studies. No AI programs or experiment scripts."""
+import concurrent.futures
+import contextlib
+from email.message import Message
+import fcntl
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import lineup, sidework, trio, upnext
+
+
+class Tables(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.dict(os.environ, TRIO_HOME=str(self.root / "home")))
+        self.enterContext(mock.patch.object(sidework, "unknown", return_value=[]))
+        self.enterContext(mock.patch.object(trio.Limits, "refresh", side_effect=AssertionError))
+        self.home = trio.home()
+        self.s = self.make("Seeds")
+        self.house = trio.Home(None)
+
+    def make(self, name):
+        d = self.root / name
+        meta = d / ".trio"
+        (meta / "rounds").mkdir(parents=True)
+        (meta / "jobs").mkdir()
+        (meta / "config.toml").write_text(trio.CONFIG)
+        (d / "BRIEF.md").write_text("## Question\nDo seeds germinate sooner?\n## In plain words\nDo seeds sprout sooner?")
+        trio.write_json(meta / "state.json", trio.INITIAL)
+        trio.write_json(self.home / "studies.json", [*trio.studies(), {"name": name, "path": str(d)}])
+        return trio.Study(d)
+
+    def record(self, s, n, tests=(), passed=True, **said):
+        rec = {"round": n, "rules": 2, "passed": passed, "lead": "gpt", "began": n * 100,
+               "audits": [{"gemini": {"verdict": "pass" if passed else "block"}}],
+               "proposals": [{"proposal": {"title": "Stale idea", "plan": "Stale plan"}}],
+               "summary": {"missing": "Stale next step.", "experiments": list(tests), **said}}
+        trio.write_json(s.meta / "rounds" / f"{n:03}.json", rec)
+        s.state["round"] = n
+        s.save()
+
+    def job(self, s, name="water", role="main"):
+        j = {"id": "r1-" + name, "script": f"jobs/{name}.sh", "commit": "abc", "status": "waiting"}
+        s.state["jobs"].append(j)
+        self.record(s, 1, [{"script": j["script"], "asks": f"Does {name} help?", "time": "10 minutes", "role": role}])
+        return j
+
+    def finish(self, s, j, status="finished"):
+        j.update(status=status, ended=150, files={})
+        for name, data in [("run.json", {"exit": 0}), ("answer.json", {"answer": "The seeds grew faster."})]:
+            rel = f"results/{j['id']}/{name}"
+            f = s.dir / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            trio.write_json(f, data)
+            j["files"][rel] = self.house.for_path(str(s.dir)).digest(f)
+        s.save()
+
+    @contextlib.contextmanager
+    def hold(self, file, text=""):
+        file.parent.mkdir(exist_ok=True, parents=True)
+        with file.open("w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            f.write(text)
+            f.flush()
+            yield
+
+    def cli(self, *args):
+        with mock.patch.object(sys, "argv", ["trio.py", "queue", *args]), contextlib.redirect_stdout(io.StringIO()) as out:
+            trio.main()
+        return out.getvalue().strip()
+
+    def read(self):
+        got = self.house.tables()
+        self.assertEqual(got["warnings"], [])
+        self.assertNotIn(str(self.root), json.dumps(got, allow_nan=False))
+        self.assertNotIn("Stale", json.dumps(got))
+        return got
+
+    def worker(self, who="card"):
+        return next(x for x in self.read()["queue"] if x["who"] == who)
+
+    def row(self):
+        return self.read()["studies"][0]
+
+    def test_tables_use_existing_page_key(self):
+        # Exercise only the GET handler, with no socket, background services or tools.
+        with mock.patch.object(trio, "Server") as server, mock.patch.object(trio.temporary, "sweep"), \
+                mock.patch.object(trio.workspaces, "MODES", ()), mock.patch.object(trio.credit_link, "Page"), \
+                mock.patch.object(trio.secrets, "token_urlsafe", return_value="page-key"):
+            trio.make_server(None)
+        handler = server.call_args.args[1]
+        request = object.__new__(handler)
+        request.path, request.server, request.send = "/tables", server.return_value, mock.Mock()
+        request.headers = Message()
+        request.headers["Host"] = f"{trio.HOST}:{request.server.server_port}"
+        request.do_GET()
+        self.assertEqual(request.send.call_args.args[0], 403)
+        request.headers["X-Trio-Key"] = "page-key"
+        request.do_GET()
+        self.assertEqual(request.send.call_args.args, (200, self.read()))
+
+    def test_idle_automatic_order_rest_end_and_reopen(self):
+        self.assertEqual([x["who"] for x in self.read()["queue"]], ["card", "gpt", "gemini", "claude"])
+        self.assertEqual(self.row()["question"], "Do seeds sprout sooner?")
+        self.assertEqual(self.row()["next"], "nothing planned")
+        b = self.make("Shoots")
+        plan = {"work": {"on": True, "how": "one", "main": str(b.dir)}}
+        trio.write_json(self.home / "plan.json", plan)
+        self.assertEqual(self.row()["next"], "starts by itself")
+        self.assertTrue(self.read()["studies"][1]["main"])
+        self.assertEqual(self.worker("gpt")["then"][0]["study"], trio.study_id(str(b.dir)))
+        self.s.pause()
+        self.assertTrue(self.row()["paused"])
+        self.assertEqual(self.row()["next"], "nothing planned")
+        self.s.end("Finished.", learned="The seeds sprouted.")
+        self.assertTrue(self.row()["ended"])
+        self.assertEqual(self.row()["sentence"], "The seeds sprouted.")
+        self.s.reopen()
+        self.assertTrue(self.row()["paused"])
+        self.assertFalse(self.row()["ended"])
+        self.assertEqual(self.row()["next"], "nothing planned")
+
+    def test_ticket_precedes_automatic_work_and_a_round_never_queues_itself(self):
+        b = self.make("Shoots")
+        path = str(self.s.dir)
+        trio.write_json(self.home / "plan.json", {"work": {"on": True, "order": [str(b.dir), path]}})
+        self.record(self.s, 1, did="We counted the seeds.")
+        upnext.step(trio, self.s, "Stale step.")
+        with self.hold(self.s.meta / "lock"):
+            with self.hold(self.home / "turn/1.wait", path):
+                self.assertEqual(self.worker("gpt")["then"][0]["study"], trio.study_id(path))
+            with self.hold(self.home / "turn/lock", "Seeds"):
+                feed = self.s.meta / "feed.jsonl"
+                for msg in ("round 2: proposing", "gpt: working", "gemini: working", "gemini: done"):
+                    trio.append(feed, {"who": "trio", "t": time.time(), "text": msg})
+                self.assertEqual(self.row()["next"], "round running")
+                self.assertIsNone(self.worker("gpt")["now"][0]["progress"])
+                self.assertFalse(self.worker("gemini")["now"])
+                self.assertEqual([x["study"] for x in self.worker("gpt")["then"]], [trio.study_id(str(b.dir))])
+                trio.append(feed, {"who": "trio", "t": time.time(), "text": "gpt: done"})
+                self.assertTrue(self.worker("trio")["now"])
+        self.s.pause()
+        self.record(self.s, 2, findings=[{"text": "The seeds stayed dry."}])
+        self.assertEqual(self.row()["next"], "nothing planned")
+        self.assertEqual(self.row()["sentence"], "The seeds stayed dry.")
+        self.assertFalse(self.worker("gpt")["now"])
+
+    def test_decisions_refresh_without_a_new_round(self):
+        s = self.s
+        trio.write_json(s.meta / "asks.json", {"after": 0, "read": 0, "text": "Which seeds?"})
+        self.assertEqual(self.row()["next"], "waits for the person")
+        s.tell("All of them.")
+        self.assertEqual(self.row()["next"], "nothing planned")
+        self.record(s, 1, passed=False)
+        self.assertIn("set aside", self.row()["detail"])
+        s.go_on("fix")
+        self.assertIn("saved", self.row()["detail"])
+        trio.write_json(self.home / "night.json", {"on": True, "studies": [str(s.dir)], "until": time.time() + 7200})
+        self.assertEqual(self.worker("claude")["then"][0]["what"], "One more fix")
+        s.pause()
+        self.assertFalse(self.worker("claude")["then"])
+
+    def test_approval_order_request_changes_decline_and_reversal(self):
+        a, b = self.s, self.make("Shoots")
+        j, k = self.job(a), self.job(b, "light")
+        self.assertEqual(self.row()["next"], "waits for the person")
+        for s, job in ((b, k), (a, j)):
+            upnext.add(trio, s, job["id"], s.approval(job)["request"])
+        self.assertEqual([x["what"] for x in self.worker()["then"]], ["Does light help?", "Does water help?"])
+        self.assertEqual(self.worker()["then"][1]["after"], self.worker()["then"][0]["id"])
+        self.assertFalse(self.worker()["ask"])
+        j["commit"] = "changed"
+        a.save()
+        self.assertEqual(len(self.worker()["then"]), 1)
+        self.assertIn("changed", self.worker()["ask"][0]["wait"])
+        a.decline(j["id"])
+        self.assertFalse(self.worker()["ask"])
+        self.assertEqual(self.row()["next"], "nothing planned")
+        (a.meta / ("declined-" + j["id"])).unlink()
+        self.assertTrue(self.worker()["ask"])
+
+    def test_auto_test_needs_a_round_and_retry_still_needs_yes(self):
+        s = self.s
+        job = self.job(s)
+        (s.meta / "config.toml").write_text(trio.CONFIG.replace('run = "ask"', 'run = "auto"'))
+        self.assertEqual(self.worker()["then"][0]["state"], "planned")
+        trio.write_json(self.home / "plan.json", {"work": {"on": True}})
+        self.assertEqual(self.worker()["then"][0]["state"], "automatic")
+        job["retry"] = "earlier"
+        s.save()
+        self.assertEqual(self.worker()["ask"][0]["state"], "needs yes")
+        self.assertFalse(self.worker()["then"])
+
+    def test_settling_a_result_does_not_queue_another_round(self):
+        s = self.s
+        job = self.job(s)
+        self.finish(s, job, "unclear")
+        with self.hold(s.meta / "lock"):
+            self.assertEqual(self.row()["next"], "nothing planned")
+            self.assertEqual(self.row()["answer"], "can't tell")
+            self.assertFalse(self.worker("gpt")["then"])
+
+    def test_clean_up_follows_the_live_worker_even_while_paused(self):
+        s = self.s
+        s.pause()
+        f = s.meta / "clean-now.json"
+        note = {"step": "repair", "t": time.time(), "lead": "gpt", "ids": ["a"], "done": 2, "of": 5,
+                "run": {"mode": "alone"}}
+        trio.write_json(f, note)
+        with self.hold(s.meta / "lock"), self.hold(self.home / "side/lock", "Seeds"):
+            work, = self.worker("gpt")["now"]
+            self.assertEqual((work["study"], work["name"]), (self.row()["id"], "Seeds"))
+            self.assertEqual(work["progress"], {"done": 2, "total": 5, "unit": "faults"})
+            self.assertEqual(self.row()["next"], "clean-up running")
+            self.assertFalse(any(w["then"] for w in self.read()["queue"]))
+            for step in ("sortcheck", "recheck"):
+                trio.write_json(f, note | {"step": step, "run": {"mode": "check"}, "check": ["claude", "gemini"]})
+                self.assertFalse(self.worker("gpt")["now"])
+                for who in ("claude", "gemini"):
+                    self.assertIn("Checking", self.worker(who)["now"][0]["what"])
+            trio.write_json(f, note | {"step": "finish"})
+            self.assertTrue(self.worker("trio")["now"])
+        self.assertFalse(any(w["now"] or w["then"] for w in self.read()["queue"]))
+        self.assertEqual(self.row()["next"], "nothing planned")
+        # A later use of the study lock to collect a test must not revive the repair.
+        trio.write_json(f, note)
+        os.utime(f, (1, 1))
+        with self.hold(s.meta / "lock"):
+            self.assertFalse(self.worker("gpt")["now"])
+            self.assertEqual(self.row()["next"], "nothing planned")
+
+    def test_only_a_live_clean_up_waits_for_a_place(self):
+        s = self.s
+        s.pause()
+        trio.write_json(s.meta / "clean.json", {"pending": {"a": {}}})
+        trio.write_json(s.meta / "clean-now.json", {"step": "wait", "why": "Every place is taken", "t": time.time()})
+        with self.hold(s.meta / "lock"):
+            waiting, = self.worker("trio")["then"]
+            self.assertEqual(waiting["state"], "automatic")
+            self.assertIn("Every place", waiting["wait"])
+            self.assertEqual(self.row()["next"], "starts by itself")
+            self.assertFalse(any(w["now"] for w in self.read()["queue"]))
+            (s.meta / "STOP").touch()
+            self.assertFalse(any(w["then"] for w in self.read()["queue"]))
+        self.assertFalse(any(w["then"] for w in self.read()["queue"]))
+
+    def test_clean_up_counts_prepared_repairs_and_drops_finished_checkers(self):
+        s = self.s
+        ids = ["c1-K1", "c1-K2"]
+        faults = [{"id": k, "by": "gpt", "text": "Missing count", "place": "", "when": "", "round": 1, "pass": 1}
+                  for k in ids]
+        trio.write_json(s.meta / "clean.json", {"new": faults, "pending": {ids[0]: {}}})
+        s.cleaning = {"id": 1, "ids": ids, "mode": "alone", "start": len(ids), "passes": []}
+        with self.hold(s.meta / "lock"):
+            trio.clean.note(trio, s, "sort", lead="gpt", ids=ids[1:])
+            self.assertEqual(self.worker("gpt")["now"][0]["progress"], {"done": 1, "total": 2, "unit": "faults"})
+            s.cleaning["mode"] = "check"
+            trio.clean.note(trio, s, "recheck", lead="gpt", check=["claude", "gemini"], ids=ids)
+            for msg in ({"step": "recheck", "part": "Clean-up", "text": "Checking"},
+                        {"text": "claude: working"}, {"text": "gemini: working"}, {"text": "gemini: done"}):
+                trio.append(s.meta / "feed.jsonl", {"who": "trio", "t": time.time(), **msg})
+            with mock.patch.object(subprocess, "Popen", side_effect=AssertionError), \
+                    mock.patch.object(trio, "write_json", side_effect=AssertionError):
+                self.assertTrue(self.worker("claude")["now"])
+                self.assertFalse(self.worker("gemini")["now"] or self.worker("gpt")["now"])
+
+    def test_declined_while_the_supervisor_is_still_waiting(self):
+        j = self.job(self.s)
+        f = self.s.meta / "jobs/r1-water.json"
+        with self.hold(f.with_suffix(".lock")):
+            trio.write_json(f, {"status": "waiting", "at": time.time()})
+            self.assertTrue(self.worker()["then"])
+            self.s.decline(j["id"])
+            self.assertFalse(self.worker()["then"] or self.worker()["ask"])
+            self.assertEqual(self.row()["next"], "nothing planned")
+
+    def test_finished_main_study_holds_back_automatic_starts(self):
+        b = self.make("Shoots")
+        plan = {"work": {"on": True, "how": "one", "main": str(b.dir)}}
+        trio.write_json(self.home / "plan.json", plan)
+        (b.dir / "BRIEF.md").write_text("## Question\nDo seeds grow?\n## Order of work\n1. Read.")
+        trio.write_json(b.dir / "stages.json", [{"step": 1, "name": "Read", "status": "done", "evidence": "BRIEF.md"}])
+        self.assertFalse(self.worker("gpt")["then"])
+        self.assertEqual(self.row()["next"], "nothing planned")
+
+    def test_a_rest_and_a_limit_are_read_again(self):
+        s = self.s
+        trio.write_json(self.home / "plan.json", {"work": {"on": True}})
+        s.state["rest"] = {"gpt": time.time() + 1800}
+        s.save()
+        self.assertFalse(self.worker("gpt")["then"])
+        s.switch("gpt", True)
+        self.assertTrue(self.worker("gpt")["then"])
+        self.assertTrue((s.meta / "wake-gpt").exists())
+        with self.hold(s.meta / "lock"):
+            trio.write_json(s.meta / "waits.json", [{"ai": "gpt", "row": "Week", "left": 0, "resets": time.time() + 100}])
+            self.assertIn("limit", self.worker("gpt")["then"][0]["wait"])
+            (s.meta / "waits.json").unlink()
+            self.assertNotIn("limit", self.worker("gpt")["then"][0]["wait"])
+
+    def test_running_and_finished_test_cannot_appear_under_next(self):
+        s = self.s
+        j = self.job(s)
+        upnext.add(trio, s, j["id"], s.approval(j)["request"])
+        upnext.step(trio, s, "Stale step.")
+        f = s.meta / "jobs/r1-water.json"
+        s.pause()
+        with self.hold(f.with_suffix(".lock")):
+            trio.write_json(f, {"status": "waiting", "at": time.time(), "why": "Card in use."})
+            self.assertEqual(self.row()["next"], "starts by itself")
+            self.assertEqual(self.worker()["then"][0]["wait"], "Card in use.")
+            until = time.time() + 600
+            for cpu in (False, True):
+                trio.write_json(f, {"status": "running", "cpu": cpu, "at": time.time(),
+                                    "progress": {"done": 4, "total": 12, "unit": "trays", "end": until}})
+                self.assertEqual(self.row()["next"], "test running")
+                work, = self.worker("trio" if cpu else "card")["now"]
+                self.assertEqual(work["progress"], {"done": 4, "total": 12, "unit": "trays"})
+                self.assertEqual(work["until"], until)
+                self.assertFalse(self.worker()["then"] or self.worker()["ask"])
+            trio.write_json(f, {"status": "finished"})
+            self.assertEqual(self.row()["next"], "nothing planned")
+        self.assertFalse(self.worker()["now"] or self.worker()["then"] or self.worker()["ask"])
+        self.finish(s, j)
+        f.unlink()
+        self.assertEqual(self.row()["sentence"], "The seeds grew faster.")
+        self.assertEqual(self.row()["next"], "nothing planned")
+        self.assertNotIn("Does water help?", json.dumps(self.read()))
+        upnext.step(trio, s, "Compare the new counts.")
+        self.assertEqual(self.row()["detail"], "Compare the new counts.")
+
+    def test_checked_words_round_verdict_recount_and_changed_result(self):
+        s = self.s
+        j = self.job(s)
+        self.finish(s, j)
+        words = {"question": "Did water help?", "answer": "yes", "why": "The seeds sprouted earlier.",
+                 "next": "Stale advice.", "bars": [{"label": "trays", "count": 1, "of": 2}]}
+        (s.meta / "words").mkdir()
+        trio.write_json(s.meta / "words/r1-water.json", {"words": words, "by": "gpt", "check": "gemini"})
+        self.assertIn("sprouted earlier", self.row()["sentence"])
+        self.assertEqual(self.row()["answer"], "none")
+        for n, (verdict, want) in enumerate([("Yes.", "yes"), ("No,", "no"), ("Cannot tell.", "can't tell")], 2):
+            self.record(s, n, answer=verdict + " Some seeds were dry.", answer_test=j["id"])
+            self.assertEqual(self.row()["answer"], want)
+            self.assertEqual(self.row()["sentence"], "Some seeds were dry.")
+        self.record(s, 5, answer="Yes. Water helped.", answer_test=j["id"])
+        trio.write_json(s.meta / "clean.json", {"runs": [{"ended": 600, "passes": [{"recounts": [
+            {"changes": True, "plain": "The corrected count leaves a tie."}]}]}]})
+        self.assertEqual(self.row()["answer"], "can't tell")
+        self.assertIn("corrected", self.row()["sentence"])
+        self.record(s, 7, answer="No. There was a tie.", answer_test=j["id"])
+        self.assertEqual(self.row()["answer"], "no")
+        (s.dir / "results/r1-water/answer.json").write_text("{}")
+        self.assertEqual(self.row()["answer"], "none")
+        self.assertEqual(self.row()["next"], "waits for the person")
+
+    def test_an_answer_before_the_last_part_needs_no_retry(self):
+        s = self.s
+        j = self.job(s)
+        self.finish(s, j, "failed")
+        out = s.dir / "results" / j["id"]
+        trio.write_json(out / "progress.json", {"parts": [{"done": 3, "total": 3}, {"done": 0, "total": 1}]})
+        for code in (3, 1):
+            trio.write_json(out / "run.json", {"exit": code})
+            j["files"] = {str(f.relative_to(s.dir)): self.house.for_path(str(s.dir)).digest(f) for f in out.iterdir()}
+            s.save()
+            row = self.row()
+            self.assertEqual(row["answer"], "none")
+            if code == 3:
+                self.assertEqual((row["sentence"], row["basis"]), ("The seeds grew faster.", "test"))
+                self.assertEqual(row["next"], "nothing planned")
+            else:
+                self.assertIn("failed", row["sentence"])
+                self.assertIn("try again", row["detail"])
+
+    def test_own_test_before_reading_even_after_a_later_round(self):
+        s = self.s
+        j = self.job(s)
+        self.finish(s, j)
+        article = {"text": "Other seeds grew slowly.", "basis": "https://example.org/article"}
+        self.record(s, 2, findings=[article])
+        self.assertEqual((self.row()["sentence"], self.row()["basis"]), ("The seeds grew faster.", "test"))
+        self.record(s, 2, findings=[{"text": article["text"], "basis": "Three of forty."}])
+        self.assertEqual(self.row()["sentence"], "The seeds grew faster.")
+        self.record(s, 3, findings=[article, {"text": "Water helped in both trays.", "basis": "results/r1-water/answer.json"}])
+        self.assertEqual((self.row()["sentence"], self.row()["basis"]), ("Water helped in both trays.", "round"))
+        b = self.make("Shoots")
+        self.record(b, 1, findings=[article])
+        other = self.read()["studies"][1]
+        self.assertEqual((other["answer"], other["basis"], other["sentence"]), ("none", "reading", article["text"]))
+
+    def test_newest_checked_words_win_regardless_of_job_order(self):
+        s = self.s
+        recent, early = self.job(s), self.job(s, "light")
+        self.finish(s, early)
+        self.finish(s, recent)
+        recent["ended"] = 175
+        self.record(s, 2, findings=[{"text": "Other seeds stayed dry.", "basis": "https://example.org/article"}])
+        (s.meta / "words").mkdir()
+        for job, why in ((recent, "Water helped in both trays."), (early, "Light made little difference.")):
+            words = {"question": "Did it help?", "answer": "yes", "why": why, "next": "Compare the trays.",
+                     "bars": [{"label": "trays", "count": 1, "of": 2}]}
+            trio.write_json(s.meta / "words" / (job["id"] + ".json"), {"words": words, "by": "gpt", "check": "gemini"})
+        row = self.row()
+        self.assertEqual((row["answer"], row["sentence"], row["basis"]), ("none", "Water helped in both trays.", "test"))
+
+    def test_only_finished_beside_results_belong_to_the_study(self):
+        d = sidework.folder(trio)
+        def result(n, end, text, state="done", where=str(self.s.dir)):
+            trio.write_json(d / f"{n}-1.json", {"where": where, "who": ["pc"], "what": "Count seeds", "state": state,
+                                                 "began": n, "ended": end, "result": text})
+        result(1, 25, "Nine seeds sprouted")
+        result(2, 20, "Five seeds sprouted.")
+        result(3, 30, "Finished.")
+        result(4, 40, "Only one seed…")
+        result(5, 50, "All the seeds sprouted.", "failed")
+        result(6, 60, "A different count.", where="trio")
+        result(7, 70, "They grew. But only for a day.")
+        for n in range(10, 10 + sidework.KEPT):
+            result(n, n + 1, "Other work.", where="studio")
+        row = self.row()
+        self.assertEqual((row["answer"], row["sentence"], row["basis"]), ("none", "Nine seeds sprouted.", "beside"))
+        self.assertFalse(any(w["other"] for w in self.read()["queue"]))
+        j = self.job(self.s)
+        self.finish(self.s, j)
+        result(8, 200, "Another count.")
+        self.assertEqual((self.row()["sentence"], self.row()["basis"]), ("The seeds grew faster.", "test"))
+        (self.s.dir / "results/r1-water/answer.json").write_text("{}")
+        self.assertEqual(self.row()["basis"], "")
+
+    def test_written_step_and_planned_note_are_not_automatic(self):
+        s = self.s
+        s.pause()
+        upnext.step(trio, s, "Compare the trays.")
+        self.assertEqual((self.row()["next"], self.row()["detail"]), ("planned", "Compare the trays."))
+        self.assertFalse(any(w["then"] for w in self.read()["queue"]))
+        trio.write_json(s.meta / "open.json", {})
+        self.assertEqual(self.row()["next"], "nothing planned")
+        (s.meta / "open.json").unlink()
+        self.record(s, 1)
+        self.assertEqual(self.row()["next"], "nothing planned")
+        key = self.cli("add", "gpt", "Check soil", "--study", "Seeds")
+        self.assertEqual((self.row()["next"], self.row()["detail"]), ("planned", "Check soil"))
+        self.cli("remove", key)
+        self.assertEqual(self.row()["next"], "nothing planned")
+
+    def test_only_the_newest_account_and_only_unchanged_evidence(self):
+        s = self.s
+        job = self.job(s)
+        self.finish(s, job)
+        self.record(s, 2, answer="Yes. The seeds grew faster.", answer_test=job["id"])
+        self.assertEqual(self.row()["answer"], "yes")
+        # Repeated polling never loads the result bytes again just to recheck the hash.
+        with mock.patch.object(Path, "read_bytes", side_effect=AssertionError):
+            self.assertEqual(self.row()["answer"], "yes")
+        # A newer finding about the same measurement replaces the earlier verdict.
+        self.record(s, 3, findings=[{"text": "The results depend on soil type.", "basis": "results/r1-water/answer.json"}])
+        self.assertEqual(self.row()["answer"], "none")
+        self.assertEqual(self.row()["sentence"], "The results depend on soil type.")
+        (s.meta / "rounds/003.json").write_text("{")
+        self.assertEqual(self.row()["answer"], "none")
+        self.assertNotIn("soil type", self.row()["sentence"])
+
+    def test_no_pilot_as_answer_no_clipped_sentences_no_actions(self):
+        j = self.job(self.s, role="pilot")
+        self.finish(self.s, j)
+        self.record(self.s, 2, answer="Yes. A pilot is enough.", answer_test=j["id"],
+                    findings=[{"text": "Long " * 90}], did="We counted the seeds.")
+        with mock.patch.object(subprocess, "Popen", side_effect=AssertionError), mock.patch.object(trio, "write_json", side_effect=AssertionError):
+            self.assertEqual(self.row()["answer"], "none")
+            self.assertEqual(self.row()["sentence"], "We counted the seeds.")
+        self.assertEqual(json.loads(self.cli("list")), self.read())
+
+    def test_missing_study_and_corruption_do_not_replay_old_rows(self):
+        b = self.make("Shoots")
+        key = self.cli("add", "gpt", "Check soil", "--study", "Seeds")
+        self.job(b)
+        self.assertTrue(self.worker()["ask"])
+        b.state_file.write_text("{")
+        self.s.dir.rename(self.root / "gone")
+        got = self.house.tables()
+        self.assertTrue(all(x["missing"] for x in got["studies"]))
+        self.assertFalse(got["queue"][0]["ask"])
+        self.assertEqual(got["queue"][1]["other"][0]["id"], key)
+        for bad in ("{", "[{}]", "null", '{"wrong":1}'):
+            (self.home / "queue.json").write_text(bad)
+            self.assertTrue(any("queue" in x for x in self.house.tables()["warnings"]))
+            with self.assertRaises(SystemExit):
+                self.cli("add", "card", "New")
+            self.assertEqual((self.home / "queue.json").read_text(), bad)
+
+    def test_restart_reorder_after_remove_overdue_plain_text(self):
+        a = self.cli("add", "gpt", "<b>Check soil</b>", "--minutes", "7", "--by", "gemini")
+        b = self.cli("add", "gpt", "Check light", "--after", a)
+        c = self.cli("add", "gpt", "Check water", "--from", "23:00")
+        self.cli("add", "gpt", "Read notes", "--needs", "yes")
+        self.cli("add", "gpt", "Lost step", "--from", "2000-01-01T10:00")
+        self.cli("move", c)
+        self.house = trio.Home(None)
+        q = self.worker("gpt")
+        self.assertEqual([x["id"] for x in q["then"]], [c, a, b])
+        self.assertEqual(q["then"][1]["by"], "gemini")
+        self.assertEqual(q["then"][1]["what"], "<b>Check soil</b>")
+        self.assertEqual(q["then"][2]["after"], a)
+        self.assertEqual(q["other"][0]["state"], "overdue")
+        self.assertEqual(q["ask"][0]["what"], "Read notes")
+        self.assertFalse(upnext.path(trio).exists())
+        with self.assertRaises(SystemExit):
+            self.cli("move", a, "--after", b)
+        self.cli("move", b, "--after", c)
+        self.cli("remove", a)
+        self.assertEqual([x["id"] for x in self.worker("gpt")["then"]], [c, b])
+
+    def test_two_writers(self):
+        def add(i):
+            return subprocess.check_output([sys.executable, "-B", str(ROOT / "trio.py"), "queue", "add",
+                                            "gemini", f"Check {i}"], text=True, timeout=20).strip()
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            keys = list(pool.map(add, range(2)))
+        self.assertEqual(set(keys), {x["id"] for x in self.worker("gemini")["then"]})
+
+    def test_beside_moves_once_even_on_failure(self):
+        key = self.cli("add", "gpt", "Check soil", "--study", "Seeds", "--by", "claude")
+        self.cli("add", "trio", "Read report", "--after", key)
+        cmd = [sys.executable, "-B", str(ROOT / "trio.py"), "beside", "Seeds", "Check soil", "--entry", key,
+               "--who", "gpt,pc", "--minutes", "1", "--", sys.executable, "-c",
+               "import sys,time; time.sleep(0.7); sys.exit(7)"]
+        with subprocess.Popen(cmd) as child:
+            for _ in range(100):
+                if self.worker("gpt")["now"]:
+                    break
+                time.sleep(.025)
+            work, = self.worker("gpt")["now"]
+            self.assertEqual((work["id"], work["by"]), (key, "claude"))
+            self.assertFalse(self.worker("gpt")["then"])
+            self.assertEqual(child.wait(timeout=10), 7)
+        self.house = trio.Home(None)
+        self.assertFalse(self.worker("gpt")["now"] or self.worker("gpt")["then"])
+        self.assertEqual(self.worker("gpt")["other"][0]["state"], "failed")
+        self.assertIn("blocked", [x["state"] for x in self.worker("trio")["other"]])
+        with self.assertRaises(ValueError):
+            lineup.bind(trio, key, str(self.s.dir), ["gpt"], "7-8")
+
+    def test_done_or_interrupted_beside_never_reappears(self):
+        key = self.cli("add", "trio", "Read notes")
+        self.assertEqual(sidework.run(trio, "trio", "Read notes", "pc", 1, [sys.executable, "-c", "pass"], entry=key), 0)
+        self.assertEqual(self.worker("trio")["other"][0]["state"], "done")
+        f = self.home / "beside" / (lineup.read(trio)[0]["run"] + ".json")
+        trio.write_json(f, trio.read_json(f) | {"state": "running"})
+        self.assertEqual(self.worker("trio")["other"][0]["state"], "failed")
+        self.assertFalse(self.worker("trio")["now"] or self.worker("trio")["then"])
+
+    def test_beside_starts_during_a_read(self):
+        key = self.cli("add", "gpt", "Read notes")
+        d = sidework.folder(trio)
+        run = "123-4"
+        def between(*args, **kwargs):
+            lineup.bind(trio, key, "trio", ["gpt"], run)
+            trio.write_json(d / f"{run}.json", {"state": "running", "where": "trio", "who": ["gpt"],
+                                               "what": "Read notes", "began": time.time(), "done": 2, "total": 3})
+            return []
+        with self.hold(d / f"{run}.lock"), mock.patch.object(sidework, "entries", side_effect=between):
+            got = self.worker("gpt")
+            self.assertEqual([x["id"] for x in got["now"]], [key])
+            self.assertFalse(got["then"])
+            self.assertEqual(got["now"][0]["progress"]["done"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

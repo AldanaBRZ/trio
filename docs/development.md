@@ -26,6 +26,29 @@ copy, put the missing line back if you can, and move the `.damaged` files out of
 Model names are in `.trio/config.toml` in each study. The defaults are what one person's plans offered in December 2026,
 so you may have to change them, there or under Settings.
 
+## Queue notes
+
+`python3 trio.py queue list` shows the queue and studies. A note records a plan. It never gives approval or starts a command.
+
+    python3 trio.py queue add gpt "Check the counts" --study NAME --minutes 20 --from 23:00 --by person
+    python3 trio.py queue add card "Try another sample" --after ID --needs yes
+    python3 trio.py queue move ID
+    python3 trio.py queue move ID --after OTHER_ID
+    python3 trio.py queue remove ID
+
+Use the printed note ID. Workers are `card`, `gpt`, `gemini`, `claude` and `trio` (including processor work and downloads).
+Omit `--study` for Trio itself. A clock time means its next occurrence in local time. You can also give a date
+with `YYYY-MM-DDTHH:MM`. After an hour without a start the note says overdue. Moving a note without
+`--after` puts it first. Move dependent notes first if you need to remove their predecessor.
+
+When starting work [beside the rounds](research.md#work-beside-the-rounds), put `--entry ID` before `--` in the
+usual command. The worker and study must match. The note follows that run through success, failure or interruption.
+An approved test in the written row still needs a start. Only a waiting runner or an automatic plan can start work by itself.
+
+The authenticated `GET /tables` returns `Home.tables()`. Use text nodes for every string. Each worker has
+`now`, `then`, `ask` (needs a yes) and `other` (finished, overdue, blocked or unknown). Dates are Unix seconds,
+unknown times and progress are null, and an empty duration means there is no estimate.
+
 ## The window on Windows
 
 On Windows, `python3 trio.py shortcut` puts "Trio" with its picture on the desktop and into

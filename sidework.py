@@ -184,7 +184,7 @@ def surroundings(who, id):
     return env | {k: os.environ[k] for k in ("TRIO_HOME",) if k in os.environ} | {ENTRY: id}
 
 
-def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=None, file=None, whole=False):
+def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=None, file=None, whole=False, entry=None):
     """Write the entry, run the command, close the entry. Returns the command's exit code."""
     where, what = place(T, where), one_line(what)
     who = list(dict.fromkeys(w.strip() for w in who.split(",")))
@@ -206,7 +206,11 @@ def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=
     try:
         with open(d / f"{id}.lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            if entry is not None:
+                T.lineup.bind(T, entry, where, who, id)
+            by = os.environ.get(MARK) or "person"
             T.write_json(d / f"{id}.json", {"id": id, "where": where, "what": what, "who": who, "began": now, "until": now + minutes * 60,
+                                             "by": by if by in ("person", *WHO) else "unknown",
                                              "total": max(0, total), "done": 0, "unit": one_line(unit, 30), "state": "running", "pid": os.getpid(),
                                              "ended": None, "result": "", "whole": whole, "file": str(file or "")})
             if not stopped:
@@ -259,7 +263,11 @@ def stop(T, id):
 
 def one(T, id):
     """One entry. Work whose program is gone broke off, whatever its entry says."""
-    f = folder(T) / f"{valid(id)}.json"
+    return _one(T.home() / "beside", valid(id))
+
+
+def _one(d, id):
+    f = d / f"{id}.json"
     works = held(f.with_suffix(".lock"))
     x = read(f)  # after the look at the lock: the runner writes the end before it lets go
     if not x:
@@ -271,13 +279,17 @@ def one(T, id):
     return x | {"id": id}
 
 
-def entries(T):
-    """Newest first: all that run, and the latest ones that have ended."""
-    d, age = folder(T), lambda id: (len(id.partition("-")[0]), id)
+def entries(T, *, history=True):
+    """Newest first: all that run, plus recent history, no history, or 'all' for per-study results."""
+    d, age = T.home() / "beside", lambda id: (len(id.partition("-")[0]), id)
+    if not d.is_dir():
+        return []
     names = [m.groups() for x in os.scandir(d) if (m := re.fullmatch(r"([0-9]+-[0-9]+)\.(json|lock)", x.name))]
     ids = {id for id, kind in names if kind == "lock" and held(d / f"{id}.lock")}
-    ids |= set(heapq.nlargest(KEPT, (id for id, kind in names if kind == "json" and id not in ids), key=age))
-    return [x for id in sorted(ids, key=age, reverse=True) if (x := one(T, id))]
+    if history:
+        past = (id for id, kind in names if kind == "json" and id not in ids)
+        ids.update(past if history == "all" else heapq.nlargest(KEPT, past, key=age))
+    return [x for id in sorted(ids, key=age, reverse=True) if (x := _one(d, id))]
 
 
 def shown(x, now=None):

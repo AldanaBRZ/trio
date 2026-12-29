@@ -15,6 +15,7 @@ credit steps need the Python Agent SDK.
   trio.py decline DIR JOB          never run it (--reason "..." for the AIs to read)
   trio.py ui [DIR]                 the page: watch them live, nudge, start, approve
   trio.py row DIR JOB              show an approved test as waiting for the graphics card (--out takes it out)
+  trio.py queue list               show the queue and studies without starting anything
   trio.py next DIR "text"          say what the study waits for, until its next round
   trio.py say DIR "message"        nudge them now (--to claude for only one)
   trio.py off DIR AI               stop using claude, gpt or gemini, at once
@@ -48,11 +49,13 @@ import inwords
 import jsonl
 from jsonl import append
 import later
+import lineup
 import memory
 import paper
 import precheck
 import readers
 import temporary
+import tables
 import workspaces
 
 CONFIG = """\
@@ -7240,6 +7243,10 @@ class Home:
         except (OSError, ValueError, KeyError, TypeError) as e:
             return {"live": [], "past": [], "unknown": [], "trouble": f"The work beside the rounds cannot be shown: {type(e).__name__}."}
 
+    def tables(self):
+        """A read-only look, without refreshing plans or starting any work."""
+        return tables.read(ME, self)
+
     def front(self, apps):
         """The first page. Each mode gives its own card, in the same shape, so a new mode is one more entry."""
         look = self.look()
@@ -8128,6 +8135,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     return self.send(200, *got) if isinstance(got, tuple) else self.send(200, got)
                 if url.path == "/home":
                     return self.send(200, house.look())
+                if url.path == "/tables":
+                    return self.send(200, house.tables())
                 if url.path == "/front":
                     return self.send(200, house.choices() if "settings" in q else house.front(apps))
                 if url.path == "/credit":
@@ -8468,7 +8477,9 @@ def main():
     sub.add_parser("doctor")
     sub.add_parser("scout").add_argument("--weekly", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("shorten")
+    lineup.arguments(sub)
     extra = sub.add_parser("beside", help="run a command that is not a round, and show it on the pages")
+    extra.add_argument("--entry", help="the queue note this work fulfils")
     extra.add_argument("where", help="a study, or trio, or studio")
     extra.add_argument("what", help="what it is, in plain words")
     extra.add_argument("--who", required=True, help="with commas between them: " + ", ".join(sidework.WHO))
@@ -8544,11 +8555,13 @@ def main():
         credit_link.inherit(a.credit_fd)
     if a.cmd == "doctor":
         return doctor()
-    if a.cmd in ("beside", "beside-result"):
+    if a.cmd in ("beside", "beside-result", "queue"):
         try:
+            if a.cmd == "queue":
+                return lineup.command(ME, a)
             if a.cmd == "beside-result":
                 return sidework.note(ME, a.id, a.text, a.file)
-            return sidework.run(ME, a.where, a.what, a.who, a.minutes, a.command, a.total, a.unit, a.count, a.result, a.file, a.whole)
+            return sidework.run(ME, a.where, a.what, a.who, a.minutes, a.command, a.total, a.unit, a.count, a.result, a.file, a.whole, a.entry)
         except ValueError as e:
             sys.exit(str(e))
     if a.cmd == "usage":
