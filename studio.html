@@ -52,6 +52,41 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 #rings{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:14px;color:inherit;text-decoration:none}#rings span{display:flex;gap:6px;align-items:center}#rings svg{width:22px;height:22px;transform:rotate(-90deg);fill:none;stroke-width:4}#saved{font-size:13px;color:var(--dim)}#new{white-space:nowrap}#models{margin-top:7px}#footer{padding:7px 3px}
 @media(max-width:980px){main{grid-template-columns:198px minmax(0,1fr);gap:12px}.pair{grid-template-columns:1fr}.team label{flex:auto}.specs{grid-template-columns:1fr 1fr}.specs label:last-child{grid-column:1/-1}.tabs{gap:15px}}
 @media(max-width:720px){body{padding:12px}main{grid-template-columns:minmax(0,1fr)}aside{gap:8px}#films{display:flex;max-height:none;overflow-x:auto}#films button{min-width:145px;width:auto;max-width:190px;flex-shrink:0}#asidehint,.brand{display:none}.grid{grid-template-columns:1fr}.specs{grid-template-columns:1fr 1fr}.card{padding:14px}.tabs{gap:5px;justify-content:space-between}.tabs button{font-size:13px}.actions{gap:6px}header{margin-bottom:12px}.pane{gap:14px}.make{padding-top:0}#status{font-size:12px}.team label{width:100%}}
+#inside{overflow-wrap:anywhere;gap:20px}
+#projectIntro{margin-top:5px}
+#projectMenu{position:relative}
+#projectMenu>div{position:absolute;z-index:3;right:0;top:calc(100% + 6px);width:min(270px,85vw);box-shadow:0 10px 24px #0002;gap:6px;padding:10px}
+#projectMenu button{text-align:left}
+.projectGrid{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);align-items:start;gap:20px}
+#inside.loose .projectGrid{grid-template-columns:minmax(0,1fr)}
+#inside :is(.stack,.cards)>*{min-width:0}
+#projectSide>details>summary{font-size:16px;font-weight:650}
+#pfilms,#planLimits .grid{margin-top:14px}
+#projectHistory{max-height:62vh;overflow:auto;overscroll-behavior:contain;padding:3px 6px 3px 2px;scroll-padding:6px}
+#projectHistory:empty{display:none}
+#projectHistory p{white-space:pre-wrap}
+#projectHistory article{gap:10px}
+.person{max-width:88%;justify-self:end;padding:10px 15px;border-radius:16px 16px 4px 16px;background:var(--tint)}
+.common{padding:4px 0}
+.offer{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--soft);gap:10px}
+.offer ol{margin:0;padding-left:22px}
+.offer li+li{margin-top:6px}
+.offer .job{display:grid;grid-template-columns:65px minmax(0,1fr);gap:6px}
+#projectHistory details p{margin:8px 0}
+#projectHistory article+article,#compose{border-top:1px solid var(--line);padding-top:16px}
+#compose{gap:10px}
+#suggestions{gap:6px}
+#suggestions button{color:var(--accent);border-radius:18px}
+#projectKind{width:auto;font-size:14px}
+#planLimits[open]{flex-basis:100%}
+#watchList video{width:100%}
+#watchList .stack{gap:6px}
+#watchList small{white-space:pre-line}
+#watchList details[open] summary{margin-bottom:12px}
+#projectNow{gap:8px}
+#projectWords{min-height:94px}
+#projectNotice{font-size:14px}
+@media(max-width:850px){.projectGrid{grid-template-columns:minmax(0,1fr);gap:14px}#inside{gap:12px}.offer{padding:12px}}
 {{LOOP_CSS}}</style></head>
 <body>
 <header>
@@ -64,16 +99,71 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <input id="projectFile" type="file" accept=".json,application/json" hidden>
 <section id="shelf" class="stack" hidden><div class="spread"><h1>Projects</h1><div class="actions"><button class="import" title="Adds a copy of an exported film plan here. Keeps existing films. No AI or graphics card starts.">Import exported film</button><button id="loose">New film without a project</button><button id="newProject" class="primary">New project</button></div></div><small>New opens a blank film. Import copies a saved plan and notes into Other films. Original files stay. Neither uses AIs or the graphics card.</small>
 <div id="cards" class="cards"></div></section>
-<section id="inside" class="stack" hidden><button id="back" class="quiet way">← All projects</button>
-<div class="spread"><h1 id="pname"></h1><div class="actions"><button id="rename">Rename</button><button class="import" title="Adds a copy of an exported film plan here. Keeps existing films. No AI or graphics card starts.">Import exported film</button><button id="newHere" class="primary" title="Opens a blank film in this project. No AI or graphics card starts.">New film here</button></div></div><small>New opens a blank film here. Import adds a copy of the plan and notes here. Original files stay. Neither uses AIs or the graphics card.</small>
-<div id="pfilms" class="cards"></div>
-<details id="samebox" class="card"><summary>The same in every film<small id="sameshort"></small></summary><div class="stack"><p class="small">New films in this project start with this. The AIs get it when they plan a film here, and keep to it. Films that you have already stay as they are.</p>
-<label>Look, characters and voices<textarea id="same-about" rows="4" maxlength="6000" placeholder="For example: paper cut-outs, warm light. Mara, 40, a calm voice."></textarea></label>
-<label>Music<textarea id="same-music" rows="2" maxlength="4000"></textarea></label>
-<label>Audience<input id="same-audience" maxlength="400"></label>
-<div class="grid"><label>Format<select id="same-format"><option value="">Not fixed</option><option>9:16</option><option>16:9</option><option>1:1</option></select></label><label>Languages<input id="same-languages" maxlength="120"></label></div>
-<div class="row"><button id="sameSave" class="next" disabled>Save</button><span id="sameSaid" class="small" role="status"></span></div></div></details>
-<div class="row end"><button id="putAway" class="stop quiet">Remove project, keep films</button></div></section>
+<section id="inside" class="stack" hidden>
+  <div class="spread">
+    <button id="back" class="quiet way">← All projects</button>
+    <details id="projectMenu">
+      <summary>More options</summary>
+      <div class="stack card">
+        <button id="rename">Rename</button>
+        <button class="import" title="Copy an exported film here. The original stays. No AI starts.">Import exported film</button>
+        <button id="newHere" title="Open a blank film here. No AI starts.">New film here</button>
+        <button id="putAway" class="stop quiet">Remove project, keep films</button>
+      </div>
+    </details>
+  </div>
+  <div><h1 id="pname"></h1><p id="projectIntro" class="muted">You talk to the project. The three AIs decide together which films need work and who does what.</p></div>
+  <div class="projectGrid">
+    <section id="conversation" class="card stack">
+      <h2>Conversation</h2>
+      <div id="projectHistory" class="stack" role="log" aria-label="Project conversation"></div>
+      <div class="stack" id="compose">
+        <div class="row" id="suggestions">
+          <button class="mini">What would you improve first?</button>
+          <button class="mini">Make a new film about…</button>
+          <button class="mini">What's new?</button>
+        </div>
+        <div class="spread" id="changing" hidden><strong></strong><button class="mini" id="cancelChange">Cancel change</button></div>
+        <textarea id="projectWords" rows="3" maxlength="2000" aria-label="Tell the project what you want" placeholder="Tell the project what you want…"></textarea>
+        <div class="row">
+          <select id="projectKind" aria-label="What should the project do?">
+            <option value="question">Answer a question</option>
+            <option value="work">Suggest a plan</option>
+          </select>
+          <details id="planLimits" hidden><summary>Film limits</summary>
+            <div class="grid">
+              <label>Minutes per film<input id="planMinutes" type="number" min="1" max="1440" value="30" required></label>
+              <label>% of each week per film<input id="planWeek" type="number" min="1" max="100" value="3" required></label>
+            </div>
+          </details>
+        </div>
+        <div class="row">
+          <small id="sendCost" class="grow">Checking who is on…</small>
+          <button class="primary" id="projectSend" disabled>Send</button>
+        </div>
+        <p id="projectNotice" role="status" hidden></p>
+      </div>
+    </section>
+    <div class="stack" id="projectSide">
+      <section id="rightNow" class="card stack"><h2>Right now</h2><div id="projectNow" class="stack" role="status"></div></section>
+      <section id="watchBox" class="card stack"><h2>Ready for you to watch</h2><div id="watchList" class="stack"></div></section>
+      <details id="samebox" class="card">
+        <summary>What the project knows<small id="sameshort"></small></summary>
+        <div class="stack">
+          <p class="small">New films start with these details. The AIs use them when they plan here. Clear a field and save to forget it. Your films stay as they are.</p>
+          <label>Style, characters, voices and rules<textarea id="same-about" rows="4" maxlength="6000" placeholder="For example, paper cut-outs, warm light and a calm voice."></textarea></label>
+          <label>Music<textarea id="same-music" rows="2" maxlength="4000"></textarea></label>
+          <label>Audience<input id="same-audience" maxlength="400"></label>
+          <div class="grid"><label>Format<select id="same-format"><option value="">Not fixed</option><option>9:16</option><option>16:9</option><option>1:1</option></select></label><label>Languages<input id="same-languages" maxlength="120"></label></div>
+          <div class="row"><button id="sameSave" class="next" disabled>Save</button><span id="sameSaid" class="small" role="status"></span></div>
+        </div>
+      </details>
+      <details id="allFilms" class="card"><summary>All films · <span id="filmCount"></span></summary>
+        <div id="pfilms" class="cards"></div>
+      </details>
+    </div>
+  </div>
+</section>
 <main hidden><aside>
 <button id="up" class="quiet way"></button>
 <div id="films"></div>
@@ -318,8 +408,8 @@ function loadCut(cut){
 let media=[], urls=new Map();
 const kinds={picture:["Picture","a picture"],clip:["Clip","a clip"],voice:["Voice","a voice"],sound:["Sound","a sound"]};
 const seen=new IntersectionObserver(xs=>{for(const x of xs)if(x.isIntersecting){seen.unobserve(x.target);x.target.load_?.();}},{rootMargin:"300px"});
-function asset(x,original=false){
-  const film=saved.id,k=x.id+original;
+function asset(x,original=false,film=saved.id){
+  const k=x.id+original;
   if(!urls.has(k))urls.set(k,fetch("/api/studio?"+new URLSearchParams({id:film,media:x.id,...(original?{original:1}:{})}),{headers:{"X-Trio-Key":KEY}})
     .then(async r=>{if(!r.ok)throw Error("This file could not be found.");return URL.createObjectURL(await r.blob());}));
   return urls.get(k);
@@ -674,9 +764,10 @@ function list(){
 const project=id=>(state.projects||[]).find(p=>p.id===id), inProject=id=>(state.order||[]).map(i=>state.films.find(f=>f.id===i)).filter(f=>f&&f.project===id);
 const day=t=>new Date(t*1000).toDateString()===new Date().toDateString()?clock(t):new Date(t*1000).toLocaleDateString("en-GB",{day:"numeric",month:"short"})+", "+clock(t);
 const many2=(n,w)=>n+" "+w+(n===1?"":"s");
-function place(v){view=v;$("shelf").hidden=v!=="shelf";$("inside").hidden=v!=="project";document.querySelector("main").hidden=v!=="film";$("new").hidden=v!=="film";}
+function place(v){
+  if(view==="project" && v!=="project")projectPage.leave();
+  view=v;$("active").hidden=!state.active;$("shelf").hidden=v!=="shelf";$("inside").hidden=v!=="project";document.querySelector("main").hidden=v!=="film";$("new").hidden=v!=="film";}
 function doingNow(films){const a=state.active;return a&&films.some(f=>f.id===a.id)?(a.waiting?"Waits: ":a.draft?"Making a draft film: ":a.make?"Making pictures or sounds: ":"Planning: ")+a.title+(a.bar&&!a.waiting?", ready at about "+clock(a.bar.end):""):"";}
-const wide=new Set();
 function card(name,lines,open,on){const b=button(name,open,"");for(const x of on.filter(Boolean))b.append(make("small",x,"on"));for(const x of lines)b.append(make("small",x));return b;}
 function homes(){
   const s=$("inproject"),own=saved?state.films.find(f=>f.id===saved.id)?.project||"":here;
@@ -691,10 +782,12 @@ function shelf(){
     if(!box.children.length)box.append(make("p","Make a project for films that belong together, or start with a single film.","muted"));
   }else{
     const films=inProject(here);$("pname").textContent=p?.name||"Other films";$("rename").hidden=$("putAway").hidden=$("samebox").hidden=!here;
-    box.replaceChildren(...(films.length>9&&!wide.has(here)?films.slice(0,6):films).map(f=>card(f.title,[f.format+"  ·  "+f.seconds+" s","Changed "+day(f.updated)],()=>openFilm(f.id).catch(fail),[doingNow([f]),f.state])));
-    if(films.length>9){const b=button(wide.has(here)?"Show only 6":"Show all "+films.length+" films",()=>{wide.has(here)?wide.delete(here):wide.add(here);lastShelf="";shelf();},"allfilms");wide.has(here)?box.prepend(b):box.append(b);}
+    $("inside").classList.toggle("loose",!here);
+    for(const id of ["projectIntro","conversation","rightNow","watchBox"])$(id).hidden=!here;
+    $("filmCount").textContent=films.length;
+    box.replaceChildren(...films.map(f=>card(f.title,[f.format+"  ·  "+f.seconds+" s","Changed "+day(f.updated)],()=>openFilm(f.id).catch(fail),[doingNow([f]),f.state])));
     if(!films.length)box.append(make("p","No film here yet.","muted"));
-    if(p&&here&&sameOf!==here){sameOf=here;sameBase=p.same;for(const k of SAMES)$("same-"+k).value=p.same[k];$("sameSave").disabled=true;$("sameSaid").textContent="";$("samebox").open=false;}
+    if(p&&here&&(sameOf!==here || !sameDirty() && JSON.stringify(sameBase)!==JSON.stringify(p.same))){if(sameOf!==here)$("samebox").open=false;sameOf=here;sameBase=p.same;for(const k of SAMES)$("same-"+k).value=p.same[k];$("sameSave").disabled=true;$("sameSaid").textContent="";}
     if(p?.same)$("sameshort").textContent=Object.values(p.same).some(Boolean)?"":"Empty";
   }
   if(at>=0)box.children[at]?.focus({preventScroll:true});
@@ -704,8 +797,8 @@ async function away(){  // from a film, or from the fields of a project, to anot
   if(busy||!await canLeave())return false;
   ++navigation;const h=here;sameOf=null;if(view==="film"){player.pause();setFilm(empty());dirty=false;here=h;}message();return true;
 }
-async function openProject(id){if(!await away())return;here=id;place("project");history.replaceState(null,"","#p-"+(id||"other"));lastShelf="";shelf();trioTitle("Studio, "+(project(id)?.name||"Other films"));scrollTo(0,0);}
-async function openShelf(){if(!await away())return;here="";place("shelf");history.replaceState(null,"",location.pathname);lastShelf="";shelf();trioTitle("Studio");}
+async function openProject(id){if(!await away())return;here=id;place("project");$("allFilms").open=!id;$("projectMenu").open=false;history.replaceState(null,"","#p-"+(id||"other"));lastShelf="";shelf();trioTitle("Studio, "+(project(id)?.name||"Other films"));scrollTo(0,0);projectPage.open();}
+async function openShelf(){if(!await away())return;place("shelf");here="";history.replaceState(null,"",location.pathname);lastShelf="";shelf();trioTitle("Studio");}
 function askName(title,now=""){
   const d=$("nameit");if(d.open)return Promise.resolve("");$("nametitle").textContent=title;$("nametext").value=now;d.returnValue="";$("namekeep").onclick=()=>d.close("");
   return new Promise(r=>{d.onclose=()=>r(d.returnValue==="yes"?$("nametext").value.trim():"");d.showModal();$("nametext").select();});
@@ -782,9 +875,10 @@ async function refresh(){
   if(lastMake&&d.active?.make&&d.active.make.at!==lastMake.at&&saved?.id===d.active.id)await loadMedia();
   lastActive=d.active?.id||"";lastMake=d.active?.make||null;lastDraft=d.active?.draft?d.active.round:"";lastDoing=doing;
   if(planner)await planner.refresh();
+  if(view==="project" && here)await projectPage.load();
 }
 function canLeave(){
-  if(sameDirty())return confirmAction("Leave unsaved edits?","“The same in every film” has changes that are not saved.","Leave without saving");
+  if(sameDirty())return confirmAction("Leave unsaved edits?","“What the project knows” has changes that are not saved.","Leave without saving");
   return !dirty||confirmAction("Leave unsaved edits?","Save your changes first to keep them in this film.","Leave without saving");
 }
 async function openFilm(id){
@@ -833,7 +927,7 @@ async function pitch(){
 $("pitch").onclick=$("another").onclick=pitch;
 $("stop").onclick=async()=>{
   const job=state.active;
-  if(job&&await confirmAction(job.waiting?"Stop waiting?":job.make?"Stop making "+(job.make.orders.length>1?"the "+job.make.makes+"s?":"this "+job.make.makes+"?"):job.draft?"Stop the draft film?":"Stop this Studio round?",job.paid?"Google may still charge for a request already sent. No more requests will be sent for this order.":job.draft?"What is made already stays, and the next draft uses it again. Nothing is sent anywhere.":job.waiting?"It will not start. Your film and the research rounds stay as they are.":job.make?"The request that is running may have used your plan already. "+(job.make.orders.length>1?"What is ready stays, and the rest is not sent. ":"")+"Your film and the research rounds stay as they are.":"Completed steps can still be inspected. Your saved film and research rounds will stay intact.",job.waiting?"Stop waiting":job.make||job.draft?"Stop":"Stop round",false,true)){
+  if(job&&await confirmAction(job.batch?"Stop just this film?":job.waiting?"Stop waiting?":job.make?"Stop making "+(job.make.orders.length>1?"the "+job.make.makes+"s?":"this "+job.make.makes+"?"):job.draft?"Stop the draft film?":"Stop this Studio round?",job.batch?"The work so far stays. The rest of the project plan goes ahead.":job.paid?"Google may still charge for a request already sent. No more requests will be sent for this order.":job.draft?"What is made already stays, and the next draft uses it again. Nothing is sent anywhere.":job.waiting?"It will not start. Your film and the research rounds stay as they are.":job.make?"The request that is running may have used your plan already. "+(job.make.orders.length>1?"What is ready stays, and the rest is not sent. ":"")+"Your film and the research rounds stay as they are.":"Completed steps can still be inspected. Your saved film and research rounds will stay intact.",job.batch?"Stop this film":job.waiting?"Stop waiting":job.make||job.draft?"Stop":"Stop round",false,true)){
     try{await request({do:"stop",id:job.id,round:job.round});await refresh();}catch(e){fail(e);}
   }
 };
@@ -1054,6 +1148,7 @@ async function start(){
   setTimeout(poll,1500);
 }
 let planner;
+{{PROJECT_JS}}
 {{LOOP_JS}}
 start().catch(e=>{fail(e);$("desk").inert=true;});
 })();

@@ -370,7 +370,7 @@ planner = (() => {
     $("loopNow").hidden=!d && !job || !!handover();
     $("loopActions").hidden=!job || !["working","paused"].includes(d?.status);
     $("pausePlan").hidden=d?.status!=="working";
-    const live=job && d?.status==="working" && d.run===job.round && d.step<4;
+    const live=job && !job.batch && d?.status==="working" && d.run===job.round && d.step<4;
     const back=handover();
     $("loopTell").hidden=!live && !back;
     $("loopTo").textContent=d && Object.keys(d.authors).length-Object.keys(d.left_out).length===2?"Tell both":"Tell all three";
@@ -411,7 +411,7 @@ planner = (() => {
     const parent=back?$("loopMore"):$("loopStart");
     if(limits.parentElement!==parent)parent.prepend(limits);
     $("loopStart").hidden=running || back || !again && !wish.open;
-    $("loopTell").hidden=!back && !(running && record?.step<4 && record.status==="working" && record.run===mine().round);
+    $("loopTell").hidden=!back && !(running && !mine().batch && record?.step<4 && record.status==="working" && record.run===mine().round);
     startButton.disabled=busy || !!state.active || loading || n<2;
     startButton.textContent=again?"Continue":n===2?"Let both make it":"Let the three make it";
     $("loopCount").textContent=n<2?"Choose at least two":again?"Keep the finished work":(5*n+2)+" planning requests, then making and review";

@@ -26,7 +26,7 @@ def catalogue(s, d):
     previous, times, account = s.choices(), draft.TIMES | s.times(), s.google.state()
     writers = [d["authors"][a] for a in loop.team(d)]
     allowed = [m for m in MAKERS.values() if m.MAKES != "scene" and s.offers(m) and
-               (m.RUNS == "pc" and local_available(s, m) or m.RUNS == "plan" and s.call and m.AI in writers or m.RUNS == "money")]
+               (m.RUNS == "pc" and local_available(s, m) or m.RUNS == "plan" and s.call and m.AI in writers or m.RUNS == "money" and not d.get("batch"))]
     # Reviewers get the same list as the proposer, minus any tools since
     # withdrawn. Keep the display names for the conversation after restart.
     if "tool_ids" not in d:
@@ -143,7 +143,7 @@ class FilmLoop:
         if d["status"] != "working" and not (d["status"] == "paused" and q["do"] == "stop"):
             raise ValueError("That film plan is no longer running.")
         if q["do"] == "loop-tell":
-            if d["step"] >= 4:
+            if d.get("batch") or d["step"] >= 4:
                 raise ValueError("Keep that thought for your turn.")
             loop.tell(d, q)
         elif q["do"] == "stop":
@@ -156,7 +156,7 @@ class FilmLoop:
         self.save()
         return {}
 
-    def start(self, film, q=None, restart=None):
+    def start(self, film, q=None, restart=None, *, batch=None, direction=None, jobs=None):
         """Called under both Studio locks. plan.json is just the normal restart pointer."""
         s, ident = self.s, film["id"]
         if s.active or not restart and s.kept.exists():
@@ -182,8 +182,13 @@ class FilmLoop:
                 raise ValueError("Check subscription sign-ins and disable paid overages first.")
             if q["do"] == "loop-start":
                 d = loop.new(film, s.same(ident), q)
+                if batch:
+                    d["batch"] = batch
+                    d["brief"]["project direction"] = direction
+                    d["focus"] = {a: jobs[ai] for a, ai in d["authors"].items()}
             else:
                 d = self.load(ident, q.get("round"))
+                d.pop("batch", None)  # a later yes is for this film alone
                 if q["do"] == "loop-nudge":
                     if d["status"] not in ("your turn", "done", "limit"):
                         raise ValueError("Choose a finished turn.")
@@ -220,6 +225,8 @@ class FilmLoop:
         s.cancel.clear()
         active = dict(id=ident, round=d["run"], version=film["version"], title=film["title"],
                       waiting=True, loop=True, step="Waiting for Research")
+        if "batch" in d:
+            active["batch"] = d["batch"]
         # Two page servers may see the same restart pointer before either
         # has reached turn(). Keep it locked, including while waiting.
         if not restart:
@@ -239,12 +246,16 @@ class FilmLoop:
                 d["elapsed"] += max(0, time.time() - d["since"])
             if d.get("through"):
                 self.recover()
+            if restart and d.get("batch"):
+                s.desk.restarting(d)
             d["since"] = time.time()
             self.save()
             if d["status"] != "working":
                 owner.close()
                 s.kept.unlink(missing_ok=True)
                 self.data = None
+                if "batch" in d:
+                    s.desk.finished(d)
                 return
             s.active = active
             s.thread = threading.Thread(target=self.worker, args=(owner,), daemon=True)
@@ -270,6 +281,9 @@ class FilmLoop:
         Count decreases only. A weekly reset cannot give a film its allowance back."""
         s, d, weeks = self.s, self.data, {}
         letters = loop.team(d)
+        if d.get("batch") and not set(d["authors"].values()) <= set(s.desk.team()):
+            d.update(status="paused", reason="The team changed. Check who is on before continuing.")
+            raise InterruptedError
         s.stage("Checking what is left")
         no = s.budget([d["authors"][a] for a in letters], weeks=weeks) or {}
         with s.guard:
@@ -286,7 +300,7 @@ class FilmLoop:
                         stop = f"This film reached its limit for {scenes.NAMES[ai]}'s week. Everything so far is saved."
                 if ai in no or not valid:
                     why = no.get(ai) or "The week's allowance could not be read."
-                    if d["requests"] or d.get("nudges"):
+                    if d["requests"] or d.get("nudges") or d.get("batch"):
                         stop = stop or why
                     else:
                         loop.exclude(d, a, why)
@@ -711,3 +725,8 @@ class FilmLoop:
                 finally:
                     owner.close()
                     self.data = s.active = None
+                if "batch" in d and not s.kept.exists():
+                    try:
+                        s.desk.finished(d)
+                    except (ValueError, KeyError, OSError):
+                        s.problem = "Could not continue the project. The saved films are safe."

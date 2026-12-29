@@ -256,6 +256,9 @@ def task(d, phase, a, options):
     plans, replies = answers(d, "propose"), answers(d, "reply")
     context = {"brief": d["brief"], "messages": [{"time": m["time"], "text": m["text"]} for m in unread(d, a)]}
     instruction = PROMPTS[phase].replace('"B":', f'"{others[0]}":')
+    if d.get("focus"):
+        context["your focus on this project"] = d["focus"][a]
+        instruction += "\nFollow the project direction. Give special attention to your assigned focus."
     if phase in ("propose", "reply", "decide"):
         instruction += "\n" + FORMAT
     if phase in DEBATE:

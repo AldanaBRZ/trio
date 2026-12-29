@@ -8418,6 +8418,12 @@ def studio_call(ai, folder, prompt, stop, apps=()):
     return events
 
 
+def studio_team():
+    """Home switches an AI off everywhere by switching it off in each study."""
+    folders = [Path(x["path"]) / ".trio" for x in studies()]
+    return [a for a in AIS if not folders or any(not (f / f"off-{a}").exists() for f in folders)]
+
+
 def studio_models():
     """The model of each AI that the person chose last on a study's page, else the usual one."""
     out = tomllib.loads(CONFIG)["ai"]
@@ -8561,7 +8567,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                             for x in busy], "beside": studio_beside(team) if at_work() and team else ""}
     apps = {"/api/" + m.key: m.factory(home() / m.key, studio_ask, studio_models, workspace_lock, studio_turn,
                                        studio_budget, traffic, studio_call, StudioCard,
-                                       lambda: read_json(home() / "local.json", {}) or {}) for m in workspaces.MODES if m.factory}
+                                       lambda: read_json(home() / "local.json", {}) or {}, studio_team) for m in workspaces.MODES if m.factory}
 
     def same(a, b):
         return hmac.compare_digest((a or "").encode(), b.encode())

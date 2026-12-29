@@ -11,6 +11,8 @@ studies/
 **/studio/.edit
 **/studio/plan.json
 **/studio/projects.json
+**/studio/project-*.json
+**/studio/discussion.lock
 **/studio-trash/
 **/studio/*/media*
 **/studio/times.json

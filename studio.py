@@ -175,7 +175,7 @@ class Closing(Exception):
 class Studio:
     LARGEST = media.MOST["clip"]  # of the files that the person can put on a shot
 
-    def __init__(self, root, ask, models, lock, turn, budget, traffic=None, call=None, card=None, places=dict):
+    def __init__(self, root, ask, models, lock, turn, budget, traffic=None, call=None, card=None, places=dict, switched=None):
         """models(): the model of each AI. turn(when, check): a film plan's own line beside the research.
         budget(team): the AIs that may not plan now, each with the reason. traffic(team): the research
         rounds that work now, and why a plan may not work beside them.
@@ -194,6 +194,8 @@ class Studio:
         self.problem = ""
         self.google = google.Account(root.with_name("google.json"))  # what was spent; the key itself is only in memory
         self.wait = None  # what the person makes by hand on another website now
+        from studio_project import ProjectDesk
+        self.desk = ProjectDesk(self, switched)
         self.loop = None
         if LOOP:
             from studio_loop import FilmLoop
@@ -221,6 +223,8 @@ class Studio:
             if what != "project-new" and ident not in x["projects"]:
                 raise ValueError("This project could not be found.")
             if what == "project-away":  # its films stay, under "Other films"
+                if any(m["state"] in ("running", "stopping", "talking") for m in self.desk.history(ident)):
+                    raise ValueError("Stop this project’s work first.")
                 trash = self.root.with_name(self.root.name + "-trash")
                 trash.mkdir(exist_ok=True)
                 write(trash / f"project-{ident}-{time.time_ns()}.json", x["projects"].pop(ident) | {"films": [f for f, p in x["films"].items() if p == ident]})
@@ -288,7 +292,7 @@ class Studio:
     def busy(self):
         """A plan that only waits is no reason to keep an old version: it is saved and goes on."""
         with self.guard:
-            return self.active is not None and not self.active["waiting"] and "draft" not in self.active
+            return bool(self.desk.current) or self.active is not None and not self.active["waiting"] and "draft" not in self.active
 
     @property
     def kept(self):
@@ -296,10 +300,10 @@ class Studio:
 
     def resume(self):
         """After a restart: a plan that waited goes on, one that was working is reported as stopped."""
-        if not self.kept.is_file():
-            return
         with self.guard:
-            if self.loop and self.active:
+            if not self.desk.current:
+                self.desk.resume()
+            if not self.kept.is_file() or self.loop and self.active:
                 return
             try:
                 old = read(self.kept)
@@ -346,14 +350,19 @@ class Studio:
     def close(self):
         with self.guard:
             self.closed = True
-            if self.busy():
+            self.desk.cancel.set()
+            if self.active and not self.active["waiting"] and "draft" not in self.active:
                 self.cancel.set()
             thread = self.thread
         if thread:
             thread.join()
+        if self.desk.thread:
+            self.desk.thread.join()
 
     def get(self, q):
         with self.guard:
+            if "project" in q:
+                return self.desk.get(q["project"])
             if "ready" in q:
                 team = [a for a in TEAM if a in q["ready"].split(",")]
             elif "hand" in q:
@@ -610,7 +619,7 @@ class Studio:
 
     def do(self, q):
         extra = self.loop.ACTIONS if self.loop else ()
-        if not isinstance(q, dict) or q.get("do") not in (*ARRANGE, "create", "save", "pitch", "stop", "delete", "make", "draft", "google", *HAND, *extra):
+        if not isinstance(q, dict) or q.get("do") not in (*ARRANGE, *self.desk.ACTIONS, "create", "save", "pitch", "stop", "delete", "make", "draft", "google", *HAND, *extra):
             raise ValueError("Unknown Studio action.")
         with self.guard:
             if self.closed:
@@ -630,6 +639,8 @@ class Studio:
             if q["do"] in HAND:
                 return self.by_hand(q)
             with self.lock(self.root / ".edit"):
+                if q["do"] in self.desk.ACTIONS:
+                    return self.desk.act(q)
                 if q["do"] in ARRANGE:
                     return self.arrange(q)
                 if q["do"] == "create":
@@ -884,8 +895,9 @@ class Studio:
         left = max(b["need"] - gone, b["need"] * 0.1) + b["after"]
         return {"bar": {"step": b["step"], "of": b["of"], "done": round((b["spent"] + gone) / (b["spent"] + gone + left), 3), "end": round(time.time() + left)}}
 
-    def generate(self, ai, prompt, field, frames=()):
-        if self.cancel.is_set():
+    def generate(self, ai, prompt, field, frames=(), *, cancel=None, models=None):
+        cancel = cancel or self.cancel
+        if cancel.is_set():
             raise InterruptedError()
         # A fresh directory for every author and critic. Only review tasks can bring still frames.
         with temporary.directory(prefix="trio-studio-") as tmp:
@@ -904,8 +916,8 @@ class Studio:
                     + ", ".join(stills))
                 if ai == "gpt":
                     extra["stills"] = stills
-            return self.ask(ai, self.chosen[ai], folder, prompt, field, 15,
-                            poll=lambda _: ("off", "") if self.cancel.is_set() else None, rules=rules, **extra)
+            return self.ask(ai, (models or self.chosen)[ai], folder, prompt, field, 15,
+                            poll=lambda _: ("off", "") if cancel.is_set() else None, rules=rules, **extra)
 
     def collect(self, team, fn, errors):
         results = {}
