@@ -423,14 +423,14 @@ class Studio:
             for f in now["films"]:
                 try:
                     folder = self.folder(f["id"])
-                    film, media = read(folder / "film.json"), self.media(folder, include_loop=True)
-                    made = [x for x in media if x["state"] == "done" and not x.get("loop")]
+                    film, files = read(folder / "film.json"), self.media(folder, include_loop=True)
+                    made = [x for x in files if x["state"] == "done" and not x.get("loop")]
                     plans = [r for r in folder.glob("round-*.json") if not r.is_symlink()]
                 except (KeyError, OSError, TypeError, ValueError):
                     continue
                 films.append((f, film, made))
                 here = {"who": f["title"] or "New film", "at": f["id"], "go": ""}
-                for x in media:
+                for x in files:
                     if x.get("state") not in ("done", "stopped", "failed", "unknown"):
                         continue
                     text = ("The draft film is ready." if x["makes"] == "film" else x["makes"].capitalize() + " ready.") if x["state"] == "done" else (
