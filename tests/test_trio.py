@@ -270,7 +270,7 @@ class Credit(unittest.TestCase):
             cookie = opened.split("Set-Cookie: ")[1].split(";")[0]
             html = visit("/", cookie=cookie)
             key = html.split('KEY = "')[1].split('"')[0]
-            self.assertIn("Try it with one tiny question", html)
+            self.assertIn("Test with Claude credit", html)
             self.assertIn('key.value = ""', html)
             self.assertNotIn("innerHTML", html)
             q = self.settings | {"do": "save"}
