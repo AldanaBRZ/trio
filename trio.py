@@ -5710,7 +5710,8 @@ class Study:
             path = f"results/{key}/{name}.json"
             return read_json(self.dir / path) if path in files else None
 
-        script = said = view.answer(data("answer"))
+        saved = data("answer")
+        script = said = view.answer(saved)
         if not said and f"results/{key}/summary.md" in files:
             with open(self.dir / "results" / key / "summary.md", errors="replace") as f:
                 said = view.verdict(f.read(30_000))
@@ -5723,7 +5724,6 @@ class Study:
                 words = None
             elif words and view.reading_wait(words["next"]):
                 words = words | {"next": ""}
-        answer = " ".join(filter(None, (said, reading)))
         run = data("run")
         if "files" not in j and j["status"] == "failed":  # old records can explain a retry
             run = read_json(self.dir / "results" / key / "run.json")
@@ -5731,10 +5731,15 @@ class Study:
         progress = view.progress(data("progress"))
         complete = self.completed(j)
         planned = complete and not j.get("reading") and j.get("script") and self.reading_plan(j)
-        label, note, answered = view.test_state(complete, self.no_answer(j), code, progress, said if complete else script,
-                                                words, j.get("reading"), planned)
+        reason = view.few(saved.get("reason") or saved.get("why"), 45) if isinstance(saved, dict) else ""
+        # A summary can explain a failure. Only the script can establish a partial answer.
+        label, note, answered = view.test_state(complete, self.no_answer(j), code, progress, script if not complete and code == 3 else said,
+                                                words, j.get("reading"), planned, reason)
         if key not in verified or j.get("reading") and not reading:
             label, note, answered = "Files not verified", "Trio could not check the saved result. Check the original files before using it.", False
+        elif not complete and reason and reason not in said:
+            note += " " + reason
+        answer = " ".join(filter(None, (view.result_answer(label, said), reading)))
         return {"answer": answer, "words": words, "reading": reading, "label": label,
                 "explanation": note, "answered": answered, "why": "" if complete else note}
 
@@ -6659,7 +6664,8 @@ class Page:
         st = self.tell(story, busy, on, rest, len(free), s.cfg["loop"]["max_fixes"], ready, runs,
                        (s.meta / "open.json").exists(), s.paused(), s.option("discuss"), self.limit(s, busy), any(s.auto_tests(j) for j in free))
         state = self.standing(s, story, busy, on, free, st)
-        s.home_needs = state["needs"]
+        s.home_needs, s.local_questions = state["needs"], state["local_questions"]
+        s.round_story = st
         r = self.current(s, story, free, roles, active)
         stage = next((x["plain"] or x["name"] for x in r["stages"] if x["status"] == "in progress"), "")
         waits_for = {i["id"]: upnext.waiting(i.get("cpu")) for i in runs if i["status"] == "waiting"}
@@ -7280,7 +7286,7 @@ class Page:
                 "history": [read_ending(f) for f in sorted((s.meta / "endings").glob("*.json"), reverse=True)],
                 "cleaning": self.cleaning(s), "declined": no, "running": [kinds[j["id"]]["name"] for j in s.state["jobs"] if j["status"] in ("waiting", "running") and (
                     i := s.job_now(j["id"])) and i["status"] in ENDED],
-                "paper": self.part("paper", lambda: self.paper(s), None), "logbook": self.part("logbook", lambda: self.logbook(s), []),
+                "paper": self.part("paper", lambda: self.paper(s), None), "logbook": self.part("logbook", lambda: self.logbook(s, kinds), []),
                 "claims": found, "loose": loose, "results": results,
                 "rounds": rounds if older else rounds[:50], "total": len(rounds),
                 "cheaper": model_counts(True), "main": model_counts(False),
@@ -7308,18 +7314,23 @@ class Page:
                 c["chart"]["file"] = f
         return out
 
-    def logbook(self, s):
+    def logbook(self, s, kinds=None):
         verified = s.verified(self.digest)
         rows = paper.book(ME, s, verified)
+        if kinds is None:
+            kinds = self.roles(s)
         jobs = {j["id"]: j for j in s.state["jobs"]}
         for x in rows:
-            if x.get("interrupted"):
-                continue
             if x["kind"] == "Test":
-                if j := jobs.get(x["id"]):
-                    e = s.handed_in(j)
-                    x["asks"] = self.view.asks(e) or x.get("asks") or self.view.test_name(e)
-                x["result"] = self.view.plain_answer(x["result"])
+                key = x["id"]
+                name = kinds.get(key, {}).get("name")
+                x["asks"] = next((t for t in (name, x.get("asks")) if t and t != "This test"), key)
+                # The log entry can be a later correction. Each interruption has its own time.
+                if not x.get("interrupted") and x["state"] != "Awaiting collection":
+                    x["at"] = s.result_time(jobs[key], verified) if key in jobs and x["state"] != "Not run" else 0
+                x["result"] = self.view.result_answer(x["state"], x.get("result") or "")
+                for k in ("asks", "did", "means", "next"):
+                    x[k] = self.view.unmark(x.get(k) or "")
             else:
                 for k in ("asks", "did", "result", "means"):
                     x[k] = self.view.round_line(x.get(k) or "")

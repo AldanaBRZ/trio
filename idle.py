@@ -144,6 +144,28 @@ def preview(T, s, limits, digest):
     return {"pause": current, "switch": switches, "ready": current if rows else ""}
 
 
+def repair_wait(T, s, pending):
+    """Explain a refused repair from saved readings only. Never wake an AI for a message."""
+    rows, least, keep = T.Limits().rows(), wanted(T.work())[1], T.plan()["keep"]
+    reasons = []
+    for a in T.AIS if pending else ["gpt"]:
+        name = T.NAMES[a]
+        if s.is_off(a):
+            continue
+        left = next((r["left"] for r in rows.get(a, []) if r["name"] == "Week"), None)
+        if left is None:
+            reasons.append(f"{name}'s week could not be read.")
+        elif left < least or left <= keep[a]:
+            need = f"at least {least}%" if least > keep[a] else f"more than {keep[a]}%"
+            reasons.append(f"{name} has {left:g}% of its week left and needs {need}.")
+        elif low := T.too_low([a], rows):
+            reasons.append(low[0]["text"] + ".")
+        elif s.state["rest"].get(a, 0) > time.time():
+            reasons.append(f"{name} waits for its limit to reset.")
+    why = " ".join(reasons) or ("Another AI must be free to check GPT’s repairs." if pending else "GPT must be available to prepare repairs.")
+    return f"{s.name} waits. {why} {s.credit_notice}".rstrip()
+
+
 def next_(T, order, last, done, skip=(), only=False, beside=0):
     """What to do now: {"path", "do": "clean" or "fix"} or {"path": None}, with why it rests and which studies ask something.
     order: the paths of all studies. last: the one that it worked on. done: {path: [what was left when it ended, when]}."""
@@ -182,7 +204,7 @@ def next_(T, order, last, done, skip=(), only=False, beside=0):
                 if T.later.enabled(s) and T.later.todo(s, data, small) and T.later.gpt(T, s, beside) or (
                         T.later.waiting(s, data) and T.later.checker(T, s, beside, True, quiet=True)):
                     return {"path": path, "do": do, "asks": asks, "why": "", "later": True, "small": small}
-                low = low or f"{s.name} waits for the AIs to have enough left. {s.credit_notice}".rstrip()
+                low = low or repair_wait(T, s, T.later.waiting(s, data))
                 continue
         some = True
         ais, why = pair(T, s)

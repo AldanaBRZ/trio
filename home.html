@@ -235,7 +235,9 @@ function headline(d) {
   const next = plans.filter(x => x.from > Date.now()/1000).sort((a,b) => a.from - b.from)[0] ||
     plans.filter(x => !x.from && x.order != null).sort((a,b) => a.order - b.order)[0];
   const time = next?.from ? ", expected about " + when(next.from) : next?.when ? ", " + next.when : "";
-  return "Nothing needs you right now." + (next ? " Next: a yes for “" + next.what + "” in " + next.name + time + "." : "");
+  const n = d.tables.faults?.person;
+  const now = n ? `Nothing urgent. ${n} ${n === 1 ? "question" : "questions"} can wait.` : "Nothing needs you right now.";
+  return now + (next ? " Next: a yes for “" + next.what + "” in " + next.name + time + "." : "");
 }
 function draw1() {
   const d = last, data = d.tables, needs = d.needs.filter(x => !x.fault);
@@ -259,7 +261,22 @@ function draw1() {
   draw("faults", [counts, data.warnings], () => [
     data.warnings.length && el("small", "Some records may be missing."),
     ...Object.entries({checked:"checked and fixed", pending:"waiting for a check", open:"open", person:"for you", closed:"closed otherwise"})
-      .map(([k, text]) => el("span", null, "", el("strong", counts[k]), " " + text))]);
+      .map(([k, text]) => {
+        const link = k === "person" && counts[k];
+        const item = el(link ? "button" : "span", null, link ? "quiet" : "", el("strong", counts[k]), " " + text);
+        if (link) item.onclick = () => {
+          const questions = document.querySelectorAll(".decisions details");
+          for (const q of questions) {
+            const group = q.parentElement.closest("details");
+            if (group) group.open = true;
+          }
+          if (questions.length) {
+            questions[0].open = true;
+            questions[0].querySelector("textarea").focus();
+          }
+        };
+        return item;
+      })]);
   draw("nightItems", history, () => [el("p", "Since " + trioTables.time(history.since), "dim"),
     ...history.items.map(x => el("p", null, "", el("small", when(x.when)), " · ", el("b", x.who), " · ", x.text)),
     !history.items.length && el("p", "No finished work recorded.")]);

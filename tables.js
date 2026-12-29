@@ -16,6 +16,16 @@ const trioTables = (() => {
   const label = (element, text) => { element.setAttribute("aria-label", text); return element; };
   const note = text => node("small", text);
   const mark = (text, tone) => node("span", text, "tag " + tone);
+  function endText(e, subject = "This round") {
+    if (Array.isArray(e)) e = {about:e[0], slow:e[1], over:e[1] * 1000 < Date.now() + 90000};
+    const [a, b] = e.late || [e.about, e.slow];
+    if (e.over && !e.late || a && !b && a * 1000 < Date.now()) return subject + " is taking longer than expected.";
+    if (!a) return e.none || "No end time yet.";
+    const clock = t => time(Math.ceil(t / 300) * 300);
+    const first = clock(a), last = clock(b || a);
+    return subject + (e.over ? " ends later than expected, now at about " : " ends at about ") +
+      first + (first === last ? "" : " to " + last) + ".";
+  }
 
   // Leave identical rows in place. If a count changes, keep the folds and focus.
   function render(box, data, build) {
@@ -72,11 +82,13 @@ const trioTables = (() => {
     if (r.beside || ["round running","clean-up running","clean-up stopping"].includes(r.next)) return ["Working now", "working", 2];
     if (r.next === "starts by itself") return ["Starts by itself", "auto", 3];
     if (r.next === "waits for the person") return ["Waits for you", "waiting", 4];
+    if (r.resting) return ["Resting", "idle", 5];
     if (r.next === "planned") return ["Planned", "idle", 5];
     return ["Nothing planned", "idle", 5];
   };
   const capital = text => text.replace(/(^|\.\s+)(\p{Ll})/gu, (_, gap, letter) => gap + letter.toUpperCase());
   function studies(box, data, open, send) {
+    const replies = box.replies ||= new Map();
     render(box, [data.studies, data.warnings], () => {
       const rows = [...data.studies], rank = r => r.main ? 0 : state(r)[2];
       rows.sort((a,b) => rank(a) - rank(b));
@@ -103,11 +115,18 @@ const trioTables = (() => {
         const answer = r.answer !== "none" && node("strong", capital(r.answer) + (/[.!?]$/.test(r.answer) ? " " : ". "));
         const sentence = node("span", capital(r.sentence));
         if (r.source) sentence.title = r.source;
+        // Keep drafts across changes to the other rows, just as in Needs you.
+        let local = replies.get(r.id);
+        if (r.local_questions?.length || local) {
+          if (!local) replies.set(r.id, local = node("div", null, "decisions"));
+          questions(local, (r.local_questions || []).map(q => ({...q, id:r.id, name:r.name})), send);
+        }
         return [
           [node("b", r.name), r.main && mark("main", "priority"), question,
            r.auto_tests && !r.ended && note("Automatic tests can run without asking you.")],
-          [answer, sentence, sources[r.basis] && note(sources[r.basis]), r.check && note(r.check)],
-          [r.ended ? note(detail) : mark(title, tone), !r.ended && note(detail), start, ...(r.tests || []).map(note)], [b]
+          [answer, sentence, /^can't tell\b/i.test(r.answer) && note("The evidence leaves the question open."),
+           sources[r.basis] && note(sources[r.basis]), r.check && note(r.check)],
+          [r.ended ? note(detail) : mark(title, tone), !r.ended && note(detail), start, ...(r.tests || []).map(note), local], [b]
         ];
       }), "studyTable");
       const out = data.warnings.map(x => node("p", x, "bad"));
@@ -142,7 +161,9 @@ const trioTables = (() => {
         block.append(node("b", x.name), " · ", x.what);
         if (x.state === "running") {
           const end = x.until ? (x.capped ? "time limit " : "until about ") + time(x.until) : "end not known";
-          lines.push((x.from ? "Since " + time(x.from) : "Start not recorded") + ", " + end);
+          const since = x.from ? "Since " + time(x.from) : "Start not recorded";
+          lines.push(since + (x.round_end ? ". " + endText(x.round_end) : x.clean_end ?
+            ". " + endText(x.clean_end, "This clean-up") : ", " + end));
           if (x.progress && x.progress.total > 0 && Number.isFinite(x.progress.done) && x.progress.done >= 0 && x.progress.done <= x.progress.total) {
             const p = x.progress, bar = label(node("progress"), x.what + " · " + x.name);
             const amount = p.timed ? p.done + "% of " + (x.capped ? "time limit" : "estimated time") + " used"
@@ -150,7 +171,7 @@ const trioTables = (() => {
             bar.max = p.total; bar.value = p.done;
             bar.setAttribute("aria-valuetext", amount);
             block.append(bar);
-            lines.push(amount);
+            if (!x.round_end || p.unit !== "steps") lines.push(amount);
           }
         } else if (["done","failed","stopped"].includes(x.state)) {
           lines.push(x.state + (x.until ? " · " + time(x.until) : ""));
@@ -198,6 +219,7 @@ const trioTables = (() => {
         item = fold(key, name + " · " + q.text);
         item.dataset.key = key; item.open = !q.later;
         const form = node("form"), input = label(node("textarea"), name + " · " + q.text);
+        input.dataset.focus = key + "/answer";
         input.value = drafts.get(key) || "";
         input.required = true; input.maxLength = 2000; input.rows = 2;
         const save = label(node("button", "Save answer", q.local ? "" : "main"), "Save answer for " + name + " · " + q.text);
@@ -230,5 +252,5 @@ const trioTables = (() => {
     }
     box.hidden = !rows.length;
   }
-  return {studies, queue, questions, time};
+  return {studies, queue, questions, time, endText};
 })();
