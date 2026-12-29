@@ -57,15 +57,15 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <header>
 <svg class="brand" width="34" height="32" viewBox="0 0 34 32" aria-hidden="true"><circle cx="17" cy="11" r="9" fill="#f47230"/><circle cx="11" cy="21" r="9" fill="#00b894"/><circle cx="23" cy="21" r="9" fill="#257de0"/></svg>
 {{SWITCHER}}
-<a id="rings" href="/" title="What you have left" hidden></a><span id="status" class="small">Your plans, this PC and optional paid tools</span><button id="new" class="primary">New film</button>
+<a id="rings" href="/" title="What you have left" hidden></a><span id="status" class="small">Your plans, this PC and optional paid tools</span><button id="new" class="primary" title="Opens a blank film here. Starts no AI or graphics card.">New film here</button>
 </header>
 <div id="active" class="bar spread" hidden><div class="grow"><span id="activity" role="status"></span><progress id="howfar" max="1" hidden aria-label="How much of it is done"></progress></div><button class="stop" id="stop">Stop round</button></div>
 <div id="message" class="bar" role="status" hidden></div>
 <input id="projectFile" type="file" accept=".json,application/json" hidden>
-<section id="shelf" class="stack" hidden><div class="spread"><h1>Projects</h1><div class="actions"><button class="import">Import film</button><button id="loose">New film</button><button id="newProject" class="primary">New project</button></div></div>
+<section id="shelf" class="stack" hidden><div class="spread"><h1>Projects</h1><div class="actions"><button class="import" title="Adds a copy of an exported film plan here. Keeps existing films. No AI or graphics card starts.">Import exported film</button><button id="loose">New film without a project</button><button id="newProject" class="primary">New project</button></div></div><small>New opens a blank film. Import copies a saved plan and notes into Other films. Original files stay. Neither uses AIs or the graphics card.</small>
 <div id="cards" class="cards"></div></section>
 <section id="inside" class="stack" hidden><button id="back" class="quiet way">← All projects</button>
-<div class="spread"><h1 id="pname"></h1><div class="actions"><button id="rename">Rename</button><button class="import">Import film</button><button id="newHere" class="primary">New film</button></div></div>
+<div class="spread"><h1 id="pname"></h1><div class="actions"><button id="rename">Rename</button><button class="import" title="Adds a copy of an exported film plan here. Keeps existing films. No AI or graphics card starts.">Import exported film</button><button id="newHere" class="primary" title="Opens a blank film in this project. No AI or graphics card starts.">New film here</button></div></div><small>New opens a blank film here. Import adds a copy of the plan and notes here. Original files stay. Neither uses AIs or the graphics card.</small>
 <div id="pfilms" class="cards"></div>
 <details id="samebox" class="card"><summary>The same in every film<small id="sameshort"></small></summary><div class="stack"><p class="small">New films in this project start with this. The AIs get it when they plan a film here, and keep to it. Films that you have already stay as they are.</p>
 <label>Look, characters and voices<textarea id="same-about" rows="4" maxlength="6000" placeholder="For example: paper cut-outs, warm light. Mara, 40, a calm voice."></textarea></label>
@@ -73,7 +73,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <label>Audience<input id="same-audience" maxlength="400"></label>
 <div class="grid"><label>Format<select id="same-format"><option value="">Not fixed</option><option>9:16</option><option>16:9</option><option>1:1</option></select></label><label>Languages<input id="same-languages" maxlength="120"></label></div>
 <div class="row"><button id="sameSave" class="next" disabled>Save</button><span id="sameSaid" class="small" role="status"></span></div></div></details>
-<div class="row end"><button id="putAway" class="stop quiet">Remove project</button></div></section>
+<div class="row end"><button id="putAway" class="stop quiet">Remove project, keep films</button></div></section>
 <main hidden><aside>
 <button id="up" class="quiet way"></button>
 <div id="films"></div>
@@ -199,7 +199,7 @@ async function request(data=null, query={}) {
 }
 const fail = e => message(e.message || "Unable to complete that action.",true);
 const dialog = $("confirm");
-const clock=t=>new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",hour12:false});
+const clock=t=>new Date(t*1000).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",hour12:false});
 const rounds=xs=>xs.map(x=>x.part.replace("Round","round")+" of "+x.name+(x.end?", about "+clock(x.end):"")).join(" and ");
 function confirmAction(title,detail,action,guard=false,stop=false,traffic=null,who=null,wish=null) {
   if(dialog.open) return Promise.resolve(false);
@@ -213,7 +213,7 @@ function confirmAction(title,detail,action,guard=false,stop=false,traffic=null,w
     $("who").onchange=()=>{const x=who.pick($("who").value);$("confirmTitle").textContent=x.title;$("reason").textContent=x.detail;const no=x.traffic.beside;$("besideno").textContent=no;$("beside").disabled=!!no;if(no)$("waits").checked=true;$("beside").onchange();};}
   $("beside").onchange=$("waits").onchange=()=>{$("yes").textContent=busy.length&&$("waits").checked?"Wait in line":action;};$("beside").onchange();
   $("guard").hidden=!guard; $("included").checked=false;
-  $("yes").disabled=guard; $("included").onchange=()=>{$("yes").disabled=!$("included").checked;};
+  $("yes").disabled=guard||!!wish; $("included").onchange=()=>{$("yes").disabled=!$("included").checked;};
   $("keep").onclick=()=>dialog.close("cancel");
   dialog.returnValue="";
   if(stop) { $("yes").disabled=true; setTimeout(()=>{if(dialog.open && $("yes").className==="stop")$("yes").disabled=false;},1000); }
@@ -333,7 +333,7 @@ function show(x){
 function facts(x,big=true){
   const box=make("div","","made");
   if(x.state==="done"&&big)box.append(show(x));
-  box.append(make("span",[x.name,new Date(x.time*1000).toLocaleString([],{dateStyle:"medium",timeStyle:"short",hour12:false}),
+  box.append(make("span",[x.name,new Date(x.time*1000).toLocaleString("en-GB",{dateStyle:"medium",timeStyle:"short",hour12:false}),
     x.state==="done"?(x.width?x.width+" × "+x.height:x.seconds+" s"):{stopped:"Stopped",failed:"Did not work",unknown:"Outcome unknown"}[x.state],
     x.state==="done"&&x.size>9999?(x.size/1e6).toFixed(1)+" MB":"",x.paid?"counted as "+usd(x.paid):""].filter(Boolean).join(" · "),"small"));
   if(x.why)box.append(make("span",x.why,"small"));
@@ -347,9 +347,9 @@ const making=()=>{const m=state.active?.make;return m&&state.active.id===saved?.
 function drawMedia(){
   shots.forEach((shot,i)=>{for(const kind in kinds){
     const home=$(kind+i),more0=home.querySelector("details"),pick0=home.querySelector("select")?.value;
-    const row=make("div","","row"),list_=mine(shot,kind),still=kind!=="clip"||mine(shot,"picture").some(x=>x.state==="done"),makers=(state.makers||[]).filter(m=>m.makes===kind&&!m.of&&(still||m.runs!=="pc"));  // Wan moves a picture, so without one it is not offered
+    const row=make("div","","row"),list_=mine(shot,kind),still=kind!=="clip"||!!currentTake(shot,"picture"),makers=(state.makers||[]).filter(m=>m.makes===kind&&!m.of&&(still||m.runs!=="pc"));  // Wan moves a picture, so without one it is not offered
     if(!makers.length&&!list_.length){home.replaceChildren();continue;}
-    const last=list_[0],best=list_.find(x=>x.state==="done"),menu=make("select");
+    const last=list_[0],best=currentTake(shot,kind)||list_.find(x=>x.state==="done"),menu=make("select");
     menu.setAttribute("aria-label","Who makes the "+kind+" for shot "+(i+1));
     menu.append(...makers.map(m=>new Option("with "+m.name,m.key)));
     menu.value=pick0||state.choices?.[kind]||makers[0]?.key;if(menu.selectedIndex<0)menu.selectedIndex=0;
@@ -537,7 +537,7 @@ function handBox(shot,site,copied){
     const row=make("div","","row"),open=make("a","Open "+s.name,"primary go"),said=make("span",copied===false?"Not copied yet: press “Copy the direction”.":copied?"The direction is copied. Paste it there.":"","small");said.setAttribute("role","status");
     open.href=s.url;open.target="_blank";open.rel="noopener noreferrer";
     row.append(open,button("Copy the direction",async()=>{try{await navigator.clipboard.writeText(handText(site,i));said.textContent="The direction is copied. Paste it there.";}catch{prompt("Copy this direction",handText(site,i));}}));
-    const pic=i>=0&&mine(shots[i],"picture").find(x=>x.state==="done");
+    const pic=i>=0&&currentTake(shots[i],"picture");
     if(pic)row.append(button("Save its picture",async()=>{try{const a=make("a");a.href=await asset(pic,true);a.download="trio-shot-"+(i+1)+"."+pic.kind;document.body.append(a);a.click();a.remove();said.textContent="The picture is in your downloads as trio-shot-"+(i+1)+". Add it there as the first picture.";}catch(e){fail(e);}}));
     const news=make("div","","handnews stack"),end=make("div","","row");news.setAttribute("aria-live","polite");
     end.append(button("Done",async()=>{try{await request({do:"hand-end"});hand.open=null;delete home.dataset.busy;drawHand();}catch(e){fail(e);}}),button("Another folder",()=>handFolder(site,i)));
@@ -575,7 +575,8 @@ async function dropFile(f,i){
 }
 // Shots with a text and no picture or sound yet. One whose last try ended unknown is left to its own button.
 const from=kind=>({sound:"fx",voice:"voice"})[kind]||"shot";
-const missing=kind=>shots.map((s,i)=>i).filter(i=>shots[i][from(kind)].trim()&&!mine(shots[i],kind).some(x=>x.state==="done")&&mine(shots[i],kind)[0]?.state!=="unknown");
+const currentTake=(shot,kind)=>mine(shot,kind).find(x=>x.state==="done"&&(x.hand||x.text===shot[from(kind)].trim()));
+const missing=kind=>shots.map((s,i)=>i).filter(i=>shots[i][from(kind)].trim()&&!currentTake(shots[i],kind)&&mine(shots[i],kind)[0]?.state!=="unknown");
 const listed=xs=>xs.length<2?xs.join(""):xs.slice(0,-1).join(", ")+" and "+xs[xs.length-1];
 async function order(m,which,all=false){
   if(!m||busy||state.active||!which.length)return;
@@ -588,7 +589,7 @@ async function order(m,which,all=false){
   try{for(const x of makers)traffic[x.key]=x.ai?await request(null,{ready:x.ai}):{working:[],beside:""};}finally{busy=false;controls();}
   if(p!==saved||dirty)return;
   const what=kind==="picture"?"the film’s title, its brief and what the shot shows":"what the shot shows and its sound effects";
-  const unsure=all?shots.map((s,i)=>i).filter(i=>mine(shots[i],kind)[0]?.state==="unknown"&&!mine(shots[i],kind).some(x=>x.state==="done")):[];
+  const unsure=all?shots.map((s,i)=>i).filter(i=>mine(shots[i],kind)[0]?.state==="unknown"&&!currentTake(shots[i],kind)):[];
   const ask=k=>{
     const x=makers.find(y=>y.key===k);if(all)m=x;
     if(x.runs==="pc")return {traffic:traffic[k],title:"Make "+(all?which.length+" "+kind+(which.length>1?"s":""):one+" for shot "+(which[0]+1))+" with "+x.name+"?",
@@ -623,7 +624,9 @@ async function draftFilm(){
     try{
       const [a,b]=await Promise.all([ask($("lang").value,true),ask($("lang").value,false)]);if(n!==seen)return;
       $("movesTime").textContent=span(a.range)[0].toUpperCase()+span(a.range).slice(1);$("stillsTime").textContent=span(b.range)[0].toUpperCase()+span(b.range).slice(1);
-      const d=$("moves").checked?a:b,words={picture:"picture",clip:"clip",voice:"voice",music:"piece of music"},list=Object.entries(words).filter(([k])=>d.make[k]).map(([k,w])=>k==="music"?"music":many(d.make[k],w));
+      const d=$("moves").checked?a:b;
+      if(!d.join){$("reason").textContent="FFmpeg is missing. This PC cannot join the film. Nothing will start.";return;}
+      const words={picture:"picture",clip:"clip",voice:"voice",music:"piece of music"},list=Object.entries(words).filter(([k])=>d.make[k]).map(([k,w])=>k==="music"?"music":many(d.make[k],w));
       $("reason").textContent=(list.length?"Your PC makes "+listed(list)+", then joins":"Everything is made already. Your PC joins")+" the film with subtitles. It takes "+span(d.range)+" and uses no plan. "+
         "Pictures, voices and sounds that fit their text are kept. Experiments go first, so the film may wait for them."+(d.missing.length?" Not found on this PC: "+listed(d.missing)+". The draft goes without them.":"");
       $("yes").disabled=false;
@@ -663,7 +666,7 @@ function list(){
   const mine=inProject(here);if(!mine.length)$("films").append(make("p","Your saved films will appear here.","small"));
   for(const f of mine){
     const b=button(f.title,()=>openFilm(f.id).catch(fail),"");
-    b.append(make("small",f.format+"  ·  "+f.seconds+" s"));
+    b.append(make("small",f.format+"  ·  "+f.seconds+" s · "+f.state));
     if(saved?.id===f.id)b.setAttribute("aria-current","true");$("films").append(b);
   }
 }
@@ -688,7 +691,7 @@ function shelf(){
     if(!box.children.length)box.append(make("p","Make a project for films that belong together, or start with a single film.","muted"));
   }else{
     const films=inProject(here);$("pname").textContent=p?.name||"Other films";$("rename").hidden=$("putAway").hidden=$("samebox").hidden=!here;
-    box.replaceChildren(...(films.length>9&&!wide.has(here)?films.slice(0,6):films).map(f=>card(f.title,[f.format+"  ·  "+f.seconds+" s","Changed "+day(f.updated)],()=>openFilm(f.id).catch(fail),[doingNow([f]),f.plans?"New plans to compare":""])));
+    box.replaceChildren(...(films.length>9&&!wide.has(here)?films.slice(0,6):films).map(f=>card(f.title,[f.format+"  ·  "+f.seconds+" s","Changed "+day(f.updated)],()=>openFilm(f.id).catch(fail),[doingNow([f]),f.state])));
     if(films.length>9){const b=button(wide.has(here)?"Show only 6":"Show all "+films.length+" films",()=>{wide.has(here)?wide.delete(here):wide.add(here);lastShelf="";shelf();},"allfilms");wide.has(here)?box.prepend(b):box.append(b);}
     if(!films.length)box.append(make("p","No film here yet.","muted"));
     if(p&&here&&sameOf!==here){sameOf=here;sameBase=p.same;for(const k of SAMES)$("same-"+k).value=p.same[k];$("sameSave").disabled=true;$("sameSaid").textContent="";$("samebox").open=false;}
@@ -740,7 +743,7 @@ $("sameSave").onclick=async()=>{
 };
 $("putAway").onclick=async()=>{
   if(!await canLeave())return;
-  const p=project(here);if(!await confirmAction("Remove the project “"+p.name+"”?",(p.films?"No film is deleted. "+(p.films===1?"Its film moves":"Its "+p.films+" films move")+" to “Other films”. ":"It has no films. ")+"What you wrote under “The same in every film” moves to the folder studio-trash.","Remove project",false,true))return;
+  const p=project(here);if(!await confirmAction("Remove the project “"+p.name+"”?",(p.films?"No film is deleted. "+(p.films===1?"Its film moves":"Its "+p.films+" films move")+" to “Other films”. ":"It has no films. ")+"Trio keeps a copy of the shared settings. Other projects stay as they are. No AI or graphics card work starts.","Remove project",false,true))return;
   try{await request({do:"project-away",id:p.id});$("sameSave").disabled=true;await refresh();await openShelf();}catch(e){fail(e);}
 };
 $("back").onclick=()=>openShelf();$("up").onclick=()=>openProject(here);
@@ -759,7 +762,7 @@ async function refresh(){
     if(d.active.why&&d.active.step!=="Stopping"){$("activity").textContent=d.active.title+" · Waits. "+d.active.why.why+(d.active.why.end?", until about "+clock(d.active.why.end):"")+".";$("stop").textContent="Stop waiting";}
     else {const b=d.active.step==="Stopping"?null:d.active.bar;$("activity").textContent=d.active.title+" · "+(w?"Waiting for "+(rounds(d.active.for)||"the research round to end"):b?"Step "+b.step+" of "+b.of+": "+d.active.step[0].toLowerCase()+d.active.step.slice(1)+". Ready at about "+clock(b.end)+".":d.active.step);}
     if(d.active.paid)$("activity").textContent+=" · Paid Google order";
-    $("howfar").hidden=!d.active.bar;if(d.active.bar)$("howfar").value=d.active.bar.done;if(!d.active.why)$("stop").textContent=w?"Stop waiting":d.active.make||d.active.draft?"Stop":"Stop round";}
+    $("howfar").hidden=!d.active.bar;if(d.active.bar)$("howfar").value=d.active.bar.done;if(!d.active.why)$("stop").textContent=w?"Stop waiting":d.active.make?"Stop making "+d.active.make.makes+(d.active.make.orders.length===1?"":"s"):d.active.draft?"Stop draft":"Stop planning";}
   for(const k in names){const m=$("model-"+k);if(m)m.textContent=d.models[k];}
   const doing=JSON.stringify([d.active?.round,d.active?.now,d.active?.waiting]);
   if(d.active?.draft&&saved?.id===d.active.id&&doing!==lastDoing)await loadMedia();
@@ -771,7 +774,10 @@ async function refresh(){
     else if(ys.length)message(ok+" of "+ys.length+" "+x.makes+"s are ready in the shot list."+(ok<ys.length?" The shots say what happened to the others.":""),ok<ys.length&&!ys.some(y=>y.state==="stopped"),true);
   }else if(lastActive && !d.active && saved?.id===lastActive && !planner?.wasRunning){
     if(current==="pitches")await showRounds();
-    else if(!d.problem)message("The round has finished. Open Pitches for the result.");
+    else if(!d.problem){
+      const f=d.films.find(x=>x.id===lastActive);
+      message(f?.state?.startsWith("Planning stopped")?"Planning stopped.":f?.plans?"New plans are ready in Pitches.":"Planning ended. Open Pitches for details.");
+    }
   }
   if(lastMake&&d.active?.make&&d.active.make.at!==lastMake.at&&saved?.id===d.active.id)await loadMedia();
   lastActive=d.active?.id||"";lastMake=d.active?.make||null;lastDraft=d.active?.draft?d.active.round:"";lastDoing=doing;
@@ -790,8 +796,8 @@ async function openFilm(id){
 }
 $("new").onclick=()=>openFilm(null).catch(fail);
 $("delete").onclick=async()=>{
-  const p=saved;if(!p||busy||!await confirmAction("Delete “"+p.title+"”?","The film and its pitches leave the list. Their files are not erased: they move to the folder studio-trash.","Delete film",false,true))return;
-  try{const d=await request({do:"delete",id:p.id,version:p.version});const h=here;dirty=false;await refresh();await openProject(h);message("Deleted. The files are in "+d.trash+".");}catch(e){fail(e);}
+  const p=saved;if(!p||busy||!await confirmAction("Delete “"+p.title+"”?","The film and its pitches leave the list. Trio keeps a copy of their files.","Delete film",false,true))return;
+  try{const d=await request({do:"delete",id:p.id,version:p.version});const h=here;dirty=false;await refresh();await openProject(h);message("Removed from the list. Trio kept the files.");}catch(e){fail(e);}
 };
 $("example").onclick=async()=>{if(await canLeave())setFilm(example(),true);};
 async function save(){
@@ -843,11 +849,11 @@ async function showRounds(selected=""){
   const r=await request(null,{id:p.id,round:menu.value});
   if(n!==roundNo||p!==saved)return;
   const status={reviewed:"Peer review complete",partial:"Partial review",incomplete:"Incomplete round",stopped:"Stopped"};
-  box.append(make("p",(status[r.status]||r.status)+" · "+new Date(r.time*1000).toLocaleString()+" · Film version "+r.version,"small"));
+  box.append(make("p",(status[r.status]||r.status)+" · "+new Date(r.time*1000).toLocaleString("en-GB",{dateStyle:"medium",timeStyle:"short",hour12:false})+" · Film version "+r.version,"small"));
   if(r.version!==p.version || dirty)box.append(make("p","This round is from an earlier edit. Check it against your current brief.","small"));
   for(const [a,why] of Object.entries(r.left_out||{}))box.append(make("p",names[a]+" was left out. "+why,"small"));
-  for(const err of r.errors)box.append(make("p",err,"error"));
-  const pitches=Object.entries(r.pitches);
+  for(const err of r.errors||[])box.append(make("p",err,"error"));
+  const pitches=Object.entries(r.pitches||{});if(!pitches.length)box.append(make("p","No plans were saved for this round."));
   const mean=v=>{const a=Object.values(v.reviews);return a.length?a.reduce((s,x)=>s+x.score,0)/a.length:-1;};
   for(const [author,v] of pitches.sort((a,b)=>mean(b[1])-mean(a[1]))){
     const c=make("article","","panel"),top=make("div","","spread");

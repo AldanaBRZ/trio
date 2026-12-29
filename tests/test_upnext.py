@@ -173,7 +173,7 @@ class Shown(unittest.TestCase):
                 mock.patch.object(trio.Study, "approval", lambda s, j, r=None: {"request": "seen", "record": {}, "asked": {}, "most": 5}), \
                 mock.patch.object(trio.CardStudy, "roles", lambda s, *a, **k: {"r1-rain": {"name": "Does it rain?", "kind": "", "state": "waiting", "step": 0, "role": "main", "first": False, "small": False}}):
             before = self.card()
-            self.assertEqual((before["now"], [n["go"] for n in before["needs"]]), ("Next step waits for you", ["Experiments"]))
+            self.assertEqual((before["now"], [n["go"] for n in before["needs"]]), ("A test is ready to consider when you return", ["Experiments"]))
             upnext.add(trio, trio.Study(self.dir), "r1-rain", "seen")
             after = self.card()
             with mock.patch.object(upnext, "places", side_effect=KeyError("odd")), mock.patch.object(self.page, "odd"):

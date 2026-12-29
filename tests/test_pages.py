@@ -161,11 +161,49 @@ if(calls[1].answer!=="one" || replying)throw Error("Sent to the wrong question")
             self.assertFalse(q["answered"])
         self.assertRaises(ValueError, page.do, {"do": "say", "to": "all", "text": "Large", "answer": "old"})
 
+    def test_scout_switch_on_closed_card(self):
+        self.assertIn('id="tileWeekly"', part(PAGE, '<div id="tscout"', 'id="tlibrary"'))
+        js("""
+const boxes={}, $=id=>boxes[id]??={}, lastScout={on:false,day:3}, calls=[], act=async q=>{calls.push(q);return false};
+""" + part(PAGE, '$("tileWeekly").onchange', '$("looknow").onclick') + """
+$("scoutday").value="3";$("tileWeekly").checked=true;
+await $("tileWeekly").onchange({target:$("tileWeekly")});
+if(calls.length!==1 || !calls[0].on || calls[0].day!==3 || calls[0].do!=="scout" ||
+   $("tileWeekly").checked || $("scouton").checked)throw Error("Wrong switch or failed to restore");
+""")
+
+    def test_short_study_headings(self):
+        js(part(PAGE, "function summaryText(", "function attempt(") + """
+if(summaryText("**Check** [count](https://invalid.test) in results/run/answer.json")!=="Check count in a study file")
+  throw Error("Raw heading");
+""")
+        self.assertIn('k.name = "map-claim"', PAGE)
+        self.assertIn('c.name = "round-summary"', PAGE)
+        self.assertIn('#map .side{display:contents}#map .q{order:-1}', PAGE)
+        self.assertIn("Trio removes some common private details. Check the file", PAGE)
+        self.assertNotIn("Your name, folders, addresses and keys are not in it", PAGE)
+        for page in [STUDIO, HOME, PAGE]:
+            self.assertNotRegex(page, r'new Date\([^;\n]*?\.toLocale(?:Date|Time)?String\("en-US"')
+        self.assertIn("Work beside the rounds", PAGE)
+
+    def test_current_picture_for_batch(self):
+        js("""
+const shots=[{id:"s",shot:"new"}], media=[{shot:"s",makes:"picture",text:"old",state:"done"}];
+""" + part(STUDIO, "const mine=(shot,kind)", "function drawMedia(") + part(
+            STUDIO, "const from=kind", "const listed=") + """
+if(missing("picture").length!==1)throw Error("Old text");
+media[0].hand=true;
+if(missing("picture").length!==0)throw Error("Hand-made picture");
+media[0].hand=false;media[0].text="new";
+if(missing("picture").length!==0)throw Error("New text");
+""")
+
     def test_settings_in_header(self):  # 27
         self.assertNotIn("#settings>div{max-width:calc(100vw", (ROOT / "themes.css").read_text())
         self.assertRegex(PAGE, r"header\{[^}]*position:relative")
         self.assertNotIn("#settings{position:relative}", PAGE)
-        self.assertRegex(PAGE, r"#settings>div\{[^}]*right:0;[^}]*max-width:100%")
+        self.assertRegex(PAGE, r"#settings>div\{[^}]*position:static;[^}]*max-width:100%")
+        self.assertIn("#sayopen,#sayopen.tiny{position:static", PAGE)
 
     def test_last_reading_beside_warning(self):
         js(RESERVE + part(HOME, "function plan(x)", "function needButton(") + """
@@ -193,7 +231,7 @@ for(const rows of [allLimits(a,failed),quick(failed)]) {
         js(part(PAGE, "const usableLimits =", "// everything that is known") + """
 const boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.kids=kids;}},
  put=(id,t)=>$(id).text=t, el=(tag,text,cls,...kids)=>({tag,text,kids,dataset:{}}),
- NAMES={gpt:"GPT",claude:"Claude"}, who=a=>NAMES[a], showParts=()=>{}, nightRows=()=>{}, nightFaults=()=>{},
+ document={querySelectorAll:()=>[]}, NAMES={gpt:"GPT",claude:"Claude"}, who=a=>NAMES[a], showParts=()=>{}, nightRows=()=>{}, nightFaults=()=>{},
  local=String, hm=String, nightOf=()=>({n:{}}), changed=(id,x)=>{
    const key=JSON.stringify(x);if(key===seen)return false;seen=key;return true;
  };
@@ -498,6 +536,28 @@ if (result.kids[1].text !== "Three grew." || result.kids[2].text !== "One tray m
 if (evidenceMark({name:"Trial",first:"First look",there:true,lost:[]}).text.includes("✓")) throw Error("early tick");
 """)
 
+    def test_copy_review_before_local_download(self):
+        js("""
+const all=[], stored=[], URL={createObjectURL:b=>stored.push(b),revokeObjectURL(){}},
+ Blob=class {constructor(parts){this.text=parts.join("")}}, setTimeout=()=>{},
+ document={body:{append(){}},createElement(tag){
+   const e={tag,kids:[],value:"",append(...xs){this.kids.push(...xs)},showModal(){},close(){},click(){},focus(){},
+     replaceChildren(x){this.firstChild=x},querySelectorAll(){return []},
+     get outerHTML(){return JSON.stringify(this.kids.map(x=>x.textContent))},set innerHTML(x){throw Error("HTML")}};
+   all.push(e);return e;}};
+""" + part(PAGE, "const el =", "const svg =") + part(PAGE, "function copyArticle(", "// all studies on one page") + """
+reviewCopy({question:"Which [item]?",answer:"One [ITEM].",status:"Finished",read:true,
+ bars:[{label:"Count",count:1,of:2}],charts:[],limits:["Early"]});
+const save=all.find(e=>e.textContent==="Save on this PC"), [hide,ok]=all.filter(e=>e.tag==="input");
+save.onclick(); if(stored.length || !save.disabled)throw Error("Skipped review");
+ok.checked=true;ok.onchange();hide.value="[item]";hide.oninput();
+if(ok.checked || !save.disabled)throw Error("Kept consent");
+ok.checked=true;ok.onchange();save.onclick();
+const file=stored[0].text;
+if(/\\[item\\]|<script|https?:/i.test(file) || !file.includes("Read by AIs") || !file.includes("Early") ||
+ !file.includes("1 of 2") || !file.includes("default-src 'none'")) throw Error(file);
+""")
+
     def test_result_table_numbers_have_no_badge(self):
         self.assertIn(".tablebox .num{", PAGE)
         self.assertNotIn(".num{display:grid", PAGE)
@@ -517,6 +577,30 @@ if (evidenceMark({name:"Trial",first:"First look",there:true,lost:[]}).text.incl
             self.assertTrue(need["approval"])
         self.assertIn("d.auto_tests", part(PAGE, "function runNote(", '$("rounds").oninput'))
         self.assertIn("autoNote(s)", part(PAGE, "function nightRows(", "function nightFaults("))
+
+    def test_shares_wait_for_save(self):
+        self.study("First")
+        self.study("Second")
+        a, b = self.h.listed()
+        q = dict(do="work", how="turns", shares=True, portions={a["id"]: 70, b["id"]: 30}, on=False)
+        before = trio.plan(own=True)["shares"]
+        self.assertRaises(ValueError, self.h.set_work, q | {"many": 0})
+        self.assertEqual(trio.plan(own=True)["shares"], before)
+        self.h.set_work(q)
+        self.assertEqual(trio.plan(own=True)["shares"], {a["path"]: 70, b["path"]: 30})
+        self.start.assert_not_called()
+        self.assertNotIn('act({do: "plan"', part(PAGE, "function howCard(", "function tidyCard("))
+        js("""
+const boxes={}, $=id=>boxes[id]??={}, same={}, look=()=>{}, calls=[], act=async q=>calls.push(q);
+let changing=true, draft={how:"turns",shares:true,portions:{a:70,b:30}};
+const next={...draft}; $("howgo").value="save";
+""" + part(PAGE, '$("howform").onsubmit', "// what was fixed") + """
+$("howback").onclick();
+if(draft || calls.length) throw Error("Cancel kept the change");
+draft=next;
+await $("howform").onsubmit({preventDefault(){}});
+if(calls.length!==1 || calls[0].on || calls[0].portions.a!==70) throw Error("Save lost the change");
+""")
 
     def test_zero_share_means_last_in_line(self):
         a, b = self.study(), self.study("Wind")
@@ -593,7 +677,7 @@ if (evidenceMark({name:"Trial",first:"First look",there:true,lost:[]}).text.incl
         self.assertEqual(d["story"]["next"], "")
         k = d["research"]["known"]
         self.assertEqual((k["answer"], k["missing"], k["decide"]), ("", "", []))
-        self.assertEqual([x["status"] for x in d["research"]["stages"]], ["done", "not run", "not run"])
+        self.assertEqual([x["status"] for x in d["research"]["stages"]], ["done", "unfinished", "not run"])
         with mock.patch.object(sys, "argv", ["trio.py", "status", str(s.dir)]), mock.patch("builtins.print") as out:
             trio.main()
             out.assert_any_call(d["ending"]["text"])
@@ -959,7 +1043,7 @@ if(!headline({tables,needs:[]}).includes("Count (planned for later)"))throw Erro
         self.assertIn("next round reads its result", line)
         self.assertNotIn("Allow new rounds", line)
         s.pause()
-        self.assertIn("once you allow new rounds", known()["missing"])
+        self.assertIn("start a round if automatic rounds are off", known()["missing"])
         s.end("Enough")
         self.assertTrue(trio.read_json(s.meta / "ended.json")["full"])
         self.assertEqual(p.look(-1)["ending"]["status"], "Ended without a clear answer")
@@ -997,7 +1081,7 @@ if(!headline({tables,needs:[]}).includes("Count (planned for later)"))throw Erro
         self.record(s, 1, summary={"experiments": [dict(script="a.sh", asks="Is it wet?")]})
         s.state.update(round=1, jobs=[dict(id="r1-a", script="a.sh", status="waiting", commit="made-up")])
         s.save()
-        says("Next step waits for you")
+        says("A test is ready to consider when you return")
         jobs = s.meta / "jobs"
         jobs.mkdir()
         with open(jobs / "r1-a.lock", "w") as lock:
@@ -1014,7 +1098,7 @@ if(!headline({tables,needs:[]}).includes("Count (planned for later)"))throw Erro
         for field in ("endlearned", "endreopen", "endnote"):
             self.assertIn(f'id="{field}" maxlength="200"', PAGE)
         js("""
-const study="a", boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.kids=kids;}},
+const study="a", md=t=>el("p",t), fold=()=>el("details"), summaryText=String, boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.kids=kids;}},
  put=(id,t)=>$(id).textContent=t, changed=()=>true,
  document={createElement:tag=>({tag,dataset:{},append(...kids){this.kids=kids;}})};
 let sent; const act=async q=>{sent=q;return true};
@@ -1052,7 +1136,7 @@ const boxes={}, $=id=>boxes[id], put=(k,t)=>$(k).textContent=t, study="a",
    remove(){delete boxes[this.id];},set innerHTML(x){throw Error("HTML");}})};
 let sent, mine, asked=0, yes=false;
 const ask=async (title,words)=>{asked++; if(title!==s.name+" goes first from now on."||
- words.join()!=="This keeps the current settings for automatic rounds.")throw Error(title);return yes;},
+ words.join()!=="Running work continues. This keeps the current settings for automatic rounds.")throw Error(title);return yes;},
  act=async q=>sent=q;
 """ + part(PAGE, "const el =", "const svg =") + part(PAGE, "const same =", "// a sheet")
            + part(PAGE, "function endLinesOf(", "function studyState(")
@@ -1090,7 +1174,7 @@ if(sent.on!==false||sent.main!=="a"||sent.order)throw Error("Did more than save"
         studies = [dict(id=i, name=i, paused=True, queued=False, needs=[]) for i in w["line"]]
         self.assertIn("No new rounds start until you press Allow new rounds", front.idle(studies, w))
         studies[1].update(paused=False, limit="Waits for GPT's limit.")
-        self.assertIn("goes on", front.idle(studies, w))
+        self.assertEqual(front.idle(studies, w), "Waits for GPT's limit.")
         studies[1].update(limit="", ready=False, can_work=False)
         self.assertIn("brief", front.idle(studies, w))
         self.assertIn("Allow new rounds", front.idle(studies, w | dict(how="one", main="a", others=False)))

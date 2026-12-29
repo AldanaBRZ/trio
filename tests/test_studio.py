@@ -51,6 +51,27 @@ class StudioTest(unittest.TestCase):
         self.p = self.service.do({"do": "create", "film": film()})["film"]
         self.ident = self.p["id"]
 
+    def test_film_status_and_missing_joiner(self):
+        s, folder = self.service, self.service.folder(self.ident)
+        self.p["cut"]["shots"][0]["id"] = "1" * 16
+        studio.write(folder / "film.json", self.p)
+        studio.write(folder / "round-1.json", {"status": "stopped", "pitches": {}})
+        take = dict(id="1", time=1, shot="1" * 16, makes="picture", state="done", text="old")
+        s.note(self.ident, take)
+        card, = s.get({})["films"]
+        self.assertFalse(card["plans"])
+        self.assertIn("Planning stopped", card["state"])
+        self.assertIn("0 of 1 picture", card["state"])
+        self.assertFalse(s.front()["film"]["pictures"])
+        s.note(self.ident, take | {"id": "2", "hand": True})
+        self.assertIn("1 of 1 picture", s.get({})["films"][0]["state"])
+        with patch.object(studio.shutil, "which", return_value=None):
+            self.assertFalse(s.look(self.p, {})["join"])
+            with self.assertRaisesRegex(ValueError, "FFmpeg"):
+                s.do(dict(do="draft", id=self.ident, version=1))
+        self.assertFalse(s.busy())
+        self.assertFalse(self.calls)
+
     def test_home_includes_each_finish_and_stopped_plan(self):
         for i in range(13):
             self.service.do({"do": "create", "film": film(f"Film {i}")})
@@ -1030,6 +1051,7 @@ note("closed " + script)
             def fds(self): return ()
             def leave(self): test.left = True
         self.s.card, self.s.places = Card, lambda: self.where
+        self.enterContext(patch.object(studio, "can_join", return_value=True))
         p = patch("draft.join", self.join); p.start(); self.addCleanup(p.stop)
         self.joined = []
 

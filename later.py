@@ -1,5 +1,6 @@
 """GPT prepares one repair per commit. Only an independent check can move the study on."""
 import re
+import subprocess
 import temporary
 import time
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import clean
 
 BRANCH = "refs/heads/repairs-to-check"
-STALE = "The repair no longer fits the study. The files have changed."
+STALE = "written for an older state"
 BUSY = "Another study is preparing or checking repairs. Try again when it finishes."
 
 
@@ -91,16 +92,63 @@ def leave(data, i, why, failed=False):
     data.setdefault("tried", {})[i] = data.setdefault("left_by_gpt", {})[i] = " ".join(str(why).split())[:300]
     if failed:
         data["tries"][i] = clean.TRIES
+    for run in data["runs"]:
+        run.get("waiting", {}).pop(i, None)
+
+
+def archive(s, i, ref):
+    """Keep earlier versions too if the same fault has to move more than once."""
+    name = "refs/trio-old-repairs/" + i
+    old = s.git("for-each-ref", "--format=%(objectname)", name).strip()
+    if old != ref:
+        if old:
+            s.git("update-ref", name + "-" + old, old)
+        s.git("update-ref", name, ref, old)
 
 
 def rebuild(s, data, parent):
     """After a check, keep exactly the repairs still waiting, in their original order."""
     for i, x in list(data["pending"].items()):
         if x.get("ref"):
-            if ref := fit(s, x["ref"], parent):
+            ref = fit(s, x["ref"], parent)
+            if ref != x["ref"]:
+                archive(s, i, x["ref"])
+            if ref:
                 parent = x["ref"] = ref
             else:
                 leave(data, i, STALE)
+
+
+def refresh(T, s):
+    """Under the study lock. Finish any interrupted move before starting a new one."""
+    if job := T.read_json(s.meta / "clean-merge.json"):
+        finish(T, s, job)
+    data = clean.read(s.meta, strict=True)
+    pending = data.setdefault("pending", {})
+    if not pending and not data.get("branch"):
+        return data
+    if s.git("branch", "--show-current").strip() == "repairs-to-check":
+        raise clean.Cut("Switch back to the study before moving repairs.")
+    branch(s, data)
+    head = s.head()
+    for f in waiting(s, data):
+        if f["state"] == "fixed":
+            i = f["id"]
+            if ref := pending.pop(i).get("ref"):
+                archive(s, i, ref)
+    rebuild(s, data, head)
+    if s.head() != head:
+        raise clean.Cut("The study changed while moving repairs.")
+    save(T, s, data)
+    return data
+
+
+def after_round(T, s):
+    """A damaged or hand-edited repair branch must not undo the round itself."""
+    try:
+        refresh(T, s)
+    except (clean.Cut, OSError, ValueError, subprocess.CalledProcessError) as e:
+        T.say(f"The round was saved. Trio could not move the waiting repairs. {e}")
 
 
 def start(T, s, step, rows, checker=None, again=False, paid=False):
@@ -192,6 +240,7 @@ def repair(T, s, data, batch, parent, keep, done):
     again = "retry" in old
     base = fit(s, old["ref"], parent) if old.get("ref") else parent
     if not base:
+        archive(s, i, old["ref"])
         return leave(data, i, STALE)
     start(T, s, "repair", batch, again=again)
     more = {"audits__json": {"auditor 1": old["retry"]}, "summary__json": old.get("out", {})} if again else {}
@@ -260,6 +309,7 @@ def check(T, s, data, run, p, rows, checker, keep, done, paid=False):
                 continue
             new = fit(s, x["ref"], ref)
             if not new or protected(T, files := changed(s, ref, new), keep):
+                archive(s, i, x["ref"])
                 leave(data, i, STALE if not new else "This repair would change a file that has to stay as it is.")
                 continue
             if used.intersection(files):
@@ -379,24 +429,16 @@ def go(T, s, night, small, kept, requested):
         try:
             if s.git("branch", "--show-current").strip() == "repairs-to-check":
                 return unavailable("The study is using the copy being repaired. Switch back to the study before checking.")
-            if job := T.read_json(s.meta / "clean-merge.json"):
-                finish(T, s, job)
-            data = clean.read(s.meta)
+            data = refresh(T, s)
+            pending = data["pending"]
+            rows = waiting(s, data)
+            if requested and not rows:
+                return
             last = (data["runs"] or [{}])[-1]
             resume = last.get("mode") == "alone" and last.get("why") in ("stop", "cut", "")
             small = small or bool(resume and last.get("small"))
             if why := clean.why_not(T, s, small=small):
                 return unavailable(why)
-            pending = data.setdefault("pending", {})
-            rows = waiting(s, data)
-            if fixed := [f["id"] for f in rows if f["state"] == "fixed"]:
-                for i in fixed:
-                    del pending[i]
-                rebuild(s, data, s.head())
-                save(T, s, data)
-                rows = waiting(s, data)
-                if not rows and requested:
-                    return
             alone = not requested and enabled(s) and todo(s, data, small) and (not rows or resume or not checker(T, s, len(T.at_work()), kept))
             if not alone and not rows:
                 return unavailable("Nothing waits for a check.")
@@ -464,6 +506,12 @@ def work(T, s, data, run, requested):
                         s.settle()
                         s.commit("edits by hand")
                     head = s.head()
+                    # The study may have moved by hand while we waited for a place.
+                    first = next((x["ref"] for x in pending.values() if x.get("ref")), None)
+                    if first and s.git("rev-parse", first + "^").strip() != head:
+                        rebuild(s, data, head)
+                        save(T, s, data)
+                        continue
                 if head != read_at:
                     read_at, files = head, clean.code_of(s)
                     live = current(s, head) if alone else head

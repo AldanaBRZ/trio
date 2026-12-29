@@ -30,9 +30,14 @@ button.quiet{background:none;border-color:transparent;padding:2px 7px;font-weigh
 #alert,.saveError{color:var(--bad)}.saveError{display:block;overflow-wrap:anywhere;grid-column:1/-1}.saveError:empty{display:none}.saveError button{margin-left:5px}.reserve{min-width:0}dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px 24px;width:min(640px,94vw)}dialog::backdrop{background:#12142480}#set section{padding:12px 0;border-top:1px solid var(--line);display:grid;gap:8px}.pick{display:grid;grid-template-columns:78px minmax(0,1fr) auto;gap:8px;align-items:center}.pick select,.pick input{width:100%;min-width:0}ul{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 12px}.yes::before{content:"✓ ";color:var(--good);font-weight:700}.no::before{content:"– ";color:var(--low);font-weight:700}
 @media(max-width:820px){body{padding:12px}.three{grid-template-columns:minmax(0,1fr)}.need{grid-template-columns:minmax(0,1fr)}.need>*{justify-self:start}.head{flex-wrap:wrap}.head>div{min-width:150px}}
 body.loading>:not(#loading):not(#alert){display:none!important}
+@media(max-width:560px){
+  #set{padding:14px}#set section,#set .pick{grid-template-columns:minmax(0,1fr)}
+  #set .pick{gap:4px}#set section>*{min-width:0;overflow-wrap:anywhere}
+  #set :is(input,select,button){min-width:0;max-width:100%;white-space:normal}
+}
 </style></head><body class="loading">
 <p id="loading" class="card" role="status">Loading Trio…</p>
-<header>{{SWITCHER}}<button id="away">While I'm away</button><button id="setopen">Settings</button></header>
+<header>{{SWITCHER}}<button id="away" title="Opens the plan. No AI or graphics card starts.">Plan time away</button><button id="setopen">Settings</button></header>
 <section id="welcome" aria-labelledby="greeting">
   <div id="welcomeText">
     <p id="today"></p>
@@ -60,6 +65,9 @@ body.loading>:not(#loading):not(#alert){display:none!important}
   <details class="card" id="nightLog"><summary>Last night</summary><div id="nightItems"></div></details>
   <div id="modes"></div>
   <section id="pc" class="card" aria-label="Your PC"></section>
+  <details class="card"><summary>What's new · <span id="release"></span></summary>
+    <p>Home shows the queue and free memory. You can answer questions about faults here. Trio checks that waiting repairs still fit after each round.</p>
+  </details>
 </main>
 <p id="heard" role="status" class="dim" hidden></p>
 <dialog id="set" aria-labelledby="sethead"><div class="row"><h2 id="sethead">Settings</h2><button id="setshut">Close</button></div><div id="setbody"></div></dialog>
@@ -133,11 +141,12 @@ function mode(c) {
   box.setAttribute("aria-label", c.name);
   for (const r of c.rows) box.append(rowLink(c, r));
   const f = c.film; if (f) box.append(el("div", null, "film", ...f.pictures.map(p => picture(f.at, p)), el("div", null, "", el("b", f.name), el("br"), el("small", `${f.seconds} seconds` + (f.shots ? `, ${f.shots} shots` : "") + (c.bar ? "" : `. Last changed ${when(f.when)}`)))));
-  if (c.bar) { const b = c.bar, i = el("i"), stop = named(el("button", "Stop", "stop"), "stop"), says = el("p"); i.id = "filmbar"; says.id = "filmsays"; stop.onclick = async () => { if (await ask(`Stop work on “${b.title}”?`, b.paid ? "Google may still charge for a request already sent. No more requests will be sent for this order." : "What is made already stays.", "Stop it")) act("/api/" + c.key, {do: "stop", id: b.at, round: b.round}); }; const track = el("span", null, "bar", i);
+  if (c.bar) { const b = c.bar, i = el("i"), stop = named(el("button", "Stop film work", "stop"), "stop"), says = el("p"); i.id = "filmbar"; says.id = "filmsays"; stop.onclick = async () => { if (await ask(`Stop work on “${b.title}”?`, b.paid ? "Google may still charge for a request already sent. No more requests will be sent for this order." : "The unfinished step can be lost. Saved pieces stay and research continues.", "Stop film work")) act("/api/" + c.key, {do: "stop", id: b.at, round: b.round}); }; const track = el("span", null, "bar", i);
     track.setAttribute("role", "progressbar"); track.setAttribute("aria-label", "Studio progress");
     box.append(track, el("div", null, "row", says, stop)); }
   if (c.idle) box.append(el("p", c.idle, "dim"));
   if (create) box.append(create);
+  if (c.key === "studio") box.append(el("small", "Opens a blank film under Other films. No AI or graphics card starts."));
   return box;
 }
 function progress(d) { const b = d.modes.map(c => c.bar).find(Boolean); if (!b || !$("filmbar")) return;
@@ -255,7 +264,10 @@ function draw1() {
     ...history.items.map(x => el("p", null, "", el("small", when(x.when)), " · ", el("b", x.who), " · ", x.text)),
     !history.items.length && el("p", "No finished work recorded.")]);
   const p = d.pc, local = p.tools.filter(x => !x.plan), gone = local.filter(x => !x.ready), plans = p.tools.filter(x => x.plan).map(x => x.name);
-  draw("pc", p.tools, () => { const dl = el("dl"), row = (a, b) => dl.append(el("dt", a), el("dd", b));
+  if (d.release) $("release").textContent = "Trio " + new Date(d.release.date * 1000).toLocaleDateString("en-GB", {day:"numeric", month:"short", year:"numeric"}) + " · " + d.release.number;
+  draw("pc", [p.tools, p.memory], () => { const dl = el("dl"), row = (a, b) => dl.append(el("dt", a), el("dd", b));
+    const free = n => Number.isFinite(n) ? n.toFixed(1) + " GB free" : n === null ? "Could not read" : "Reading…";
+    row("PC memory", free(p.memory?.pc)); row("Graphics card memory", free(p.memory?.card));
     if (local.length) row("Film tools", gone.length ? `${local.length - gone.length} ready. Missing: ${gone.map(x => x.name).join(", ")}` : `All ${local.length} ready`); if (plans.length) row("On your plans", plans.join(", ")); return [el("h2", "Your PC"), dl]; });
   $("update").hidden = !d.update;
 }
@@ -268,7 +280,7 @@ async function look() {
 
 function credit(c) {
   const box = el("section"), key = el("input"), expires = el("input"), limit = el("input"), check = el("input"), research = el("input");
-  const status = el("p"), note = el("small"), save = el("button", "Save credit settings", "go"), forget = el("button", "Forget the key"), test = el("button", "Try it with one tiny question");
+  const status = el("p"), note = el("small"), save = el("button", "Save credit settings", "go"), forget = el("button", "Remove key from Trio"), test = el("button", "Test with Claude credit");
   const what = {propose: "Proposals", critique: "Critiques", reply: "Replies", rescore: "Scoring again", audit: "Audits", "check-gpt": "Repair checks", test: "Tiny questions"};
   const dollars = n => "$" + n.toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 9});
   key.type = "password"; key.autocomplete = "new-password"; key.maxLength = 300; key.spellcheck = false;
@@ -308,12 +320,13 @@ function credit(c) {
     el("small", "Claude uses credit first to check repairs and faults GPT says are gone, even when the plan has room."),
     el("label", null, "", research, " Research steps while Claude's 5-hour limit is used up"),
     el("small", "Proposals, critiques, replies, scoring again and audits only."),
-    el("div", null, "row", save, forget), el("div", null, "row", test), note);
+    el("small", "Press Save to apply these settings. Removing it stops further credit requests with this key. It stays valid with Claude."),
+    el("div", null, "row", save, forget), el("small", "The test sends one small question now. It can cost money. No study or graphics card is used."), el("div", null, "row", test), note);
   show(c); return box;
 }
 async function settings() {
   const box = $("setbody"); box.replaceChildren(el("p", "Reading...", "dim")); if (!$("set").open) $("set").showModal(); let c; try { c = await api("/front?settings=1"); } catch (e) { box.replaceChildren(el("p", e.message)); return; }
-  const models = el("section", null, "", el("h3", "Models"), el("small", "For the main work, in all studies. Each study's own page also has the effort and the model for easy work."));
+  const models = el("section", null, "", el("h3", "Models"), el("small", "Changes apply to all listed studies after you confirm. Set the effort and easy work in each study."));
   for (const a in NAMES) {
     const x = c[a], names = c.names || {}, all = Object.keys(names), ids = all.map(id => x.studies[id]?.model);
     const s = el("select"), report = el("div"), retry = el("button", "Try the others again", "quiet");
@@ -321,8 +334,9 @@ async function settings() {
     let was = ids[0] && ids.every(id => id === ids[0]) ? ids[0] : "";
     const mixed = new Option(all.length ? "Not the same in all studies" : "No study yet", "");
     s.append(mixed); mixed.disabled = true;
-    for (const m of new Set([was, ...x.list.map(m => m.id)])) if (m) s.append(new Option(m, m));
+    for (const m of new Set([was, ...x.list.map(m => m.id)])) if (m) { const opt = new Option(m, m); opt.disabled = !x.list.some(y => y.id === m); s.append(opt); }
     s.value = was; s.disabled = !x.list.length || !all.length;
+    if (!x.list.length) report.textContent = NAMES[a] + (x.reading ? " is still reporting its models. Reopen Settings in a moment." : " has no model list available. Your choice stays the same.");
     s.onchange = async () => {
       const model = s.value;
       if (!await ask(`Use ${model} in all ${all.length} studies?`, "It begins with the next step. A step that runs now goes on as it is.", "Use it")) { s.value = was; return; }
@@ -345,13 +359,13 @@ async function settings() {
     };
     models.append(el("label", null, "pick", el("span", NAMES[a]), s), report);
   }
-  const mine = el("section", null, "", el("h3", "What you keep for yourself"), el("small", "This counts for the week. Below it, Trio asks you before it goes on. While away, your temporary shares apply. The 5-hour limit is used down to 1%, because it is soon full again."));
+  const mine = el("section", null, "", el("h3", "What you keep for yourself"), el("small", "Each number saves when you leave its box or press Enter. This counts for the week. Below it, Trio asks you before it goes on. While away, your temporary shares apply. The 5-hour limit is used down to 1%, because it is soon full again."));
   for (const x of last.left) mine.append(reserve(x));
-  for (const a in NAMES) if (c[a].asks) { const i = el("input"), s = el("span"); i.maxLength = 30; i.value = last.left.find(x => x.ai === a).plan; i.placeholder = "for example Pro"; i.onchange = async () => { if (await act("/do", {do: "plan-name", ai: a, name: i.value})) s.textContent = "✓"; }; mine.append(el("small", `${NAMES[a]}'s tool does not say the name of your plan. You can write it here.`), el("label", null, "pick", el("span", NAMES[a]), i, s)); }
+  for (const a in NAMES) if (c[a].asks) { const i = el("input"), s = el("span"); i.maxLength = 30; i.value = last.left.find(x => x.ai === a).plan; i.placeholder = "for example Pro"; i.onchange = async () => { if (await act("/do", {do: "plan-name", ai: a, name: i.value})) s.textContent = "✓"; }; mine.append(el("small", `${NAMES[a]}'s tool does not say the name of your plan. You can write it here. It saves when you leave the box.`), el("label", null, "pick", el("span", NAMES[a]), i, s)); }
   const tools = el("section", null, "", el("h3", "Connected"), el("ul", null, "", ...last.pc.tools.map(x => el("li", x.name + (x.plan ? ", on your plan" : x.ready ? ", on this PC" : ", not found"), x.ready ? "yes" : "no"))));
   const name = el("input");
   name.maxLength = 24; name.value = nickname; name.placeholder = "Optional"; name.autocomplete = "off";
-  const saved = el("small", "Only on this browser.");
+  const saved = el("small", "Saves automatically on this browser.");
   name.onchange = () => {
     nickname = name.value.trim(); greet();
     try { localStorage.setItem("trio-greeting", nickname); saved.textContent = "Saved on this browser."; }

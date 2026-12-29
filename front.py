@@ -34,7 +34,7 @@ def idle(here, w):
             line = [main]
     for s in line:
         if s.get("limit"):
-            return s["limit"] + ("" if "until" in s["limit"] else " The round goes on when the limit resets.")
+            return s["limit"]
     for s in line:
         if s["needs"]:
             need = s["needs"][0]
@@ -72,6 +72,9 @@ def needs(here):
     """Keep distinct questions separate. Status reports stay on the study page."""
     rows = [n | {"id": s["id"], "name": s["name"]} for s in here if not s.get("ending")
             for n in s["needs"] if action(n)]
+    shared = [x for x in rows if x.get("shared")]
+    if shared:
+        rows = [x for x in rows if not x.get("shared")] + [shared[0] | {"name": "All studies"}]
     return sorted(rows, key=lambda x: not x.get("approval"))
 
 
@@ -160,7 +163,7 @@ def research(look, names, now=None):
     return {"says": f"{n} {'study' if n == 1 else 'studies'} working" if n else f"{len(here)} {'study' if len(here) == 1 else 'studies'}",
             "no_main": w["how"] == "one" and not main,
             "rows": rows, "quiet": quiet, "idle": "" if rows else "Nothing is running. " + (look.get("idle") or idle(here, w)), "at": "all", "new": {"text": "New study", "at": "all", "go": "new"},
-            "needs": [{"who": x["name"], "text": x["short"], "at": x["id"], "go": x["go"], "approval": bool(x.get("approval")), "retry": x.get("retry"), **{k: x[k] for k in ("fault", "seen", "later") if k in x},
+            "needs": [{"who": x["name"], "text": x["short"], "at": x["id"], "go": x["go"], "approval": bool(x.get("approval")), "retry": x.get("retry"), **{k: x[k] for k in ("fault", "seen", "later", "files") if k in x},
                        "button": {"say": "Answer", "": "Open"}.get(x["go"], "Read and decide")} for x in needs(here)],
             "latest": [{"when": e["at"], "who": s["name"], "text": e["text"], "at": s["id"], "go": ""} for s in here for e in s["events"]]}
 

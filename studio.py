@@ -107,6 +107,10 @@ def alike(data):
     return {k: text(data, k, n) for k, n in SAME.items()}
 
 
+def can_join():
+    return bool(shutil.which("ffmpeg") or shutil.which("ffmpeg.exe"))
+
+
 def in_order(title):
     """Films by their number, then by name: 2 before 10."""
     return [(0, int(x), "") if x.isdigit() else (1, 0, x) for x in re.split(r"(\d+)", title.casefold()) if x.strip()]
@@ -398,9 +402,34 @@ class Studio:
                 try:
                     path = self.folder(f.parent.name)
                     film = read(path / "film.json")
-                    plans = [r.stat().st_mtime for r in path.glob("round-*.json") if not r.is_symlink()]
+                    plans = [r for r in path.glob("round-*.json") if not r.is_symlink()]
+                    last = max(plans, key=lambda r: r.stat().st_mtime, default=None)
+                    recent = last and last.stat().st_mtime > film["updated"]
+                    planning, ready = "", False
+                    if recent:
+                        try:
+                            record = read(last)
+                            ready = bool(record.get("pitches")) and record.get("status") != "stopped"
+                            planning = "Planning stopped" if record.get("status") == "stopped" else (
+                                "New plans" if ready else "No plans saved")
+                        except (OSError, ValueError, AttributeError):
+                            planning = "Could not read the last round"
+                    try:
+                        takes = self.media(path)
+                        shots = film["cut"]["shots"]
+                        counts = []
+                        for kind, field in (("picture", "shot"), ("sound", "fx")):
+                            needed = [s for s in shots if s[field]]
+                            if needed:
+                                n = sum(bool(draft.latest(takes, s.get("id"), kind, text=s[field])) for s in needed)
+                                counts.append(f"{n} of {len(needed)} {kind}" + ("s" if len(needed) != 1 else ""))
+                        state = ", ".join(counts) or "No picture or sound directions yet"
+                        if movie := next((x for x in takes if x["makes"] == "film"), None):
+                            state += " · " + ("Draft saved" if movie["state"] == "done" else "Last draft unfinished")
+                    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                        state = "Could not check the saved pieces"
                     items.append({"id": path.name, **{k: film[k] for k in ("title", "format", "seconds", "updated")}, "project": "",
-                                  "plans": bool(plans) and max(plans) > film["updated"]})
+                                  "plans": ready, "state": " · ".join(filter(None, (planning, state)))})
                 except (KeyError, OSError, TypeError, ValueError):
                     broken += 1
             shelf, lost = self.shelf(items)
@@ -449,7 +478,8 @@ class Studio:
         if at:
             f, whole, made = at
             film = {"at": f["id"], "name": (busy["title"] if busy else f["title"]) or "New film", "seconds": f["seconds"], "shots": len((whole.get("cut") or {}).get("shots") or []),
-                    "when": f["updated"], "pictures": [x["id"] for x in made if x["makes"] == "picture"][:2]}
+                    "when": f["updated"], "pictures": [x["id"] for shot in whole["cut"]["shots"]
+                        if (x := draft.latest(made, shot.get("id"), "picture", text=shot["shot"]))][:2]}
         kind = "Paid Google order" if busy and busy.get("paid") else "A film waits" if busy and busy["waiting"] else "Making a draft film" if busy and "draft" in busy else \
             "Making pictures or sounds" if busy and "make" in busy else "Planning a film" if busy else ""
         n = len(now["films"])
@@ -466,7 +496,7 @@ class Studio:
                     {"number": busy["bar"]["step"]} if "bar" in busy else {}),
                 "idle": "" if film or rows else "Start with an idea for a short film.", "at": film["at"] if film and not rows else "", "new": {"text": "New film", "at": "new", "go": ""},
                 "needs": [{"who": "Studio", "text": now["problem"], "at": "", "go": "", "button": "Open"}] if now["problem"] else [], "latest": latest,
-                "tools": [{"name": name, "ready": self.has(t)} for t, name in pc.TOOLS.items()] + [{"name": "FFmpeg", "ready": bool(shutil.which("ffmpeg") or shutil.which("ffmpeg.exe"))}]
+                "tools": [{"name": name, "ready": self.has(t)} for t, name in pc.TOOLS.items()] + [{"name": "FFmpeg", "ready": can_join()}]
                 + [{"name": f"{m.NAME} {m.MAKES}s", "ready": True, "plan": m.AI} for m in MAKERS.values() if m.AI and m.MAKES != "scene"]}
 
     def media(self, folder, *, include_loop=False):
@@ -641,6 +671,8 @@ class Studio:
                     if q["do"] == "make":
                         return self.order(old, q)
                     if q["do"] == "draft":
+                        if not can_join():
+                            raise ValueError("FFmpeg is missing. This PC cannot join the film.")
                         lang, move = self.wish(old, q)
                         write(self.root / "choices.json", self.choices() | {"move": move})
                         return self.start(old, draft={"lang": lang, "move": move, "failed": {}, "todo": len(draft.steps(old, self.media(folder), lang, move))})
@@ -808,6 +840,7 @@ class Studio:
         about = draft.estimate(film, todo, self.times())
         return {"langs": draft.languages(film), "lang": lang, "move": move, "make": {k: kinds.count(k) for k in dict.fromkeys(kinds)},
                 "seconds": about, "range": draft.between(about, self.films()), "missing": sorted({pc.TOOLS[t] for t in map(draft.tool, todo) if not self.has(t)}),
+                "join": can_join(),
                 "wait": self.card().wanted() if self.card else False}
 
     def check(self):

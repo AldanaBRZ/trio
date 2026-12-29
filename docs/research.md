@@ -100,6 +100,11 @@ the parts it finished and those still missing. A partial run cannot prove a clai
 still need reading. **Not finished** means the run ended early. **Stopped by an error** means the
 test or the reading reported an error. When a reading finishes, its count replaces the request for readers.
 
+**Save a clean copy of this result** opens a preview of a checked result. Trio leaves out the
+study files and messages and removes common private details. Check the text and chart labels
+for names or other clues. Enter extra words to remove before you confirm. The copy is a
+single HTML file on your PC. You can open it offline. Trio sends nothing.
+
 ### Memory on Windows with WSL
 
 On Windows with WSL, Trio asks Linux to give back memory used to cache large files an
@@ -158,35 +163,37 @@ experiment names the known faults in its script.
 
 ### Cleaning up known faults
 
-Clean up this list works through the list without a round. One AI sorts the faults and another checks
+Choose **Have AIs repair faults** to work through the list outside a study round. One AI sorts the faults and another checks
 that. What no longer matters is closed with a reason that can be checked, and you can open it again.
 What only you can decide is marked for you. The rest is repaired in batches, first what could change a
 conclusion, and an audit checks only these repairs. A repair that fails the check twice is taken back.
 The others from its batch stay if they share no file with it and pass one more check on their own.
 Otherwise the whole batch goes back. It adds no features and leaves the question, the design and the files of a running or waiting experiment
 alone. If a repair changes how replies are counted, the saved replies are counted again beside the old
-count, and the page says whether a result changes. It ends when the list is empty, after three passes, or
-after a pass that closes less than it adds. While it runs, the list shows one state for each fault: waiting, being
+count, and the page says whether a result changes. It ends when the list is empty, after three clean-up rounds, or
+after a clean-up round that closes less than it adds. While it runs, the list shows one state for each fault: waiting, being
 fixed, repaired but not checked yet, being checked, fixed, no longer matters, or couldn't be fixed and why. On top
 are how many are done, who works on them, and when it may end, from the steps of earlier clean-ups.
 Only fixed faults and those confirmed to no longer matter count as done. Repairs waiting for a check
-and questions for you have separate counts. **Also the small
-remarks** lets it go on with what the auditors called minor, after the known faults, in up to six passes. By day it only takes a place that no round needs. You can also switch
+and questions for you have separate counts. **Include small remarks in this clean-up** lets it go on with what the auditors called minor, after the known faults, in up to six clean-up rounds. By day it only takes a place that no round needs. You can also switch
 it on for the studies you choose under "While I'm away". There, one place is kept for it if two or more
 studies work at the same time, so that rounds do not crowd it out. The code is in `clean.py`.
 
-### Let GPT repair now, others check later
+### Allow GPT to prepare repairs while paused
 
 This is off by default. Switch it on for a paused study and press
-**Clean up this list**, or let GPT use a free place while studies run by themselves.
+**Have AIs repair faults**, or let GPT use a free place while studies run by themselves.
 GPT needs at least the weekly minimum for clean-up (30% by default) and must stay above your reserve.
 GPT can repair up to eight faults in one step when they name separate files. Trio checks the actual
 changed paths and tries the repairs individually if it cannot separate them. Repairs sharing a file
 get separate checks. Each repair stays on `repairs-to-check` in the study's own repository. Even a fault GPT says is gone
 stays open. Switching the option off or pressing **Allow new rounds** leaves the repairs there for checking.
-Press **Check them now**, or let the next clean-up with two available AIs check them. Only what another
+Press **Have another AI check repairs**, or let the next clean-up with two available AIs check them. Only what another
 AI passes goes into the study. If a round has already fixed the fault, Trio drops the waiting repair.
-If a repair no longer fits, the list says why.
+After each round and before GPT prepares more repairs, Trio puts the waiting repairs onto the
+current study one at a time. If one no longer fits, its fault goes back on the list with
+“written for an older state”. It leaves the waiting count. Trio keeps the old commit under
+`refs/trio-old-repairs/ID`.
 
 ### Keep fixing rounds that are set aside
 
@@ -308,7 +315,7 @@ After two failed audits in a row, a study stops and asks how to go on.
 On the study's page, choose **No new rounds after this one**. The current round finishes. Until you press **Allow new rounds**,
 no new round starts. Pausing also stops clean-ups you didn't choose. Even when studies run by themselves,
 a paused study is cleaned up only if you start a clean-up, turn on **Always clean up one paused study**,
-or choose **Let GPT repair now, others check later** for it. What you chose for the next round stays saved.
+or choose **Allow GPT to prepare repairs while paused** for it. What you chose for the next round stays saved.
 
 While paused, the page says if a test is running, waiting for its turn, or needs you. A saved approval still needs a start in **Experiments**. If a test finished since the last round, the next round reads its result.
 

@@ -2420,8 +2420,9 @@ class Loop(Base):
             self.assertNotIn("src/tool.py", json.loads(p.read_text())["tree"])
         self.assertFalse(s.git("ls-tree", "round-2", "src/tool.py"))
         self.assertFalse((self.d / "src/tool.py").exists())
-        self.assertEqual(s.git("rev-parse", "repairs-to-check").strip(), ref)
-        self.assertEqual(trio.clean.read(s.meta)["pending"], pending)
+        self.assertEqual(s.git("rev-parse", "repairs-to-check^").strip(), s.head())
+        self.assertEqual(s.git("rev-parse", "refs/trio-old-repairs/r1-K1").strip(), ref)
+        self.assertEqual(trio.clean.read(s.meta)["pending"]["r1-K1"]["ref"], s.git("rev-parse", "repairs-to-check").strip())
         with mock.patch.dict(os.environ, self.env):
             d = page.research()
             self.assertEqual((d["cleaning"]["waiting"], d["cleaning"]["no_small"]), (1, ""))
@@ -2436,12 +2437,9 @@ class Loop(Base):
         self.cli("run", "--rounds", "1")
         s = trio.Study(self.d); self.assertEqual(s.known()[0]["fixed"], 2)
         head, read = s.head(), len(self.calls())
-        self.assertIn("r1-K1", trio.clean.read(s.meta)["pending"])
+        self.assertNotIn("r1-K1", trio.clean.read(s.meta)["pending"])
         with mock.patch.dict(os.environ, self.env):
             page = trio.Page(self.d)
-            page.do({"do": "check-repairs"})
-            self.addCleanup(page.child.kill)
-            self.assertEqual(page.child.wait(15), 0, (s.meta / "run.log").read_text())
             info = page.research()["cleaning"]
             self.assertEqual(info["waiting"], 0)
             self.assertIn("0 waiting for a check", info["last"]["says"])
@@ -2473,7 +2471,7 @@ class Loop(Base):
         self.say_(repairs={"r1-K2": {"write": {"src/other.py": "ok\n"}}}); s = self.alone()
         (self.d / "src").mkdir(); (self.d / "src/tool.py").write_text("by hand\n"); s.commit("edits")
         s = self.alone(check=True); b = trio.clean.board(trio, s, False)
-        self.assertEqual([f["state"] for f in s.known()], ["open", "fixed"]); self.assertIn("no longer fits", b["rows"]["r1-K1"]["says"])
+        self.assertEqual([f["state"] for f in s.known()], ["open", "fixed"]); self.assertEqual("written for an older state", b["rows"]["r1-K1"]["says"])
         self.assertEqual((self.d / "src/tool.py").read_text(), "by hand\n"); self.assertNotIn("tool.py", (self.ctl / "repair-diff").read_text())
 
     def test_a_cut_off_step_does_not_work_on_in_the_next_part(self):

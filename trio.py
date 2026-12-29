@@ -2415,7 +2415,7 @@ def until(x, limits):
     free = ((limits.last.get(x["ai"]) or {}).get("resets") or {})
     soon = sorted(t for t in free.get("expire") or [] if t and t > time.time())
     return (f" It resets {when(x['resets'])}." if x["resets"] else "") + (
-        f" You have a free reset that expires {when(soon[0])}." if soon else "")
+        f" You can renew your limit early for free. This offer ends {when(soon[0])}." if soon else "")
 
 
 def when(t):
@@ -4004,7 +4004,7 @@ class Study:
         def why():
             on = [a for a in AIS if not self.is_off(a)]
             if len(on) < 2:
-                return "two AIs are needed, so that one checks the other. Switch one on to go on"
+                return "two AIs are needed, so that one checks the other. Switch on enough to have two"
             until = sorted(self.state["rest"].get(a, 0) for a in on)[1]
             return f"fewer than two AIs available, waiting until {when(until)}"
         return self.hold(lambda: a if len(a := self.awake()) >= 2 else None, why)
@@ -4498,6 +4498,7 @@ class Study:
         self.commit(f"round {n}: accepted by the person")
         self.save()
         write_json(self.meta / "rounds" / f"{n:03}.json", rec | {"accepted": {"at": time.time(), "open": len(left), "blocked": by}})
+        later.after_round(ME, self)
         (self.meta / "next.json").unlink(missing_ok=True)
         say(f"round {n}: accepted by you with {some}, {by} blocked it")
 
@@ -4765,7 +4766,9 @@ class Study:
         base = ["--merge-base=" + commit + "^"] if single else []
         try:
             tree = self.git("merge-tree", "--write-tree", *base, onto, commit).split()[0]
-        except subprocess.CalledProcessError:
+        except subprocess.CalledProcessError as e:
+            if single and e.returncode != 1:
+                raise  # A broken repository or unsupported Git is not a conflicting repair.
             return None
         if single and tree == self.git("rev-parse", onto + "^{tree}").strip():
             return None
@@ -5175,6 +5178,7 @@ class Study:
         (self.meta / "rounds").mkdir(exist_ok=True)
         (self.meta / "rounds" / f"{n:03}.json").write_text(json.dumps(rec, indent=1))
         self.commit(f"round {n}: log")
+        later.after_round(ME, self)
         add_to_library(str(self.dir), self.name, rec, lambda f: self.git("show", f"{rec['commit']}:{f}"))
         self.state["round"] = n
         self.state["led"][rec["lead"]] = self.state["led"].get(rec["lead"], 0) + 1
@@ -5677,13 +5681,13 @@ class Study:
         if "files" not in j and j["status"] == "failed":  # old records can explain a retry
             run = read_json(self.dir / "results" / key / "run.json")
         code = run.get("exit") if isinstance(run, dict) else None
-        progress = view.progress(data("progress")) if code == 3 else None
+        progress = view.progress(data("progress"))
         complete = self.completed(j)
         planned = complete and not j.get("reading") and j.get("script") and self.reading_plan(j)
         label, note, answered = view.test_state(complete, self.no_answer(j), code, progress, said if complete else script,
                                                 words, j.get("reading"), planned)
         if key not in verified or j.get("reading") and not reading:
-            label, note, answered = "Files changed", "The saved result could not be checked.", False
+            label, note, answered = "Files not verified", "Trio could not check the saved result. Check the original files before using it.", False
         return {"answer": answer, "words": words, "reading": reading, "label": label,
                 "explanation": note, "answered": answered, "why": "" if complete else note}
 
@@ -6074,10 +6078,26 @@ def models_claude(run):
 
 
 def models_gpt(run):
+    models, seen, params = {}, set(), {}
     with codex_server() as ask:
-        return [{"id": m["id"], "efforts": [e["reasoningEffort"] for e in
-                 m["supportedReasoningEfforts"] if e["reasoningEffort"] in LEVELS]}
-                for m in ask("model/list", {})["data"] if not m.get("hidden")]
+        while True:
+            page = ask("model/list", params)
+            for m in page["data"]:
+                if not isinstance(m, dict) or m.get("hidden"):
+                    continue
+                name = m.get("id")
+                if not isinstance(name, str) or not re.fullmatch(r"[\w][\w.-]*", name):
+                    continue
+                for e in m.get("supportedReasoningEfforts") or []:
+                    level = e.get("reasoningEffort") if isinstance(e, dict) else e
+                    if level in LEVELS:
+                        models.setdefault(name, set()).add(level)
+            cursor = page.get("nextCursor")
+            if not isinstance(cursor, str) or not cursor or cursor in seen:
+                break
+            seen.add(cursor)
+            params = {"cursor": cursor}
+    return [{"id": k, "efforts": sorted(v, key=LEVELS.index)} for k, v in models.items()]
 
 
 def models_gemini(run):
@@ -6085,8 +6105,9 @@ def models_gemini(run):
     three would be the same AI, and their agreement would mean less."""
     found = {}
     for line in run(["agy", "models"]).splitlines():
-        if m := re.match(r"(gemini-\S+?)-(low|medium|high|xhigh|max)\s", line + " "):
-            found.setdefault(m[1], []).append(m[2])
+        line = re.sub(r"\x1b\[[0-9;]*m", "", line).lstrip(" \t│|*")
+        if m := re.match(r"(gemini-[\w.-]+?)-(low|medium|high|xhigh|max)(?=\s|[│|]|$)", line):
+            found.setdefault(m[1], set()).add(m[2])
     return [{"id": k, "efforts": sorted(v, key=LEVELS.index)} for k, v in found.items()]
 
 
@@ -6173,7 +6194,7 @@ class Limits:
                                    "gemini": models_gemini}[ai](run)
                 self.listed[ai] = time.time()
             except Exception:
-                pass  # tried again at the next reading; until then the older list stays
+                self.models[ai] = []  # never offer an old list after a failed reading
             with contextlib.suppress(Exception):  # Gemini's tool does not say it
                 if ai != "gemini":
                     self.plans[ai] = front.plan_name({"claude": plan_claude, "gpt": plan_gpt}[ai](run))
@@ -6202,6 +6223,27 @@ HERE = Path(__file__).resolve().parent
 def version():
     """Changes when a new version of the page or the program is installed."""
     return [(HERE / f).stat().st_mtime_ns for f in PARTS_OF_PAGE]
+
+
+def version_label(times):
+    """Local installation date and a stable short number for the files actually shipped."""
+    digest = hashlib.sha256()
+    for name in PARTS_OF_PAGE:
+        digest.update(name.encode() + b"\0" + hashlib.sha256((HERE / name).read_bytes()).digest())
+    return {"date": max(times) / 1e9, "number": digest.hexdigest()[:8]}
+
+
+def available_memory():
+    """Separate from the scheduler's readings. The card tool reports MiB."""
+    card = None
+    with contextlib.suppress(OSError, ValueError, IndexError, subprocess.SubprocessError):
+        out = subprocess.run([card_tool(), "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=5, check=True)
+        amount = int(out.stdout.splitlines()[0])
+        if amount >= 0:
+            card = amount * 1024**2 / 1e9
+    pc = free_memory(seen={}, fresh=True)
+    return {"pc": pc * 1.024 if pc is not None and pc >= 0 else None, "card": card}
 
 
 def installed(mine):
@@ -6382,7 +6424,12 @@ class Page:
                         next=note.get("why", "") or self.view.LINES.get(note["step"], ("",))[0].capitalize())
         elif paused and not busy and not story.experiment:
             if needs:
-                told["now"] = "Next step waits for you"
+                told["now"] = ("A test is ready to consider when you return" if all(n.get("approval") for n in needs)
+                               else "Next step waits for you")
+            elif (c := s.choice_made()) and not c.get("sent"):
+                told["now"] = "You chose to pause this study" if c["how"] == "pause" else "Your choice for the next round is saved"
+            elif (s.meta / "open.json").exists():
+                told["now"] = "A round is unfinished"
             elif told["now"] == "Nothing planned" and s.next_step():
                 told["now"] = "Paused, the next step is planned"
         return {"auto_tests": s.auto_tests(), "pause_id": s.pause_id() if paused else "",
@@ -6428,7 +6475,7 @@ class Page:
             if not i and (hint := loading_hint(asked, s.dir, preview=True)):
                 card["loading"] = hint
             if cpu := approval.get("cpu"):
-                card["cpu"] = f"No GPU devices. Limited to {cpu['cores']:g} CPU cores and {cpu['bytes'] / 2**20:g} MiB of memory."
+                card["cpu"] = f"No graphics card. Up to {cpu['cores']:g} processor cores and {cpu['bytes'] / 2**20:g} MiB of memory."
             r = self.checks(rec["audits"][-1] if rec["audits"] else {}) | {"round": rec["round"], "accepted": rec.get("accepted")}
             jobs.append(shown | {"known": in_script(s.known(), j["script"], text), "small": roles[j["id"]]["small"],
                          "first": roles[j["id"]]["first"], "text": text, "about": words, "card": card,
@@ -6726,7 +6773,7 @@ class Page:
                     "This study gets no new round until you decide." if s.stuck() else "This study can go on with other steps."),
                 "ways": [{"how": "run", "name": "Approve and run", "time": duration, "takes": f"It uses your {place}, not your AIs' limits." if not card["reading"] else f"It uses your {place}. The reading after it uses a little of your AIs' limits.",
                           "what": "It can start when your PC is ready. If you stop it, what it has computed so far is lost."},
-                         {"how": "skip", "name": "Don't run it", "time": "", "takes": "", "what": "The study goes on without this answer, and the AIs read your reason."}]}
+                         {"how": "skip", "name": "Don't run it", "time": "", "takes": "", "what": "This declines the test. The AIs read your reason in the next round."}]}
 
     def about_low(self, s, x, on):
         """The block above the question whether to use an AI that is low. Its suggestion comes from the measured use alone."""
@@ -6750,9 +6797,9 @@ class Page:
         return {"about": "", "happened": "", "weak": None, "hand": False, "advice": {"how": how, "by": [], "why": why},
                 "meanwhile": f"the study waits and goes on by itself after the reset{end}.",
                 "ways": [{"how": "use", "name": f"Use {name} for this round", "time": "", "takes": mine,
-                          "what": f"The round starts now, but {name} may have nothing left for you until the reset{end}."}] * can_spend(x)
+                          "what": f"This allows the round to use your share. {name} may have nothing left for you until the reset{end}."}] * can_spend(x)
                 + [{"how": "leave", "name": f"Leave {name} out of this round", "time": "", "takes": others,
-                    "what": f"The round starts now with only {' and '.join(rest)}, so there is one idea and one check fewer."}] * spare
+                    "what": f"This leaves out {name}. The round needs a turn and enough left for {' and '.join(rest)}."}] * spare
                 + [{"how": "until", "name": f"Use {name} down to 1% until it resets", "time": "", "takes": mine,
                     "what": "This applies to all studies and the scout until the reset" + (end if end else " or for five hours") + ". Take it back on Home."}] * can_spend(x)}
 
@@ -6827,6 +6874,14 @@ class Page:
         # A pilot, a first look or an inconclusive test cannot support an answer.
         full = {k: files for k, files in verified.items() if roles[k]["role"] == "main"
                 and not roles[k]["first"] and not roles[k]["small"]}
+        incomplete = False
+        for key, files in list(full.items()):
+            path = f"results/{key}/progress.json"
+            if path in files and roles[key]["state"] == "done":
+                counts = self.view.progress(read_json(s.dir / path))
+                if counts and any(p["done"] < p["total"] for p in counts["parts"]):
+                    incomplete = True
+                    del full[key]
         ended = [s.result_time(j, full) for j in s.state["jobs"]
                  if j["status"] == "finished" and j["id"] in full]
         times = s.main_times(full)
@@ -6834,7 +6889,9 @@ class Page:
                                 read_json(s.meta / "told.json", {}), [t for t in ended if t > 0])
         if not known["answer"] and not ended:
             main = [x for x in roles.values() if x["role"] == "main" and not x["small"] and not x["first"]]
-            if any(x["state"] == "no answer yet" for x in main):
+            if incomplete:
+                known["why"] = "The main test ended with incomplete counts. Check the missing items."
+            elif any(x["state"] == "no answer yet" for x in main):
                 known["why"] = "The main test finished but could not answer its question."
             elif any(x["state"] == "failed" for x in main):
                 known["why"] = "The main test ended without a complete result."
@@ -6887,12 +6944,12 @@ class Page:
             known.update(missing="", decide=[])
             for stage in stages:
                 if stage["status"] != "done":
-                    stage["status"] = "not run"
+                    stage["status"] = "unfinished" if stage["status"] == "in progress" else "not run"
             behind = ""
         else:
             behind = self.view.behind(stages, roles)
             if not running and not own and rounds and s.finished_since(rounds[0]["at"]):
-                when = " once you allow new rounds" if s.paused() else ""
+                when = ". Press Allow new rounds, then start a round if automatic rounds are off" if s.paused() else ""
                 known["missing"] = f"A test has finished since the last round. The next round reads its result{when}."
         # Keep a place for the study's own main measurement, even when a later
         # pilot or a review of other papers supplied all three findings.
@@ -6928,10 +6985,14 @@ class Page:
             return [{"text": s.warning, "short": s.warning, "go": ""}]
         said = {r["round"]: r for r in self.rounds(s)}
         out = []
-        for f in (s.inbox, s.meta / "talk.jsonl", home() / "usage.jsonl"):
+        for f, record in ((s.inbox, "your notes"), (s.meta / "talk.jsonl", "the conversation"),
+                          (home() / "usage.jsonl", "plan use")):
             if jsonl.damaged(f):
-                warning = f"{f.name} has an incomplete record. Check the file and any saved {f.name}.damaged fragments."
-                out.append({"short": warning, "text": warning, "go": "Details"})
+                shared = record == "plan use"
+                warning = ("Trio cannot check how much you have used. Fix the shared usage record before starting more work."
+                           if shared else f"The record of {record} is incomplete. Check the file and any saved pieces.")
+                out.append({"short": warning, "text": warning, "go": "Details", "shared": shared,
+                            "files": [f.name, f.name + ".damaged"]})
         off = {a for a in AIS if s.is_off(a)}
         for j in s.state["jobs"] if off else []:
             if j.get("script") and not j.get("reading") and (s.completed(j) or
@@ -6939,7 +7000,9 @@ class Page:
                 if p := s.reading_plan(j):
                     for a in p.get("readers", readers.ORIGINAL):
                         if a in off:
-                            text = f"{NAMES[a]} is switched off. Switch it on to read replies for {j['id']}. Both named readers are needed."
+                            text = f"{NAMES[a]} is switched off. Both named readers are needed." + (
+                                " Switch it on to read the saved replies." if s.completed(j) else
+                                " You can decide about the test first. If it runs, switch this reader on before reading.")
                             out.append({"short": text, "text": text, "go": ""})
         personal = clean.read(s.meta, strict=True)["person"]
         if personal:
@@ -6970,7 +7033,7 @@ class Page:
             why = ran["why"]
             name = self.view.test_name(s.handed_in(j))
             text = (name + " " if name != "This test" else "A test stopped early. ") + why
-            out.append({"short": text, "text": text + " You will be asked for approval first.",
+            out.append({"short": text, "text": text + " Another try needs your approval and starts from the beginning. You can ask for a smaller test.",
                         "go": "Experiments", "retry": j["id"]})
         for x in self.live(s):
             if x.get("state") == "stuck":
@@ -7019,16 +7082,16 @@ class Page:
             if a in on:
                 out.append({"short": f"{NAMES[a]} cannot open its files. Its part is missing.", "text": f"{NAMES[a]} answered at {dt.datetime.fromtimestamp(x['t']):%H:%M} that it cannot open "
                             f"its files or run a command. This is a fault in Trio or in {NAMES[a]}'s program, not in the study. "
-                            + ("The round waits, and its check is tried again after an hour. " if busy and x.get("step") == "audit" else "Trio tries it again after an hour. ")
+                            + ("The round can retry the check when the wait ends. " if busy and x.get("step") == "audit" else "It can try again when work resumes and its wait ends. ")
                             + f"To try it now, switch {NAMES[a]} off and on. To go on without it, leave it off.", "go": ""})
         if len(on) < 2:
             out.append({"short": "at least two AIs must be on.", "text": "At least two AIs must be on, because no work is kept until "
-                                "another AI has checked it. Switch one on to go on.", "go": "", "action": True})
+                                "another AI has checked it. " + ("Switch one on to go on." if on else "All are off. Switch on two to go on."), "go": "", "action": True})
         if changed:
             out.append({"short": "results were changed after their experiment. Do not trust them.", "text": "Someone or something changed the results after the experiment had ended. "
                                 "Do not trust them.", "files": [f for _, f in changed[:40]], "go": "Experiments"})
         if self.why:
-            out.append({"short": "the last start ended with a problem.", "text": "The last start ended with a problem:\n" + self.why, "go": ""})
+            out.append({"short": "an earlier start failed.", "text": "An earlier start failed.", "go": "", "detail": self.why})
         return out
 
     def rounds(self, s):
@@ -7243,7 +7306,7 @@ class Page:
             return self.start(s, "accept", str(g["round"]), *resume)
         words = str(q.get("words") or "")[:4000]
         if q.get("text") != go_on_text(way["how"], g["round"], words, s.choice_made()):
-            raise ValueError("The message has changed. Read it again before you send it.")
+            raise ValueError("The message has changed. Read it again before you send it." + (" The study is still paused." if s.paused() else ""))
         if not self.view.ready((s.dir / "BRIEF.md").read_text()):
             raise ValueError(NO_QUESTION)
         choice = s.meta / "next.json"
@@ -7423,6 +7486,8 @@ class Home:
     def __init__(self, path):
         self.path, self.limits, self.pages, self.guard = path, Limits(), {}, threading.Lock()
         self.version, self.looker, self.trouble, self.namers = version(), None, "", {}
+        self.release = version_label(self.version)
+        self.memory_at, self.memory = 0, {}
         self.keeper = None  # the program that runs the night plan
         self.relinks, self.relink_at = 0, 0  # tries to give that program a working link to the Claude credit, and when the next one may be
         self.card_seen = (0, None)
@@ -7526,9 +7591,18 @@ class Home:
             needs.append({"path": "/studies", "at": "all", "go": "main", "who": "Research",
                           "text": "The last stage is done. Which study comes next?", "button": "Choose"})
         account = self.credit.state() if self.credit and self.credit.book.path.exists() else None
-        return {"tables": data, "modes": cards, "needs": needs, "latest": history["items"],
-                "left": front.left(look, self.plan_names(), NAMES, account), "pc": self.this_card(look["studies"]) | {"tools": [
+        return {"tables": data, "modes": cards, "needs": needs, "latest": history["items"], "release": self.release,
+                "left": front.left(look, self.plan_names(), NAMES, account), "pc": self.this_card(look["studies"]) | {"memory": self.read_memory(), "tools": [
                     x | {"mode": c["name"]} for c in cards for x in c.pop("tools", [])]}, "update": look["update"]}
+
+    def read_memory(self):
+        def update():
+            self.memory = available_memory()
+        with self.guard:
+            if time.time() - self.memory_at > 30:
+                self.memory_at, self.memory = time.time(), {}
+                threading.Thread(target=update, daemon=True).start()
+        return self.memory
 
     def plan_names(self):
         """As the companies' tools say it, else as the person wrote it."""
@@ -7554,7 +7628,7 @@ class Home:
 
     def choices(self):
         """For the settings on the first page: the models of each AI, and what each study has chosen."""
-        out = {a: {"list": self.limits.models.get(a, []), "studies": {}, "asks": not self.limits.plans.get(a)} for a in AIS}
+        out = {a: {"list": self.limits.models.get(a, []), "reading": a in self.limits.going, "studies": {}, "asks": not self.limits.plans.get(a)} for a in AIS}
         out["names"] = {}
         for x in self.listed():
             if study_ended(x["path"]):
@@ -7886,7 +7960,7 @@ class Home:
              "used": round(100 * used.get(x["path"], 0) / total) if total else None} for x in all_
             if Path(x["path"]).exists()]}
 
-    def set_plan(self, q):
+    def set_plan(self, q, edit=None):
         def number(x):
             if isinstance(x, bool) or not isinstance(x, int) or not 0 <= x <= 100:
                 raise ValueError("Give a whole number from 0 to 100.")
@@ -7903,7 +7977,7 @@ class Home:
                 raise ValueError("At least one study needs a share.")
             new["shares"].update({p: v for p, v in plan(own=True)["shares"].items() if study_ended(p)})
         was = {q["ai"]: number(q["was"])} if "was" in q and "ai" in q and "keep" in new else None
-        change_plan(was=was, **new)
+        return change_plan(edit, was=was, **new)
 
     def work(self):
         """The way of working for the home page, with who comes next and why the others wait."""
@@ -7940,7 +8014,15 @@ class Home:
 
     def set_work(self, q):
         began = time.time()
-        new = change_plan(lambda w: self.work_settings(q, w, began))
+        edit = lambda w: self.work_settings(q, w, began)
+        if "portions" in q:
+            parts = q["portions"]
+            if (not isinstance(parts, dict) or not parts or
+                    set(parts) != {x["id"] for x in self.listed() if not study_ended(x["path"])}):
+                raise ValueError("The study list changed. Check the shares again.")
+            new = self.set_plan({"shares": parts}, edit)
+        else:
+            new = change_plan(edit)
         if new["on"] and not locked(home() / "night.lock"):
             self.begin_night()
 
@@ -8453,6 +8535,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     return self.send(200, {"text": byhand.file(page.study(), ME)})
                 if url.path == "/research":
                     return self.send(200, page.research(older=q.get("older") == "1"))
+                if url.path == "/result-copy":
+                    return self.send(200, byhand.result_copy(ME, page.study(), page.research(), q.get("id")))
                 if url.path == "/doc" and q.get("name") in DOCS:
                     if q["name"] == "LOG":
                         return self.send(200, {"text": page.study().history()})
