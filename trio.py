@@ -10,6 +10,7 @@ credit steps need the Python Agent SDK.
   trio.py init DIR [--from REPO]   start a study (REPO: a folder or a git URL)
   trio.py pitch DIR                have them propose and attack research questions
   trio.py run DIR [--rounds N]     do N rounds of propose, critique, work, audit
+  trio.py pause DIR                let this round finish and pause new rounds
   trio.py jobs DIR                 list experiments waiting to run
   trio.py approve DIR JOB          run one experiment
   trio.py replace DIR OLD NEW      mark a waiting test as replaced by a later one
@@ -4542,7 +4543,7 @@ class Study:
                 "reopened": "Paused after reopening", "limit": "Paused · A limit was reached",
                 "fault": "Paused · A fault stopped the work"}.get(self.pause_reason(), "Paused")
 
-    def pause(self, on=True, *, by="person"):
+    def pause(self, on=True, *, by=""):
         """The study starts no round until the person lets it go on. A round that runs goes on to its end, and
         what the person chose for the next round stays saved."""
         if self.ended():
@@ -5231,20 +5232,26 @@ class Study:
                 ready[key] = int(m[1])
         return ready
 
-    def replacements(self, entries, n):
-        """Check the whole list before changing a single test. Resolve ids only within this study."""
+    def replacements(self, entries, n, *, strict=True):
+        """Check the proposal before audit. At hand-in, keep only the links still possible."""
+        if not any(isinstance(x, dict) and x.get("replaces") is not None for x in entries):
+            return {}
         jobs = self.replaceable()
         plan = {}
         for x in entries:
-            if not isinstance(x, dict) or "replaces" not in x:
+            if not isinstance(x, dict) or x.get("replaces") is None:
                 continue
             script, ids = x.get("script"), x["replaces"]
             if (not isinstance(ids, list) or not isinstance(script, str) or not script
                     or sum(isinstance(e, dict) and e.get("script") == script for e in entries) != 1):
-                raise ValueError('Give "replaces" as a list of test ids in a single entry for the new script.')
+                if strict:
+                    raise ValueError('Give "replaces" as a list of test ids in a single entry for the new script.')
+                continue
             for key in ids:
                 if not isinstance(key, str) or key in plan or jobs.get(key, n) >= n:
-                    raise ValueError('List each test in "replaces" only once. It must still be waiting here from an earlier round and never have been approved.')
+                    if strict:
+                        raise ValueError('List each test in "replaces" only once. It must still be waiting here from an earlier round and never have been approved.')
+                    continue
                 plan[key] = script
         return plan
 
@@ -5259,24 +5266,25 @@ class Study:
                     raise ValueError("Choose a later test that still waits here and has never been approved.")
                 if old not in jobs or jobs[old] >= jobs[new]:
                     raise ValueError("Choose a test from an earlier round that still waits here and has never been approved.")
+                replacement = next(j for j in self.state["jobs"] if j["id"] == new)
+                if reason := self.held(replacement, self.preview(replacement)):
+                    raise ValueError("The later test needs a correction first. " + reason)
                 job = next(j for j in self.state["jobs"] if j["id"] == old)
                 job.update(status="replaced", replaced_by=new)
                 self.save()
 
+    def replaced_by(self, job):
+        """Only point to a later test that is still in this study's history."""
+        key = job.get("replaced_by")
+        old = re.match(r"r(\d+)-", job["id"])
+        if (old and isinstance(key, str) and any(j["id"] == key for j in self.state["jobs"])
+                and (new := re.match(r"r(\d+)-", key)) and int(new[1]) > int(old[1])):
+            return key
+        return ""
+
     def add_jobs(self, n, commit, scripts, entries=()):
         """Keep the usual names free, even if a script is named like a numbered copy."""
-        plan = {}
-        if any(isinstance(x, dict) and "replaces" in x for x in entries):
-            try:
-                plan = self.replacements(entries, n)
-                if not set(plan.values()) <= set(scripts):
-                    raise ValueError("A replacement test was not handed in.")
-            except ValueError as e:
-                # Approval during the audit: do not offer two versions or run both automatically.
-                say(f"No tests replaced. {e}")
-                plan = {}
-                skip = [x.get("script") for x in entries if isinstance(x, dict) and x.get("replaces", []) != []]
-                scripts = [f for f in scripts if f not in skip]
+        plan = self.replacements(entries, n, strict=False)
         names = {f: f"r{n}-{Path(f).stem}" for f in scripts}
         taken = {j["id"] for j in self.state["jobs"]}
         reserved = set(names.values())
@@ -5655,15 +5663,13 @@ class Study:
     def review_file(self, key):
         return self.meta / f"review-{key}"
 
-    def held(self, job):
+    def held(self, job, preview=None):
+        """Opening a request leaves the correction first in line until an actual yes."""
         import view
-        note = view.correction(self.job_record(job))
-        if note and self.review_file(job["id"]).exists():
-            try:
-                return self.preview(job)["hold"]
-            except ValueError:
-                pass
-        return note
+        if preview and preview["hold"]:
+            return preview["hold"]
+        note = preview["correction"] if preview else view.correction(self.job_record(job))
+        return note if note and not self.has_yes(job["id"]) else ""
 
     def preview(self, job):
         """A held test gets a different request for each step. The first can only open the second."""
@@ -6106,9 +6112,15 @@ class Study:
             return False
         if job is None:
             return True
-        # A correction always needs a separate yes, even after the person opens the approval.
         import view
-        return not (job.get("status") == "replaced" or view.correction(self.job_record(job))
+        rec = self.job_record(job)
+        # If an older test got a yes or no during the audit, ask before running the new version too.
+        if rec and (targets := self.handed_in(job, rec).get("replaces")):
+            linked = {j["id"] for j in self.state["jobs"] if j["status"] == "replaced" and j.get("replaced_by") == job["id"]}
+            if not isinstance(targets, list) or any(not isinstance(k, str) or k not in linked for k in targets):
+                return False
+        # A correction always needs a separate yes, even after the person opens the approval.
+        return not (job.get("status") == "replaced" or view.correction(rec)
                     or job.get("retry") or job.get("error") or (self.meta / "jobs" / f"{job['id']}.stop").exists() or any(
             x["study"] == str(self.dir) and x["job"] == job["id"] for x in upnext.read(ME)))
 
@@ -6675,13 +6687,14 @@ class Page:
                 text = ""
                 with contextlib.suppress(subprocess.CalledProcessError):
                     text = s.git("show", f"{j['commit']}:{j['script']}")
-                jobs.append(shown | {"error": str(e), "card": None, "decision": None, "text": text})
+                jobs.append(shown | {"error": str(e), "hold": "" if i else s.held(j), "card": None, "decision": None, "text": text})
                 continue
             rec, asked, most = approval["record"], approval["asked"], approval["most"]
+            shown["hold"] = "" if i else s.held(j, approval)
             shown["request"] = approval["request"]
             text = s.git("show", f"{j['commit']}:{j['script']}")
             if not i and approval["hold"]:
-                jobs.append(shown | {"hold": approval["hold"], "text": text, "decision": None})
+                jobs.append(shown | {"text": text, "decision": None})
                 continue
             shown["correction"] = approval["correction"]
             about = re.match(r"(?:#!.*\n)?\s*((?:#.*\n?)+)", text)
@@ -6991,7 +7004,7 @@ class Page:
         place = "graphics card" if NEEDS_CARD.search(card["uses"] or "") else "PC"
         return {"about": card["asks"] or card["what"] or "This test", "happened": happened,
                 "weak": r["weak"] or older, "hand": bool(older),
-                "advice": self.view.advice(r["said"], {"run": "Run it", "skip": "Do not run it"}),
+                "advice": self.view.advice(r["said"], {"run": "Run it", "skip": "Do not run it", "fix": "Correct it first"}),
                 "meanwhile": "it can run with a round without asking you." if auto else "it keeps waiting. " + (
                     "This study gets no new round until you decide." if s.stuck() else "This study can go on with other steps."),
                 "ways": [{"how": "run", "name": "Approve and run", "time": duration, "takes": f"It uses your {place}, not your AIs' limits." if not card["reading"] else f"It uses your {place}. The reading after it uses a little of your AIs' limits.",
@@ -7463,8 +7476,12 @@ class Page:
                             "tail": self.tail(out) if j["status"] == "failed" and not none and f"results/{j['id']}/output.log" in files else ""})
         no = [{"id": j["id"], "name": kinds[j["id"]]["name"], "kind": kinds[j["id"]]["kind"], "reason": why, "undo": not s.ended() and j["status"] == "waiting"} for j in reversed(s.state["jobs"])
               if j["status"] != "replaced" and (why := s.declined(j["id"])) is not None]
-        replaced = [{"id": j["id"], "name": kinds[j["id"]]["name"], "by": j["replaced_by"],
-                     "new": kinds[j["replaced_by"]]["name"]} for j in reversed(s.state["jobs"]) if j["status"] == "replaced"]
+        replaced = []
+        for j in reversed(s.state["jobs"]):
+            if j["status"] == "replaced":
+                by = s.replaced_by(j)
+                replaced.append({"id": j["id"], "name": kinds[j["id"]]["name"], "by": by,
+                                 "new": kinds[by]["name"] if by else ""})
         board = clean.board(ME, s, s.busy())
         sheet = self.part("paper", lambda: self.paper(s), None)
         book = self.part("logbook", lambda: self.logbook(s, kinds), [])
@@ -7576,7 +7593,7 @@ class Page:
         if way["no"]:
             raise ValueError(way["no"])
         if way["how"] == "pause":
-            return s.pause()
+            return s.pause(by="person")
         if way["how"] == "accept":
             if q.get("text", "") != way["text"]:
                 raise ValueError("This choice has changed. Read it again.")
@@ -7617,7 +7634,7 @@ class Page:
         if what == "reopen":
             return s.reopen()
         if s.ended() and what in ("run", "pitch", "clean", "check-repairs", "alone", "go-on", "pause", "spend",
-                                  "once", "review-job", "approve", "retry", "undecline", "go-job", "byhand", "faults"):
+                                  "once", "review-job", "undo-review", "approve", "retry", "undecline", "go-job", "byhand", "faults"):
             raise ValueError(END_NOTICE)
         if what == "say":
             text, to = str(q.get("text", "")).strip(), q.get("to")
@@ -7680,16 +7697,19 @@ class Page:
             os.kill(int((s.meta / "lock").read_text()), signal.SIGTERM)
         elif what == "retry":
             s.retry(q.get("id"))
-        elif what in ("review-job", "approve"):
+        elif what in ("review-job", "undo-review", "approve"):
             with upnext.changing(ME):
                 s = self.study()
                 job = next((j for j in s.waiting() if j["id"] == q.get("id")), None)
                 if not job:
                     raise ValueError("That experiment is no longer waiting.")
-                if what == "review-job":
+                if what in ("review-job", "undo-review"):
                     preview = s.preview(job)
-                    if not preview["hold"] or preview["request"] != q.get("request"):
+                    if (preview["request"] != q.get("request") or not s.held(job, preview)
+                            or bool(preview["hold"]) != (what == "review-job")):
                         raise ValueError("This test changed. Read it again in Experiments.")
+                    if what == "undo-review":
+                        return s.review_file(job["id"]).unlink()
                     write_json(s.review_file(job["id"]), {"seen": preview["request"], "token": secrets.token_hex(32)})
                     return
                 approval = s.approval(job, q.get("request"))
@@ -7732,7 +7752,7 @@ class Page:
             if not isinstance(q.get("on"), bool):
                 raise ValueError("That is not one of the answers.")
             with workspace_lock(s.meta / "choice.lock"):
-                s.pause(q["on"])
+                s.pause(q["on"], by="person")
         elif what == "decline":
             s.decline(str(q.get("id")), str(q.get("reason") or ""))
         elif what == "check-repairs":
@@ -9238,7 +9258,7 @@ def main():
     after.add_argument("--rests", action="store_true", help="show this study under Resting studies")
     after.add_argument("--nothing-planned", action="store_true", help="show the note under Nothing planned")
     after.add_argument("text", help='at most 200 characters, "" removes it')
-    for c in ("name", "init", "pitch", "run", "clean", "jobs", "approve", "accept", "decline", "say", "end", "reopen", "status", "ui",
+    for c in ("name", "init", "pitch", "run", "pause", "clean", "jobs", "approve", "accept", "decline", "say", "end", "reopen", "status", "ui",
               "on", "off"):
         p = sub.add_parser(c)
         p.add_argument("dir", **({"nargs": "?"} if c == "ui" else {}))
@@ -9344,9 +9364,13 @@ def main():
         except ValueError as e:
             sys.exit(str(e))
         return 0
-    if a.cmd in ("end", "reopen"):
+    if a.cmd in ("pause", "end", "reopen"):
         try:
-            if a.cmd == "end":
+            if a.cmd == "pause":
+                with workspace_lock(s.meta / "choice.lock"):
+                    s.pause(by="person")
+                print("New rounds are paused. Current work can finish.")
+            elif a.cmd == "end":
                 s.end(a.reason, a.note, a.learned, a.reopen_if)
                 show_status(s)
             else:
@@ -9460,7 +9484,8 @@ def main():
         verified = s.verified()
         for j in s.state["jobs"]:
             if j["status"] == "replaced":
-                print(f"{j['id']} replaced by {j['replaced_by']}")
+                by = s.replaced_by(j)
+                print(f"{j['id']} replaced" + (f" by {by}" if by else ""))
                 continue
             i = s.job_now(j["id"]) or {}
             state = ("declined" if s.declined(j["id"]) is not None else

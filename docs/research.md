@@ -78,13 +78,14 @@ If you decline, the AIs read your reason in the next round.
 
 If a checker passes the work but asks for a correction first, **Experiments** shows the reason.
 Trio gives it to the next round as the first task. Even with **Automatic tests** on, the test
-stays on hold. **Run it anyway** opens the usual request for approval. You still have to approve
-the test before it can start.
+stays on hold. **Run it anyway** opens the usual request for approval. Until you approve it,
+the correction stays first for the next round. **Close request** puts the warning back.
 
 A round can list the older tests a new one replaces in its optional `replaces` list.
 Only a passed round can replace a test, and only while it still waits in the same study
 and has never been approved. The old test stays in the history. The new one gets its own check
-and follows the study's usual approval rules.
+and follows the study's usual approval rules. If an older test can no longer be replaced,
+Trio keeps your decision and asks before running the new test. Other replacements still go ahead.
 
 ### What an experiment is for
 

@@ -1415,6 +1415,46 @@ class Evidence(Base):
             start.assert_not_called()
         self.assertFalse(trio.upnext.read(trio))
 
+    def test_decline_during_audit_keeps_repair(self):
+        f = "jobs/dots.sh"
+        self.script_round({f: "echo first\n"}, f)
+        old, = self.s.waiting()
+        self.s.decline(old["id"], "Only try the repair.")
+        self.script_round({f: "echo fixed\n"}, f, replaces=[old["id"]])
+        self.assertEqual(self.s.state["jobs"][0], old)
+        self.assertEqual(self.s.declined(old["id"]), "Only try the repair.")
+        self.assertEqual([j["id"] for j in self.s.waiting()], ["r2-dots"])
+        self.assertFalse(self.s.has_yes("r2-dots"))
+        self.s.cfg["jobs"]["run"] = "auto"
+        self.assertFalse(self.s.auto_tests(self.s.waiting()[0]))
+
+    def test_replacements_are_independent(self):
+        a, b = "jobs/a.sh", "jobs/b.sh"
+        self.script_round({a: "echo first\n", b: "echo second\n"}, a, b)
+        s = self.s
+        old, other = s.waiting()
+        entries = [{"script": a, "replaces": [old["id"]]}, {"script": b, "replaces": [other["id"]]}]
+        s.replacements(entries, 2)
+        trio.upnext.add(trio, s, other["id"], s.approval(other)["request"])
+        self.record(2, summary={"experiments": entries})
+        s.add_jobs(2, s.head(), [a, b], entries)
+        s.save()
+        self.assertEqual([j["id"] for j in s.waiting()], ["r1-b", "r2-a", "r2-b"])
+        self.assertEqual((old["status"], old["replaced_by"]), ("replaced", "r2-a"))
+        self.assertTrue(s.has_yes("r1-b"))
+        self.assertFalse(s.has_yes("r2-b"))
+        s.cfg["jobs"]["run"] = "auto"
+        self.assertEqual([s.auto_tests(j) for j in s.waiting()], [False, True, False])
+
+    def test_null_replaces_means_no_replacement(self):
+        f = "jobs/dots.sh"
+        entry = {"script": f, "replaces": None}
+        with self.subTest("current"):
+            self.assertEqual(self.s.replacements([entry], 1), {})
+        with self.subTest("older rules"):
+            self.s.add_jobs(1, "abc", [f], [entry])
+            self.assertEqual([j["id"] for j in self.s.waiting()], ["r1-dots"])
+
     def test_replacement_rechecks_on_restart(self):
         a, b = "jobs/a.sh", "jobs/b.sh"
         self.script_round({a: "echo first\n", b: "echo second\n"}, a, b)
@@ -1431,9 +1471,46 @@ class Evidence(Base):
         with mock.patch.object(trio, "say"):
             s.finish(2, rec, rec["proposals"][0], base)
         s = trio.Study(self.d)
-        self.assertEqual(s.state["jobs"], [old, other])
+        self.assertEqual(s.state["jobs"][:2], [old | dict(status="replaced", replaced_by="r2-a"), other])
+        self.assertEqual([j["id"] for j in s.waiting()], [other["id"], "r2-a"])
         self.assertTrue(s.has_yes(other["id"]))
         self.assertEqual(s.state["round"], 2)
+
+    def test_replace_refuses_unreadable_or_held_request(self):
+        f = "jobs/dots.sh"
+        self.script_round({f: "echo first\n"}, f)
+        self.script_round({f: "echo second\n"}, f,
+                          audits=[{"gpt": {"verdict": "pass", "way": "fix", "way_why": "Check the count."}}])
+        old, new = self.s.waiting()
+        page = trio.Page(self.d)
+        for state in ("held", "opened", "unreadable", "missing entry"):
+            with self.subTest(state=state):
+                self.s.save()
+                if state == "opened":
+                    page.do(dict(do="review-job", id=new["id"], request=self.s.preview(new)["request"]))
+                if state == "unreadable":
+                    (self.rounds / "002.json").write_text("{")
+                if state == "missing entry":
+                    self.record(2, summary={"experiments": []})
+                out = self.cli("replace", old["id"], new["id"], ok=False)
+                self.assertIn("Check the count." if state in ("held", "opened") else "record", out)
+                self.assertEqual(self.state()["jobs"], [old, new])
+
+    def test_replaced_without_a_valid_later_test(self):
+        f = "jobs/dots.sh"
+        self.script_round({f: "echo first\n"}, f)
+        old, = self.s.waiting()
+        old["status"] = "replaced"
+        for target in (None, "r2-missing", [], old["id"]):
+            if target is not None:
+                old["replaced_by"] = target
+            self.s.save()
+            with self.subTest(target=target, where="jobs"):
+                self.assertEqual(self.cli("jobs").strip(), "r1-dots replaced")
+            with self.subTest(target=target, where="page"):
+                row, = trio.Page(self.d).research()["replaced"]
+                self.assertEqual(row["id"], old["id"])
+                self.assertFalse(row.get("by") or row.get("update"))
 
     def test_script_missing_list_and_stale_approval(self):
         s, f = self.s, "jobs/dots.sh"
@@ -4792,6 +4869,23 @@ class Models(Base):
 
 
 class View(unittest.TestCase):
+    def test_sift_clears_only_advice_from_a_block_it_lifts(self):
+        fix = dict(verdict="block", way="fix", way_why="Try more trays.")
+        passed = trio.paper.sift(fix | {"blocking": ["Too few trays."]})
+        self.assertEqual((passed["verdict"], passed["known"][0]["text"]), ("pass", "Too few trays."))
+        self.assertEqual((passed["way"], passed["way_why"]), ("", ""))
+        self.assertFalse(view.correction({"audits": [{"gpt": passed}]}))
+        for same in (fix | {"blocking": ["(a) Risk of harm."]}, fix | {"verdict": "pass"}):
+            self.assertEqual(trio.paper.sift(same)["way"], "fix")
+
+    def test_unfixed_remark_before_unrelated_detail(self):
+        earlier = "Include both trays."
+        audit = dict(verdict="pass", way="run", way_why="Ready.", plain=[{"text": "Shorten the title."}],
+                     earlier=[dict(fixed=True, why="Done."), dict(fixed=False, why=earlier)])
+        self.assertEqual(view.correction({"audits": [{"gpt": audit}]}), earlier)
+        detail = dict(verdict="pass", way="fix", plain=[{"text": "Shorten the title."}])
+        self.assertTrue(view.correction({"audits": [{"claude": detail, "gpt": audit}]}).startswith(earlier))
+
     def test_story_question_of_an_experiment_and_a_finding_not_yet_checked(self):
         e = lambda q: view.experiment([{"script": "jobs/a.sh", "asks": q}], "jobs/a.sh", "")["asks"]
         self.assertEqual([e("Does it work?"), e("It works."), e("word " * 20 + "?"), e(None)], ["Does it work?", "", "", ""])

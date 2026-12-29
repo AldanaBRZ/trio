@@ -247,11 +247,89 @@ studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Err
             p.do(review | {"request": changed["request"]})
             p.do(approve | {"request": p.look(-1)["jobs"][0]["request"]})
             proc.Popen.assert_called_once()
-        button = part(PAGE, 'if (j.hold)', 'const b = el("button"')
+        button = part(PAGE, 'if (j.hold && !j.decision)', 'const b = el("button"')
         self.assertIn('"Run it anyway"', button)
         self.assertIn('do: "review-job"', button)
         self.assertNotIn('do: "approve"', button)
         self.assertIn('el("p", j.hold)', button)
+
+    def held_test(self, missing=False):
+        p = self.study()
+        s = p.study()
+        j = dict(id="r1-count", script="jobs/count.sh", status="waiting", commit="a")
+        s.state.update(round=1, jobs=[j])
+        s.save()
+        self.record(s, 1, rules=2, summary={"experiments": [] if missing else [{"script": j["script"]}]},
+                    audits=[{"claude": dict(verdict="pass", way="fix", way_why="Check the count."),
+                             "gpt": dict(verdict="pass", way="run", way_why="Ready.")}])
+        return p, s, j
+
+    def check_held(self, p, s):
+        self.assertIn("Check the count.", s.test_repairs())
+        self.assertFalse(s.ready_jobs())
+        self.assertFalse(p.card(self.h.listed()[0])["tests"])
+        for data in (self.home(), self.h.look(), p.look(-1)):
+            self.assertFalse(any(x.get("approval") for x in data["needs"]))
+        self.assertFalse(any(w["ask"] for w in self.h.tables()["queue"]))
+
+    def test_open_review_keeps_hold_and_can_be_undone(self):
+        p, s, j = self.held_test()
+        review = dict(do="review-job", id=j["id"], request=s.preview(j)["request"])
+        p.do(review)
+        opened, = p.look(-1)["jobs"]
+        self.assertTrue(opened["decision"])
+        self.check_held(p, s)
+        undo = dict(do="undo-review", id=j["id"], request=opened["request"])
+        p.do(undo)
+        closed, = p.look(-1)["jobs"]
+        self.assertEqual((closed["hold"], closed["decision"]), ("Check the count.", None))
+        self.assertRaises(ValueError, p.do, undo | {"do": "approve"})
+        p.do(review)
+        self.assertRaises(ValueError, p.do, undo)
+        self.assertRaises(ValueError, p.do, undo | {"do": "approve"})
+        new = s.preview(j)["request"]
+        trio.upnext.add(trio, s, j["id"], new)
+        self.assertRaises(ValueError, p.do, undo | {"request": new})
+        self.assertNotIn("First task", s.test_repairs())
+        self.assertTrue(p.look(-1)["jobs"][0]["row"])
+        trio.upnext.drop(trio, s, j["id"])
+        self.check_held(p, s)
+        self.assertIn('do: "undo-review"', PAGE)
+        self.assertIn("on hold until you approve", PAGE)
+        js("""
+let sent, title;
+const Node=class {}, boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.children=kids;}},
+ el=(tag,text,cls,...kids)=>({tag,text,kids,append(...xs){kids.push(...xs)}}), stopper=text=>el("button",text),
+ born=()=>{}, act=q=>sent=q, changed=()=>true, put=(_,text)=>title=text,
+ button=(e,t)=>e?.tag==="button" && e.text===t ? e : e?.kids?.map(x=>button(x,t)).find(Boolean);
+""" + part(PAGE, "const shield =", "function going(") + part(PAGE, "function jobs(", "function undecline(")
+           + part(PAGE, "let again = false", "function decision(") + """
+const [closed,opened] = """ + json.dumps([closed, opened]) + """;
+for (const [j,label,action] of [[closed,"Run it anyway","review-job"],[opened,"Close request","undo-review"]]) {
+  jobs([j]);
+  if(title!=="Experiments (correction needed)")throw Error(title);
+  button($("jobs").children[0],label).onclick();
+  if(sent.do!==action || sent.request!==j.request || sent.id!==j.id)throw Error(label);
+}
+""")
+
+    def test_correction_advice_when_checkers_disagree(self):
+        p, s, j = self.held_test()
+        p.do(dict(do="review-job", id=j["id"], request=s.preview(j)["request"]))
+        advice = p.look(-1)["jobs"][0]["decision"]["advice"]
+        self.assertIn("Correct it first", advice["why"])
+        self.assertNotIn("no way is clearly better", advice["why"])
+        self.assertFalse(advice["how"])
+
+    def test_held_test_with_missing_entry_counts_the_same_everywhere(self):
+        trio.subprocess.CalledProcessError = subprocess.CalledProcessError
+        p, s, j = self.held_test(missing=True)
+        self.check_held(p, s)
+        job, = p.look(-1)["jobs"]
+        self.assertEqual(job["error"], trio.NO_RECORD)
+        self.assertEqual(job["hold"], "Check the count.")
+        self.assertRaises(ValueError, p.do, dict(do="review-job", id=j["id"]))
+        self.assertRaises(ValueError, p.do, dict(do="approve", id=j["id"]))
 
     def test_replace_waiting_only(self):
         p = self.study()
@@ -823,6 +901,13 @@ const [line]=updateLine({update:{test:"r2-new",text:"A later test."}});
 await line.kids[1].onclick({preventDefault(){}});
 if(!wholeList.has("results s") || same.results || tab!=="Experiments" || focused!=="test-r2-new" || focused!==scrolled)
  throw Error("Did not reach the later test");
+""")
+        js(part(PAGE, "function updateLine(", "function evidenceMark(") + part(PAGE, "function results(", "// how to go on") + """
+let row;
+const $=()=>({replaceChildren(x){row=x}}), el=(tag,text,cls,...kids)=>({tag,kids}),
+ changed=()=>true, lastFive=()=>[], outcome=()=>{};
+results({results:[],declined:[],running:[],replaced:[{id:"r1-a",name:"Count drops",by:""}]});
+if(row.kids.length!==1 || !row.kids[0].endsWith("Replaced"))throw Error("Invalid link");
 """)
 
     def test_copy_review_before_local_download(self):

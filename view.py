@@ -700,7 +700,7 @@ def weak(audits):
 
 def correction(record):
     """Only explicit advice in the final check of the handing-in round. Old reports had no way."""
-    notes = []
+    unfixed, notes = [], []
     for by, v in (record.get("audits") or [{}])[-1].items():
         if v.get("verdict") != "pass" or "way" not in v:
             continue
@@ -710,10 +710,11 @@ def correction(record):
             continue
         why = few(v.get("way_why"), 40) if v["way"] == "fix" else ""
         plain = weak({by: v})
-        note = (why or (plain and plain[0]["text"]) or next((t for x in left if (t := few(x.get("why"), 40))), "")
+        reason = next((t for x in left if (t := few(x.get("why"), 40))), "")
+        note = (reason or why or (plain and plain[0]["text"])
                 or "A checker asked for a correction but gave no short explanation.")
-        notes.extend(re.split(r"(?<=[.!?])\s+", round_line(note)))
-    return " ".join(list(dict.fromkeys(notes))[:2])
+        (unfixed if reason else notes).extend(re.split(r"(?<=[.!?])\s+", round_line(note)))
+    return " ".join(list(dict.fromkeys(unfixed + notes))[:2])
 
 
 def advice(audits, ways):

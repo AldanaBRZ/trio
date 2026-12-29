@@ -100,7 +100,7 @@ class Tables(unittest.TestCase):
         page = self.house.for_path(str(s.dir))
         page.limits.refresh = lambda *a: None
         s.pause()
-        for record, label in [(None, "Paused by you"), ({"t": 1}, "Paused"), ({"reason": "fault"}, "Paused · A fault stopped the work"),
+        for record, label in [(None, "Paused"), ({"t": 1}, "Paused"), ({"reason": "fault"}, "Paused · A fault stopped the work"),
                               ({"reason": "limit"}, "Paused · A limit was reached"), ({"reopened": True}, "Paused after reopening")]:
             if record:
                 trio.write_json(s.meta / "paused.json", record)
@@ -109,6 +109,22 @@ class Tables(unittest.TestCase):
         s.pause(False)
         self.assertFalse(self.row().get("pause_label"))
         self.assertFalse(page.look(-1)["pause_label"])
+
+    def test_only_explicit_personal_pause_says_by_you(self):
+        self.enterContext(mock.patch.object(trio, "readings", return_value={}))
+        s = self.s
+        page = self.house.for_path(str(s.dir))
+        page.do({"do": "pause", "on": True})
+        self.assertEqual(self.row()["pause_label"], "Paused by you")
+        s.pause(False)
+        self.command("pause", str(s.dir))
+        self.assertEqual(self.row()["pause_label"], "Paused by you")
+        s.pause(False)
+        self.record(s, 1, passed=False)
+        page.do({"do": "go-on", "round": 1, "how": "pause"})
+        self.assertEqual(self.row()["pause_label"], "Paused by you")
+        s.pause()
+        self.assertEqual(self.row()["pause_label"], "Paused")
 
     def test_only_open_decisions_and_manual_starts_wait_for_you(self):
         self.s.pause()

@@ -4,6 +4,7 @@
 
     python3 trio.py pitch ~/my-study                     # let them propose questions
     python3 trio.py run ~/my-study --rounds 3
+    python3 trio.py pause ~/my-study                     # let this round finish and pause new rounds
     python3 trio.py say ~/my-study "message" [--to claude]
     python3 trio.py say ~/my-study "reply" --answer ID    # use the ID printed with the question
     python3 trio.py off ~/my-study claude                # and: on
@@ -15,8 +16,9 @@
     python3 trio.py usage [DIR] YYYY-MM-DD [--ai claude]
 
 Use the test IDs from `jobs` for `replace`. Both tests must still be waiting in that study,
-with no previous approval or start. NEW must come from a later round. The command keeps OLD
-in the history and leaves NEW to follow its own approval rules.
+with no previous approval or start. NEW must come from a later round. Trio refuses the change
+if it cannot read the new request or the test needs a correction. The command keeps OLD in the
+history and leaves NEW to follow its own approval rules.
 
 `usage` compares averages per AI call before and since local midnight on that date. Omit DIR for
 all studies. It reads only Trio's `usage.jsonl`. Minutes count time spent in calls, including calls

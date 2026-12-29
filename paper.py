@@ -473,6 +473,8 @@ def sift(v):
         m = re.match(r"\(?([abc])\)", t)
         (stay if m and (m[1] != "b" or re.search(r"\bcase:\s*\S", t, re.I) and re.search(r"\bwrong result:\s*\S", t, re.I)) else go).append(t)
     old = v.get("known") if isinstance(v.get("known"), list) else []
+    if not stay and v.get("verdict") != "pass":
+        v = v | {"way": "", "way_why": ""}
     return v | {"blocking": stay, "known": [*old, *({"text": t, "place": "", "when": ""} for t in go)],
                 "verdict": "block" if stay else "pass", **({"moved": go} if go else {})}
 
