@@ -847,6 +847,8 @@ async def query(*, prompt, options):
             if cage:
                 env["MARK"] = f"98765{os.getpid()}"
                 p = subprocess.Popen(["sleep", env["MARK"]]); self.addCleanup(p.wait); self.addCleanup(p.kill)
+                line = Path(f"/proc/{p.pid}/cmdline"); until = time.time() + 5
+                while env["MARK"] not in line.read_text() and time.time() < until: time.sleep(.01)  # not yet started under load
                 self.assertIn(env["MARK"], Path(f"/proc/{p.pid}/cmdline").read_text())
                 shutil.copy(trio.HERE / "claude_step.py", self.t)  # Trio itself may stand in /tmp, which the step cannot see
                 cmd = [str(self.t / "claude_step.py") if x == str(trio.HERE / "claude_step.py") else x for x in cmd]
