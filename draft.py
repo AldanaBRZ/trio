@@ -218,6 +218,14 @@ def join(film, media, lang, move, folder, load, check):
     mix = chains[:]
     chains = [c for c in chains if re.search(r"\[v\d+\]$", c)]
     mix = [c for c in mix if c not in chains]
+    concat = "".join(f"[v{n}]" for n in range(len(have))) + f"concat=n={len(have)}:v=1:a=0[film]"
+    if film.get("loop") and film.get("silent_draft"):
+        check()
+        (folder / "film.txt").write_text(";\n".join([*chains, concat]), encoding="utf-8")
+        ffmpeg([*(x for row in inputs for x in row), "-filter_complex_script", "film.txt",
+                "-map", "[film]", "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-map_metadata", "-1", "-movflags", "+faststart", "film.mp4"], folder, check)
+        return "film.mp4", ["The full cut failed. This draft has pictures only."]
     silent = f"anullsrc=r=48000:cl=stereo:d={at:.4f}"
     mix.append(f"{silent}[z0];[z0]{''.join(voices)}amix=inputs={len(voices) + 1}:normalize=0:duration=first,asplit[voice][key]")
     beds = "".join(sounds)
@@ -240,7 +248,7 @@ def join(film, media, lang, move, folder, load, check):
     said = ffmpeg(["-i", "mix.wav", "-af", "loudnorm=print_format=json", "-f", "null", "-"], folder, check)
     now = float(json.loads(re.findall(r"\{[^{}]*\}", said)[-1])["input_i"])
     more = max(-30, min(30, -14 - now)) if now > -70 else 0
-    chains.append("".join(f"[v{n}]" for n in range(len(have))) + f"concat=n={len(have)}:v=1:a=0[film]")
+    chains.append(concat)
     if subs:
         if film.get("loop"):
             # Keep subtitle text literal, including markup and ASS overrides.

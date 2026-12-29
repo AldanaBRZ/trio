@@ -16,8 +16,13 @@ views of Studio work as before.
    the table. A paid suggestion shows its price. The loop uses a free alternative or
    asks for a file. It never places a paid order. Open an older “ready to make” plan
    and press **Continue** to use its saved choices.
-4. **Make.** Studio makes one piece at a time. Research tests go first on the graphics
-   card. Scene writing uses a plan. Drawing runs only in the existing sealed area.
+4. **Make.** When Blender or Remotion makes both the picture and clip, Studio asks for
+   one scene. It checks the opening frame, then draws the clip from the same scene.
+   A picture check has two minutes. Only a change to the way it looks can send it
+   back. Wishes about movement, timing or sound go to the clip.
+   After the first shot, up to three AIs write different scenes together, each using
+   one request on its plan. They get the first accepted scene for the same tool.
+   Drawing runs one at a time in the sealed area. Research tests go first on the graphics card.
    One AI that neither chose nor made the piece checks it. With two writers, the
    chooser can use its own plan so the other can check. If an old table leaves no
    independent checker, Studio records that gap. A piece can be remade twice in a
@@ -53,11 +58,18 @@ Studio checks the words against the script. Missing evidence is reported. The
 providers receive the review material, which can include parts of files you bring.
 Use invented material for testing.
 
-**Limits and restarts.** Studio waits for Research, checks reserves and counts drops
-in the weekly readings before each request and piece. Waiting counts. Other use can
-count too. One request can go over. A new turn, even from an older cut, carries the
-use forward. At a limit Studio stops and offers the best available film, if one has
-been joined. Allow more to continue. Pause or stop to keep the work so far. After a
+**Limits and restarts.** Before you confirm, Studio estimates the time left for one
+pass using earlier requests and drawing times. The estimate leaves out waits and
+extra tries. Studio keeps time for cutting and review. If the pieces will take too
+long, it first allows fewer remakes, then moves slowly over stills, then leaves
+shots for later. The full list stays saved. The draft lists gaps, open wishes and
+the time spent on each step.
+
+Studio waits for Research, checks reserves and counts drops in the weekly readings
+before each piece or group of requests. Waiting counts. Other use can count too.
+Requests in progress can go over. A new turn from a saved film carries use forward.
+At a limit, **Continue** asks you to confirm fresh limits. Earlier use stays visible.
+Pause or stop to keep the work so far. After a
 restart Studio can repeat interrupted local work. A lost request or subscription
 order is marked unknown and never automatically sent again.
 

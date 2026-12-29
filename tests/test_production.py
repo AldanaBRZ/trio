@@ -7,7 +7,7 @@ import loop
 
 
 def fault(**over):
-    return dict(shot=1, piece="1-picture", wrong=HOSTILE, action="remake",
+    return dict(shot=1, piece="1-picture", wrong=HOSTILE, action="remake", about="appearance",
                 weight=4, basis="plan", change="Blue sky") | over
 
 
@@ -79,11 +79,24 @@ class Process(unittest.TestCase):
         def change(d, phase, who, reply):
             if phase == "compare":
                 i = d["pieces"][d["checking"]]["attempts"]
-                reply.update(verdict="remake", change="Try "+str(i), score=[2, 7, 5][i-1])
+                reply.update(verdict="remake", about="appearance", change="Try "+str(i), score=[2, 7, 5][i-1])
         d = self.play(change=change)
         for p in d["pieces"].values():
             a, b, c = p["versions"]
             self.assertEqual((p["take"], p["objection"][-5:], c["wording"]), (b["take"], "Try 2", "Try 2"))
+
+    def test_only_appearance_can_send_a_picture_back(self):
+        for reason in ("movement", "timing", "sound", None):
+            def change(d, phase, who, reply):
+                if phase == "compare" and d["checking"] == "1-picture":
+                    reply.update(verdict="fits" if reason == "sound" else "remake", change="Wait until later")
+                    if reason:
+                        reply["about"] = reason
+            d = self.play(change=change)
+            self.assertEqual(d["pieces"]["1-picture"]["attempts"], 1)
+            picture, clip = [ctx for phase, _, ctx in self.prompts if phase == "compare"][:2]
+            self.assertIn("moment", picture)
+            self.assertEqual(clip["wishes for the finished clip"][0]["change"], "Wait until later")
 
     def test_independent_watch_then_votes(self):
         def change(d, phase, who, reply):
@@ -103,6 +116,14 @@ class Process(unittest.TestCase):
                     self.assertNotIn("faults", data)
                     self.assertEqual(a == "A", "frames" in data["evidence"])
             self.assertEqual(len(d["pieces"]["1-picture"]["versions"]), 3)
+
+    def test_timing_at_screening_cannot_remake_the_picture(self):
+        def change(d, phase, who, reply):
+            if phase == "watch" and who == "A" and len(d["watches"]) == 1:
+                reply["faults"] = [fault(about="timing", change="Move later")]
+        d = self.play(change=change)
+        self.assertEqual(len(d["pieces"]["1-picture"]["versions"]), 1)
+        self.assertEqual(d["pieces"]["1-clip"]["versions"][-1]["wording"], "Move later")
 
     def test_weight_order_and_disagreement(self):
         def change(d, phase, who, reply):

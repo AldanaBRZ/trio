@@ -26,7 +26,7 @@ with wave.open(wav, "wb") as w:
 WAV = wav.getvalue()
 
 
-class Films(unittest.TestCase):
+class FilmService(unittest.TestCase):
     service = test_loop.Worker.service
     turn = test_loop.Worker.turn
     start = test_loop.Worker.start
@@ -129,6 +129,8 @@ class Films(unittest.TestCase):
             (folder / "picture.jpg").write_bytes(PNG)
         return []
 
+
+class Films(FilmService):
     def test_whole_film_and_two(self):
         for n in (3, 2):
             self.p = self.s.do({"do": "create", "film": test_loop.film(n)})["film"]

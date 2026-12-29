@@ -20,7 +20,7 @@ planner = (() => {
   const pending=new Map();
   const mediaUsers=new Map();
   let record=null, generation=0, previous="", loading=false, sending=false, wasRunning=false;
-  let runs=[], uploads={}, disk=0, selectedRun="latest", selectedFilm="";
+  let runs=[], uploads={}, gaps={}, disk=0, selectedRun="latest", selectedFilm="";
   const routes={2:"Debate",3:"Who makes what",4:"Make",5:"Watch and criticise"};
   const selected=()=>record?.watches.find(w=>w.film===(selectedFilm||record.best))||record?.watches.at(-1)||record?.previous;
   const handover=()=>record && !dirty && !state.active && ["your turn","done"].includes(record.status);
@@ -162,6 +162,7 @@ planner = (() => {
       }
     }
     if(!w)return;
+    $("loopHeading").textContent=d.status==="done" && w.film===d.best?"Finished film":"Draft";
     const was=d.previous, change=[], weak=[], split=[], use=[];
     if(was && d.nudges.length){
       const m=d.nudges.at(-1);
@@ -216,10 +217,10 @@ planner = (() => {
   function pieceRow(k,p,w){
     const wrapper=make("div","","loopPiece"), box=make("details"), label=piece(k);
     const chosen=w?w.takes[k]:p.take, last=p.versions.at(-1);
-    const active=record.orders?.at(-1);
+    const active=record.orders?.find(o=>o.piece===k && ["pending","sent"].includes(o.state));
     const state=active?.piece===k && ["pending","sent"].includes(active.state)?"Making":
       ({todo:"Waiting",checking:"Checking",kept:"Ready",needs:"Needs you"})[p.state]||"Waiting";
-    const head=make("summary",label+" · "+(w?(chosen?"Ready":"Needs you"):state));
+    const head=make("summary",label+" · "+(w?(chosen?"Ready":"Missing"):state));
     box.append(head);
     if((w?.pieces[k]||p).objection)box.append(make("p",(w?.pieces[k]||p).objection,"small"));
     if(!p.versions.length)box.append(make("p",p.direction));
@@ -227,7 +228,7 @@ planner = (() => {
       const line=make("div","","loopVersion"), by=[v.maker,v.scene && v.by?"Written by "+author(v.by):"",v.took?durationText(v.took):""].filter(Boolean).join(" · ");
       line.append(make("strong","Version "+(i+1)+(chosen===v.take?" · Selected":"")),make("small",by),make("p",v.sent_text||v.wording));
       for(const c of v.comparisons){
-        const review=[c.by?author(c.by):"",c.score!=null?c.score+"/10":"",c.verdict==="fits"?"Fits the evidence":c.change,c.reason,c.scope].filter(Boolean);
+        const review=[c.by?author(c.by):"",c.score!=null?c.score+"/10":"",c.verdict==="fits"?"Fits the evidence":c.verdict==="deferred"?"For the clip · "+c.change:c.change,c.reason,c.scope].filter(Boolean);
         line.append(make("p",review.join(" · "),"small"));
       }
       if(v.scene)line.append(button("Save scene text",async()=>{
@@ -294,6 +295,22 @@ planner = (() => {
     const d=record, w=selected(), visible=w && !mine() && d.status!=="working";
     $("loopFilm").hidden=!visible;
     report(visible?w:null);
+    const summary=$("loopSummary");
+    summary.hidden=!d || !!mine() || d.status==="working";
+    if(!summary.hidden){
+      const missing=gaps[w?.film]||gaps.current||[];
+      const steps={waiting:"Waiting",plan:"Planning",pieces:"Making and checking pieces",cut:"Cutting",review:"Reviewing the film"};
+      const time=Object.entries(steps).filter(([k])=>d.spent?.[k]!=null)
+        .map(([k,title])=>title+" · "+durationText(d.spent[k]));
+      time.push("Total so far · "+durationText(d.elapsed));
+      for(const old of d.earlier||[]){
+        const use=Object.entries(old.usage).map(([a,x])=>author(a)+" "+x.used+"%");
+        time.push("Before continuing · "+[durationText(old.elapsed),...use].join(" · "));
+      }
+      summary.replaceChildren();
+      if(missing.length)summary.append(make("h3","What is missing or still open"),...missing.map(x=>make("p",x)));
+      summary.append(fold("Time spent",time.join("\n")));
+    }
     const history=$("loopHistory"), plans=$("loopRuns"), cuts=$("loopCuts");
     history.hidden=!d || !!mine() || runs.length<2 && d.watches.length<2;
     if(!history.hidden){
@@ -313,7 +330,7 @@ planner = (() => {
     if(!d)return;
     if(!$("loopPieces").hidden){
       for(const [k,p] of Object.entries(d.pieces)){
-        const old=previousRows.get(k), order=d.orders?.at(-1);
+        const old=previousRows.get(k), order=d.orders?.find(o=>o.piece===k && ["pending","sent"].includes(o.state));
         const mark=JSON.stringify([d.run,visible?w?.film:null,p.state,p.take,p.versions.length,p.objection,
           p.versions.at(-1)?.evidence!==undefined,order?.piece===k && order.state]);
         if(old?.dataset.mark!==mark){
@@ -368,7 +385,7 @@ planner = (() => {
   function activity(){
     const job=mine(), d=record;
     $("loopNow").hidden=!d && !job || !!handover();
-    $("loopActions").hidden=!job || !["working","paused"].includes(d?.status);
+    $("loopActions").hidden=!job || !["working","paused","limit"].includes(d?.status);
     $("pausePlan").hidden=d?.status!=="working";
     const live=job && !job.batch && d?.status==="working" && d.run===job.round && d.step<4;
     const back=handover();
@@ -424,7 +441,7 @@ planner = (() => {
     if(!id){activity();buttons();return;}
     const reply=await request(null,{id,loop:mine()?.round||selectedRun}), d=reply.loop;
     if(rev!==generation || saved?.id!==id)return;
-    runs=reply.runs||[];uploads=reply.uploads||{};disk=reply.bytes||0;
+    runs=reply.runs||[];uploads=reply.uploads||{};disk=reply.bytes||0;gaps=reply.gaps||{};
     const changed=d?.run!==record?.run;
     if(changed){
       selectedFilm="";$("loopRoute").value="";$("loopReturn").open=false;
@@ -438,7 +455,7 @@ planner = (() => {
     if(d && d.messages.some(m=>m.id===pending.get(d.run)?.message)){
       pending.delete(d.run);words.value="";$("loopSent").textContent="Saved for their next turns.";
     }
-    const mark=JSON.stringify([d?.run,d?.requests.length,d?.requests.at(-1)?.state,d?.messages.length,d?.status,d?.step,d?.orders?.length,d?.orders?.at(-1)?.state,d?.watches.length,!!mine(),uploads,runs]);
+    const mark=JSON.stringify([d?.run,d?.requests.length,d?.requests.at(-1)?.state,d?.messages.length,d?.status,d?.step,d?.orders?.map(o=>o.state),d?.watches.length,!!mine(),uploads,runs]);
     if(mark!==previous){result();previous=mark;}
     activity();buttons();
   }
@@ -458,8 +475,15 @@ planner = (() => {
     const continuing=resume()?record.run:null;
     if(!await save())return;
     const p=saved;
+    let info;
+    busy=true;controls();
+    try{info=await request(null,{id:p.id,loop:continuing||"estimate"});}
+    catch(e){return fail(e);}finally{busy=false;controls();}
+    if(saved!==p || dirty || state.active || continuing && record?.run!==continuing)return;
+    const [low,high]=info.estimate.map(durationText);
+    const estimate="Work left · about "+low+" to "+high+" before waits or extra tries. ";
     if(!await confirmAction(continuing?"Continue this plan?":"Plan with "+listed(p.team.map(a=>names[a]))+"?",
-      terms(limits),
+      estimate+terms(limits,info.loop?.status==="limit"),
       continuing?"Continue":"Start",true))return;
     if(busy || dirty || saved!==p)return;
     busy=true;controls();
@@ -493,8 +517,9 @@ planner = (() => {
       await refresh();
     }catch(e){fail(e);}finally{sending=false;activity();}
   };
-  function terms(limits){
-    return "They can make pictures, sounds and scenes using your plans and this PC. Scenes run only in the sealed area. Reviews share stills with supported AIs, plus text, speech times and sound levels. No paid orders. Up to "+limits.week+"% each and "+limits.minutes+" minutes, including earlier turns.";
+  function terms(limits,fresh=false){
+    return "They can make pictures, sounds and scenes using your plans and this PC. They share the first scene to keep the same look. Scenes run only in the sealed area. Reviews share stills with supported AIs, plus text, speech times and sound levels. No paid orders. Up to "+limits.week+"% each and "+limits.minutes+" minutes"+
+      (fresh?" from now. Earlier use stays on the record.":", including work since the last limits began.");
   }
   async function nudge(m){
     const d=record, p=saved, film=selected().film;

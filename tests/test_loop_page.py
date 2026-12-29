@@ -9,6 +9,15 @@ import studio
 
 
 class Page(unittest.TestCase):
+    def test_estimate_before_confirmation_and_draft_report(self):
+        js = (test_loop.ROOT / "studio_loop.js").read_text()
+        start = js.split("startButton.onclick", 1)[1].split('$("pausePlan").onclick', 1)[0]
+        self.assertLess(start.index("info.estimate"), start.index("confirmAction"))
+        self.assertIn('estimate+terms(limits,info.loop?.status==="limit")', start)
+        self.assertLess(start.index("confirmAction"), start.index("included_only:true"))
+        for word in ("Draft", "Time spent", "Before continuing", "What is missing or still open"):
+            self.assertIn(word, js)
+
     def test_only_the_enabled_page_has_production(self):
         import workspaces
         old = workspaces.pages(test_loop.ROOT)["/studio"]
