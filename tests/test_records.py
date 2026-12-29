@@ -324,6 +324,39 @@ class Records(unittest.TestCase):
         self.assertEqual(info["status"], "finished")
         return info
 
+    def test_logbook_keeps_each_interrupted_attempt(self):
+        job = self.waiting_job()
+        def stop(*args, **kwargs):
+            info = self.s.job_now(job["id"])
+            with mock.patch.object(T.os, "kill") as send:
+                self.page.do(dict(do="stop-job", id=job["id"], status=info["status"], attempt=info["attempt"]))
+                send.assert_called_once_with(os.getpid(), T.signal.SIGTERM)
+            raise KeyboardInterrupt
+        for target, method, interrupt in [(T.Line, "take", stop), (self.s, "follow_job", stop),
+                                          (self.s, "follow_job", KeyboardInterrupt)]:
+            with mock.patch.object(target, method, side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+                self.run_waiting_job(job)
+        self.run_waiting_job(job)
+        book = self.page.logbook(self.s)
+        self.assertEqual(book[0]["state"], "Awaiting collection")
+        rows = [r for r in book if r.get("interrupted")]
+        self.assertEqual(len({r["attempt"] for r in rows}), 3)
+        self.assertIn("cause not known", rows[0]["result"])
+        self.assertIn("You stopped", rows[1]["result"])
+        self.assertIn("took back approval", rows[2]["result"])
+        self.assertIn("needs your approval", rows[2]["means"])
+
+    def test_lost_supervisor_recorded_once_before_a_retry(self):
+        job = self.waiting_job()
+        path = self.s.meta / "jobs" / (job["id"] + ".json")
+        path.parent.mkdir(exist_ok=True)
+        T.write_json(path, dict(status="running", attempt="older", at=100))
+        self.assertIn("cause not known", self.page.logbook(self.s)[0]["result"])
+        self.s.settle()
+        self.run_waiting_job(job)
+        rows = [r for r in self.page.logbook(self.s) if r.get("interrupted")]
+        self.assertEqual([r["attempt"] for r in rows], ["older"])
+
     def test_only_named_model_files(self):
         self.enterContext(mock.patch.object(T.memory, "LARGE", 1000))
         model, data = self.root / "one.safetensors", self.root / "answers.json"
@@ -520,6 +553,55 @@ class Records(unittest.TestCase):
         with mock.patch.object(T, "readings", check), mock.patch.object(T.time, "sleep", wait):
             self.s.budget()
         self.assertEqual(waited, ["gemini"])
+
+    def test_renewal_ends_only_its_permission(self):
+        for name in ("Week", "5-hour"):
+            with self.subTest(name=name):
+                other = "Week" if name == "5-hour" else "5-hour"
+                f = self.root / "limits.json"
+                f.unlink(missing_ok=True)
+                now = time.time()
+                def report(t, left):
+                    T.save_limits({"gpt": {"tried": now + t, "failed": False,
+                                           "rows": [row(left, name), row(10, other)]}})
+                report(0, 15)
+                T.allow("gpt", name, [row(15, name)])
+                T.allow("gpt", other, [row(10, other)])
+                self.assertTrue(T.allowed("gpt", row(8, name)))
+                report(1, 94)
+                report(2, 8)
+                self.assertFalse(T.allowed("gpt", row(8, name)))
+                self.assertEqual([x["row"] for x in T.exceptions()], [other])
+                T.allow("gpt", name, [row(8, name)])
+                self.assertTrue(T.allowed("gpt", row(7, name)))
+                self.assertFalse(T.allowed("gpt", row(7, name, now + 900)))
+
+    def test_already_recorded_renewal(self):
+        week = row(15, "Week")
+        T.allow("gpt", "Week", [week])
+        T.write_json(self.root / "renewed.json", {"gpt": time.time()})
+        self.assertFalse(T.allowed("gpt", row(8, "Week")))
+        self.assertFalse(T.exceptions())
+
+    def test_solo_repairs_respect_clean_up_minimum(self):
+        s = self.s
+        T.change_plan(keep=dict.fromkeys(T.AIS, 0), work={"tidy": True, "tidy_least": 30})
+        with mock.patch.object(T, "readings") as readings:
+            for left, allowed in ((None, False), (29, False), (30, True)):
+                readings.return_value = {"gpt": [row(left, "Week"), row(80)]}
+                self.assertEqual(T.later.gpt(T, s, 0), allowed)
+            T.change_plan(keep={"gpt": 40})
+            self.assertFalse(T.later.gpt(T, s, 0))
+
+    def test_busy_repair_can_be_checked_again(self):
+        q = {"do": "check-repairs"}
+        with mock.patch.object(T.later, "waiting", return_value=[{}]), mock.patch.object(self.page, "start") as start:
+            with T.workspace_lock(self.root / "repairs.lock"):
+                self.assertRaisesRegex(ValueError, "Another study", self.page.do, q)
+                start.assert_not_called()
+                self.assertRaisesRegex(SystemExit, "Try again", T.later.go, T, self.s, 0, False, 0, True)
+            self.page.do(q)
+            self.assertEqual(start.call_args.args[1:], ("clean", "--check"))
 
     def test_limit_order(self):
         f = self.root / "limits.json"
@@ -780,6 +862,73 @@ class Records(unittest.TestCase):
             "round": 1, "passed": False, "lead": "gpt", "commit": "old", "summary": {"summary": "work"},
             "proposals": [{"author": "gpt", "proposal": {"title": "test"}}],
             "audits": [{"claude": {"verdict": "block", "blocking": ["wrong"]}}]})
+
+    def test_stop_only_the_attempt_and_state_shown(self):
+        jobs = self.s.meta / "jobs"
+        jobs.mkdir()
+        job = {"id": "test", "status": "waiting"}
+        self.s.state["jobs"] = [job]
+        self.s.save()
+        stop = {"do": "stop-job", "id": "test", "attempt": "new", "status": "waiting"}
+        with T.workspace_lock(jobs / "test.lock"), mock.patch.object(T.os, "kill") as kill:
+            (jobs / "test.lock").write_text("123")
+            T.write_json(jobs / "test.json", {"status": "running", "at": 1, "attempt": "new"})
+            with mock.patch.object(self.s, "handed_in", return_value={}):
+                self.assertEqual(self.page.live(self.s)[0]["attempt"], "new")
+            for stale in (stop, stop | {"status": "running", "attempt": "old"}, {"do": "stop-job", "id": "test"}):
+                self.assertRaises(ValueError, self.page.do, stale)
+            kill.assert_not_called()
+            self.page.do(stop | {"status": "running"})
+            kill.assert_called_once_with(123, T.signal.SIGTERM)
+            T.write_json(jobs / "test.json", {"status": "waiting", "attempt": "new"})
+            self.page.do(stop)
+            self.assertEqual(kill.call_count, 2)
+
+    def test_rejected_choice_keeps_pause_and_previous_choice(self):
+        self.parked()
+        self.s.go_on("smaller")
+        self.s.pause()
+        old = self.s.choice_made()
+        q = {"do": "go-on", "round": 1, "how": "else", "text": "old message"}
+        with mock.patch.object(T, "readings", return_value={}), mock.patch.object(self.page, "start", side_effect=OSError) as start:
+            self.assertRaisesRegex(ValueError, "message", self.page.do, q)
+            start.assert_not_called()
+            self.assertTrue(self.s.paused())
+            q["text"] = T.go_on_text("else", 1, "", old)
+            self.assertRaises(OSError, self.page.do, q)
+            self.assertTrue(self.s.paused())
+            self.assertEqual(self.s.choice_made(), old)
+            start.side_effect = None
+            self.page.do(q)
+            self.assertFalse(self.s.paused())
+            self.assertEqual(self.s.choice_made()["how"], "else")
+
+    def test_accept_checks_before_resuming(self):
+        self.parked()
+        self.s.pause()
+        mark = self.s.pause_id()
+        q = {"do": "go-on", "round": 1, "how": "accept", "text": ""}
+        way = {"how": "accept", "text": "", "no": ""}
+        with mock.patch.object(self.page, "go_on", return_value={"ways": [way], "can": True, "round": 1}), \
+                mock.patch.object(T.Study, "refit", return_value=None) as fit, mock.patch.object(self.page, "start") as start:
+            self.assertRaises(ValueError, self.page.do, q)
+            start.assert_not_called()
+            self.assertEqual(self.s.pause_id(), mark)
+            fit.return_value = "fits"
+            start.side_effect = OSError
+            self.assertRaises(OSError, self.page.do, q)
+            self.assertEqual(self.s.pause_id(), mark)
+            self.assertEqual(start.call_args.args[1:], ("accept", "1", "--resume", mark))
+
+    def test_personal_acceptance_and_first_looks(self):
+        rec = view.told({"findings": [{"text": "A finding"}]}) | {"round": 1, "passed": False, "accepted": True}
+        def finding(**changes):
+            return view.known([rec | changes], {}, {})["findings"][0]
+        self.assertFalse(finding()["checked"])
+        self.assertTrue(finding()["accepted"])
+        self.assertFalse(finding(passed=True, rule="first")["checked"])
+        self.assertTrue(finding(passed=True, rule="small")["first"])
+        self.assertEqual(finding(passed=True, checkers=1)["checkers"], 1)
 
     def test_other_two_repair_and_check(self):
         self.parked()

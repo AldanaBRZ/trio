@@ -162,7 +162,9 @@ class Shown(unittest.TestCase):
         with mock.patch.object(trio.Study, "waiting", lambda s: [job]), mock.patch.object(trio.Study, "request_for", lambda s, j: (None, {"asks": "Does it rain?"})), \
                 mock.patch.object(trio.CardStudy, "roles", lambda s, *a, **k: {"r1-rain": {"name": "Does it rain?", "kind": "", "state": "waiting", "step": 0, "role": "main", "first": False, "small": False}}):
             self.assertEqual([n["go"] for n in self.card()["needs"]], ["Experiments", "say"])  # beside a test that asks for a yes
-        s.tell("Lima")
+        s.tell("Another thought")
+        question, = self.card()["needs"]
+        s.tell("The second one", answer=question["question_id"])
         self.assertEqual(self.card()["needs"], [])
 
     def test_an_approved_test_asks_for_no_second_yes(self):

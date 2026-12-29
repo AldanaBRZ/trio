@@ -133,7 +133,7 @@ function mode(c) {
   box.setAttribute("aria-label", c.name);
   for (const r of c.rows) box.append(rowLink(c, r));
   const f = c.film; if (f) box.append(el("div", null, "film", ...f.pictures.map(p => picture(f.at, p)), el("div", null, "", el("b", f.name), el("br"), el("small", `${f.seconds} seconds` + (f.shots ? `, ${f.shots} shots` : "") + (c.bar ? "" : `. Last changed ${when(f.when)}`)))));
-  if (c.bar) { const b = c.bar, i = el("i"), stop = named(el("button", "Stop", "stop"), "stop"), says = el("p"); i.id = "filmbar"; says.id = "filmsays"; stop.onclick = async () => { if (await ask("Stop this?", "What is made already stays.", "Stop it")) act("/api/" + c.key, {do: "stop", id: b.at, round: b.round}); }; const track = el("span", null, "bar", i);
+  if (c.bar) { const b = c.bar, i = el("i"), stop = named(el("button", "Stop", "stop"), "stop"), says = el("p"); i.id = "filmbar"; says.id = "filmsays"; stop.onclick = async () => { if (await ask(`Stop work on “${b.title}”?`, b.paid ? "Google may still charge for a request already sent. No more requests will be sent for this order." : "What is made already stays.", "Stop it")) act("/api/" + c.key, {do: "stop", id: b.at, round: b.round}); }; const track = el("span", null, "bar", i);
     track.setAttribute("role", "progressbar"); track.setAttribute("aria-label", "Studio progress");
     box.append(track, el("div", null, "row", says, stop)); }
   if (c.idle) box.append(el("p", c.idle, "dim"));

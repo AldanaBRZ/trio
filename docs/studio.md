@@ -169,7 +169,8 @@ If you have the programs in the table, "Make a draft film" makes a rough
 version of the whole film without using a plan: a picture for each shot, a moving clip of it (or a slow zoom),
 the voices, subtitles and quiet music, joined into one video. It asks once and says about how long it takes.
 Pictures and sounds that fit their text are kept, also those from ChatGPT or Gemini. You see each step, can
-stop it, and after a restart it goes on where it was. An experiment of a study always goes first on the
+stop it, and after a restart it goes on with the version you started the draft with. Later edits stay in the editor.
+An experiment of a study always goes first on the
 graphics card: a film waits, and gives way between two steps.
 
 | Name in the file | Program | What it makes | It looks for |

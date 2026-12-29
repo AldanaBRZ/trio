@@ -57,7 +57,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <header>
 <svg class="brand" width="34" height="32" viewBox="0 0 34 32" aria-hidden="true"><circle cx="17" cy="11" r="9" fill="#f47230"/><circle cx="11" cy="21" r="9" fill="#00b894"/><circle cx="23" cy="21" r="9" fill="#257de0"/></svg>
 {{SWITCHER}}
-<a id="rings" href="/" title="What you have left" hidden></a><span id="status" class="small">Your plans and this PC only</span><button id="new" class="primary">New film</button>
+<a id="rings" href="/" title="What you have left" hidden></a><span id="status" class="small">Your plans, this PC and optional paid tools</span><button id="new" class="primary">New film</button>
 </header>
 <div id="active" class="bar spread" hidden><div class="grow"><span id="activity" role="status"></span><progress id="howfar" max="1" hidden aria-label="How much of it is done"></progress></div><button class="stop" id="stop">Stop round</button></div>
 <div id="message" class="bar" role="status" hidden></div>
@@ -754,10 +754,11 @@ async function refresh(){
   const n=++requestNo,d=await request();if(n!==requestNo)return;
   state=d;shelf();list();controls();if(view==="film")trioTitle(saved?"Studio, "+saved.title:"Studio");
   $("active").hidden=!d.active;
-  $("status").textContent=d.problem||(d.unreadable?d.unreadable+" unavailable film(s) · Check local files":"Your plans and this PC only");
+  $("status").textContent=d.problem||(d.unreadable?d.unreadable+" unavailable film(s) · Check local files":d.google.on?"Google tools cost extra per use.":"Your plans, this PC and optional paid tools");
   if(d.active){const w=d.active.why?null:d.active.waiting&&d.active.step!=="Stopping";
     if(d.active.why&&d.active.step!=="Stopping"){$("activity").textContent=d.active.title+" · Waits. "+d.active.why.why+(d.active.why.end?", until about "+clock(d.active.why.end):"")+".";$("stop").textContent="Stop waiting";}
     else {const b=d.active.step==="Stopping"?null:d.active.bar;$("activity").textContent=d.active.title+" · "+(w?"Waiting for "+(rounds(d.active.for)||"the research round to end"):b?"Step "+b.step+" of "+b.of+": "+d.active.step[0].toLowerCase()+d.active.step.slice(1)+". Ready at about "+clock(b.end)+".":d.active.step);}
+    if(d.active.paid)$("activity").textContent+=" · Paid Google order";
     $("howfar").hidden=!d.active.bar;if(d.active.bar)$("howfar").value=d.active.bar.done;if(!d.active.why)$("stop").textContent=w?"Stop waiting":d.active.make||d.active.draft?"Stop":"Stop round";}
   for(const k in names){const m=$("model-"+k);if(m)m.textContent=d.models[k];}
   const doing=JSON.stringify([d.active?.round,d.active?.now,d.active?.waiting]);
@@ -826,7 +827,7 @@ async function pitch(){
 $("pitch").onclick=$("another").onclick=pitch;
 $("stop").onclick=async()=>{
   const job=state.active;
-  if(job&&await confirmAction(job.waiting?"Stop waiting?":job.make?"Stop making "+(job.make.orders.length>1?"the "+job.make.makes+"s?":"this "+job.make.makes+"?"):job.draft?"Stop the draft film?":"Stop this Studio round?",job.draft?"What is made already stays, and the next draft uses it again. Nothing is sent anywhere.":job.waiting?"It will not start. Your film and the research rounds stay as they are.":job.make?"The request that is running may have used your plan already. "+(job.make.orders.length>1?"What is ready stays, and the rest is not sent. ":"")+"Your film and the research rounds stay as they are.":"Completed steps can still be inspected. Your saved film and research rounds will stay intact.",job.waiting?"Stop waiting":job.make||job.draft?"Stop":"Stop round",false,true)){
+  if(job&&await confirmAction(job.waiting?"Stop waiting?":job.make?"Stop making "+(job.make.orders.length>1?"the "+job.make.makes+"s?":"this "+job.make.makes+"?"):job.draft?"Stop the draft film?":"Stop this Studio round?",job.paid?"Google may still charge for a request already sent. No more requests will be sent for this order.":job.draft?"What is made already stays, and the next draft uses it again. Nothing is sent anywhere.":job.waiting?"It will not start. Your film and the research rounds stay as they are.":job.make?"The request that is running may have used your plan already. "+(job.make.orders.length>1?"What is ready stays, and the rest is not sent. ":"")+"Your film and the research rounds stay as they are.":"Completed steps can still be inspected. Your saved film and research rounds will stay intact.",job.waiting?"Stop waiting":job.make||job.draft?"Stop":"Stop round",false,true)){
     try{await request({do:"stop",id:job.id,round:job.round});await refresh();}catch(e){fail(e);}
   }
 };

@@ -91,7 +91,7 @@ rest_minutes = 60          # how long to leave an AI alone after it fails or hit
 # An experiment runs in a protected area of its own: with the graphics card, its own folders, the usual
 # folders of models and programs to read, and without the internet unless the approval says so.
 #   "ask"   wait for `trio.py approve`
-#   "auto"  run as soon as the auditors have passed the code
+#   "auto"  run tests between rounds without asking (retries still need approval)
 run = "ask"
 hours = 12                 # the most for one experiment. It ends earlier if its approval names less
 card_mb = 5000             # with more than this in use by other programs, an experiment waits
@@ -456,7 +456,7 @@ CHECKS = """
 These results come from small first checks: {}. They show only if something worked or could be read. Their
 numbers are never a result of the study. They are no evidence for an answer, a finding or a claim about its question."""
 ENDED = ("finished", "unclear", "failed")
-UNCLEAR = "Finished: can't tell yet"
+UNCLEAR = "Can't tell"
 BY_AIS = "-read-by-ais"
 READ = """
 Two AIs read replies of experiments: {}. No person has checked that. Say "read by AIs" wherever you use these
@@ -2058,7 +2058,8 @@ def read_ending(file):
         with contextlib.suppress(SystemExit, OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
             s = Study(file.parent.parent)
             answered = s.answered(s.roles())
-    label = "Answered" if answered else "Ended early"
+    label = ("Answered" if answered else "Ended without a clear answer" if data.get("full") is True
+             else "Ended early" if data.get("full") is False else "Ended")
     def line(key):
         value = data.get(key)
         return value[:200] if isinstance(value, str) and value.isprintable() else ""
@@ -2107,8 +2108,10 @@ def chosen(path):
     """How the person wants this study to go on, if its next round has not begun yet: "fix", "smaller" … or "".
     Such a study goes ahead of the resting ones, else the click seems to do nothing."""
     meta = Path(path) / ".trio"
-    with contextlib.suppress(OSError, ValueError, AttributeError):
-        c = None if study_ended(path) or (meta / "paused.json").exists() else read_json(meta / "next.json", None)
+    with contextlib.suppress(SystemExit, OSError, ValueError, AttributeError):
+        if study_ended(path) or (meta / "paused.json").exists() and Study(path).paused():
+            return ""
+        c = read_json(meta / "next.json", None)
         if c and not c["sent"] and c["how"] != "pause" and c["after"] == (read_json(meta / "state.json", {}) or {}).get("round"):
             return c["how"]
     return ""
@@ -2339,9 +2342,13 @@ def save_limits(found):
                 asked = times.get(name, 0) if name in prev.get("windows", {}) or not was or was["left"] is None else previous
                 if start < asked or was and r["left"] is None:
                     continue
-                if latest and start > asked and name == "Week" and was and was["left"] is not None and r["left"] > was["left"] + 5 and (was["resets"] or 0) > time.time():
-                    renewed = home() / "renewed.json"
-                    write_json(renewed, read_json(renewed, {}) | {a: time.time()})
+                if start > asked and name in ("Week", "5-hour") and was and was["left"] is not None:
+                    jump = r["left"] > was["left"] + 5
+                    if jump or not same_window(was["resets"], r["resets"]):
+                        forget(a, name)  # a later drop must not revive the old permission
+                    if latest and name == "Week" and jump and (not was["resets"] or was["resets"] > time.time()):
+                        renewed = home() / "renewed.json"
+                        write_json(renewed, read_json(renewed, {}) | {a: time.time()})
                 rows[name] = r | {"resets": r["resets"] if isinstance(r["resets"], (int, float)) else None}
                 if isinstance(r["resets"], str):
                     rows[name]["renewal"] = r["resets"]
@@ -2423,19 +2430,20 @@ def can_spend(x):
     return x.get("left") is not None and x["left"] > FLOOR
 
 
-def expires(ok, row=None):
+def expires(ok, row=None, ai=None, name=None):
+    if name == "Week" and read_json(home() / "renewed.json", {}).get(ai, 0) >= ok["at"]:
+        return 0
+    if row and (not same_window(ok["resets"], row.get("resets")) or
+                row.get("left") is not None and row["left"] > ok.get("left", 100) + 5):
+        return 0
     end = ok["resets"] or ok["at"] + 5 * 3600
-    if row and row.get("resets"):
-        if ok["resets"] and abs(row["resets"] - ok["resets"]) >= 3600:
-            return 0  # a different window
-        end = min(end, row["resets"])
-    return end
+    return min(end, row["resets"]) if row and row.get("resets") else end
 
 
 def allowed(ai, row):
     """An exception is for one window, in all studies, and never lifts the floor."""
     ok = read_json(home() / "spend.json", {}).get(f"{ai} {row['name']}")
-    return bool(ok) and can_spend(row) and time.time() < expires(ok, row)
+    return bool(ok) and can_spend(row) and time.time() < expires(ok, row, ai, row["name"])
 
 
 def exceptions():
@@ -2443,7 +2451,7 @@ def exceptions():
     for key, ok in read_json(home() / "spend.json", {}).items():
         ai, _, name = key.partition(" ")
         row = next((r for r in known.get(ai, {}).get("rows") or [] if r["name"] == name), None)
-        if ai in AIS and (end := expires(ok, row)) > time.time():
+        if ai in AIS and (end := expires(ok, row, ai, name)) > time.time():
             out.append({"ai": ai, "row": name, "until": end,
                         "text": f"{NAMES[ai]} can use its {name} limit down to 1% in all studies and the scout until {when(end)}."})
     return out
@@ -2477,7 +2485,7 @@ def allow(ai, name, rows=None, paid=False, **seen):
         raise ValueError("This limit has been reset since. Look at what is left now.")
     f = home() / "spend.json"
     with workspace_lock(f.with_suffix(".lock")):
-        write_json(f, read_json(f, {}) | {f"{ai} {name}": {"resets": row["resets"], "at": time.time()}})
+        write_json(f, read_json(f, {}) | {f"{ai} {name}": {"resets": row["resets"], "left": row["left"], "at": time.time()}})
 
 
 def forget(ai, name):
@@ -2916,12 +2924,14 @@ class Night:
 
     def start(self, path, lane="turn", more=()):
         s = Study(path)
-        if s.ended() or reopened(s.dir):
+        fresh = reopened(s.dir)
+        if s.ended() or fresh and not s.away_only():
             return
+        started = s.started if fresh else self.started
         with open(s.meta / "run.log", "w") as log:
             link = credit_link.channel
             p = subprocess.Popen([sys.executable, "-u", os.path.abspath(__file__), "run", path, "--rounds", "1"]
-                                 + ["--lane", lane, "--started", str(self.started), *more, *credit_link.args(link)], stdin=subprocess.DEVNULL,
+                                 + ["--lane", lane, "--started", str(started), *more, *credit_link.args(link)], stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT, start_new_session=True, **credit_link.child(link))
         self.kids[path], self.since[path] = (p, s.state["round"]), time.time()
         self.lanes[path] = lane
@@ -3554,10 +3564,18 @@ class Study:
 
     # -- the person's controls. Files, so that they reach a run that is under way.
 
-    def tell(self, text, to="all"):
-        append(self.inbox, {"at": now(), "to": to, "text": text})
-        append(self.meta / "feed.jsonl",
-               {"at": now()[-5:], "t": round(time.time()), "who": "you", "to": to, "text": text})
+    def tell(self, text, to="all", answer=None):
+        msg = {"to": to, "text": text}
+        if answer is None:
+            append(self.inbox, {"at": now()} | msg)
+        else:
+            with workspace_lock(self.meta / "asks.lock"):
+                q = self.question()
+                if not q or answer != q["id"] or not text.strip():
+                    raise ValueError("This question has changed or already has an answer. Read it again.")
+                msg["answer"] = answer
+                append(self.inbox, {"at": now()} | msg)
+        append(self.meta / "feed.jsonl", {"at": now()[-5:], "t": round(time.time()), "who": "you"} | msg)
 
     def talk(self, kind, who, to, data):
         step = next((x for x in reversed(self.steps) if x["ai"] == who), {})
@@ -4049,13 +4067,26 @@ class Study:
     def stuck(self):
         """What the newest try to start a round waits for: an answer, or an experiment's result. Or ""."""
         a = self.asks()
-        if not a or len(self.messages()) != a.get("read"):
+        if not a:
             return ""
         if isinstance(a.get("job"), str):
+            job = next((j for j in self.waiting() if j["id"] == a["job"]), None)
+            if not job:
+                return ""
             return f"It needs the result of the experiment {a['job']}, which " + (
-                "is approved and needs a start." if self.has_yes(a["job"]) else "waits for your approval.") if any(
-                j["id"] == a["job"] for j in self.waiting()) and not self.running() else ""
-        return "It asks you: " + a["text"]
+                "is approved and needs a start." if self.has_yes(a["job"]) else
+                "can start with a round without asking you." if self.auto_tests(job) else "waits for your approval.")
+        return "It asks you: " + a["text"] if self.question(a) else ""
+
+    def question(self, a=None):
+        """Only an explicit reply to this question releases the study."""
+        a = a or self.asks()
+        if not a or "job" in a:
+            return None
+        # Older questions have no id. Match the exact record the person saw.
+        key = a.get("id") or hashlib.sha256(json.dumps(a, sort_keys=True).encode()).hexdigest()
+        if not any(m.get("answer") == key for m in self.messages()):
+            return a | {"id": key}
 
     def has_yes(self, job):
         """Whether the person has approved this test already and it waits in the row."""
@@ -4282,7 +4313,9 @@ class Study:
         """What the person chose for the newest round, if it was set aside."""
         f = self.meta / "next.json"
         c = json.loads(f.read_text()) if f.exists() else None
-        return c if c and c["after"] == self.state["round"] else None
+        if c and c["after"] == self.state["round"]:
+            if c["how"] != "pause" or not self.away_only():
+                return c
 
     def was_cut(self, rec):
         """Set aside because the lead could not go on, and not because of the auditors."""
@@ -4381,7 +4414,7 @@ class Study:
         """Why no new round may start before the person chooses, or ""."""
         if self.ended():
             return END_NOTICE
-        if (self.meta / "paused.json").exists():
+        if (self.meta / "paused.json").exists() and not self.away_only():
             return "You paused this study. Press \"Allow new rounds\" to continue it."
         rec = self.last_record()
         if not rec or kept(rec):
@@ -4393,11 +4426,29 @@ class Study:
         return (f"Rounds {f[-2]} and {f[-1]} did not pass the audit, so this study has stopped. "
                 "Choose how to go on first.")
 
+    def pause_id(self):
+        """A new Pause always cancels a previous choice for time away."""
+        f = self.meta / "paused.json"
+        if not f.exists():  # old studies kept their pause in next.json
+            f = self.meta / "next.json"
+        try:
+            mark = f.stat()
+            return f"{mark.st_ino}-{mark.st_mtime_ns}"
+        except FileNotFoundError:
+            return ""
+
+    def away_only(self):
+        plan = night()
+        return bool(plan and str(self.dir) in plan.get("studies", []) and
+                    plan.get("tonight", {}).get(str(self.dir)) == self.pause_id())
+
     def paused(self):
         if self.ended():
             return False
-        c = self.choice_made()  # an older version wrote a pause there
-        return (self.meta / "paused.json").exists() or bool(c and c["how"] == "pause")
+        if (self.meta / "paused.json").exists():
+            return not self.away_only()
+        c = self.choice_made()
+        return bool(c and c["how"] == "pause")
 
     def pause(self, on=True):
         """The study starts no round until the person lets it go on. A round that runs goes on to its end, and
@@ -4406,11 +4457,11 @@ class Study:
             raise ValueError(END_NOTICE)
         if on:
             return write_json(self.meta / "paused.json", {"t": time.time()})
-        (self.meta / "paused.json").unlink(missing_ok=True)
         if (c := self.choice_made()) and c["how"] == "pause":
             (self.meta / "next.json").unlink()
+        (self.meta / "paused.json").unlink(missing_ok=True)
 
-    def go_on(self, how, words="", by="person"):
+    def go_on(self, how, words="", by="person", resume=True):
         """by: "night" if Trio chose it itself, because the person asked for that before going away."""
         rec = self.last_record()
         if self.ended():
@@ -4419,7 +4470,7 @@ class Study:
             raise ValueError("There is no round that was set aside to go on from.")
         write_json(self.meta / "next.json", {"after": rec["round"], "how": how, "sent": False, "by": by,
                                              "text": go_on_text(how, rec["round"], words, self.choice_made())})
-        if by == "person":
+        if by == "person" and resume:
             (self.meta / "paused.json").unlink(missing_ok=True)
 
     def accept(self, n):
@@ -4682,12 +4733,15 @@ class Study:
         if q := best["proposal"].get("needs_human"):
             self.log(f"## Round {n}: waiting for you ({now()})\n{q}")
             self.commit(f"round {n}: question for the person")
-            say(f"they need an answer from you: {q}\nReply with: trio.py say DIR \"...\"")
-            write_json(self.meta / "asks.json", {"after": n - 1, "read": self.arrived, "text": str(q)[:600]})
+            key = secrets.token_hex(16)
+            with workspace_lock(self.meta / "asks.lock"):
+                write_json(self.meta / "asks.json", {"after": n - 1, "read": self.arrived, "text": str(q)[:600], "id": key})
+            say(f"they need an answer from you: {q}\nReply with: trio.py say DIR \"...\" --answer {key}", question_id=key)
             return False
         if (job := best["proposal"].get("needs_result")) in names:
             say(f"round {n}: nothing useful is left to do before the result of the experiment {job}")
-            write_json(self.meta / "asks.json", {"after": n - 1, "read": self.arrived, "job": job})
+            with workspace_lock(self.meta / "asks.lock"):
+                write_json(self.meta / "asks.json", {"after": n - 1, "read": self.arrived, "job": job})
             return False
         lead = best["author"]
         say(f"round {n}: {lead} leads \"{best['proposal']['title']}\"")
@@ -5236,37 +5290,42 @@ class Study:
         upnext.drop(ME, self, id)  # this start uses up the yes, also if it is taken back or breaks off
         FEED = self.meta / "feed.jsonl"
         d.mkdir(exist_ok=True)
-        lock = open(d / f"{id}.lock", "a")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            lock.close()
-            sys.exit(f"{id} has already started")
-        # A previous supervisor may have finished and handed in its results since
-        # the caller read the study. Recheck under the job lock, before writing.
-        previous = self.job_now(id) or {}
-        current = next((j for j in read_json(self.state_file, {}).get("jobs", []) if j["id"] == id), None)
-        if (self.ended() or current != job or previous.get("status") in ENDED
-                or previous.get("status") == "running" and not previous.get("cpu") and locked(home() / "card/lock")):
-            lock.close()
-            sys.exit(f"{id} has already started")
-        attempt = secrets.token_hex(16)
-        # A later edit to the round must not choose different readers for these replies.
-        info = {"status": "waiting", "attempt": attempt, "approved_reading": asked.get("reading")}
-        out, go = self.job_output(id, info), d / f"{id}.go"
-        go.unlink(missing_ok=True)
-        lock.truncate(0)
-        lock.write(str(os.getpid()))
-        lock.flush()
-        cpu = approval.get("cpu")
-        lane = "cpu" if cpu else "card"
-        line = Line(lane, self.name) if cpu else Line(lane, self.name, str(self.dir), card_rank)
-        said = None
+        # A stop must see the lock, supervisor and attempt from the same start.
+        change = d / f"{id}.change"
+        with workspace_lock(change):
+            lock = open(d / f"{id}.lock", "a")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                lock.close()
+                sys.exit(f"{id} has already started")
+            # A previous supervisor may have finished and handed in its results since
+            # the caller read the study. Recheck under the job lock, before writing.
+            previous = self.job_now(id) or {}
+            current = next((j for j in read_json(self.state_file, {}).get("jobs", []) if j["id"] == id), None)
+            if (self.ended() or current != job or previous.get("status") in ENDED
+                    or previous.get("status") == "running" and not previous.get("cpu") and locked(home() / "card/lock")):
+                lock.close()
+                sys.exit(f"{id} has already started")
+            if previous:
+                paper.record_stop(ME, self, job, previous)
+            attempt = secrets.token_hex(16)
+            # A later edit to the round must not choose different readers for these replies.
+            info = {"status": "waiting", "attempt": attempt, "approved_reading": asked.get("reading")}
+            out, go = self.job_output(id, info), d / f"{id}.go"
+            go.unlink(missing_ok=True)
+            cpu = approval.get("cpu")
+            lane = "cpu" if cpu else "card"
+            line = Line(lane, self.name) if cpu else Line(lane, self.name, str(self.dir), card_rank)
+            said = None
 
-        def note(**more):
-            info.update(more)
-            write_json(d / f"{id}.json", info)
-        note(why="", at=time.time(), cpu=bool(cpu))
+            def note(**more):
+                info.update(more)
+                write_json(d / f"{id}.json", info)
+            lock.truncate(0)
+            lock.write(str(os.getpid()))
+            lock.flush()
+            note(why="", at=time.time(), cpu=bool(cpu))
         done = False
         try:
             while True:
@@ -5302,7 +5361,8 @@ class Study:
             unseen = "" if cpu else card_unseen()
             if unseen:
                 say(f"experiment {id}: Trio could not check whether the graphics card is free, because {unseen}. It starts anyway")
-            note(status="running", why="", at=time.time(), unseen=unseen)
+            with workspace_lock(change):
+                note(status="running", why="", at=time.time(), unseen=unseen)
             if self.declined(id) is not None:  # the person said no at the last moment
                 return
             out.mkdir(parents=True)
@@ -5347,12 +5407,17 @@ class Study:
                 for p in sorted(out.rglob("*")) if p.is_file()},
                 status="finished" if code == 0 else "unclear" if code == 3 and no_answer(out) else "failed")
             done = True
-            say(f"experiment {id}: " + (UNCLEAR if info["status"] == "unclear" else info["status"]))
+            say(f"experiment {id}: " + (UNCLEAR if info["status"] == "unclear" else
+                                        "ended early" if code == 3 else info["status"]))
         finally:
             line.leave()
             if not done:  # it can be started again, from the beginning
-                (d / f"{id}.json").unlink(missing_ok=True)
-                shutil.rmtree(out, ignore_errors=True)
+                try:
+                    with workspace_lock(change):
+                        paper.record_stop(ME, self, job, info | {"ended": time.time()})
+                        (d / f"{id}.json").unlink(missing_ok=True)
+                finally:
+                    shutil.rmtree(out, ignore_errors=True)
                 if self.declined(id) is None:
                     say(f"experiment {id}: stopped before it was finished, nothing was kept")
             go.unlink(missing_ok=True)
@@ -5585,6 +5650,43 @@ class Study:
         r = read_json(self.dir / f, None) if j.get("reading") and f in files.get(j["id"], {}) else None
         return " " + readers.sentence(r) if r else ""
 
+    def test_result(self, j, verified):
+        """Current words for this exact test. A reading can supersede an earlier request for readers."""
+        import view
+        key = j["id"]
+        files = verified.get(key, {})
+        def data(name):
+            path = f"results/{key}/{name}.json"
+            return read_json(self.dir / path) if path in files else None
+
+        script = said = view.answer(data("answer"))
+        if not said and f"results/{key}/summary.md" in files:
+            with open(self.dir / "results" / key / "summary.md", errors="replace") as f:
+                said = view.verdict(f.read(30_000))
+        words = inwords.show(self, ME, key, verified)
+        reading = self.read_out(j, verified).strip()
+        if j.get("reading"):
+            if view.reading_wait(said) or said == "Can't tell" and j["status"] == "finished":
+                said = ""
+            if words and view.reading_wait(words["why"]):
+                words = None
+            elif words and view.reading_wait(words["next"]):
+                words = words | {"next": ""}
+        answer = " ".join(filter(None, (said, reading)))
+        run = data("run")
+        if "files" not in j and j["status"] == "failed":  # old records can explain a retry
+            run = read_json(self.dir / "results" / key / "run.json")
+        code = run.get("exit") if isinstance(run, dict) else None
+        progress = view.progress(data("progress")) if code == 3 else None
+        complete = self.completed(j)
+        planned = complete and not j.get("reading") and j.get("script") and self.reading_plan(j)
+        label, note, answered = view.test_state(complete, self.no_answer(j), code, progress, said if complete else script,
+                                                words, j.get("reading"), planned)
+        if key not in verified or j.get("reading") and not reading:
+            label, note, answered = "Files changed", "The saved result could not be checked.", False
+        return {"answer": answer, "words": words, "reading": reading, "label": label,
+                "explanation": note, "answered": answered, "why": "" if complete else note}
+
     @staticmethod
     def live_progress(path):
         """A running script can replace this file at any time, even with a pipe."""
@@ -5671,7 +5773,10 @@ class Study:
         # A crash can leave the log committed while state.json still says "waiting".
         marker = f"<!-- Trio attempt {info['attempt']} -->" if info.get("attempt") else ""
         if not marker or marker not in self.history():
-            self.log(f"## Experiment {j['id']}: {UNCLEAR if none else j['status']} ({now()})\n"
+            label = UNCLEAR if none else j["status"]
+            if j["status"] == "failed":
+                label = self.test_result(j, self.verified())["label"]
+            self.log(f"## Experiment {j['id']}: {label} ({now()})\n"
                      f"Exit {info['exit']}. " + ("It is complete and valid, but it cannot answer its question. " if none else "") + f"Output is in results/{j['id']}/."
                      + (" It was a small first check, so its numbers are not a result of the study." if self.is_small(j) else "")
                      + (f" {paper.MARK}." if self.is_small(j, "first") else "")
@@ -5759,7 +5864,11 @@ class Study:
                 if info["status"] in ENDED:
                     self.take_in(j, info)
                     continue
-                # An interrupted try has no result. Only the next supervisor replaces its file.
+                # An interrupted try has no result. Keep its history even if declined later.
+                with workspace_lock(self.meta / "jobs" / f"{j['id']}.change"):
+                    latest = self.job_now(j["id"])
+                    if latest and not latest["live"] and latest["status"] not in ENDED:
+                        paper.record_stop(ME, self, j, latest)
             if (why := self.declined(j["id"])) is not None:
                 j["status"], j["reason"] = "declined", why
                 self.log(f"## Experiment {j['id']}: declined by the person ({now()})\n"
@@ -5769,6 +5878,15 @@ class Study:
                 say(f"experiment {j['id']}: declined by you, not run")
         self.save()
 
+    def auto_tests(self, job=None):
+        if self.cfg["jobs"]["run"] != "auto":
+            return False
+        if job is None:
+            return True
+        # A stopped attempt, a retry or a changed request needs a new yes.
+        return not (job.get("retry") or job.get("error") or (self.meta / "jobs" / f"{job['id']}.stop").exists() or any(
+            x["study"] == str(self.dir) and x["job"] == job["id"] for x in upnext.read(ME)))
+
     def between_rounds(self):
         """Take in results. An experiment of this study that still runs belongs before its next
         round, so wait for it, without holding up the other studies."""
@@ -5776,9 +5894,9 @@ class Study:
             return
         told = False
         self.settle()
-        if self.cfg["jobs"]["run"] == "auto":
+        if self.auto_tests():
             for j in self.waiting():
-                if j.get("retry"):
+                if not self.auto_tests(j):
                     continue  # another try always needs the person's own yes
                 try:
                     self.request_for(j)
@@ -6240,10 +6358,10 @@ class Page:
     def recalled(self, s, story, busy):
         """The story, with the question that still waits for an answer when the log no longer shows it."""
         if not busy and (s.meta / "asks.json").exists():
+            q = s.question()
             story = copy.copy(story)
-            q = s.stuck()
-            story.question = q.removeprefix("It asks you: ") if q.startswith("It asks you: ") else ""
-            story.answered = not story.question
+            story.question, story.question_id = (q["text"], q["id"]) if q else (None, None)
+            story.answered = False
         return story
 
     def standing(self, s, story, busy, on, asked, told):
@@ -6267,7 +6385,8 @@ class Page:
                 told["now"] = "Next step waits for you"
             elif told["now"] == "Nothing planned" and s.next_step():
                 told["now"] = "Paused, the next step is planned"
-        return {"paused": paused, "ending": ending, "needs": needs, "warning": s.warning,
+        return {"auto_tests": s.auto_tests(), "pause_id": s.pause_id() if paused else "",
+                "paused": paused, "ending": ending, "needs": needs, "warning": s.warning,
                 "notices": notices, "unread": rows is None}
 
     def look(self, start):
@@ -6284,7 +6403,7 @@ class Page:
         on = [a for a in AIS if not s.is_off(a)]
         jobs, waiting = [], [(j, i) for j, i in runs] + [(j, None) for j in s.waiting()]
         for j, i in waiting:
-            shown = {"id": j["id"], "name": roles[j["id"]]["name"], "script": j["script"],
+            shown = {"id": j["id"], "auto": s.auto_tests(j), "retry": bool(j.get("retry")), "name": roles[j["id"]]["name"], "script": j["script"],
                      "run": i and {"status": i["status"], "why": i["why"], "other": i.get("other"),
                                    "attempt": i.get("attempt"), "orphan": i.get("orphan"), "cpu": i.get("cpu"),
                                    "unseen": i.get("unseen") or "", "at": i["at"]}}
@@ -6315,7 +6434,7 @@ class Page:
                          "first": roles[j["id"]]["first"], "text": text, "about": words, "card": card,
                          "kind": roles[j["id"]]["kind"],
                          "rule": precheck.copied(asked, lambda f: s.git("show", f"{j['commit']}:{f}") if s.git("ls-tree", j["commit"], "--", f) else ""),
-                         "most": in_words(most), "decision": None if i else self.about_job(s, card, r, in_words(most)),
+                         "most": in_words(most), "decision": None if i else self.about_job(s, card, r, in_words(most), shown["auto"]),
                          "audits": r["audits"], "files": s.git("show", "--stat", "--format=", j["commit"])})
         rest = {a: max(0, round((s.state["rest"].get(a, 0) - time.time()) / 60))
                 if not (s.meta / f"wake-{a}").exists() else 0 for a in AIS}
@@ -6331,7 +6450,7 @@ class Page:
         told = self.tell(story, busy, on, rest, len(free), s.cfg["loop"]["max_fixes"], ready,
                          [i | {"id": j["id"], "name": roles[j["id"]]["name"]} for j, i in runs],
                          (s.meta / "open.json").exists(), s.paused(),
-                         s.option("discuss"), self.limit(s, busy))
+                         s.option("discuss"), self.limit(s, busy), any(s.auto_tests(j) for j in free))
         if not busy and not asked and not runs and story.before and not s.paused() and work()["on"]:  # Trio starts the next round itself
             n = read_json(home() / "night-now.json", {})
             if (n.get("kinds") or {}).get(str(s.dir)) == "" and (why := (n.get("why") or {}).get(str(s.dir))):
@@ -6344,7 +6463,7 @@ class Page:
         if not known["answer"] and not known["findings"] and not s.changed_results(self.digest) and not s.warning:
             if text := self.part("other results", lambda: tables.other_result(ME, str(s.dir))):
                 known["findings"].append({"text": text, "checked": False, "basis": "", "source": "beside"})
-        return {**state, "autoTests": s.cfg["jobs"]["run"] == "auto", "busy": busy, "scheduled": str(s.dir) in (in_force() or {}).get("studies", []),
+        return {**state, "busy": busy, "scheduled": str(s.dir) in (in_force() or {}).get("studies", []),
                 "stopping": busy and (s.meta / "STOP").exists(),
                 "discuss": s.option("discuss"), "cheaper": s.option("cheaper"), "archive": s.option("archive"), "byhand": byhand.settings(s.meta, ME), "round": s.state["round"],
                 "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "folder": str(s.dir),
@@ -6353,7 +6472,7 @@ class Page:
                 "gaps": bool(re.search(r"(?m)^\((the result that would settle it|models, data, code, hardware)",
                                        (s.dir / "BRIEF.md").read_text())),
                 "turn": "" if busy else Line.holder("turn"), "receipt": self.part("receipt", lambda: story.receipt(inbox, busy, on), ""),
-                "research": research, "live": self.part("live", lambda: self.live(s), []), "ended": self.part("ended", lambda: self.ended(s, roles), []),
+                "research": research, "live": self.part("live", lambda: self.live(s, runs), []), "ended": self.part("ended", lambda: self.ended(s, roles), []),
                 "update": version() != self.version, "next": start, "mark": self.mark(s),
                 "events": [{"at": e.get("at", ""), "who": e["who"], "to": e.get("to"),
                             "items": self.view.items(e)} for e in events if "text" in e],
@@ -6363,10 +6482,10 @@ class Page:
 
     def mark(self, s):
         """Changes when the page has to read the rounds and results again."""
-        files = [s.dir / "CLAIMS.md", s.dir / "BRIEF.md", s.meta / "told.json", s.meta / "roles.json", s.meta / "faults.json", s.meta / "clean.json", s.meta / "clean-now.json",
+        files = [s.meta / "logbook.jsonl", s.dir / paper.PAPER, s.dir / "CLAIMS.md", s.dir / "BRIEF.md", s.meta / "told.json", s.meta / "roles.json", s.meta / "faults.json", s.meta / "clean.json", s.meta / "clean-now.json",
                  s.meta / "open.json", s.meta / "next.json", s.meta / "rounds", s.meta / "config.toml", s.meta / "paused.json", s.meta / "ended.json"]
         got = [f.stat().st_mtime_ns if f.exists() else 0 for f in [*files, *round_files(s.meta), *sorted((s.meta / "copies").glob("*-repair/_trio/repaired.txt"))]]
-        jobs = [(j["id"], j["status"], s.declined(j["id"]), (s.job_now(j["id"]) or {}).get("status")) for j in s.state["jobs"]]
+        jobs = [(j["id"], j["status"], j.get("reading"), s.declined(j["id"]), (s.job_now(j["id"]) or {}).get("status")) for j in s.state["jobs"]]
         return hashlib.sha256(repr((got, jobs, s.busy(), sorted(k for k, _ in s.changed_results(self.digest)))).encode()).hexdigest()[:16]
 
     def news(self, s, rounds, ended, busy):
@@ -6376,8 +6495,7 @@ class Page:
         for x in ended:
             if x["at"]:
                 title = x["name"] + " " if x["name"] != "This test" else ""
-                result = (x["answer"] or "Finished.") if x["ok"] else x["why"]
-                out.append({"at": x["at"], "text": title + (UNCLEAR + ". " if x["unclear"] else "") + result})
+                out.append({"at": x["at"], "text": title + self.view.result_line(x)})
         for r in clean.read(s.meta)["runs"][-3:]:
             if r.get("ended") and any(p["fixed"] or p["gone"] for p in r["passes"]):
                 x = clean.report(r, s.known())
@@ -6428,13 +6546,15 @@ class Page:
         end = when(t) if isinstance(t, (int, float)) and t > time.time() else t if isinstance(t, str) else ""
         return f"Waits for {NAMES[x['ai']]}'s limit" + (f", until about {end}." if end else ".")
 
-    def card(self, about):
+    def card(self, about, snapshots=None):
         """This study on the home page: its question, its stage, what happens now, what it needs."""
         try:
             s = CardStudy(self.path)
         except (SystemExit, OSError, ValueError):  # its folder was moved, or a disk is not there
             return {"id": about["id"], "name": about["name"], "path": about["path"], "missing": True,
                     "needs": []}
+        if snapshots is not None:
+            snapshots[about["path"]] = s  # the table belongs to this same look
         busy = s.busy()
         story = self.recalled(s, self.follow(s.meta / "feed.jsonl"), busy)
         story.pool = self.pool and busy and self.pool()
@@ -6442,18 +6562,20 @@ class Page:
         on = [a for a in AIS if not s.is_off(a)]
         s.card_rounds = self.rounds(s)
         roles = self.roles(s)
-        asked, runs = s.waiting(), [i | {"id": j["id"], "name": roles[j["id"]]["name"]} for j, i in s.active_jobs()]
+        asked, active = s.waiting(), s.active_jobs()
+        runs = [i | {"id": j["id"], "name": roles[j["id"]]["name"]} for j, i in active]
         s.row = self.row(s, asked)
         free = [j for j in asked if j["id"] not in s.row]
         ready = not s.warning and self.view.ready((s.dir / "BRIEF.md").read_text())
         rest = {a: max(0, round((s.state["rest"].get(a, 0) - time.time()) / 60)) if not (s.meta / f"wake-{a}").exists() else 0 for a in AIS}
         st = self.tell(story, busy, on, rest, len(free), s.cfg["loop"]["max_fixes"], ready, runs,
-                       (s.meta / "open.json").exists(), s.paused(), s.option("discuss"), self.limit(s, busy))
+                       (s.meta / "open.json").exists(), s.paused(), s.option("discuss"), self.limit(s, busy), any(s.auto_tests(j) for j in free))
         state = self.standing(s, story, busy, on, free, st)
         r = self.current(s, story, free, roles)
         stage = next((x["plain"] or x["name"] for x in r["stages"] if x["status"] == "in progress"), "")
         tests = [f"{x['name']}{' ' + x['kind'].lower() if x['kind'] else ''}, " + (
-            "running now" if x["state"] == "running" else "waits for you" if any(j["id"] == k for j in free)
+            "running now" if x["state"] == "running" else "can start automatically" if any(j["id"] == k and s.auto_tests(j) for j in free)
+            else "waits for you" if any(j["id"] == k for j in free)
             else "approved, needs a start" if k in s.row else "approved, waiting")
             for k, x in roles.items() if x["state"] in ("running", "waiting")]
         cleaning = busy and tables.clean_now(ME, s)
@@ -6487,7 +6609,9 @@ class Page:
                 "done": sum(x["status"] == "done" for x in r["stages"]), "of": len(r["stages"]), "tests": tests,
                 "facts": r["facts"], "now": st["now"], "next": st["next"], "ends": st["ends"], "busy": busy,
                 "working": bool(busy and st["who"] or turn and cleaning) or any(i["status"] == "running" for i in runs),
-                **state, "waits": waits, "live": self.live(s), "ended": ended,
+                **state, "waits": waits, "live": self.live(s, active), "ended": ended,
+                "waiting_tests": [{"id": i["id"], "attempt": i.get("attempt"), "name": i["name"]}
+                                  for i in runs if i["status"] == "waiting"],
                 "faults": {"n": len(clean.open_(s.known())), "small": len(clean.open_(s.small())), "no": clean.why_not(ME, s, digest=self.digest),
                            "no_small": clean.why_not(ME, s, digest=self.digest, small=True)},
                 "board": {k: v for k, v in clean.board(ME, s, busy).items() if k in ("counts", "now", "fixed")}}
@@ -6546,13 +6670,14 @@ class Page:
         plan_ = in_force()
         goes = not s.held_up() and plan_ and str(s.dir) in plan_["studies"]
         fixer, why = s.fixer(r["lead"], ahead=True)
-        more = {"first": (time_["round"], all_, "The next round takes one question from this work and one test of at most 60 minutes. One AI checks it instead of two, and only a fault that would spoil the result or do harm stops it. The result is marked \"First look, not proof\", and the test waits for your approval."),
+        auto = "Tests can run without asking you. A retry still needs your approval."
+        more = {"first": (time_["round"], all_, "The next round takes one question from this work and one test of at most 60 minutes. One AI checks it instead of two, and only a fault that would spoil the result or do harm stops it. The result is marked \"First look, not proof\". " + (auto if s.auto_tests() else "The test waits for your approval.")),
                 "smaller": (time_["round"], all_, "The next round starts from this work and does only its smallest useful part. If it only hands in small first checks, the auditors block it on less: harm, a wrong description, or a likely fault that nobody would notice."),
                 "fix": (time_["fix"], "Less of your limits than a whole round.", "One more try at the same work, and then a check by the others. " + why if fixer else ""),
                 "else": (time_["round"], all_, f"The next round makes new proposals and does not use this work, which stays saved on its branch, round-{n}."),
                 "accept": ("", "Nothing of your limits.", f"The work is kept as it is. The record says that you accepted it with {some(left, 'open note')} and that "
                            f"{r['acceptable']} blocked it. The notes go to the known faults. "
-                           "An experiment in it still waits for your own approval. "
+                           + (auto + " " if s.auto_tests() else "An experiment in it still waits for your own approval. ")
                            + ("" if r["harm_said"] else "The auditors say that nothing left could change the conclusion. They were not asked yet "
                               "if it could do harm, but experiments run in a protected area now.")),
                 "pause": ("", "", "This study waits until you choose something else.")}
@@ -6581,7 +6706,7 @@ class Page:
                             "blocking": [str(x) for x in v.get("blocking") or []],
                             "minor": [str(x) for x in v.get("minor") or []]} for a, v in last.items()]}
 
-    def about_job(self, s, card, r, most):
+    def about_job(self, s, card, r, most, auto=False):
         """The block above an experiment that waits for a yes or no."""
         notes = []
         for a in r["audits"]:
@@ -6597,7 +6722,7 @@ class Page:
         return {"about": card["asks"] or card["what"] or "This test", "happened": happened,
                 "weak": r["weak"] or older, "hand": bool(older),
                 "advice": self.view.advice(r["said"], {"run": "Run it", "skip": "Do not run it"}),
-                "meanwhile": "it keeps waiting. " + (
+                "meanwhile": "it can run with a round without asking you." if auto else "it keeps waiting. " + (
                     "This study gets no new round until you decide." if s.stuck() else "This study can go on with other steps."),
                 "ways": [{"how": "run", "name": "Approve and run", "time": duration, "takes": f"It uses your {place}, not your AIs' limits." if not card["reading"] else f"It uses your {place}. The reading after it uses a little of your AIs' limits.",
                           "what": "It can start when your PC is ready. If you stop it, what it has computed so far is lost."},
@@ -6656,44 +6781,27 @@ class Page:
             now = self.models(s, q["ai"])["choice"]
             s.choose(q["ai"], self.checked_choice(now, q))
 
-    def live(self, s):
+    def live(self, s, runs=None):
         """How far each running experiment is. Nothing here says what comes out."""
         out = []
-        for j, i in s.running():
+        for j, i in (s.running() if runs is None else runs):
             if i["status"] == "running":
                 e = s.handed_in(j)
                 uses = str(e.get("uses") or "")
                 card = bool(NEEDS_CARD.search(uses))
                 out.append(s.test_progress(j, i) | {"id": j["id"], "at": i["at"], "cpu": bool(i.get("cpu")), "about": self.view.test_name(e),
-                                                       "memory": i.get("memory"), "uses_card": card if uses else None})
+                                                       "attempt": i.get("attempt"), "memory": i.get("memory"), "uses_card": card if uses else None})
         return sorted(out, key=lambda x: x["cpu"])  # the page's title shows the first one: the card before the processor
 
     def ran(self, s, id, verified=None):
         """When an experiment ended, and in one sentence why it failed, if it did."""
-        f, j = s.dir / "results" / id / "run.json", next((j for j in s.state["jobs"] if j["id"] == id), {})
-        files = (s.verified(self.digest) if verified is None else verified).get(id, {})
-        # Older failed jobs without a file list can still explain a retry. This is never proof.
-        old = j.get("status") == "failed" and "files" not in j
-        run = read_json(f, {}) if old or f"results/{id}/run.json" in files else {}
-        out = {"at": s.result_time(j, {id: files}) if j else 0, "why": ""}
-        if j.get("status") == "failed" and not s.no_answer(j):
-            long = isinstance(run.get("exit"), str) and run["exit"].startswith("stopped")
-            code, told = run.get("exit"), f"results/{id}/answer.json"
-            far = self.view.progress(read_json(f.parent / "progress.json", None)) if f"results/{id}/progress.json" in files else None
-            if type(code) is int and code == 3 and far and any(x["done"] < x["total"] for x in far["parts"]) and told in files and self.view.answer(read_json(s.dir / told, None)):
-                return out | {"why": "It ended before everything was done. What it could say stands in its results.", "answered": True}
-            out["why"] = ("Its approved time ran out." if long else "The computer stopped the test." if isinstance(code, int) and code < 0
-                          else "The script could not find a program it needs." if code == 127 else "The script stopped with an error.")
-            if not long and f"results/{id}/output.log" in files:
-                tail = self.tail(f.parent)
-                for pattern, reason in ((r"out of memory|MemoryError", "The computer ran out of memory."),
-                                        ("No space left on device", "The disk ran out of space."),
-                                        ("ModuleNotFoundError", "The script needs a part that is missing."),
-                                        ("Permission denied", "The test was denied access to something it needs.")):
-                    if re.search(pattern, tail, re.I):
-                        out["why"] = reason
-                        break
-        return out
+        j = next((j for j in s.state["jobs"] if j["id"] == id), None)
+        if not j:
+            return {"at": 0, "why": ""}
+        if verified is None:
+            verified = s.verified(self.digest)
+        result = s.test_result(j, verified)
+        return {"at": s.result_time(j, verified), "why": result["why"], "answered": result["answered"]}
 
     @staticmethod
     def tail(folder):
@@ -6709,29 +6817,31 @@ class Page:
         for j in s.state["jobs"]:
             if j["status"] in ENDED:
                 name = roles[j["id"]]["name"] if roles else self.view.test_name(s.handed_in(j))
-                answer = ""
-                if j["id"] in verified:
-                    f, summary = (f"results/{j['id']}/{file}" for file in ("answer.json", "summary.md"))
-                    if f in j.get("files", {}):
-                        answer = self.view.answer(read_json(s.dir / f, None))
-                    if not answer and summary in j.get("files", {}):
-                        with open(s.dir / summary, errors="replace") as text:
-                            answer = self.view.verdict(text.read(30_000))
-                    answer = (answer + s.read_out(j, verified)).strip()
+                result = s.test_result(j, verified)
                 out.append({"id": j["id"], "name": name, "ok": s.completed(j), "unclear": s.no_answer(j),
-                            **self.ran(s, j["id"], verified), "answer": answer})
+                            "at": s.result_time(j, verified), **{k: result[k] for k in
+                            ("why", "answer", "label", "explanation", "answered")}})
         return out
 
     def known_result(self, s, roles, verified, rounds=None):
         # A pilot, a first look or an inconclusive test cannot support an answer.
         full = {k: files for k, files in verified.items() if roles[k]["role"] == "main"
                 and not roles[k]["first"] and not roles[k]["small"]}
-        ended = [self.ran(s, j["id"], full)["at"] for j in s.state["jobs"]
+        ended = [s.result_time(j, full) for j in s.state["jobs"]
                  if j["status"] == "finished" and j["id"] in full]
-        known = self.view.known(self.rounds(s) if rounds is None else rounds, s.main_times(full),
+        times = s.main_times(full)
+        known = self.view.known(self.rounds(s) if rounds is None else rounds, times,
                                 read_json(s.meta / "told.json", {}), [t for t in ended if t > 0])
-        if not ended and any(x["state"] == "no answer yet" and x["role"] == "main" for x in roles.values()):
-            known["why"] = "The main test finished but could not answer its question."
+        if not known["answer"] and not ended:
+            main = [x for x in roles.values() if x["role"] == "main" and not x["small"] and not x["first"]]
+            if any(x["state"] == "no answer yet" for x in main):
+                known["why"] = "The main test finished but could not answer its question."
+            elif any(x["state"] == "failed" for x in main):
+                known["why"] = "The main test ended without a complete result."
+            elif any(x["state"] == "done" for x in main):
+                known["why"] = "The main test ended. Its result has yet to be verified."
+        elif not known["answer"] and not times:
+            known["why"] = "The main test has finished."
         return known
 
     def current(self, s, story, asked, roles=None):
@@ -6742,12 +6852,21 @@ class Page:
         brief, jobs, changed = text("BRIEF.md"), s.state["jobs"], s.changed_results(self.digest)
         stages, note = s.stages(changed)
         roles, names = roles if roles is not None else self.roles(s), s.old_roles("stages")
-        for n, x in enumerate(stages, 1):
-            x["plain"] = x["plain"] or names.get(str(n), "")
-            x["work"] = self.view.of_step([r for r in roles.values() if r["step"] == n])
+        verified = s.verified(changed=changed)
+        if stages:
+            display = roles.copy()
+            for j in jobs:
+                key = j["id"]
+                if j["status"] in ENDED and roles[key]["step"]:
+                    label = s.test_result(j, verified)["label"]
+                    if label != "Finished":
+                        display[key] = roles[key] | {"state": label.lower()}
+            for n, x in enumerate(stages, 1):
+                x["plain"] = x["plain"] or names.get(str(n), "")
+                x["work"] = self.view.of_step([r for r in display.values() if r["step"] == n])
         ran = sum(s.completed(j) for j in jobs)
         rounds = self.rounds(s)
-        known = self.known_result(s, roles, s.verified(changed=changed), rounds)
+        known = self.known_result(s, roles, verified, rounds)
         own = s.next_step()  # newer than the words of the last round
         running = any(x["state"] == "running" for x in roles.values())
         if running:
@@ -6756,9 +6875,13 @@ class Page:
                 known["why"] = "The main test is running."
         else:
             known["missing"] = own or known["missing"]
-        now = [x for x in ("your decision about an experiment" if asked else "", known["missing"]) if x]
-        if (c := s.choice_made()) and not c["sent"] and c["how"] != "pause" and not asked and not s.running():
-            now = ["the next round with the saved choice"]
+        now = [x for x in ("your decision about an experiment" if any(not s.auto_tests(j) for j in asked) else "", known["missing"]) if x]
+        if (c := s.choice_made()) and not c["sent"] and c["how"] != "pause":
+            known["decide"] = []
+            if not asked and not running:
+                now = ["the next round with the saved choice"]
+        if known["decide"] and not now:  # nothing asks them yet, so "from you" must not stand first
+            now = ["the next round, which prepares it"]
         known["missing"] = "Missing: " + ", then ".join((x if x == own else x[0].lower() + x[1:]).rstrip(".") for x in now) + "." if now else ""
         if s.ended():
             known.update(missing="", decide=[])
@@ -6771,6 +6894,21 @@ class Page:
             if not running and not own and rounds and s.finished_since(rounds[0]["at"]):
                 when = " once you allow new rounds" if s.paused() else ""
                 known["missing"] = f"A test has finished since the last round. The next round reads its result{when}."
+        # Keep a place for the study's own main measurement, even when a later
+        # pilot or a review of other papers supplied all three findings.
+        mains = [j for j in reversed(jobs) if j["id"] in verified and s.completed(j)
+                 and (role := roles[j["id"]])["role"] == "main" and not role["small"] and not role["first"]]
+        if mains:
+            j = max(mains, key=lambda x: s.result_time(x, verified))
+            key = j["id"]
+            result = s.test_result(j, verified)
+            text_ = (self.view.result_line(result) if result["explanation"]
+                     else result["answer"] or (result["words"] or {}).get("why"))
+            if text_:
+                name = roles[key]["name"]
+                main = {"text": text_, "basis": "Main test · " + (key if name == "This test" else name),
+                        "source": "test", "checked": False}
+                known["findings"] = [main] + [x for x in known["findings"] if x["text"] != text_][:2]
         if not known["answer"] and not known["findings"] and not changed:
             _, text_, source = tables.knowledge(ME, self, s, roles, changed, rounds)
             if source:
@@ -6810,19 +6948,17 @@ class Page:
                     q = personal[f["id"]]
                     out.append({"fault": f["id"], "seen": [f["ask"], q.get("t")], "later": bool(q.get("later")),
                                 "short": f["ask"], "text": f["ask"], "go": "faults known person"})
-        # A previous yes that no longer matches is still a question, even in automatic mode.
-        auto = asked and s.cfg["jobs"]["run"] == "auto"
-        previous = {x["job"] for x in upnext.read(ME) if x["study"] == str(s.dir)} if auto else set()
-        ask_again = previous | {x["id"] for x in s.state["jobs"] if x.get("retry")} if auto else set()
         for j in asked:
-            if auto and j["id"] not in ask_again and not j.get("retry") and not j.get("error"):
-                continue
             try:
                 name = self.view.test_name(s.request_for(j)[1])
             except ValueError as e:
                 out.append({"short": str(e), "text": str(e), "go": "Experiments", "approval": True})
                 continue
             title = name + " " if name != "This test" else ""
+            if s.auto_tests(j):
+                text = title + "This test can start with a round without asking you."
+                out.append({"short": text, "text": text, "go": ""})
+                continue
             out.append({"short": title + "It waits for your yes." if title else "an experiment is ready and waits for your yes.",
                         "text": title + "An experiment waits for your approval.",
                         "go": "Experiments", "approval": True})
@@ -6841,7 +6977,7 @@ class Page:
                 out.append({"short": "an experiment looks stuck. Wait, or stop it.", "text": f"{x['about']} Looks stuck. "
                                     "You can wait, or stop it. Stopping loses what it has computed so far.", "go": "Experiments"})
         if story.question and not story.answered and not busy:
-            out.append({"short": story.question, "text": story.question, "go": "say", "answered": False})
+            out.append({"short": story.question, "text": story.question, "go": "say", "question_id": story.question_id, "answered": False})
         if busy and (hand := byhand.waiting(s, ME, story.lead, [a for a in on if a != byhand.AI and story.ai[a]["working"]])):
             out.append({"short": hand["title"] + ", about 2 minutes.", "text": f"{hand['title']}. Take your time: it waits until {when(hand['until'])}, and you can ask for more.", "go": "", "hand": hand})
         waits = self.waits(s) if busy else []
@@ -6912,7 +7048,7 @@ class Page:
                 did, last = rec["summary"], rec["audits"][-1]
                 one = rec.get("rules", 1) >= 2 and sum(paper.checked(v) and not v.get("by_hand") for v in last.values()) == 1
                 self.records[p] = (mark, {
-                    "rules": rec.get("rules", 1), "answer_test": did.get("answer_test"),
+                    "rules": rec.get("rules", 1), "answer_test": did.get("answer_test"), "checkers": paper.checkers(rec),
                     "stopped": rec.get("stopped"), "audit_note": rec.get("stopped") or ("Only one auditor with tools checked this round." if one else ""),
                     "round": rec["round"], "rule": rec.get("rule") or "full", "why_lead": rec.get("why_lead") or "", "fix_of": rec.get("fix_of"), "lead": rec["lead"], "passed": rec["passed"], "accepted": rec.get("accepted"),
                     "acceptable": " and ".join(NAMES[a] for a, v in last.items() if v.get("verdict") != "pass" or v.get("blocking")) if acceptable(rec) else "",
@@ -6935,6 +7071,21 @@ class Page:
                                    for v in rec["audits"][0].values()),
                     **self.checks(last)})
             out.append(self.records[p][1])
+        # A round can repeat a script's request. Retire only requests tied to
+        # a reading for that very test. Keep the saved round and cache intact.
+        read = {j["id"] for j in s.state["jobs"] if j.get("reading") in ("done", "none")}
+        if read:
+            files = s.verified(self.digest)
+            read = {k for k in read if f"results/{k}{BY_AIS}/reading.json" in files.get(k, {})}
+            for n, r in enumerate(out):
+                current = r.copy()
+                if isinstance(r.get("answer_test"), str) and r["answer_test"] in read:
+                    for field in ("answer", "missing"):
+                        if self.view.reading_wait(r[field]):
+                            current[field] = ""
+                current["findings"] = [f for f in r["findings"] if not (
+                    self.view.reading_wait(f["text"]) and any(f"results/{k}/" in f["basis"] for k in read))]
+                out[n] = current
         hand = read_json(s.meta / "told.json", {})  # for rounds of an older version, written afterwards
         said, went = hand.get("rounds") if isinstance(hand.get("rounds"), dict) else {}, self.view.faults(out, hand)
         old = {r["round"]: self.older_notes(hand, r["round"]) for r in out if not r["weak"]}
@@ -6964,22 +7115,20 @@ class Page:
                         odd += c is None
             files = verified.get(j["id"], {})
             run = read_json(out / "run.json", {}) if f"results/{j['id']}/run.json" in files else {}
-            answer = ""
-            if j["id"] in verified and f"results/{j['id']}/answer.json" in j.get("files", {}):
-                answer = self.view.answer(read_json(out / "answer.json", None))
-            if j["id"] in verified:
-                answer = (answer + s.read_out(j, verified)).strip()
+            result = s.test_result(j, verified)
             told = ""  # what it wrote for people, when it has no answer in one sentence
             if j["id"] in verified and f"results/{j['id']}/summary.md" in j.get("files", {}):
                 told = (out / "summary.md").read_text(errors="replace")[:30_000]
             none, did = s.no_answer(j), self.view.progress(read_json(out / "progress.json", None)) if f"results/{j['id']}/progress.json" in files else None
-            results.append({"words": inwords.show(s, ME, j["id"], verified) if j["id"] in verified else None,
+            if j.get("reading") and self.view.reading_wait(told):
+                told = ""
+            results.append({**result,
                             "count": {"done": sum(p["done"] for p in did["parts"] if p["total"] > 1), "unit": did["unit"], "bad": did["failed"]} if did else None,
                             "id": j["id"], "name": kinds[j["id"]]["name"], "empty_reading": j.get("reading") == "none", "status": "unclear" if none else j["status"], "ok": j["id"] in verified,
-                            "answer": answer, "told": told, "verdict": "" if answer else self.view.verdict(told),
+                            "told": told, "verdict": "" if result["answer"] else self.view.verdict(told),
                             "charts": charts, "odd": odd, "files": list(j.get("files", {})),
                             "memory": run.get("memory") if j["id"] in verified else "",
-                            "kind": kinds[j["id"]]["kind"], "small": kinds[j["id"]]["small"], "first": kinds[j["id"]]["first"], "failed": self.ran(s, j["id"], verified)["why"], "seconds": run.get("seconds"), "exit": run.get("exit"),
+                            "kind": kinds[j["id"]]["kind"], "small": kinds[j["id"]]["small"], "first": kinds[j["id"]]["first"], "failed": result["why"], "seconds": run.get("seconds"), "exit": run.get("exit"),
                             "tail": self.tail(out) if j["status"] == "failed" and not none and f"results/{j['id']}/output.log" in files else ""})
         no = [{"id": j["id"], "name": kinds[j["id"]]["name"], "kind": kinds[j["id"]]["kind"], "reason": why, "undo": not s.ended() and j["status"] == "waiting"} for j in reversed(s.state["jobs"])
               if (why := s.declined(j["id"])) is not None]
@@ -7007,14 +7156,18 @@ class Page:
         out = {"stage": paper.STAGES[paper.stage(ME, s)], "stages": paper.STAGES, "page": x and paper.judge(ME, s, x, verified=verified), "names": paper.STATES,
                "choices": paper.CHOICES, "looks": paper.looks(ME, s)}
         if x:
+            x["gaps"] = [gap for gap in x["gaps"] if gap["text"]]
             names = {j["id"]: self.view.test_name(s.handed_in(j)) for j in s.state["jobs"]}
             for claim in x["claims"]:
+                paper.checked_numbers(ME, s, claim, verified)
                 for e in claim["evidence"]:
                     e["name"] = names.get(e["test"], "This test")
         for c in x["charts"] if x else []:
             f = c["file"]
             got = read_json(s.dir / f, None) if re.fullmatch(r"results/[\w.-]+/chart[\w-]*\.json", f) and any(f in files for files in verified.values()) else None
             c["chart"] = self.view.chart(got) if got else None
+            if c["chart"]:
+                c["chart"]["file"] = f
         return out
 
     def logbook(self, s):
@@ -7022,23 +7175,21 @@ class Page:
         rows = paper.book(ME, s, verified)
         jobs = {j["id"]: j for j in s.state["jobs"]}
         for x in rows:
+            if x.get("interrupted"):
+                continue
             if x["kind"] == "Test":
                 if j := jobs.get(x["id"]):
                     e = s.handed_in(j)
                     x["asks"] = self.view.asks(e) or x.get("asks") or self.view.test_name(e)
                 x["result"] = self.view.plain_answer(x["result"])
-                if j and x["result"] == "Can't tell":
-                    f = f"results/{j['id']}/answer.json"
-                    if f in verified.get(j["id"], {}):
-                        said = self.view.answer(read_json(s.dir / f, None))
-                        if said.startswith("Can't tell. "):
-                            x["result"] = said
             else:
                 for k in ("asks", "did", "result", "means"):
                     x[k] = self.view.round_line(x.get(k) or "")
             f = x.get("chart") or ""
             got = read_json(s.dir / f, None) if re.fullmatch(r"results/[\w.-]+/chart[\w-]*\.json", f) and f in verified.get(x["id"], {}) else None
             x["drawn"] = self.view.chart(got) if got else None
+            if x["drawn"]:
+                x["drawn"]["file"] = f
         return rows
 
     def cleaning(self, s):
@@ -7050,7 +7201,7 @@ class Page:
         if s.ended() or getattr(s, "warning", ""):
             return {"ended": True, "last": report}
         on = [a for a in AIS if not s.is_off(a)]
-        return {"on": s.busy() and story.part.startswith("Clean-up"), "busy": s.busy(), "no": clean.why_not(T, s, digest=self.digest),
+        return {"least": idle.wanted(work())[1], "on": s.busy() and story.part.startswith("Clean-up"), "busy": s.busy(), "no": clean.why_not(T, s, digest=self.digest),
                 "alone": s.option("alone") is True, "paused": s.paused(), "waiting": len(later.waiting(s, data)),
                 "no_small": clean.why_not(T, s, digest=self.digest, small=True), "cost_small": clean.cost(T, s, story, s.known(), on, small=True),
                 "cost": clean.cost(T, s, story, s.known(), on), "last": report}
@@ -7073,6 +7224,49 @@ class Page:
                      *args[1:], "--started", str(s.started), *credit_link.args(link)], stdin=subprocess.DEVNULL, stdout=log,
                     stderr=subprocess.STDOUT, start_new_session=True, **credit_link.child(link))
 
+    def continue_round(self, s, q):
+        """Check the choice before lifting a pause. A new worker waits until both are saved."""
+        g = self.go_on(s, self.follow(s.meta / "feed.jsonl"), s.busy(), [a for a in AIS if not s.is_off(a)])
+        way = next((w for w in g["ways"] if w["how"] == q.get("how")), None) if g else None
+        if not way or not g["can"] or g["round"] != q.get("round"):
+            raise ValueError("That round has already been continued.")
+        if way["no"]:
+            raise ValueError(way["no"])
+        if way["how"] == "pause":
+            return s.pause()
+        if way["how"] == "accept":
+            if q.get("text", "") != way["text"]:
+                raise ValueError("This choice has changed. Read it again.")
+            if not s.refit(s.last_record()["commit"]):
+                raise ValueError("The work of this round no longer fits the study. Choose another way to go on.")
+            resume = ["--resume", s.pause_id()] if s.paused() else []
+            return self.start(s, "accept", str(g["round"]), *resume)
+        words = str(q.get("words") or "")[:4000]
+        if q.get("text") != go_on_text(way["how"], g["round"], words, s.choice_made()):
+            raise ValueError("The message has changed. Read it again before you send it.")
+        if not self.view.ready((s.dir / "BRIEF.md").read_text()):
+            raise ValueError(NO_QUESTION)
+        choice = s.meta / "next.json"
+        before = choice.read_text() if choice.exists() else None
+        resume = s.paused()
+        legacy = resume and not (s.meta / "paused.json").exists()
+        if legacy:
+            s.pause()
+        try:
+            s.go_on(way["how"], words, resume=False)
+            if not s.busy():
+                self.start(s, "run", "--rounds", "1")
+            if resume:
+                s.pause(False)
+        except BaseException:
+            if before is None:
+                choice.unlink(missing_ok=True)
+            else:
+                write_text(choice, before)
+            if legacy:
+                (s.meta / "paused.json").unlink(missing_ok=True)
+            raise
+
     def do(self, q):
         s, what = self.study(), q.get("do")
         if what == "end":
@@ -7086,7 +7280,7 @@ class Page:
             text, to = str(q.get("text", "")).strip(), q.get("to")
             if not text or to not in ("all", *AIS):
                 raise ValueError("Nothing to send.")
-            s.tell(text, to)
+            s.tell(text, to, q.get("answer"))
         elif what == "switch" and q.get("ai") in AIS:
             s.switch(q["ai"], bool(q.get("on")))
         elif what in ("spend", "once") and q.get("ai") in AIS and (what == "spend" or q.get("how") in ("use", "leave")):
@@ -7154,40 +7348,32 @@ class Page:
                     [sys.executable, "-u", os.path.abspath(__file__), "approve", str(s.dir), job["id"], "--request", request],
                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         elif what in ("stop-job", "go-job"):
-            run = next(((j, i) for j, i in s.running() if j["id"] == q.get("id")), None)
-            if not run or run[1].get("orphan"):
+            job = next((j for j in s.state["jobs"] if j["id"] == q.get("id") and j["status"] == "waiting"), None)
+            if not job or not (s.meta / "jobs").is_dir():
                 raise ValueError("That experiment is not running.")
-            j, i = run
-            if what == "go-job":
-                if not i.get("attempt") or i["status"] != "waiting" or not i.get("other") or q.get("attempt") != i["attempt"]:
-                    raise ValueError("That test is no longer waiting for the card.")
-                write_json(s.meta / "jobs" / f"{j['id']}.go", i["attempt"])
-            else:
-                os.kill(int((s.meta / "jobs" / f"{j['id']}.lock").read_text()), signal.SIGTERM)
+            d, id = s.meta / "jobs", job["id"]
+            with workspace_lock(d / f"{id}.change"):
+                i = s.job_now(id)
+                if not i or not i["live"] or i["orphan"] or not i.get("attempt") or q.get("attempt") != i["attempt"]:
+                    raise ValueError("That test has changed. Check it again.")
+                if what == "go-job":
+                    if i["status"] != "waiting" or not i.get("other"):
+                        raise ValueError("That test is no longer waiting for the card.")
+                    write_json(d / f"{id}.go", i["attempt"])
+                else:
+                    if i["status"] not in ("waiting", "running") or q.get("status") != i["status"]:
+                        raise ValueError("The test has changed. Nothing was stopped. Check it again before stopping it.")
+                    os.kill(int((d / f"{id}.lock").read_text()), signal.SIGTERM)
+                    # The supervisor waits for this same lock before recording the cause.
+                    write_json(d / f"{id}.stop", {"attempt": i["attempt"], "status": i["status"]})
         elif what == "go-on":
-            g = self.go_on(s, self.follow(s.meta / "feed.jsonl"), s.busy(), [a for a in AIS if not s.is_off(a)])
-            way = next((w for w in g["ways"] if w["how"] == q.get("how")), None) if g else None
-            if not way or not g["can"] or g["round"] != q.get("round"):
-                raise ValueError("That round has already been continued.")
-            if way["no"]:
-                raise ValueError(way["no"])
-            if way["how"] == "pause":
-                return s.pause()
-            s.pause(False)
-            if way["how"] == "accept":
-                if not s.refit(s.last_record()["commit"]):
-                    raise ValueError("The work of this round no longer fits the study. Choose another way to go on.")
-                return self.start(s, "accept", str(g["round"]))
-            words = str(q.get("words") or "")[:4000]
-            if q.get("text") != go_on_text(way["how"], g["round"], words, s.choice_made()):
-                raise ValueError("The message has changed. Read it again before you send it.")
-            s.go_on(way["how"], words)
-            if not s.busy():
-                self.start(s, "run", "--rounds", "1")
+            with workspace_lock(s.meta / "choice.lock"):
+                return self.continue_round(self.study(), q)
         elif what == "pause":
             if not isinstance(q.get("on"), bool):
                 raise ValueError("That is not one of the answers.")
-            s.pause(q["on"])
+            with workspace_lock(s.meta / "choice.lock"):
+                s.pause(q["on"])
         elif what == "decline":
             s.decline(str(q.get("id")), str(q.get("reason") or ""))
         elif what == "check-repairs":
@@ -7195,6 +7381,8 @@ class Page:
                 raise ValueError(why)
             if not later.waiting(s, clean.read(s.meta)):
                 raise ValueError("Nothing waits for a check.")
+            if locked(home() / "repairs.lock"):
+                raise ValueError(later.BUSY)
             self.start(s, "clean", "--check")
         elif what == "clean":
             small = q.get("small") is True
@@ -7282,11 +7470,12 @@ class Home:
     def look(self):
         for a in AIS:
             self.limits.refresh(a, 300)
+        snapshots = {}
         def card(x):
             missing = {"id": x["id"], "name": x["name"], "path": x["path"], "missing": True, "needs": []}
             p = self.for_path(x["path"])
             p.pool = self.times
-            return p.part("card", lambda: p.card(x), missing)
+            return p.part("card", lambda: p.card(x, snapshots), missing)
         listed, w, night_ = self.listed(), self.work(), self.night()
         endings = ended_studies(listed)
         ended = {s["id"] for s in endings}
@@ -7299,7 +7488,7 @@ class Home:
         extra = self.beside(listed)
         for s in cards:
             s["beside"] = [x for x in extra["live"] if x["key"] == s["id"]]
-        data = self.tables()
+        data = tables.read(ME, self, snapshots)
         for card in cards:
             if card.get("unread") or card.get("missing"):
                 data["warnings"].append(f"The questions for {card['name']} could not be checked.")
@@ -7450,11 +7639,24 @@ class Home:
             return None
         if night():
             raise ValueError("It is on already.")
-        paths = {}
+        paths, tonight = {}, {}
+        grants = q.get("tonight") or {}
         for x in self.listed():
-            with contextlib.suppress(SystemExit, OSError, ValueError):
-                if not study_ended(x["path"]) and not Study(x["path"]).paused():
-                    paths[x["id"]] = x["path"]
+            try:
+                s = Study(x["path"])
+                if s.ended():
+                    continue
+                paused = s.paused()
+            except (SystemExit, OSError, ValueError):
+                continue
+            if paused:
+                if x["id"] not in (q.get("studies") or []):
+                    continue
+                mark = s.pause_id()
+                if not mark or not isinstance(grants, dict) or grants.get(x["id"]) != mark:
+                    raise ValueError("A study is paused. Choose it again if it should take part this time.")
+                tonight[x["path"]] = mark
+            paths[x["id"]] = x["path"]
         chosen = [paths[i] for i in dict.fromkeys(q.get("studies") or []) if i in paths]
         end, keep = q.get("until"), q.get("keep") or {}
         if not chosen:
@@ -7468,9 +7670,25 @@ class Home:
         left = {a: [{k: r[k] for k in ("name", "left")} for r in rows] for a, rows in self.rows().items()}
         (home() / "night-now.json").unlink(missing_ok=True)
         tidy = [paths[i] for i in dict.fromkeys(q.get("clean") or []) if i in paths]
-        write_json(f, {"on": True, "since": time.time(), "until": end, "studies": chosen, "clean": tidy, "clean_small": bool(tidy) and q.get("cleanSmall") is True, "fix": q.get("fix") is True, "keeps_one": bool(tidy) and q.get("keepsOne") is True, "low": q["low"], "keep": {a: keep[a] for a in AIS}, "left": left})
-        if not locked(home() / "night.lock"):
-            self.begin_night()
+        for path in tonight:  # an old pause in next.json must survive a change of round
+            s = Study(path)
+            if not (s.meta / "paused.json").exists() and s.pause_id() == tonight[path]:
+                s.pause()
+                tonight[path] = s.pause_id()
+        new = {"on": True, "since": time.time(), "until": end, "studies": chosen, "tonight": tonight, "clean": tidy,
+               "clean_small": bool(tidy) and q.get("cleanSmall") is True, "fix": q.get("fix") is True,
+               "keeps_one": bool(tidy) and q.get("keepsOne") is True, "low": q["low"], "keep": {a: keep[a] for a in AIS}, "left": left}
+        write_json(f, new)
+        try:
+            if not locked(home() / "night.lock"):
+                self.begin_night()
+        except Exception:
+            if read_json(f) == new:
+                if n is None:
+                    f.unlink(missing_ok=True)
+                else:
+                    write_json(f, n)
+            raise
 
     def relink(self, works):
         """Replace a scheduler that lost its link to the credit. Wait longer after each try, and give up after a few."""
@@ -8619,6 +8837,8 @@ def main():
             p.add_argument("arg")
         if c == "approve":
             p.add_argument("--request", help=argparse.SUPPRESS)
+        if c == "accept":
+            p.add_argument("--resume", help=argparse.SUPPRESS)
         if c == "end":
             p.add_argument("reason")
             p.add_argument("--learned", default="")
@@ -8634,6 +8854,7 @@ def main():
             p.add_argument("arg", choices=AIS)
         if c == "say":
             p.add_argument("--to", choices=AIS, default="all")
+            p.add_argument("--answer", help="reply to the question with this id")
     a = ap.parse_args()
     if getattr(a, "credit_fd", None) is not None:
         credit_link.inherit(a.credit_fd)
@@ -8696,6 +8917,9 @@ def main():
         return 0
     if a.cmd in ("run", "accept", "pitch", "clean"):
         s.started = a.started or s.started
+        if a.cmd == "run":
+            with workspace_lock(s.meta / "choice.lock"):
+                pass  # the page may still be saving the choice that started us
         s.lock(settle=a.cmd != "clean")
     if a.cmd in ("run", "pitch", "clean", "approve", "ui"):
         for sig in (signal.SIGTERM, signal.SIGHUP):  # closing the terminal counts as Ctrl-C
@@ -8703,7 +8927,10 @@ def main():
     if a.cmd in ("approve", "name") and s.ended():
         sys.exit(END_NOTICE)
     if a.cmd == "say":
-        s.tell(a.arg, a.to)
+        try:
+            s.tell(a.arg, a.to, a.answer)
+        except ValueError as e:
+            sys.exit(str(e))
         print("sent" if s.busy() else "saved: they read it when you next start trio")
     elif a.cmd == "decline":
         try:
@@ -8764,7 +8991,7 @@ def main():
                     s.note_drops(before, began, others or len(at_work()) > 1 or bool(Line.holder(STUDIO)))
                 if not going:
                     break
-            if s.cfg["jobs"]["run"] == "auto":
+            if s.auto_tests():
                 s.between_rounds()
             s.settle()
         finally:
@@ -8773,12 +9000,16 @@ def main():
                     k.terminate()
                     k.wait(30)
         for j in s.waiting():
-            say(f"experiment {j['id']} " + ("is approved and needs a start" if s.has_yes(j["id"]) else "waits for your approval"))
+            say(f"experiment {j['id']} " + ("is approved and needs a start" if s.has_yes(j["id"]) else
+                "can run with a round without asking you" if s.auto_tests(j) else "waits for your approval"))
     elif a.cmd == "clean":
         clean.go(ME, s, a.night, a.small, a.kept, a.check)
     elif a.cmd == "accept":
         try:
             s.accept(int(a.arg) if a.arg.isdigit() else 0)
+            with workspace_lock(s.meta / "choice.lock"):
+                if a.resume and a.resume == s.pause_id():
+                    s.pause(False)
         except ValueError as e:
             sys.exit(str(e))
     elif a.cmd == "approve":
@@ -8787,13 +9018,19 @@ def main():
             sys.exit(f"no waiting experiment called {a.arg}")
         s.run_job(job, a.request)
     elif a.cmd == "jobs":
+        verified = s.verified()
         for j in s.state["jobs"]:
             i = s.job_now(j["id"]) or {}
             state = ("declined" if s.declined(j["id"]) is not None else
                      "running" if i.get("live") else UNCLEAR if s.no_answer(j) else j["status"])
+            if j["status"] in ENDED:
+                state = s.test_result(j, verified)["label"]
             print(f"{state:9} {j['id']}  {j['script']} at {j['commit'][:8]}")
             on = [a for a in AIS if not s.is_off(a)] if state == "waiting" else None
-            if about := readers.about(s.handed_in(j).get("reading"), NAMES, on):
+            if j.get("reading"):
+                print(s.read_out(j, verified).strip() or "The saved reading could not be checked.")
+            elif (state == "waiting" or i.get("live") or s.completed(j)) and (about := readers.about(
+                    j.get("approved_reading", s.handed_in(j).get("reading")), NAMES, on)):
                 print(about)
     elif a.cmd == "status":
         print(f"{s.state['round']} rounds done, {len(s.waiting())} experiments waiting")

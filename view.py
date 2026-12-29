@@ -156,7 +156,7 @@ class Story:
     def __init__(self):
         self.ai = {a: {"working": False, "since": None, "doing": None, "todo": None,
                        "whole": False, "trouble": "", "model": ""} for a in AIS}
-        self.experiment = self.question = None
+        self.experiment = self.question = self.question_id = None
         self.answered = False
         self.waiting = ""
         self.run = 0  # when the run that is alive now began
@@ -217,7 +217,8 @@ class Story:
                     a["doing"] = x["label"] + (f": {x['detail']}" if x["detail"] else "")
             return
         if who == "you":
-            self.answered = True
+            if self.question_id and ev.get("answer") == self.question_id:
+                self.answered = True
             self.sent += 1
             return
         if "step" in ev:  # trio.py says itself which step this is
@@ -267,7 +268,7 @@ class Story:
             self.outcome = "pitched"
             self.go("done", at)
         elif m := re.match(r"they need an answer from you: (.*?)(\nReply with.*)?$", text, re.S):
-            self.question, self.answered = m[1], False
+            self.question, self.answered, self.question_id = m[1], False, ev.get("question_id")
         elif m := re.match(r"experiment (\S+): (\w+)", text):
             pass  # experiments are followed by their own files
         elif m := re.match(r"round \d+: goes on from the (\w+), led by (\w+)", text):
@@ -319,7 +320,7 @@ class Story:
         return (out + " " if out else "") + f"{names(rest)} will get it{'' if have else ', your last message,'} in a moment or with the next step."
 
     def state(self, busy, on, rest, waiting_jobs=0, max_fixes=2, ready=True,
-              runs=(), opened=False, paused=False, discuss=True, limit=""):
+              runs=(), opened=False, paused=False, discuss=True, limit="", auto=False):
         """Everything the top of the page needs. `on`: AIs switched on, `rest`: minutes."""
         self.max_fixes, self.ready, self.opened, self.paused = max_fixes, ready, opened, paused
         self.experiment = next(iter(sorted(runs, key=lambda i: (i["status"] != "running", bool(i.get("cpu"))))), None)
@@ -341,7 +342,7 @@ class Story:
             if self.ai[a]["working"] and (self.ai[a]["since"] or 0) < self.run - 2:
                 self.ai[a].update(working=False, doing=None)  # the run that began this step was cut off
         working = [a for a in AIS if busy and not limit and self.ai[a]["working"]]
-        now, then = self.sentences(busy, on, working, waiting_jobs)
+        now, then = self.sentences(busy, on, working, waiting_jobs, auto)
         steps = []
         for k, label in shown:
             if not self.part:
@@ -430,7 +431,7 @@ class Story:
         slow = top(self.phase) - gone + sum(map(top, rest)) + left * (top("fix") + top("audit") if left else 0)
         return out | {"about": round(now + min(about, slow)), "slow": round(now + max(about, slow))}
 
-    def sentences(self, busy, on, working, jobs):
+    def sentences(self, busy, on, working, jobs, auto=False):
         lead = NAMES.get(self.lead, "The lead")
         others = names([a for a in on if a != self.lead])
         who = names(working)
@@ -449,18 +450,19 @@ class Story:
             if self.question:
                 if self.answered:
                     return "Your answer is saved.", "They read it in the next round."
-                return "They have a question for you.", "Answer it in the message box."
+                return "They have a question for you.", "Choose Answer under Needs you."
             if not self.ready and self.outcome != "pitched":
                 return ("This study has no question yet.", "Press Pitch topics and they will suggest "
                         "some, or write your own in the Brief tab.")
+            test = "Tests can run without asking you. A retry still needs your approval." if auto else "An experiment waits for your approval."
             if self.outcome == "accepted":
                 return (f"{self.part} is finished. You accepted the work with its open notes.",
-                        "An experiment waits for your approval." if jobs else "Press \"Run 1 round\" when you want them to go on.")
+                        test if jobs else "Press \"Run 1 round\" when you want them to go on.")
             if self.outcome in ("passed", "parked"):
                 return (f"{self.part} is finished. " + ("The work passed the audit and was kept."
                         if self.outcome == "passed" else
                         "The work did not pass the audit, so it was set aside."),
-                        "An experiment waits for your approval." if jobs else
+                        test if jobs else
                         "Press \"Run 1 round\" when you want them to go on." if self.outcome == "passed"
                         else "You can choose how to go on.")
             if self.outcome == "cleaned":
@@ -644,11 +646,16 @@ def known(rounds, mains, hand, old_times=None):
     good, hand = [r for r in rounds if r["passed"] or r.get("accepted")], hand if isinstance(hand, dict) else {}
     source = next((r for r in good if r["answer"] and answer_ready(r, mains, old_times)), None)
     answer = source["answer"] if source else ""
-    if source and not source["passed"] and source.get("rules", 1) >= 2:
+    if source and not source["passed"]:
         answer = "Provisional (accepted by you). " + answer
     by = next((r for r in good if r["findings"]), None)
     new = {str(x.get("text")) for x in hand.get("findings") or [] if isinstance(x, dict) and x.get("unchecked")}
-    rows = [f | {"checked": bool(by) or f["text"] not in new} for f in (by["findings"] if by else told(hand)["findings"])]
+    if by:
+        first = by.get("rule") in ("first", "small")
+        rows = [f | {"checked": by["passed"] and not first, "first": first,
+                     "accepted": not by["passed"], "checkers": by.get("checkers", 0)} for f in by["findings"]]
+    else:
+        rows = [f | {"checked": f["text"] not in new} for f in told(hand)["findings"]]
     last = rounds[0] if rounds else None
     if last and last not in good:
         rows += [f | {"checked": False} for f in last["findings"] if f["text"] not in {x["text"] for x in rows}]
@@ -737,7 +744,8 @@ def of_step(jobs):
     out = []
     for r, one in (("check", "check"), ("pilot", "pilot"), ("main", "main run"), ("", "experiment")):
         if mine := [j["state"] for j in jobs if j["role"] == r]:
-            count = [f"{mine.count(x)} {x}" for x in ("done", "running", "waiting", "no answer yet", "failed", "not run") if x in mine]
+            order = ("done", "running", "waiting", "no answer yet", "failed", "not run")
+            count = [f"{mine.count(x)} {x}" for x in dict.fromkeys((*order, *mine)) if x in mine]
             out.append(f"{len(mine)} {one}{'s' if len(mine) > 1 else ''}: {', '.join(count)}" if len(mine) > 1
                        else f"1 {one}: {mine[0]}")
     return ". ".join(out)
@@ -926,7 +934,7 @@ def searches(events, since):
 
 def plain_answer(text, reason=""):
     """Translate a script's verdict. Leave ordinary sentences alone."""
-    m = re.match(r"(?i)^[\s*_#\x60]*(?:verdict[\s*_:\x60=-]+)?(?:can(?:not|'t|’t| not)[ _-]+(?:say|tell|decide|determine)|"
+    m = re.match(r"(?i)^[\s*_#\x60]*(?:verdict[\s*_:\x60=-]+)?(?:can(?:not|'t|’t| not)[ _-]+(?:say|tell|decide|determine)(?:\.?[ _-]+yet)?|"
                  r"inconclusive(?:[ _-]+result)?|unresolved|undecided|unclear|no[ _-]+answer(?:[ _-]+yet)?|"
                  r"indeterminate|(?:not[ _-]+enough|insufficient)[ _-]+(?:data|evidence))(?![a-z0-9])", text)
     if not m:
@@ -935,10 +943,51 @@ def plain_answer(text, reason=""):
     return "Can't tell" + (". " + why if why else "")
 
 
+def reading_wait(text):
+    """Older scripts and explanations sometimes describe the wait in words only."""
+    return bool(text and re.search(
+        r"\b(?:unread|unreviewed|not (?:yet )?read|awaiting (?:a |the )?(?:reading|review)|"
+        r"(?:readers?|readings?|read|review)\b.{0,60}\b(?:still|yet|next|pending|needed|not been counted)|"
+        r"(?:need\w*|must|still|before|wait\w*|have to|has to|not been|will)\b.{0,75}\b"
+        r"(?:read|readers?|reading|review|reviewed))\b", text, re.I))
+
+
 def answer(data):
     if not isinstance(data, dict):
         return ""
     return plain_answer(few(data.get("answer"), 45), few(data.get("reason") or data.get("why"), 45))
+
+
+def result_line(result):
+    """A short account for history and notifications."""
+    return " ".join(x for x in (result["answer"], result["explanation"]) if x) or result["label"] + "."
+
+
+def test_state(complete, unclear, code, progress, answer, words, reading, planned):
+    """What the saved run establishes, independently of any later description."""
+    if not complete:
+        if isinstance(code, str) and code.startswith("stopped by Trio: the approved time"):
+            return "Not finished", "Trio stopped the test when its approved time ran out.", False
+        if type(code) is int and code == 3:
+            parts = (progress or {}).get("parts", [])
+            done = [p["name"] for p in parts if p["done"] == p["total"]]
+            missing = [p["name"] for p in parts if p["done"] < p["total"]]
+            if missing:
+                note = ("Finished " + ", ".join(done) + ". " if done else "") + "Still missing " + ", ".join(missing) + "."
+                if answer and done:
+                    return "Answer recorded", "The test saved its answer. " + note, True
+                return "Not finished", "The script ended early. " + note, bool(answer)
+            return "Not finished", "The script ended without a complete record of the result.", False
+        if type(code) is int and 0 < code < 128:
+            return "Stopped by an error", "The script stopped with an error. The result is incomplete (cause not known).", False
+        return "Not finished", "The test stopped early, cause not known.", False
+    if reading == "failed":
+        return "Stopped by an error", "The test ran, but the reading failed. Its replies have no final count.", False
+    if not reading and (planned or reading_wait(answer) or reading_wait((words or {}).get("why", ""))):
+        return "Not read yet", "The replies still need to be read before there is a result.", False
+    if unclear or answer.startswith("Can't tell") or (words or {}).get("answer") == "cannot say":
+        return "Can't tell", "The test finished without a clear answer.", False
+    return "Finished", "", False
 
 
 def claims(text):

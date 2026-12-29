@@ -10,7 +10,6 @@ import time
 
 import clean
 import front
-import inwords
 import lineup
 import sidework
 import upnext
@@ -106,26 +105,33 @@ def knowledge(T, page, s, roles, changed, rounds):
     # A pilot cannot replace a round's result. An older, unlabelled test
     # cannot replace an original finding either, but can supplement a reading.
     own = kept and not fresh and findings(kept, {}, None)[2] == "round"
-    for _, job in reversed(ended):
+    for _, job in sorted(reversed(ended), key=lambda pair: roles[pair[1]["id"]]["role"] == "pilot"):
         key = job["id"]
         files = verified.get(key)
         if (kept and roles[key]["role"] == "pilot") or (own and not roles[key]["role"]):
             continue
-        if failed(page, s, job):
+        current = s.test_result(job, verified)
+        if current["answered"]:
+            return "none", view.result_line(current), "test"
+        if not s.completed(job):
             if fresh:
-                return "none", "The latest test failed.", "test"
+                return "none", view.result_line(current), "test"
             continue
         if not files:
             if fresh:
                 return UNKNOWN
             continue
-        words = inwords.show(s, T, key, verified)
-        if s.no_answer(job) or words and words["answer"] == "cannot say":
-            return "can't tell", whole((words or {}).get("why")) or "The latest test could not answer its question.", "test"
+        words = current["words"]
+        if current["label"] in ("Not read yet", "Stopped by an error"):
+            return "none", current["label"] + ". " + current["explanation"], "test"
+        if current["reading"] and not words:
+            return "none", current["answer"], "test"
+        if current["label"] == "Can't tell":
+            return "can't tell", current["answer"].removeprefix("Can't tell").lstrip(". ") or whole(
+                (words or {}).get("why")) or current["explanation"], "test"
         if words and (why := whole(words["why"])):
             return "none", why, "test"
-        f = f"results/{key}/answer.json"
-        result = whole(view.answer(T.read_json(s.dir / f))) if f in files else ""
+        result = whole(current["answer"])
         if fresh:
             return "none", result or "The latest test awaits a checked explanation.", "test"
         if result:
@@ -196,7 +202,7 @@ def experiments(s, sid, roles, plan, auto):
             state, wait = "unknown", "The request cannot be checked."
         elif n is not None and request == approval["request"]:
             state, wait = "approved", "Approved and waiting for a start."
-        elif n is None and s.cfg["jobs"]["run"] == "auto" and not j.get("retry"):
+        elif n is None and s.auto_tests(j):
             state, wait = ("automatic" if auto else "planned"), "When a round starts or ends."
         else:
             state, wait = "needs yes", "The request changed and needs a new yes." if n is not None else "Waiting for your yes."
@@ -247,7 +253,6 @@ def cleaning(T, page, s, row, note, now):
         return [((6,), "trio", item(key, sid, "Clean up known faults", "trio", "automatic", wait=wait))]
     counts = note
     if (note.get("run") or {}).get("ids") and note.get("t"):
-        # Prepared repairs count towards a solo pass even before another AI checks them.
         progress = clean.progress(T, s, clean.read(s.meta), note, clean.on_list(s, True))
         if progress["of"]:
             counts = progress
@@ -259,6 +264,8 @@ def cleaning(T, page, s, row, note, now):
         # One of several checkers may already have finished this very step.
         workers = [a for a in workers if a not in story.waves or story.ai[a]["working"]]
     what = view.LINES[step][0].capitalize() if workers else "Finishing the clean-up"
+    if counts.get("apart"):
+        what += " · " + counts["apart"]
     row.update(next="clean-up running", detail=what, cleaning=workers, clean_start=(note.get("run") or {}).get("t"))
     end = (counts.get("end") or [None])[-1]
     return [((0,), a, running(key, sid, what, "trio", note.get("t"), now, progress, end)) for a in workers or ["trio"]]
@@ -289,15 +296,15 @@ def written_step(T, s, roles):
     return text
 
 
-def study(T, house, about, row, plan, pool):
+def study(T, house, about, row, plan, pool, snapshot=None):
     """Recompute both rows together, including decisions made without another round."""
     path, sid = about["path"], row["id"]
-    s = T.CardStudy(path)
+    s = snapshot or T.CardStudy(path)
     page = house.for_path(path)
     brief = (s.dir / "BRIEF.md").read_text()
     row.update(question=view.section(brief, "In plain words") or view.section(brief, "In short")
                or T.good_ask(about.get("ask")) or view.question(brief) or "No question yet.",
-               ended=s.ended(), paused=s.paused())
+               ended=s.ended(), paused=s.paused(), auto_tests=s.auto_tests())
     if s.warning:
         raise ValueError(s.warning)
     rounds = page.rounds(s)
@@ -313,7 +320,7 @@ def study(T, house, about, row, plan, pool):
         ending = T.read_json(s.meta / "ended.json", {}) or {}
         if not changed and (learned := whole(ending.get("learned"))):
             row.update(sentence=learned, basis="")
-        row["detail"] = whole(ending.get("reason")) or "The study ended."
+        row["detail"] = T.read_ending(s.meta / "ended.json")["text"]
         return []
 
     now, busy = plan["now"], s.busy()
@@ -428,10 +435,7 @@ def recent(T, page, s, roles, rounds, since, changed):
     for j in s.state["jobs"]:
         if j["status"] in T.ENDED and (at := s.result_time(j, verified)) >= since:
             key = j["id"]
-            outcome = "Could not tell." if s.no_answer(j) else "Finished." if s.completed(j) else page.ran(s, key, verified)["why"]
-            path = f"results/{key}/answer.json"
-            if path in verified.get(key, {}):
-                outcome += " " + view.answer(T.read_json(s.dir / path))
+            outcome = view.result_line(s.test_result(j, verified))
             events.append((at, roles[key]["name"] + " " + outcome))
         elif j["status"] == "waiting" and (info := s.job_now(j["id"])) and info["status"] in T.ENDED:
             if (at := info.get("ended") or 0) >= since:
@@ -526,7 +530,7 @@ def beside(T, now, studies, warnings, history):
                                   duration=T.in_words(x["minutes"]) if x["minutes"] else "")
 
 
-def read(T, house):
+def read(T, house, snapshots=None):
     now, warnings, studies, entries, listed = time.time(), [], {}, [], []
     try:
         listed = house.listed()
@@ -544,7 +548,7 @@ def read(T, house):
                               "missing": False, "ended": False, "paused": False, "question": "Question unknown.",
                               "answer": UNKNOWN[0], "sentence": UNKNOWN[1], "basis": "", "next": IDLE, "detail": ""}
         try:
-            entries.extend(study(T, house, x, row, plan, pool))
+            entries.extend(study(T, house, x, row, plan, pool, (snapshots or {}).get(x["path"])))
         except (SystemExit, Exception):
             # Never fall back to a cached card or lose the other studies.
             row.update(missing=True, next=PERSON, detail="This study could not be read.")

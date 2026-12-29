@@ -84,7 +84,8 @@ const trioTables = (() => {
         const question = note(r.question); question.className = "studyQuestion"; question.title = r.question;
         const answer = r.answer !== "none" && node("strong", r.answer[0].toUpperCase() + r.answer.slice(1) + ". ");
         return [
-          [node("b", r.name), r.main && mark("main", "priority"), question],
+          [node("b", r.name), r.main && mark("main", "priority"), question,
+           r.auto_tests && !r.ended && note("Automatic tests can run without asking you.")],
           [answer, node("span", r.sentence), sources[r.basis] && note(sources[r.basis])],
           [r.ended ? note(detail) : mark(title, tone), !r.ended && note(detail)], [b]
         ];

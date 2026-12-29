@@ -435,7 +435,7 @@ def note(T, s, step="", **more):
         return f.unlink(missing_ok=True)
     run = getattr(s, "cleaning", None) or {"start": 0, "passes": []}
     more = {"run": {k: run.get(k) for k in ("id", "ids", "small", "t", "mode")}} | more
-    done = sum(len(p[k]) for p in run["passes"] for k in ("fixed", "gone", "person"))
+    done = len({i for p in run["passes"] for k in ("fixed", "gone") for i in p[k]})
     T.write_json(f, {"step": step, "t": time.time(), "done": min(done, run["start"]), "of": run["start"]} | more)
 
 
@@ -862,7 +862,11 @@ def progress(T, s, data, now, faults):
     line = {f["id"]: n for n, f in enumerate([*fix, *new])}
     order = {"fixing": 0, "repaired": 0, "checking": 0, "waiting": 1, "pending": 2 if of.get("mode") == "alone" else 1, "fixed": 2, "gone": 3, "left": 4, "person": 4, "decided": 4}
     rows.sort(key=lambda r: (order[r["state"]], line.get(r["id"], 999) if r["state"] == "waiting" else 0))
-    done = sum(order[r["state"]] > 1 for r in rows)
+    done = sum(r["state"] in ("fixed", "gone") for r in rows)
+    pending = sum(r["state"] in ("pending", "repaired") for r in rows)
+    person = sum(r["state"] == "person" for r in rows)
+    apart = " · ".join(filter(None, (f"{pending} waiting for a check" if pending else "",
+                                     f"{person} for you to decide" if person else "")))
     passes = next((r["passes"] for r in data["runs"] if r["id"] == of.get("id")), [])
     many = len(at)
     says = {"sort": f"{name(now.get('lead'))} looks which faults still matter", "sortcheck": f"{who} checks which faults still matter",
@@ -873,7 +877,8 @@ def progress(T, s, data, now, faults):
         says += " on credit"
     left = [r for r in rows if order[r["state"]] < 2]
     fresh = sum(r["id"] not in data["sorted"] for r in left)
-    return {"rows": rows, "done": done, "of": len(rows), "pass": max(1, len(passes)), "most": MOST * 2 if of.get("small") else MOST, "says": says, "since": now["t"],
+    return {"rows": rows, "done": done, "of": len(rows), "pending": pending, "person": person, "apart": apart,
+            "pass": max(1, len(passes)), "most": MOST * 2 if of.get("small") else MOST, "says": says, "since": now["t"],
             "mode": of.get("mode"), "small": bool(of.get("small")), "end": rest(T, step, now["t"], len(left), fresh) if left and step != "wait" and not of.get("mode") else None, "waits": step == "wait"}
 
 
@@ -951,6 +956,8 @@ def board(T, s, alive):
         if now.get("credit"):
             says += " Claude is using credit."
     run = progress(T, s, data, now, on_list(s, True)) if now and (now.get("run") or {}).get("ids") else None
+    if run and run["apart"] and says:
+        says += " " + run["apart"] + "."
     return {"rows": rows, "extra": extra, "counts": counts, "run": run,
             "now": {"says": says, "done": run["done"] if run else now.get("done", 0), "of": run["of"] if run else now.get("of", 0), "end": run and run["end"]} if says else None,
             "fixed": [[x["t"], x["kind"] == "small"] for x in rows.values() if x["group"] == "fixed" and x["t"]]}

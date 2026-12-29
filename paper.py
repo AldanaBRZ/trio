@@ -64,18 +64,20 @@ def old_lost(row, text):
     """The numbers of one piece of evidence that do not stand in the saved result. A sum counts if its parts stand there
     and Trio gets the same, and a share if it follows from an "9 of 144" beside it."""
     have = set(amounts(text))
+    # Older papers compared digit strings. Count an exact decimal match too.
+    same = {value for _, value in values(text)}
     for s in row["sums"]:  # "5 + 3 = 8"
         if m := re.fullmatch(r"\s*(\d+(?:\s*\+\s*\d+)+)\s*=\s*(\d+)\s*", s):
             parts = re.findall(r"\d+", m[1])
             if set(parts) <= have and sum(map(int, parts)) == int(m[2]):
                 have.add(m[2])
     said = row["says"]
-    shares = [100 * int(a) / int(b) for a, b in re.findall(r"(?<![\w.])(\d+) of (\d+)", said.replace(",", "")) if int(b) and {a, b} <= have]
+    shares = [100 * int(a) / int(b) for a, b in re.findall(r"(?<![\w.])(\d+) (?:out )?of (\d+)", said.replace(",", "")) if int(b) and {a, b} <= have]
     out = []
     for m in NUMBER.finditer(said):
         n = m[0].rstrip(",").replace(",", "")
         share = re.match(r"\s?(?:%|percent)", said[m.end():]) and any(round(p, len(n.partition(".")[2])) == float(n) for p in shares)
-        if n not in have and not share:
+        if n not in have and not share and (Decimal(n), "") not in same:
             out.append(n)
     return list(dict.fromkeys(out))
 
@@ -112,7 +114,7 @@ def lost(row, text):
             if Counter(parts) <= counts and sum(parts) == int(m[2]):
                 have[int(m[2]), ""] += 1
     said = row["says"]
-    shares = [100 * int(a) / int(b) for a, b in re.findall(r"(?<![\w.+−-])(\d+) of (\d+)\b", said.replace(",", ""))
+    shares = [100 * int(a) / int(b) for a, b in re.findall(r"(?<![\w.+−-])(\d+) (?:out )?of (\d+)\b", said.replace(",", ""))
               if int(b) and (int(a), "") in have and (int(b), "") in have]
     missing = []
     for raw, value in values(said):
@@ -120,6 +122,23 @@ def lost(row, text):
         if value not in have and not share:
             missing.append(raw)
     return list(dict.fromkeys(missing))
+
+
+def checked_numbers(T, s, claim, verified):
+    """A checked explanation can cover a derived count. It never upgrades the claim."""
+    for e in claim["evidence"]:
+        key = e["test"]
+        if not e["lost"] or e.get("field") or e.get("problem") or not verified.get(key):
+            continue
+        words = inwords.show(s, T, key, verified)
+        if not words or not words["by"] or not words["check"] or words["by"] == words["check"]:
+            continue
+        # A number merely mentioned elsewhere is not a check of this statement.
+        if e["says"] == words["why"]:
+            e.update(lost=[], checked=words["check"])
+    if any(e.get("checked") for e in claim["evidence"]) and not any(e["lost"] for e in claim["evidence"]):
+        if claim["note"] in ("Its numbers do not stand in the saved result.", "It names no saved test whose numbers Trio could find."):
+            claim["note"] = "The count was checked separately. It is not direct evidence for this claim."
 
 
 def field_value(s, id, field, verified):
@@ -475,17 +494,43 @@ def of_test(T, s, j, verified=None):
     """The line for an experiment. Without the words that two AIs agreed on, it is what the script itself wrote."""
     verified = s.verified() if verified is None else verified
     files = verified.get(j["id"], {})
-    card, w, no = view.experiment([s.handed_in(j)], j["script"], ""), inwords.show(s, T, j["id"], verified), s.no_answer(j)
+    card = view.experiment([s.handed_in(j)], j["script"], "")
     why = s.declined(j["id"])
-    f = f"results/{j['id']}/answer.json"
-    said = view.answer(T.read_json(s.dir / f, None)) if f in files else ""
-    state = "Not run" if why is not None else "Finished" if j["status"] == "finished" else T.UNCLEAR if no else "Failed"
+    result = s.test_result(j, verified)
+    said, w = result["answer"], result["words"]
+    state = "Not run" if why is not None else result["label"]
     chart = next((f for f in files if re.fullmatch(r"chart[\w-]*\.json", f.rsplit("/", 1)[-1])), "")
     return {"id": j["id"], "kind": "Test", "asks": (w or {}).get("question") or card["asks"] or card["what"], "did": card["what"], "state": state,
-            "result": (w["answer"].capitalize() + ". " + w["why"]) if w else said or (f"You declined it. {why}".strip() if why is not None else ""),
+            "result": said or (w["answer"].capitalize() + ". " + w["why"] if w else f"You declined it. {why}".strip() if why is not None else ""),
             "number": "; ".join(f"{b['label']}: {b['count']} of {b['of']}" for b in w["bars"]) if w else "",
-            "means": card["outcomes"][0]["text"] if not w and state == "Finished" and len(card["outcomes"]) == 1 else "", "next": (w or {}).get("next") or "",
+            "means": (result["explanation"] or "The script finished.") if why is None else "", "next": (w or {}).get("next") or "",
             "first": MARK if record(T, s, j).get("rule") in ("first", "small") else "", "chart": chart}
+
+
+def interruption(T, s, j, info):
+    """One interrupted attempt, separate from a later result with the same test id."""
+    key = j["id"]
+    marker = T.read_json(s.meta / "jobs" / f"{key}.stop", {})
+    attempt = info.get("attempt") or str(info.get("at", "unknown"))
+    waiting = info["status"] == "waiting"
+    requested = isinstance(marker, dict) and marker.get("attempt") == attempt and marker.get("status") == info["status"]
+    if requested:
+        reason = "You took back approval before it started." if waiting else "You stopped this test."
+    else:
+        reason = "The wait ended, cause not known." if waiting else "The test stopped early, cause not known."
+    progress = info.get("progress") or {}
+    count = f"{progress['done']} of {progress['total']} {progress['unit']}" if progress.get("total") else ""
+    return {"id": key, "kind": "Test", "attempt": attempt, "interrupted": True, "number": count,
+            "at": info.get("ended") or 0, "asks": view.test_name(s.handed_in(j)),
+            "state": "Not run" if waiting else "Not finished", "result": reason,
+            "means": "Another run needs your approval." if requested else ""}
+
+
+def record_stop(T, s, j, info):
+    """The supervisor holds this attempt's lock until the entry is safe."""
+    row = interruption(T, s, j, info)
+    if not any(x.get("attempt") == row["attempt"] and x["id"] == row["id"] for x in lines(s.meta)):
+        jsonl.append(s.meta / "logbook.jsonl", row)
 
 
 def lines(meta):
@@ -497,7 +542,8 @@ def due(T, s, final=False, verified=None):
     verified = s.verified() if verified is None else verified
     have, out = {}, []
     for x in lines(s.meta):
-        have[x["id"]] = x
+        if not x.get("interrupted"):
+            have[x["id"]] = x
     for p in T.round_files(s.meta):
         r = T.read_json(p, None)
         if r and r.get("proposals"):
@@ -516,7 +562,7 @@ def due(T, s, final=False, verified=None):
     new = []
     for at, x in sorted(out, key=lambda r: r[0]):
         old, waits = have.get(x["id"]), x.pop("waits", False)
-        if old and x["state"] == T.UNCLEAR and old["state"] in ("Failed", "No answer yet"):
+        if old and x["state"] == T.UNCLEAR and old["state"] in ("Failed", "No answer yet", "Finished: can't tell yet"):
             continue  # the old entry is read as complete, without adding a correction
         if old is None or old["state"] != x["state"] or not old["result"] and x["result"]:
             new.append(x | {"at": at, "waits": waits, **({"corrects": True} if old else {})})
@@ -536,12 +582,40 @@ def book(T, s, verified=None):
     """The logbook as the page shows it, newest first, with what has ended and is not written down yet."""
     verified = s.verified() if verified is None else verified
     rows = lines(s.meta)
-    unclear = {j["id"] for j in s.state["jobs"] if s.no_answer(j)}
+    jobs = {j["id"]: j for j in s.state["jobs"]}
     for x in rows:
-        if x["kind"] == "Test" and x["id"] not in verified:
-            x.update(result=CHANGED, number="", means="", chart="")
-        if x["id"] in unclear:
-            x["state"] = T.UNCLEAR
-    have = {x["id"] for x in rows}
+        if x.get("interrupted") or x["kind"] != "Test":
+            continue
+        if x["id"] not in verified:
+            x.update(result=CHANGED, number="", means="", chart="", next="")
+        elif (j := jobs.get(x["id"])) and j["status"] in T.ENDED:
+            # Show the current reading without rewriting the original entry.
+            current = s.test_result(j, verified)
+            x["state"] = current["label"]
+            if j.get("reading"):
+                for field in ("next", "means", "did", "result"):
+                    if view.reading_wait(x.get(field, "")):
+                        x[field] = ""
+            if current["answer"]:
+                x["result"] = current["answer"]
+            if current["explanation"]:
+                x["means"] = current["explanation"]
+    have = {x["id"] for x in rows if not x.get("interrupted")}
+    # A supervisor killed outright could not write its last line. Its own file
+    # remains until the next start, which records this attempt before replacing it.
+    for j in s.state["jobs"]:
+        if j["status"] != "waiting":
+            continue
+        info = s.job_now(j["id"])
+        if not info or info["live"]:
+            continue
+        if info["status"] in T.ENDED:
+            # The result itself must wait for collection and verification.
+            rows.append({"id": j["id"], "kind": "Test", "at": info.get("ended") or 0,
+                         "state": "Awaiting collection", "result": "The test ended. Trio has yet to collect the result."})
+        else:
+            row = interruption(T, s, j, info)
+            if not any(x.get("attempt") == row["attempt"] and x["id"] == row["id"] for x in rows):
+                rows.append(row)
     return [*reversed(rows + [x | {"open": x["waits"]} for x in due(T, s, verified=verified)
                               if x["waits"] or x["kind"] == "Test" and x["id"] not in have])]

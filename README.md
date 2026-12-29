@@ -1,6 +1,6 @@
 # Trio
 
-Trio gives one research question to Claude, GPT and Gemini and has them work on it against each other. One of them does the next step, the other two try to break it, and only work that survives is kept. You follow along on a local web page, and no experiment runs before you have said yes to it.
+Trio gives one research question to Claude, GPT and Gemini and has them work on it against each other. One of them does the next step, the other two try to break it, and you can see which work passed on a local web page. By default, experiments wait for your approval. Studies marked **Automatic tests** can run them without asking.
 
 I built it for my own questions about AI safety. I have a subscription to all three, a gaming PC with one graphics card, and no wish to copy answers from one chat window to the next.
 
