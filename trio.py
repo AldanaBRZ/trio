@@ -6625,7 +6625,7 @@ class Page:
             code, told = run.get("exit"), f"results/{id}/answer.json"
             far = self.view.progress(read_json(f.parent / "progress.json", None)) if f"results/{id}/progress.json" in files else None
             if type(code) is int and code == 3 and far and any(x["done"] < x["total"] for x in far["parts"]) and told in files and self.view.answer(read_json(s.dir / told, None)):
-                return out | {"why": "It ended before everything was done. What it could say stands in its results."}
+                return out | {"why": "It ended before everything was done. What it could say stands in its results.", "answered": True}
             out["why"] = ("Its approved time ran out." if long else "The computer stopped the test." if isinstance(code, int) and code < 0
                           else "The script could not find a program it needs." if code == 127 else "The script stopped with an error.")
             if not long and f"results/{id}/output.log" in files:
@@ -6754,7 +6754,10 @@ class Page:
                         "go": "Experiments", "approval": True})
         changed = s.changed_results(self.digest)
         for j in s.broken() if not changed else []:
-            why = self.ran(s, j["id"])["why"]
+            ran = self.ran(s, j["id"])
+            if ran.get("answered"):
+                continue  # it has an answer, so nothing waits for the person
+            why = ran["why"]
             name = self.view.test_name(s.handed_in(j))
             text = (name + " " if name != "This test" else "A test stopped early. ") + why
             if busy:

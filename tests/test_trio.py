@@ -3437,6 +3437,9 @@ n.run()
         s.state["jobs"] = [{"id": "r1-test", "status": "failed", "script": "jobs/test.sh", "files": files}]
         s.save()
         self.assertIn("It ended before everything was done.", self.p.ran(s, "r1-test")["why"])
+        asks = lambda: [n for n in self.h.look()["studies"][0]["needs"] if "retry" in n]
+        with mock.patch.object(trio.Study, "broken", lambda me: me.state["jobs"][:1]):
+            self.assertEqual(asks(), [])  # it has an answer, so nothing waits for the person
         trio.write_json(out / "progress.json", {"parts": [{"done": "4", "total": 4}]})  # it does not say how far it was
         s.state["jobs"][0]["files"] = {str(f.relative_to(self.d)): self.p.digest(f) for f in out.iterdir()}
         self.assertNotIn("before everything", self.p.ran(s, "r1-test")["why"])
@@ -3444,6 +3447,8 @@ n.run()
         s.state["jobs"][0]["files"] = {str(f.relative_to(self.d)): self.p.digest(f) for f in out.iterdir()}
         s.save()
         self.assertIn("The script stopped with an error.", self.p.ran(s, "r1-test")["why"])
+        with mock.patch.object(trio.Study, "broken", lambda me: me.state["jobs"][:1]):
+            self.assertEqual([n["retry"] for n in asks()], ["r1-test"])  # a real error still asks
 
     def test_completed_test_awaiting_collection(self):
         s = self.s
