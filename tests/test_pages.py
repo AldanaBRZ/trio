@@ -353,7 +353,7 @@ if(card.includes("not known"))throw Error("Lost old reading");
 const limits=left=>JSON.stringify(plan({...x,rows:[{name:"Week",left:25,read:12,resets:999},{name:"5 hours",left}]}));
 if(limits(30).includes("5 hours")||!limits(29).includes("29% of 5 hours left"))throw Error("Short window");
 if(!limits(29).includes("25% of the week left, renews")||!limits(29).includes("read at time12"))throw Error("Week");
-if(!JSON.stringify(plan({...x,renewed:42})).includes("weekly amount rose early on time42"))throw Error("Lost early renewal");
+if(JSON.stringify(plan({...x,renewed:42})).includes("rose early"))throw Error("Home explains an early renewal");
 """)
         js(RESERVE + part(PAGE, "const usableLimits =", "function limits(") + """
 const clockAt=t=>"time"+t, a="gpt", fable=true, failed={failed:true,warning:"Try again",at:0,

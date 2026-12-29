@@ -141,8 +141,7 @@ function mode(c) {
     track.setAttribute("role", "progressbar"); track.setAttribute("aria-label", "Studio progress");
     box.append(track, el("div", null, "row", says, stop)); }
   if (c.idle) box.append(el("p", c.idle, "dim"));
-  if (create) box.append(create);
-  if (c.key === "studio") box.append(el("small", "Opens a blank film under Other films. No AI or graphics card starts."));
+  if (create) box.append(c.key === "studio" ? el("div", null, "row", create, el("small", "Opens a blank film under Other films. No AI or graphics card starts.")) : create);
   return box;
 }
 function progress(d) { const b = d.modes.map(c => c.bar).find(Boolean); if (!b || !$("filmbar")) return;
@@ -220,7 +219,6 @@ function plan(x) {
   }
   return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine),
     line, five && el("small", amount(five)), ...rows.filter(r => r.name.startsWith("Week, ")).map(r => el("small", amount(r))),
-    x.renewed && el("small", "The weekly amount rose early on " + trioTables.time(x.renewed) + ". The cause is not known."),
     away, ...exceptions, x.warning && el("p", x.warning, "dim"),
     x.credit && el("p", x.credit, "dim"));
 }

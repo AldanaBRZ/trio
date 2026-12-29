@@ -1209,7 +1209,7 @@ const shortAsk = s => s.ask || s.question?.split(/(?<=[.!?])\s+/)[0] || "No ques
 const autoNote = s => s.auto_tests ? [el("small", "Automatic tests can run without asking you.")] : [];
 function mainChoice(s, w) {
   if (w.how !== "one" || !s?.id || s.missing || s.ending) return [];
-  if (w.main === s.id) return [el("small", "Main")];
+  if (w.main === s.id) return [el("small", "This is the main study, so it goes first.")];
   const b = el("button", "Put this study first", "quiet");
   b.setAttribute("aria-label", `Put this study first · ${s.name}`);
   b.onclick = async () => {

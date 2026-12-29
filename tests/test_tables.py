@@ -208,7 +208,7 @@ class Tables(unittest.TestCase):
         self.record(s, 2, did="Counted the trays.")
         row = self.row()
         self.assertEqual((row["answer"], row["sentence"], row["source"]), ("Yes, clearly.", "Dry soil.", j["id"]))
-        self.assertEqual(row["check"], "Check the second tray.")
+        self.assertEqual(row["check"], "Still open: Check the second tray.")
         file = s.meta / "rounds/002.json"
         r = trio.read_json(file)
         r["summary"]["answer_test"] = j["id"]
@@ -242,7 +242,7 @@ class Tables(unittest.TestCase):
         self.assertEqual(known["answer"], row["answer"] + ". " + row["sentence"])
         self.assertEqual(known["source"], j["id"])
         self.assertEqual(known["why"], row["check"])
-        self.assertEqual(row["check"], check + " · Only one tray.")
+        self.assertEqual(row["check"], check + " · Still open: Only one tray.")
         self.assertEqual([x["text"] for x in known["findings"]], ["The soil was dry."])
         self.result_file(j, "answer.json", {"answer": "Other words."})
         self.assertEqual(current()["answer"], "This result has changed.")

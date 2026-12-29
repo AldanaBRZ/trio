@@ -93,7 +93,7 @@ def main_result(T, page, s, row, changed, rounds):
                         check = r["checked_by"] + " checked the round that reported this result"
                         break
         row.update(answer=saved["answer"], sentence=saved["sentence"], source=name,
-                   check=" · ".join(filter(None, (check, saved.get("open")))))
+                   check=" · ".join(filter(None, (check, saved.get("open") and "Still open: " + saved["open"]))))
     except (ValueError, KeyError, TypeError, OSError, RuntimeError):
         row.update(answer="none", sentence="This result has changed.", check="",
                    source=(saved.get("source") if isinstance(saved, dict) else ""))
