@@ -62,16 +62,17 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 #inside :is(.stack,.cards)>*{min-width:0}
 #projectSide>details>summary{font-size:16px;font-weight:650}
 #pfilms,#planLimits .grid{margin-top:14px}
-#projectHistory{max-height:62vh;overflow:auto;overscroll-behavior:contain;padding:3px 6px 3px 2px;scroll-padding:6px}
+#projectHistory{position:relative;max-height:62vh;overflow:auto;overscroll-behavior:contain;padding:3px 6px 3px 2px;scroll-padding:6px}
 #projectHistory:empty{display:none}
 #projectHistory p{white-space:pre-wrap}
 #projectHistory article{gap:10px}
 .person{max-width:88%;justify-self:end;padding:10px 15px;border-radius:16px 16px 4px 16px;background:var(--tint)}
 .common{padding:4px 0}
-.offer{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--soft);gap:10px}
+.offer{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--soft);gap:7px}
 .offer ol{margin:0;padding-left:22px}
 .offer li+li{margin-top:6px}
-.offer .job{display:grid;grid-template-columns:65px minmax(0,1fr);gap:6px}
+.offer .jobs{display:flex;flex-wrap:wrap;gap:2px 16px}
+.offer small:empty{display:none}
 #projectHistory details p{margin:8px 0}
 #projectHistory article+article,#compose{border-top:1px solid var(--line);padding-top:16px}
 #compose{gap:10px}
@@ -132,7 +133,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
           </select>
           <details id="planLimits" hidden><summary>Film limits</summary>
             <div class="grid">
-              <label>Minutes per film<input id="planMinutes" type="number" min="1" max="1440" value="30" required></label>
+              <label>Working time per film (min)<input id="planMinutes" type="number" min="1" max="1440" value="30" required></label>
               <label>% of each week per film<input id="planWeek" type="number" min="1" max="100" value="3" required></label>
             </div>
           </details>

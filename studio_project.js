@@ -16,8 +16,9 @@ const projectPage=(()=>{
     const rates=team.filter(a=>data.estimates[a]).map(a=>names[a]+" about "+data.estimates[a]+"%");
     return !team.length?"No AI is switched on.":(work?
       listed(team.map(a=>names[a]))+" · Up to "+(team.length+2)+" text requests for a plan. ":
-      "One request to "+names[team[0]]+(team.length>1?". If needed, "+listed(team.slice(1).map(a=>names[a]))+" can take a turn. ":". "))+
-      (rates.length?"Past share of the week per request — "+rates.join(", ")+". ":"Week share unknown. ")+
+      team.length===1?"One request to "+names[team[0]]+". ":
+      "One request to one AI. If it can’t answer, the others can try once each. ")+
+      (rates.length?"Past share of the week per request — "+rates.join(", ")+". ":"")+
       "Your reserves apply. No film starts.";
   }
   function controls(){
@@ -31,7 +32,7 @@ const projectPage=(()=>{
     for(const id of ["planWeek","planMinutes","cancelChange"])$(id).disabled=sending;
     for(const b of $("suggestions").children)b.disabled=sending;
   }
-  function edit(m){
+  function edit(m,focus=true){
     parent=m?.id||"";draftId=ident();words.value="";say();automatic=true;
     if(m){
       $("changing").firstElementChild.textContent="Change “"+m.plan.headline+"”";
@@ -39,7 +40,7 @@ const projectPage=(()=>{
       kind.value="work";
     }else kind.value="question";
     words.placeholder=m?"What should change?":"Tell the project what you want…";
-    controls();words.focus();
+    controls();if(focus)words.focus();
   }
   $("cancelChange").onclick=()=>edit(null);
   $("projectMenu").addEventListener("click",e=>{if(e.target.closest("button"))$("projectMenu").open=false;});
@@ -64,18 +65,21 @@ const projectPage=(()=>{
       $("planLimits").open=true;$("planWeek").reportValidity();$("planMinutes").reportValidity();return;
     }
     const q={do:parent?"project-change":"project-send",id,parent,message:draftId,kind:kind.value,
-      text:words.value,team:data.team,minutes:+$("planMinutes").value,week:+$("planWeek").value,included_only:true};
+      text:words.value,team:data.team,minutes:+$("planMinutes").value,week:+$("planWeek").value};
     sending=true;controls();say();
     try{
-      const detail=cost()+" They get the written briefs, openings, shared details and recent conversation. No private notes or footage."+
-        (state.active?" "+waiting:"");
-      if(!await confirmAction(work?"Ask for a plan?":"Send your question?",detail,"Send",true))return;
+      if(!data.confirmed){
+        const detail=cost()+" "+listed(q.team.map(a=>names[a]))+" can read the briefs, openings, shared details and recent conversation. No private notes or footage."+
+          " For messages here, Studio will ask again in 30 days or if the team changes."+(state.active?" "+waiting:"");
+        if(!await confirmAction(work?"Ask for a plan?":"Send your question?",detail,"Send",true))return;
+        q.included_only=true;
+      }
       if(view!=="project" || id!==here)return;
       await request(q);
       drafts.delete(id);
       if(view!=="project" || id!==here)return;
-      edit(null);await load();
-    }catch(e){if(here===id)say(e.message,true);}
+      edit(null,false);await load();
+    }catch(e){if(here===id){say(e.message,true);await load();}}
     finally{sending=false;controls();}
   };
   function keepRule(m){
@@ -107,6 +111,7 @@ const projectPage=(()=>{
   }
   function discussion(m){
     const box=make("details","","small");
+    box.id="discussion-"+m.id;
     box.append(make("summary","How they decided"));
     for(const c of m.calls){
       const r=c.reply;
@@ -117,30 +122,34 @@ const projectPage=(()=>{
     }
     return box;
   }
-  function offer(m){
+  function offer(m,opened){
     const p=m.plan,n=p.films.length, limits=p.limits, box=make("div","","offer stack");
     box.append(make("h3",p.headline),make("p",p.why));
-    const films=make("ol");
+    const films=make("ol"), exact=make("details"), directions=make("ol");
+    exact.id="directions-"+m.id;exact.open=opened.has(exact.id);
+    exact.append(make("summary","Exact directions"),directions);
     for(const f of p.films){
-      const li=make("li");
-      li.append(make("strong",(f.id?"":"New film · ")+f.title+" · "+f.seconds+" s"),make("p",f.change));
+      const li=make("li"), full=make("li");
+      li.append(make("strong",(f.id?"":"New film · ")+f.title),make("span"," · Film: "+f.seconds+" s","small"));
+      if(f.short)li.append(make("p",f.short));
       films.append(li);
+      full.append(make("strong",f.title),make("p",f.change));directions.append(full);
     }
-    box.append(films);
+    box.append(films,exact);
+    const jobs=make("div","","jobs small");
     for(const [a,job] of Object.entries(p.jobs)){
-      const row=make("div","","job");
-      row.append(make("strong",names[a]),make("span",job));box.append(row);
+      const row=make("span");
+      row.append(make("strong",names[a]),make("span"," · "+job));jobs.append(row);
     }
-    box.append(make("p","One film at a time, after Research. Study tests go first on the graphics card.","small"),
-      make("p","Per film, up to "+limits.minutes+" min and "+limits.week+"% of each AI’s week."+
-        (n>1?" Across "+n+" films, up to "+(n*limits.minutes)+" min and "+(n*limits.week)+"% each.":"")+
-        " One request can go over. No money. The old versions stay.","small"));
+    box.append(jobs,make("p","Working time: up to "+limits.minutes+" min per film · Up to "+limits.week+"% of each AI’s week per film."+
+      (n>1?" Across "+n+" films, up to "+(n*limits.minutes)+" min and "+(n*limits.week)+"% each.":"")+
+      " One request can go over. One film at a time. Research goes first. No paid tools. Old versions stay.","small"));
     if(m.state==="plan"){
       const row=make("div","","row"),feedback=make("small");
       feedback.setAttribute("role","status");
       const check=data.off?null:make("input");
       const start=action("Start","project-start",m,feedback,"primary",check);
-      if(data.off)feedback.textContent=data.off;
+      if(data.off){start.disabled=true;feedback.textContent=data.off;}
       else{
         box.append(make("p","All named AIs can plan and review. They can make pictures, sounds and scenes on your plans and this PC. Reviews share stills, words, speech times and sound levels.","small"));
         const guard=make("label","","check");
@@ -154,8 +163,8 @@ const projectPage=(()=>{
           check.disabled=true;feedback.textContent="Start when the current work ends.";
         }
       }
-      row.append(start,button("Change the plan",()=>edit(m)),action("Not now","project-later",m,feedback,"quiet mini"));
-      box.append(row,feedback);
+      row.append(start,feedback,button("Change the plan",()=>edit(m)),action("Not now","project-later",m,feedback,"quiet mini"));
+      box.append(row);
     }else{
       const skipped=m.results?.filter(r=>r.status==="stopped").length;
       box.append(make("strong",states[m.state]+(skipped?" · "+many(skipped,"film")+" stopped":"")));
@@ -165,9 +174,10 @@ const projectPage=(()=>{
   function conversation(){
     const mark=JSON.stringify([data.messages,data.off,data.team,!!data.talking,!!state.active]);
     if(previous===mark)return;
-    const opened=new Set([...log.querySelectorAll("details[open]")].map(x=>x.parentElement.id));
-    const scroll=log.scrollTop, end=log.scrollHeight-scroll-log.clientHeight<30, first=!previous;
-    const last=log.lastElementChild?.id;
+    const opened=new Set([...log.querySelectorAll("details[open]")].map(x=>x.id));
+    const scroll=log.scrollTop, last=log.lastElementChild;
+    const follow=(!previous || log.scrollHeight-scroll-log.clientHeight<2) && !words.value &&
+      !document.activeElement?.matches("textarea,input,select") && !log.contains(document.activeElement);
     previous=mark;log.replaceChildren();
     for(const m of data.messages){
       const article=make("article","","stack"), person=make("div","","person");
@@ -179,23 +189,30 @@ const projectPage=(()=>{
       if(m.answer)article.append(make("p",m.answer,"common"));
       const failed=[...new Set(m.calls.filter(c=>c.error || !c.reply && m.state!=="talking").map(c=>names[c.ai]))];
       if(failed.length)article.append(make("small","Some replies are missing from "+listed(failed)+"."));
-      if(m.plan)article.append(offer(m));
+      if(m.plan)article.append(offer(m,opened));
       if(m.note)article.append(make("p",m.note,"muted"));
       if(m.state==="talking")article.append(make("p",state.active?waiting:m.kind==="question"?"Looking into your question…":"Working out a plan…","muted"));
       if(m.calls.length && (m.kind==="work" || m.calls.length>1)){
-        const box=discussion(m);box.open=opened.has(article.id);article.append(box);
+        const box=discussion(m);box.open=opened.has(box.id);article.append(box);
       }
       log.append(article);
     }
     if(!data.messages.length)log.append(make("p",inProject(here).length?
       "Ask about the films or tell us what you’d like to change.":"Tell us what you’d like your first film to show.","muted"));
-    log.scrollTop=first || end || last!==log.lastElementChild.id?log.scrollHeight:scroll;
+    const latest=log.lastElementChild, reply=latest.querySelector(".common,.offer");
+    const fresh=latest.id!==last?.id || !last?.querySelector(".common,.offer");
+    if(follow && reply && fresh){
+      log.scrollTop=reply.offsetTop-4;
+    }else if(follow && !reply && (latest.id!==last?.id || data.messages.at(-1)?.state==="talking")){
+      log.scrollTop=log.scrollHeight;
+    }else log.scrollTop=scroll;
   }
   function rightNow(){
     const a=state.active, talk=data.messages.find(m=>m.state==="talking");
     const mine=a && (a.batch?.project===here || inProject(here).some(f=>f.id===a.id));
     const m=data.messages.find(m=>m.id===a?.batch?.message);
-    const mark=JSON.stringify([a?.round,a?.step,a?.waiting,a?.why,a?.bar,m?.state,mine,talk?.calls.length,talk?.id]);
+    const pending=talk?.calls.filter(c=>!c.reply && !c.error);
+    const mark=JSON.stringify([a?.round,a?.step,a?.waiting,a?.why,a?.bar,m?.state,mine,pending,talk?.id]);
     $("active").hidden=!a || !!mine;
     if(mark===nowMark)return;
     nowMark=mark;
@@ -220,7 +237,7 @@ const projectPage=(()=>{
       box.append(buttons);
     }
     if(talk){
-      const last=talk.calls.at(-1), label=last && !last.reply && !last.error?names[last.ai]+" · "+phases[last.phase]:"Preparing a reply…";
+      const label=pending.length?listed(pending.map(c=>names[c.ai]))+" · "+phases[pending[0].phase]:"Preparing a reply…";
       const row=make("div","","row");
       row.append(make("span",a?waiting:label),action("Stop discussion","project-stop",talk,feedback,"mini stop"));box.append(row);
     }

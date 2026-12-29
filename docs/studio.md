@@ -120,15 +120,20 @@ keeps its films under **Other films**. You can move a film from its brief.
 ### Ask a question or get a plan
 
 Type a message or pick a suggestion. Check the choice below your words before sending.
+The first time you send a message in a project, check that the team's subscriptions
+have paid extras and automatic purchases off. Studio remembers that check for this
+project for 30 days. It asks again if the team changes.
 
-- **Answer a question** asks one AI for a short answer. If it cannot answer, Studio can
-  ask the next AI, once each.
-- **Suggest a plan** asks each AI for an idea, then asks for one criticism and one
-  common plan. That takes up to five text requests with three AIs or four with two.
+- **Answer a question** asks the available AI with the most of its week left above
+  your reserve. Studio checks the latest readings when it is ready to ask. An AI
+  without a weekly reading comes last. If one cannot answer, the others can try once each.
+- **Suggest a plan** checks the whole team's limits, asks for ideas at the same time,
+  then asks for one criticism and one common plan. That takes up to five text
+  requests with three AIs or four with two.
   Open **How they decided** to see their discussion and any missing replies. If the
   final answer fails, Studio shows a saved proposal if it has one.
 
-The page names the AIs and shows a rough share of the week per request when it has
+The page shows a rough share of the week per request when it has
 seen a drop between readings in this project. Other use can affect that number.
 Studio leaves out an AI switched off in every registered study. With no studies it
 starts with all three. Every request waits for its turn and checks the usual reserves.
@@ -144,13 +149,17 @@ gone out. **Stop discussion** keeps your message.
 
 **Send** makes no film. **Change the plan** takes another sentence and asks for a
 new proposal. The old plan stays in the conversation. **Not now** sets it aside.
-**Making films from project plans is switched off by default.** You can still talk,
-plan, edit films and watch saved drafts.
+Each new plan shows the length of each film and what viewers will notice. Open
+**Exact directions** to read the full instructions, including on older plans.
+**Start** is disabled while making films from project plans is switched off, as it
+is by default. You can still talk, plan, edit films and watch saved drafts.
 
 With the film loop enabled for testing, **Start** covers the listed films in order.
+It always needs a fresh subscription check and covers the full directions even
+when they are folded away.
 The jobs on the plan tell each writer what to focus on during planning and review.
 The loop chooses tools for individual pieces. Before sending a wish, open **Film
-limits** to set minutes and a share of each AI’s week per film. The plan shows the
+limits** to set working time and a share of each AI’s week per film. The plan shows the
 total for all films. Waiting counts and a single request can go over. Research tests
 go first on the graphics card. Project plans cannot place paid orders.
 

@@ -8492,7 +8492,7 @@ def studio_beside(team):
     return room(team, max(1, len(at_work())), what="A film plan beside the research needs")
 
 
-def studio_budget(team, *, weeks=None):
+def studio_budget(team, *, weeks=None, reserves=None):
     """Which of these AIs may not plan a film now, and why. From a fresh reading: a limit that the tool does
     not report is left out, but at least one must be there. Each needs more than what the person keeps, and
     more than 20%, so that a plan ends before the included use does and never runs into paid credits."""
@@ -8523,6 +8523,8 @@ def studio_budget(team, *, weeks=None):
         with cf.ThreadPoolExecutor(max_workers=len(ask_now)) as pool:
             list(pool.map(limits.read, ask_now))
     keep, models = plan(own=True)["keep"], studio_models()
+    if reserves is not None:
+        reserves.update({a: keep[a] for a in team})
     for ai in ask_now:
         info, floor = limits.last.get(ai, {}), lambda r: max(KEEP, kept_of(r["name"], keep[ai]))
         rows = [r for r in info.get("rows", []) if r["left"] is not None

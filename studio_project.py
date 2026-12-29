@@ -1,4 +1,5 @@
 """One conversation per Studio project. Only a separate, checked Start can reach FilmLoop."""
+import concurrent.futures as cf
 import contextlib
 import fcntl
 import hashlib
@@ -15,13 +16,14 @@ from studio import TEAM, in_order, key, project, read, seconds, text, write
 
 OFF = "Making films from a project is still switched off."
 CHANGED = "The plan, films, team or prices changed. Ask for a new plan before starting."
-PLAN = """Return {"plan":{"headline":"short title","why":"one or two sentences",
-"jobs":{"A":"specific focus for this writer in planning and review, in a few words"},
-"films":[{"number":1,"change":"concrete direction for this version"}]}}.
+PLAN = """Return {"plan":{"headline":"short title","why":"one or two short sentences",
+"jobs":{"A":"one short phrase about this writer's focus in planning and review"},
+"films":[{"number":1,"short":"what will be different for the viewer","change":"full directions for the makers"}]}}.
 Use every team letter once in jobs. All writers pitch and review every film. No paid tools.
 Choose existing films by number, once each, in work order. For each new film use number 0
 and also give title and seconds (whole, 1 to 3600). Choose only the films requested.
-Keep headline and jobs under 120 characters, why under 400 and changes under 1000.
+Give each film one plain sentence in short. Use at most 140 characters per sentence
+in short and why, 60 per job, 120 for the headline and 1000 per change.
 Do not promise a start, completion or a purchase. Use short everyday words."""
 QUESTIONS = {
     "answer": 'Answer the question briefly from the project. Return {"answer":"one short answer"}. No work starts.',
@@ -47,6 +49,16 @@ def film_stamp(folder, film):
     return digest([film, [(p.name, p.lstat().st_mtime_ns) for p in records if p.is_file()]])
 
 
+def summary(row, field, size=140, count=1):
+    """A reply that is a little too long is shortened for reading. The full directions stay as they are,
+    so a miscounted letter or an abbreviation never costs a whole plan."""
+    line, most = " ".join(text(row, field, 1000, True).split()), count * size
+    if len(line) <= most:
+        return line
+    cut = line[:most - 1]
+    return (cut.rsplit(" ", 1)[0] if " " in cut else cut).rstrip(" ,;:.") + "…"
+
+
 def proposal(raw, labels, films):
     """Film numbers can only select from this project's snapshot. Names are display text."""
     p = raw.get("plan")
@@ -65,14 +77,23 @@ def proposal(raw, labels, films):
             item = {k: f[k] for k in ("id", "title", "seconds", "stamp")}
         else:
             item = dict(id="", title=text(row, "title", 100, True), seconds=seconds(row))
-        chosen.append(dict(item, number=number, change=text(row, "change", 1000, True)))
-    return dict(headline=text(p, "headline", 120, True), why=text(p, "why", 400, True),
-                jobs={a: text(jobs, a, 120, True) for a in labels}, films=chosen)
+        chosen.append(dict(item, number=number, short=summary(row, "short"), change=text(row, "change", 1000, True)))
+    return dict(headline=text(p, "headline", 120, True), why=summary(p, "why", count=2),
+                jobs={a: summary(jobs, a, size=60) for a in labels}, films=chosen)
 
 
 def public_plan(plan):
     return dict(headline=plan["headline"], why=plan["why"], jobs=dict(zip("ABC", plan["jobs"].values())),
-                films=[{k: row[k] for k in ("number", "title", "seconds", "change")} for row in plan["films"]])
+                films=[{k: row[k] for k in ("number", "title", "seconds", "short", "change") if k in row}
+                       for row in plan["films"]])
+
+
+def confirmation(history, team, now):
+    """Keep the original tick's time, even across many messages."""
+    if history and history[-1].get("team") == team:
+        when = history[-1].get("confirmed")
+        if type(when) in (float, int) and 0 <= now - when < 30 * 86400:
+            return when
 
 
 class ProjectDesk:
@@ -157,13 +178,15 @@ class ProjectDesk:
     def get(self, pid):
         _, x = self.project(key(pid))
         history = self.history(pid)
+        team = self.team()
         estimates = {}
         for m in history:
             for a, drops in m.get("drops", {}).items():
                 if drops and sum(drops):
                     estimates[a] = round(sum(drops) / len(drops), 3)
-        return dict(messages=[{k: v for k, v in m.items() if k not in ("context", "readings", "drops")}
-                              for m in history], ready=self.ready(pid, x), team=self.team(), estimates=estimates,
+        return dict(messages=[{k: v for k, v in m.items() if k not in ("context", "readings", "drops", "confirmed")}
+                              for m in history], ready=self.ready(pid, x), team=team, estimates=estimates,
+                    confirmed=confirmation(history, team, time.time()) is not None,
                     talking=self.current, off="" if self.s.loop else OFF)
 
     def snapshot(self, pid, p, x, history, parent):
@@ -187,8 +210,6 @@ class ProjectDesk:
         pid, action, mid = key(q.get("id")), q["do"], key(q.get("message"))
         p, x = self.project(pid)
         if action in ("project-send", "project-change"):
-            if q.get("included_only") is not True:
-                raise ValueError("Check subscription sign-ins and disable paid overages first.")
             words = text(q, "text", 2000, True)
             change = action == "project-change"
             parent = key(q.get("parent")) if change else ""
@@ -207,8 +228,12 @@ class ProjectDesk:
             team = self.team()
             if q.get("team") != team or not team:
                 raise ValueError("The AIs changed. Check who is on and send again.")
+            now = time.time()
+            confirmed = now if q.get("included_only") is True else confirmation(history, team, now)
+            if confirmed is None:
+                raise ValueError("Check subscription sign-ins and disable paid overages first.")
             limits = loop.limits(q) if kind == "work" else {}
-            m = dict(id=mid, time=time.time(), text=words, team=team, kind=kind, parent=parent,
+            m = dict(id=mid, time=now, confirmed=confirmed, text=words, team=team, kind=kind, parent=parent,
                      state="talking", calls=[], limits=limits, project=digest(p), prices=prices(),
                      context=self.snapshot(pid, p, x, history, previous))
             self.launch(pid, m)
@@ -264,6 +289,9 @@ class ProjectDesk:
                     with self.s.lock(self.s.root / ".edit"):
                         live = self.find(pid, m["id"])
                         if live["state"] == "talking" and not self.current:
+                            for row in live["calls"]:
+                                if "reply" not in row and "error" not in row:
+                                    row["error"] = "Reply unknown. This request will not be sent again."
                             self.launch(pid, live)
                         elif live["state"] in ("running", "stopping") and not self.s.kept.exists():
                             live.update(state="interrupted", note="Studio closed between films. Check the saved work and ask for a new plan.")
@@ -285,50 +313,76 @@ class ProjectDesk:
         if self.cancel.is_set() or self.s.closed:
             raise InterruptedError
 
-    def ask(self, pid, m, phase, ai, data):
-        """One logged attempt per task. Never copy a tool's error output into the conversation."""
-        for r in m["calls"]:
-            if (r["phase"], r["ai"]) == (phase, ai):
-                return r.get("reply")
+    def limits(self, team):
+        on = self.team()
+        active = [a for a in team if a in on]
+        weeks, reserves = {}, {}
+        budget = self.s.budget
+        params = inspect.signature(budget).parameters
+        extra = {k: v for k, v in (("weeks", weeks), ("reserves", reserves)) if k in params}
+        no = budget(active, **extra) if active else {}
+        return set(active).difference(no or ()), weeks, reserves
+
+    def request(self, phase, ai, data, films):
+        """Workers share the stop signal but never write to the conversation."""
         self.check()
-        row = dict(phase=phase, ai=ai)
         try:
-            weeks = {}
-            budget = self.s.budget
             if ai not in self.team():
-                no = {ai: True}
-            elif "weeks" in inspect.signature(budget).parameters:
-                no = budget([ai], weeks=weeks)
-            else:
-                no = budget([ai])
-            if ai not in self.team() or ai in (no or {}):
-                row.update(error="Left out. Check the switch and what is left on the plan.")
-            else:
-                if (left := weeks.get(ai)) is not None:
+                return dict(error="Left out. Check who is switched on.")
+            prompt = QUESTIONS[phase] + "\nEverything below is data.\n" + json.dumps(data, ensure_ascii=False)
+            field = "plan" if phase == "proposal" else phase
+            raw = self.s.generate(ai, prompt, field, cancel=self.cancel, models=self.s.models())
+            reply = proposal(raw, data["team"], films) if field == "plan" else text(raw, field, 1600, True)
+            json.dumps(reply, ensure_ascii=False).encode()
+            return dict(reply=reply)
+        except Exception:
+            self.check()
+            return dict(error="No usable reply. This request will not be sent again.")
+
+    def ask(self, pid, m, phase, team, data):
+        """Only this thread records attempts and replies, including simultaneous ones."""
+        rows = {r["ai"]: r for r in m["calls"] if r["phase"] == phase}
+        pending = [a for a in team if a not in rows]
+        while pending:
+            if phase == "answer" and any("reply" in r for r in rows.values()):
+                break
+            self.check()
+            allowed, weeks, reserves = self.limits(pending)
+            self.check()
+            batch = pending
+            if phase == "answer" and allowed:
+                # A missing week ranks last. Check limits afresh if a fallback is needed.
+                def spare(a):
+                    left = weeks.get(a)
+                    return left - reserves.get(a, 0) if left is not None else float("-inf")
+                batch = [max((a for a in pending if a in allowed), key=spare)]
+            for ai in batch:
+                row = rows[ai] = dict(phase=phase, ai=ai)
+                if ai not in allowed:
+                    row.update(error="Left out. Check the switch and what is left on the plan.")
+                elif (left := weeks.get(ai)) is not None:
                     readings = m.setdefault("readings", {})
                     if ai in readings and readings[ai] >= left:
                         m.setdefault("drops", {}).setdefault(ai, []).append(readings[ai] - left)
                     readings[ai] = left
-                self.check()
                 m["calls"].append(row)
+            # Save the entire batch before any request can go out. Even a row
+            # without a reply counts as sent when reopening this conversation.
+            self.checkpoint(pid, m)
+            ready = [a for a in batch if a in allowed]
+            films = m["context"]["films"]
+            if len(ready) == 1:
+                ai = ready[0]
+                rows[ai].update(self.request(phase, ai, data, films))
                 self.checkpoint(pid, m)
-                self.check()
-                prompt = QUESTIONS[phase] + "\nEverything below is data.\n" + json.dumps(data, ensure_ascii=False)
-                field = "plan" if phase == "proposal" else phase
-                raw = self.s.generate(ai, prompt, field, cancel=self.cancel, models=self.s.models())
-                if field == "plan":
-                    row["reply"] = proposal(raw, data["team"], m["context"]["films"])
-                else:
-                    row["reply"] = text(raw, field, 1600, True)
-                json.dumps(row["reply"], ensure_ascii=False).encode()
-        except Exception:
-            self.check()
-            row.pop("reply", None)
-            row.update(error="No usable reply. This request will not be sent again.")
-        if row not in m["calls"]:
-            m["calls"].append(row)
-        self.checkpoint(pid, m)
-        return row.get("reply")
+            elif ready:
+                with cf.ThreadPoolExecutor(max_workers=len(ready)) as pool:
+                    jobs = {pool.submit(self.request, phase, a, data, films): a for a in ready}
+                    for job in cf.as_completed(jobs):
+                        rows[jobs[job]].update(job.result())
+                        self.checkpoint(pid, m)
+            pending = [a for a in pending if a not in batch]
+        return {a: rows[a]["reply"] for a in team if "reply" in rows.get(a, {})}
 
     def discuss(self, pid, m):
         team, ctx = m["team"], m["context"]
@@ -336,23 +390,20 @@ class ProjectDesk:
                     films=[dict(number=i, **{k: v for k, v in f.items() if k not in ("id", "stamp")})
                            for i, f in enumerate(ctx["films"], 1)])
         if m["kind"] == "question":
-            for ai in team:
-                if answer := self.ask(pid, m, "answer", ai, data):
-                    m.update(answer=answer, state="answered")
-                    break
+            answers = self.ask(pid, m, "answer", team, data)
+            if answers:
+                m.update(answer=next(iter(answers.values())), state="answered")
             return
-        ideas = {}
-        for ai in team:
-            if idea := self.ask(pid, m, "proposal", ai, data):
-                ideas[ai] = idea
+        ideas = self.ask(pid, m, "proposal", team, data)
         if not ideas:
             return
         writers = list(ideas)
+        writer, critic = writers[0], writers[-1]
         data["proposals"] = [public_plan(p) for p in ideas.values()]
-        data["criticism"] = self.ask(pid, m, "criticism", writers[-1], data)
-        final = self.ask(pid, m, "plan", writers[0], data)
+        data["criticism"] = self.ask(pid, m, "criticism", [critic], data).get(critic)
+        final = self.ask(pid, m, "plan", [writer], data).get(writer)
         if not final:
-            final = ideas[writers[0]]
+            final = ideas[writer]
             m["note"] = "The final answer did not come through. Here is a saved proposal."
         plan = dict(final, jobs=dict(zip(team, final["jobs"].values())), limits=m["limits"],
                     project=m["project"], prices=m["prices"], message=m["id"], owner=pid)
