@@ -1,4 +1,5 @@
 """Offline regression tests for shared records and decisions made from them."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,78 @@ class Records(unittest.TestCase):
         T.write_json(meta / "state.json", {"round": 0, "led": {}, "rest": {}, "jobs": [], "read": 0})
         self.s = T.Study(self.d)
         self.page = T.Page(self.d)
+
+    def test_installed_files_identify_version(self):
+        with mock.patch.object(T, "HERE", self.root), mock.patch.object(T, "PARTS_OF_PAGE", ["part"]):
+            part = self.root / "part"
+            part.write_text("first")
+            first = T.version_label([123000000000])
+            self.assertEqual(first["date"], 123)
+            self.assertEqual(len(first["number"]), 8)
+            self.assertEqual(first["number"], T.version_label([0])["number"])
+            part.write_text("second")
+            self.assertNotEqual(first["number"], T.version_label([123000000000])["number"])
+
+    def test_read_only_memory(self):
+        with mock.patch.object(T, "card_tool", return_value="meter"), mock.patch.object(
+                T.subprocess, "run") as meter, mock.patch.object(T, "free_memory", return_value=2) as pc:
+            meter.side_effect = [mock.Mock(stdout="200, 30, 1024\n100, 40, 2048"), mock.Mock(stdout="")]
+            self.assertEqual(T.memory_report(), {"pc": 2.048, "card": 1024**3 / 1e9, "used": 0.2,
+                                                 "use": "Used by another program, 30% busy."})
+            self.assertIn("--query-gpu=memory.used,utilization.gpu,memory.free", meter.call_args_list[0].args[0])
+            pc.assert_called_once_with(seen={}, fresh=True)
+            meter.side_effect, pc.return_value = OSError, None
+            self.assertEqual(T.memory_report(), {"pc": None, "card": None, "used": None, "use": "Can't be read now"})
+
+    def test_model_lists_from_output_only(self):
+        ask = mock.Mock(side_effect=[
+            {"data": [{"id": "empty"}, {"id": "old", "hidden": True, "supportedReasoningEfforts": ["high"]}],
+             "nextCursor": "next"},
+            {"data": [{"id": "listed", "supportedReasoningEfforts": [{"reasoningEffort": "high"}, "low"]}]}])
+        with mock.patch.object(T, "codex_server", return_value=contextlib.nullcontext(ask)):
+            self.assertEqual(T.models_gpt(None), [{"id": "listed", "efforts": ["low", "high"]}])
+            ask.assert_called_with("model/list", {"cursor": "next"})
+        output = "  │ \033[32mgemini-one-high\033[0m │\n other-high\n* gemini-one-low\ngemini-one-low"
+        self.assertEqual(T.models_gemini(lambda _: output), [{"id": "gemini-one", "efforts": ["low", "high"]}])
+        self.assertEqual(T.models_gemini(lambda _: "No models listed"), [])
+
+    def test_copy_only_checked_result_fields(self):
+        T.write_json(self.root / "private.json", ["privateword"])
+        self.s.tell("please skip this")
+        chart = view.chart({"title": "privateword", "note": "sample@invalid.test", "x_label": "token=abc",
+                            "series": [{"name": "folder/hidden", "points": [{"x": "please skip this", "y": 2}]}]})
+        chart["file"] = "hidden"
+        r = dict(id="hidden", name="How many?", answer="Two.", label="Finished", status="finished",
+                 count={"unit": "replies", "done": 3, "bad": 1}, charts=[chart], ok=True,
+                 reading="Read by AIs", empty_reading=False, first=True, small=False, explanation="",
+                 files=["hidden"], tail="hidden", told="hidden", words={"bars": [
+                     {"label": "sk-" + "z" * 24, "count": 2, "of": 3, "from": "hidden"}]})
+        data = {"results": [r], "paper": {"page": {"limits": ["Small sample", "privateword"]}}}
+        out = T.byhand.result_copy(T, self.s, data, "hidden")
+        for secret in ("hidden", "privateword", "sample@", "please skip", "abc", "zzzz"):
+            self.assertNotIn(secret, json.dumps(out))
+        self.assertEqual((out["question"], out["answer"], out["read"]), ("How many?", "Two.", True))
+        self.assertIn("Small sample", out["limits"])
+        self.assertEqual(out["charts"][0]["series"][0]["points"][0]["y"], 2)
+        self.assertEqual(out["bars"][0]["of"], 3)
+        r["ok"] = False
+        self.assertRaises(ValueError, T.byhand.result_copy, T, self.s, data, "hidden")
+
+    def test_unfinished_counts_with_normal_exit(self):
+        progress = dict(unit="cases", parts=[dict(name="Second part", done=2, total=3)])
+        label, note, answered = view.test_state(True, False, 0, progress, "Yes", {}, None, False)
+        self.assertEqual(label, "Not finished")
+        self.assertIn("2 of 3", note)
+        self.assertFalse(answered)
+        path = "results/run/progress.json"
+        (self.d / path).parent.mkdir(parents=True)
+        T.write_json(self.d / path, progress)
+        self.s.state["jobs"] = [dict(id="run", status="finished", ended=10)]
+        roles = {"run": dict(state="done", role="main", first=False, small=False)}
+        rec = view.told({"answer": "Yes"}) | dict(round=1, began=20, passed=True)
+        known = self.page.known_result(self.s, roles, {"run": {path: "verified"}}, [rec])
+        self.assertFalse(known["answer"])
+        self.assertIn("incomplete", known["why"])
 
     def test_usage_tail(self):
         f = self.root / "usage.jsonl"
@@ -527,8 +600,8 @@ class Records(unittest.TestCase):
         gpt = next(x for x in T.front.left(look, {}, T.NAMES) if x["ai"] == "gpt")
         self.assertFalse(gpt["rows"])
         self.assertIn("try again", gpt["warning"])
-        self.assertEqual(gpt["previous"], [{"name": "Week", "left": 4, "read": now - 120},
-                                            {"name": "5 hours", "left": 85, "read": now - 60}])
+        self.assertEqual(gpt["previous"], [{"name": "Week", "left": 4, "read": now - 120, "resets": None},
+                                            {"name": "5 hours", "left": 85, "read": now - 60, "resets": None}])
         self.assertFalse(h.rows()["gpt"])
         self.assertFalse(T.round_cost(h.limits.last))
         h.limits.going.add("gpt")  # a refresh is pending as one number ages out
@@ -582,6 +655,66 @@ class Records(unittest.TestCase):
         T.write_json(self.root / "renewed.json", {"gpt": time.time()})
         self.assertFalse(T.allowed("gpt", row(8, "Week")))
         self.assertFalse(T.exceptions())
+
+    def test_move_waiting_repairs_after_rounds_and_a_stop(self):
+        d = self.root / "moving"
+        T.init(d, None, listed=False)
+        s = T.Study(d)
+        base = s.head()
+        data = T.clean.read(s.meta) | {"pending": {}}
+        for i, name in enumerate(("first", "added", "last"), 1):
+            folder = s.copy("repair", base, bare=True)
+            (folder / name).write_text("repair")
+            base = s.capture(folder, name, base)
+            data["pending"][f"r1-K{i}"] = {"ref": base}
+        old = data["pending"]["r1-K2"]["ref"]
+        T.later.save(T, s, data)
+        for name in ("before", "added", "after"):
+            (d / name).write_text("round")
+            s.commit(name)
+        head = s.head()
+        faults = [{"id": i, "state": "open"} for i in data["pending"]]
+        with mock.patch.object(s, "known", return_value=faults), mock.patch.object(s, "small", return_value=[]):
+            original = T.later.fit
+            def stop(s, ref, onto):
+                if ref == base:
+                    raise KeyboardInterrupt
+                return original(s, ref, onto)
+            with mock.patch.object(T.later, "fit", stop):
+                self.assertRaises(KeyboardInterrupt, T.later.refresh, T, s)
+            self.assertEqual(s.git("rev-parse", T.later.BRANCH).strip(), base)
+            self.assertEqual(T.clean.read(s.meta)["pending"], data["pending"])
+            with mock.patch.object(T.later, "branch", side_effect=[None, KeyboardInterrupt]):
+                self.assertRaises(KeyboardInterrupt, T.later.refresh, T, s)
+            moved = T.later.refresh(T, s)
+            self.assertEqual([x["id"] for x in T.later.waiting(s, moved)], ["r1-K1", "r1-K3"])
+            self.assertEqual(moved["left_by_gpt"], {"r1-K2": "written for an older state"})
+            self.assertEqual(s.git("rev-parse", "refs/trio-old-repairs/r1-K2").strip(), old)
+            tip = T.later.tip(moved)
+            self.assertEqual(s.git("rev-parse", T.later.BRANCH).strip(), tip)
+            self.assertEqual(s.git("rev-parse", tip + "~2").strip(), head)
+            self.assertEqual(s.git("show", tip + ":added"), "round")
+            self.assertEqual(s.git("diff", "--name-only", head, tip).split(), ["first", "last"])
+            self.assertEqual(s.head(), head)
+            self.assertEqual(T.later.tip(T.later.refresh(T, s)), tip)
+
+            # One more round between clean-ups. Stop at the point that would ask for a new repair.
+            (d / "next").write_text("another change")
+            s.commit("next round")
+            moved["sorted"]["r1-K2"] = {"single": True}
+            T.later.save(T, s, moved)
+            s.pause()
+            s.set_option("alone", True)
+            s.line = mock.Mock()
+            with mock.patch.object(T.clean, "why_not", return_value=""), mock.patch.object(
+                    T.clean, "place"), mock.patch.object(T.later, "checker", return_value=None), mock.patch.object(
+                    T.later, "gpt", return_value=True), mock.patch.object(T, "readings", return_value={}), mock.patch.object(
+                    T.later, "repair", side_effect=T.clean.Cut("stop")) as prepare:
+                T.later.go(T, s, 0, False, 0, False)
+            batch, parent = prepare.call_args.args[3:5]
+            self.assertEqual([x["id"] for x in batch], ["r1-K2"])
+            self.assertEqual(s.git("rev-parse", parent + "~2").strip(), s.head())
+            self.assertEqual(s.git("diff", "--name-only", "HEAD", parent).split(), ["first", "last"])
 
     def test_solo_repairs_respect_clean_up_minimum(self):
         s = self.s
@@ -1287,12 +1420,17 @@ class Records(unittest.TestCase):
         (self.root / "usage.jsonl").write_bytes(b'{"t":1,"s":4,"path":"test"}\n{"name":"\xff')
         with mock.patch.object(T.shutil, "which", return_value=None), mock.patch.object(T, "windows", return_value=None):
             h.this_card = lambda *_: {}
+            h.read_memory = lambda: {}
             studio = mock.Mock()
             studio.front.return_value = {"needs": [], "latest": []}
             self.assertIn("usage.jsonl", str(h.front({"/api/studio": studio})["needs"]))
             cards = h.look()
             self.assertFalse(cards["studies"][0].get("missing"))
             self.assertIn("usage.jsonl", str(cards["needs"]))
+            needs = T.front.needs(cards["studies"] * 2)
+            shared, = [x for x in needs if x.get("shared")]
+            self.assertIn("shared usage record", shared["text"])
+            self.assertNotIn("jsonl", shared["text"])
             self.assertIn("usage.jsonl", str(h.page().look(-1)["needs"]))
             self.assertIsInstance(h.page().research(), dict)
 

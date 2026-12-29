@@ -27,12 +27,16 @@ def week(T, ais, age=300):
     return out
 
 
+def by_week(awake, left, least):
+    return sorted((a for a in awake if left.get(a, -1) >= least), key=lambda a: -left[a])
+
+
 def pair(T, s, age=300):
     """The AIs that may clean this study, the one with most of its week left first, and why there are not two."""
     least = wanted(T.work())[1]
     on = [a for a in T.AIS if not s.is_off(a)]
     left = week(T, on, age)
-    good = sorted((a for a in s.awake() if left.get(a, -1) >= least), key=lambda a: -left[a])
+    good = by_week(s.awake(), left, least)
     if len(good) > 1:
         return good, ""
     low = [f"{T.NAMES[a]} has {left[a]:.0f}% of its week left" for a in on if a in left and left[a] < least]
@@ -53,6 +57,83 @@ def left_to_do(T, s):
     data = T.clean.read(s.meta)
     new, fix = T.clean.next_ones(s, data, None, True)
     return " ".join(sorted([f["id"] for f in new + fix] + ["?" + f["id"] for f in T.later.waiting(s, data)]))
+
+
+def ready_again(T, s, data, was):
+    """The queue and the scheduler must agree on when an unchanged list can resume."""
+    if not was or was[0] != left_to_do(T, s):
+        return True
+    if was[2] != "cut":
+        return False
+    last = (data["runs"] or [{}])[-1]
+    wake = s.state["rest"].get("gpt", 0)
+    retry = wake if last.get("mode") and wake > last["t"] else was[1] + AGAIN
+    return time.time() >= retry
+
+
+def preview(T, s, limits, digest):
+    """What a pause or a switch could allow. Read saved limits only. In particular,
+    awake() consumes wake files and the scheduler's readings can contact providers."""
+    w, night, path = T.work(), T.night(), str(s.dir)
+    tidy, least = wanted(w)
+    alone = s.option("alone") is True
+    if (not (night or w["on"]) or path not in w["order"] or T.reopened(s.dir)
+            or (not tidy and (not alone or night and path not in night.get("clean", [])))):
+        return {}
+    small = tidy or bool(night and night.get("clean_small"))
+    if s.busy() or T.clean.why_not(T, s, digest=digest, small=small):
+        return {}
+    data = T.clean.read(s.meta)
+    status = T.read_json(T.home() / "night-now.json", {}) if T.locked(T.home() / "night.lock") else {}
+    done = (status.get("idle") or {}).get("done", {})
+    if not ready_again(T, s, data, done.get(path)):
+        return {}
+    pending = T.later.waiting(s, data)
+    last = (data["runs"] or [{}])[-1]
+    resume = last.get("mode") == "alone" and last.get("why") in ("stop", "cut", "")
+    prepare = alone and T.later.todo(s, data, small)
+    if (pending or alone) and T.locked(T.home() / "repairs.lock"):
+        return {}
+    rows = limits.rows()
+    left = {a: r["left"] for a, xs in rows.items() for r in xs
+            if r["name"] == "Week" and r["left"] is not None and not r.get("old")
+            and (not r["resets"] or r["resets"] > time.time())}
+    keep = T.plan()["keep"]
+    short = T.clean.low(T, list(left), rows)
+    awake = [a for a in T.AIS if not s.is_off(a) and a not in s.state.get("out", [])
+             and (s.state["rest"].get(a, 0) <= time.time() or (s.meta / f"wake-{a}").exists())]
+
+    def roles(on):
+        good = [a for a in by_week(on, left, least) if a not in short]
+        if pending or alone:
+            gpt = "gpt" in good and left["gpt"] > keep["gpt"]
+            others = [a for a in good if a != "gpt" and left[a] > keep[a]]
+            if pending and others and (gpt or len(others) > 1) and not (prepare and resume):
+                return f"{T.NAMES[others[0]]} checks GPT’s repairs"
+            if prepare and gpt:
+                return "GPT prepares repairs for another AI to check"
+        elif len(good) >= 2:
+            if len(good) == 2:
+                return f"{T.NAMES[good[0]]} repairs, {T.NAMES[good[1]]} checks"
+            return f"{T.NAMES[good[0]]} repairs, {T.NAMES[good[1]]} and {T.NAMES[good[2]]} check"
+        # A new plan may not have readings yet. Never guess which AI will have most left.
+        if not rows:
+            if pending and len(on) >= 2:
+                return "another AI checks GPT’s repairs"
+            if prepare and "gpt" in on:
+                return "GPT prepares repairs for another AI to check"
+            if not alone and not pending and len(on) >= 2:
+                return "one AI repairs, another checks"
+        return ""
+
+    current = roles(awake)
+    switches = {}
+    if s.paused():
+        for a in T.AIS:
+            if s.is_off(a) and a not in s.state.get("out", []):
+                if after := roles([x for x in T.AIS if x in awake or x == a]):
+                    switches[a] = after
+    return {"pause": current, "switch": switches}
 
 
 def next_(T, order, last, done, skip=(), only=False, beside=0):
@@ -82,15 +163,9 @@ def next_(T, order, last, done, skip=(), only=False, beside=0):
         elif T.clean.why_not(T, s, small=small):
             continue
         else:
-            was, do, data = done.get(path), "clean", T.clean.read(s.meta)
-            if was and was[0] == left_to_do(T, s):
-                if was[2] != "cut":
-                    continue
-                last = (data["runs"] or [{}])[-1]
-                wake = s.state["rest"].get("gpt", 0)
-                retry = wake if last.get("mode") and wake > last["t"] else was[1] + AGAIN
-                if time.time() < retry:
-                    continue
+            do, data = "clean", T.clean.read(s.meta)
+            if not ready_again(T, s, data, done.get(path)):
+                continue
             if T.later.enabled(s) or T.later.waiting(s, data):
                 if T.locked(T.home() / "repairs.lock"):
                     some, low = True, "Another repair is still running."

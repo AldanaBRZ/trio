@@ -5,6 +5,7 @@ clear what something is, it is called by a neutral name instead of guessed at.""
 import datetime as dt, hashlib, json, os, re, time
 
 import readers
+import upnext
 
 AIS = ("claude", "gpt", "gemini")
 NAMES = {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini"}
@@ -442,9 +443,12 @@ class Story:
         others = names([a for a in on if a != self.lead])
         who = names(working)
         if self.paused and (not busy or self.experiment):
-            return ("Test running, no new round after it" if self.experiment and self.experiment["status"] == "running" else
-                    "Approved test waits for its turn" if self.experiment else "Next step waits for you" if jobs or self.question and not self.answered else
-                    "Nothing planned"), "No new round starts until you press Allow new rounds."
+            if self.experiment and self.experiment["status"] == "waiting":
+                return card_wait(self.experiment)
+            return ("Test running, no new round after it" if self.experiment else
+                    "A test can start with a round" if jobs and auto else "Waits for you" if jobs else
+                    "A question waits for you" if self.question and not self.answered else
+                    "Nothing planned"), "No new round starts until you press Allow new rounds. Approved tests and repairs you allowed can still run."
         if self.experiment and (not busy or self.waiting):
             x = self.experiment
             name = x.get("name", "This test")
@@ -868,9 +872,10 @@ def asks(e):
 
 def card_wait(x):
     """The supervisor still holds this approved test while it waits for the graphics card or the processor."""
-    name, why, what = x.get("name", "This test"), x.get("why"), "the processor" if x.get("cpu") else "the graphics card"
-    return (f"The test is waiting for {what}." if name == "This test" else f"{name} Waiting for {what}.",
-            (why[0].upper() + why[1:] + ". " if why else "") + f"It starts by itself when {what if x.get('cpu') else 'the card'} is free.")
+    name, why = x.get("name", "This test"), x.get("why")
+    return (("" if name == "This test" else name + " ") + upnext.waiting(x.get("cpu")) + ".",
+            (why[0].upper() + why[1:].rstrip(".") + ". " if why else "") + ("It starts by itself when the processor gets a turn." if x.get("cpu") else
+             "It starts by itself when the card looks quiet enough or Trio cannot check it."))
 
 
 def test_name(e):
@@ -981,7 +986,9 @@ def test_state(complete, unclear, code, progress, answer, words, reading, planne
     """What the saved run establishes, independently of any later description."""
     if not complete:
         if isinstance(code, str) and code.startswith("stopped by Trio: the approved time"):
-            return "Not finished", "Trio stopped the test when its approved time ran out.", False
+            parts = (progress or {}).get("parts", [])
+            amount = f" after {sum(p['done'] for p in parts)} of {sum(p['total'] for p in parts)} {progress['unit']}" if parts else ""
+            return "Not finished", f"Trio stopped the test when its approved time ran out{amount}.", False
         if type(code) is int and code == 3:
             parts = (progress or {}).get("parts", [])
             done = [p["name"] for p in parts if p["done"] == p["total"]]
@@ -995,6 +1002,9 @@ def test_state(complete, unclear, code, progress, answer, words, reading, planne
         if type(code) is int and 0 < code < 128:
             return "Stopped by an error", "The script stopped with an error. The result is incomplete (cause not known).", False
         return "Not finished", "The test stopped early, cause not known.", False
+    if complete and (missing := [p for p in (progress or {}).get("parts", []) if p["done"] < p["total"]]):
+        parts = ", ".join(f"{p['name']} ({p['done']} of {p['total']})" for p in missing)
+        return "Not finished", f"The test ended with incomplete counts for {parts}. Check the missing items.", False
     if reading == "failed":
         return "Stopped by an error", "The test ran, but the reading failed. Its replies have no final count.", False
     if not reading and (planned or reading_wait(answer) or reading_wait((words or {}).get("why", ""))):
@@ -1169,7 +1179,7 @@ def stages(brief, recorded, good, rules=None, results=None, exists=None):
     if not isinstance(entries, list):
         out[0]["status"] = "in progress"
         return out, "Taken from the brief. " + ("Nobody has recorded progress yet." if entries is None
-                                               else "stages.json could not be read.")
+                                               else "The record of stages could not be read.")
     odd = 0
     for e in entries:
         n = e.get("step") if isinstance(e, dict) else None

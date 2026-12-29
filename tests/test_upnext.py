@@ -37,8 +37,8 @@ class Upnext(unittest.TestCase):
             upnext.add(trio, s, j, {"r1": "aa", "r2": "bb"}[j])
         self.assertEqual(upnext.places(trio, self.a, self.a.waiting()), {"r1": (2, 2)})
         self.assertEqual(upnext.places(trio, self.b, self.b.waiting()), {"r2": (1, 2)})  # r3 has no yes, so it still asks
-        self.assertEqual(upnext.says((2, 2)), "Approved, needs a start (2 of 2 in the row)")
-        self.assertEqual(upnext.says((1, 1)), "Approved, needs a start")
+        self.assertEqual(upnext.says((2, 2)), "Approved, waiting for the graphics card (2 of 2 in the row). Start in Experiments")
+        self.assertEqual(upnext.says((1, 1)), "Approved, waiting for the graphics card. Start in Experiments")
 
     def test_a_test_that_began_makes_room_and_a_changed_one_asks_again(self):
         for s, j in ((self.a, "r1"), (self.b, "r2")):
@@ -173,7 +173,7 @@ class Shown(unittest.TestCase):
                 mock.patch.object(trio.Study, "approval", lambda s, j, r=None: {"request": "seen", "record": {}, "asked": {}, "most": 5}), \
                 mock.patch.object(trio.CardStudy, "roles", lambda s, *a, **k: {"r1-rain": {"name": "Does it rain?", "kind": "", "state": "waiting", "step": 0, "role": "main", "first": False, "small": False}}):
             before = self.card()
-            self.assertEqual((before["now"], [n["go"] for n in before["needs"]]), ("Next step waits for you", ["Experiments"]))
+            self.assertEqual((before["now"], [n["go"] for n in before["needs"]]), ("Waits for you", ["Experiments"]))
             upnext.add(trio, trio.Study(self.dir), "r1-rain", "seen")
             after = self.card()
             with mock.patch.object(upnext, "places", side_effect=KeyError("odd")), mock.patch.object(self.page, "odd"):
@@ -201,8 +201,8 @@ class Shown(unittest.TestCase):
             with mock.patch.object(trio, "FEED"), mock.patch.object(Path, "mkdir", broken), self.assertRaises(InterruptedError):
                 s.run_job(job)
             self.assertEqual(self.card()["now"], before["now"])  # the start used up the yes
-        self.assertEqual((after["now"], after["needs"]), ("Approved, needs a start", []))
-        self.assertIn("approved, needs a start", after["tests"][0])
+        self.assertEqual((after["now"], after["needs"]), ("Approved, waiting for the graphics card. Start in Experiments", []))
+        self.assertIn("Approved, waiting for the graphics card. Start in Experiments", after["tests"][0])
 
 
 if __name__ == "__main__":

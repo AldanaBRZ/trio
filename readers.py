@@ -93,8 +93,8 @@ def about(x, names, on=None):
         who = f"{now} for this reading. It will wait until both requested readers are on. Then they"
         cost = f"{n} from each reader's plan"
     return (f"{who} each read up to {p['most']} of its replies, separately, and answer: \"{p['question']}\" "
-            f"({' / '.join(p['answers'])}). That takes up to {2 * n} requests: {cost}. "
-            f"A request without a usable answer is sent again, at most {TRIES - 1} times. Where the two differ, the reply stays \"{OPEN}\". "
+            f"({' / '.join(p['answers'])}). Before retries, that takes up to {2 * n} requests: {cost}. "
+            f"A request without a usable answer is sent again, at most {TRIES - 1} times, so allow up to {2 * n * TRIES} requests in all. Where the two differ, the reply stays \"{OPEN}\". "
             "The result says that it was read by AIs.")
 
 

@@ -64,6 +64,48 @@ def clean(text, home="", private=()):
     return re.sub(rf"(?i)\b{re.escape(user)}[\w-]*(/[\w.-]+)?", lambda m: "person/[project]" if m[1] else "the person", text) if len(user) > 3 else text
 
 
+def result_copy(T, s, research, key):
+    """Pick only checked fields. The person reviews all remaining prose before saving."""
+    r = next((x for x in research["results"] if x["id"] == key), None)
+    if not r or not r["ok"] or r["label"] == "Files not verified":
+        raise ValueError("Trio could not check this result. Open the results again.")
+    private = words(T) + [s.name, s.dir.name, Path.home().name]
+    notes = [" ".join(line.lower().split()) for m in s.messages() for line in m["text"].splitlines() if line.strip()]
+
+    def safe(text):
+        line = " ".join(text.split())
+        lower = line.lower()
+        if any(note in lower for note in notes):
+            return "[private line removed]"
+        line = clean(line, private=private)
+        line = re.sub(r"(?i)\b(?:(?:api[ _-]?)?key|token|password|secret|bearer)\s*[:= ]\s*\S+", "[removed]", line)
+        suspect = re.compile(r"(?i)[/\\@~]|https?:|\w{24,}|\b(?:\d+\.){3}\d+\b|\w\.[a-z]{2,}\b")
+        return " ".join("[removed]" if suspect.search(t) and not re.fullmatch(r"\d+/\d+[.,]?", t) else t
+                        for t in line.split())
+
+    w, n = r["words"] or {}, r["count"]
+    question = w.get("question") or (r["name"] if r["name"] != "This test" else research["question"])
+    limits = list(((research.get("paper") or {}).get("page") or {}).get("limits", []))
+    if r["first"] or r["small"]:
+        limits.insert(0, "This was an early check. It needs a fuller test.")
+    if r["explanation"]:
+        limits.insert(0, r["explanation"])
+    charts = []
+    for c in r["charts"]:  # view.chart already checked the numbers and the point fields
+        series = [{"name": safe(row["name"]), "points": [
+            p | {"x": safe(p["x"])} if isinstance(p["x"], str) else p for p in row["points"]]}
+                  for row in c["series"]]
+        charts.append({k: safe(c[k]) for k in ("title", "x", "y", "note")} | {"series": series, "more": c["more"]})
+    answer = r["answer"] or w.get("why", "")
+    if r["reading"].startswith("Read by AIs"):
+        answer = answer.replace(r["reading"], r["reading"].partition("No person has checked it.")[2]).strip()
+    return {"question": safe(question), "answer": safe(answer),
+            "status": r["label"], "read": r["reading"].startswith("Read by AIs"),
+            "limits": [safe(t) for t in limits], "charts": charts,
+            "count": n and {"unit": safe(n["unit"]), "done": n["done"], "bad": n["bad"]},
+            "bars": [{"label": safe(b["label"]), "count": b["count"], "of": b["of"]} for b in w.get("bars", [])]}
+
+
 def pack(folder, task, private=()):
     """The file for the app and what is in it: the task, this step's own files, the texts of the study and the files that
     were changed. No other study: the library stays out. Returns (text, [{"name", "size"}], names left out)."""

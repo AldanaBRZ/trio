@@ -225,24 +225,60 @@ class Tables(unittest.TestCase):
         self.assertEqual(self.worker("trio")["then"][0]["what"], "Clean up known faults")
         self.assertEqual(self.row()["next"], "starts by itself")
 
+    def test_only_the_next_paused_cleanup_is_in_the_queue(self):
+        first, second = self.make("Shoots"), self.s
+        fault = dict(id="c1-K1", by="gpt", text="Missing count", place="", when="", round=1, **{"pass": 1})
+        for s in (first, second):
+            s.pause()
+            s.switch("claude", False)
+            trio.write_json(s.meta / "clean.json", {"new": [fault]})
+        trio.write_json(self.home / "plan.json", {"work": {"on": True, "tidy": True, "order": [str(first.dir)]}})
+        trio.save_limits({a: dict(tried=time.time(), failed=False, rows=[dict(name="Week", left=v, resets=None)])
+                          for a, v in (("gemini", 80), ("gpt", 60))})
+        self.enterContext(mock.patch.object(trio, "readings", side_effect=AssertionError))
+        clean, = self.worker("trio")["then"]
+        self.assertEqual((clean["name"], clean["wait"]), (first.name, "Gemini repairs, GPT checks."))
+        first.state["rest"]["gemini"] = time.time() + 300
+        first.save()
+        clean, = self.worker("trio")["then"]
+        self.assertEqual(clean["name"], second.name)
+        second.switch("gemini", False)
+        self.assertFalse(any(w["then"] for w in self.read()["queue"]))
+        second.set_option("alone", True)
+        trio.write_json(self.home / "plan.json", {"work": {"on": True}})
+        clean, = self.worker("trio")["then"]
+        self.assertIn("GPT prepares", clean["wait"])
+        trio.write_json(second.meta / "clean.json", {"new": [fault], "pending": {fault["id"]: {}}})
+        second.switch("gemini", True)
+        clean, = self.worker("trio")["then"]
+        self.assertIn("Gemini checks", clean["wait"])
+
     def test_card_sample_stays_off_page_thread_and_hides_paths(self):
+        self.enterContext(mock.patch.object(trio, "free_memory", return_value=2))
         program = self.root.name + ".exe"
-        outputs = [mock.Mock(stdout="345, 37"), mock.Mock(stdout=f"folder\\{program}\n/else/{program}\n")]
+        outputs = [mock.Mock(stdout="345, 37, 512"), mock.Mock(stdout=f"folder\\{program}\n/else/{program}\n")]
         with mock.patch.object(subprocess, "run", side_effect=outputs):
-            _, text = trio.card_report()
+            text = trio.memory_report()["use"]
         self.assertIn("37%", text)
         self.assertEqual(text.count(program), 1)
         self.assertNotIn("folder", text)
         self.assertNotIn("/", text)
-        with mock.patch.object(subprocess, "run", side_effect=[mock.Mock(stdout="0, 0"), mock.Mock(stdout=""), OSError()]):
-            self.assertEqual(trio.card_report()[1], "Free")
-            self.assertEqual(trio.card_report()[1], "Can't be read now")
-        with mock.patch.object(trio.threading, "Thread") as thread, mock.patch.object(trio, "card_report", return_value=(1, text)) as probe:
-            self.assertEqual(self.house.card_use(), "Can't be read now")
+        with mock.patch.object(subprocess, "run", side_effect=[mock.Mock(stdout="0, 0, 500"), mock.Mock(stdout=""), OSError()]):
+            self.assertEqual(trio.memory_report()["use"], "Free")
+            self.assertEqual(trio.memory_report()["use"], "Can't be read now")
+        with mock.patch.object(trio.threading, "Thread") as thread, mock.patch.object(
+                trio, "memory_report", return_value={"pc": 8, "card": 4, "use": text}) as probe, mock.patch.object(
+                time, "monotonic", side_effect=[0, 1, 29, 30, 61]):
+            self.assertEqual(self.house.read_memory(), {})
+            self.assertEqual(self.house.read_memory(), {})
             probe.assert_not_called()
             thread.call_args.kwargs["target"]()
-            self.assertEqual(self.house.card_use(), text)
+            self.assertEqual(self.house.read_memory(), {"pc": 8, "card": 4, "use": text})
             thread.assert_called_once()
+            self.assertEqual(self.house.read_memory()["use"], text)
+            self.assertEqual(self.house.read_memory()["use"], text)  # second sample is still being read
+            self.assertEqual(thread.call_count, 2)
+            probe.assert_called_once()
 
     def test_future_renewal_is_display_only(self):
         now = time.time()
@@ -257,6 +293,8 @@ class Tables(unittest.TestCase):
             self.assertIsNone(left()["rows"][0]["resets"])
         look["limits"]["gpt"]["now"] = {"failed": True, "rows": []}
         self.assertEqual(left()["previous"][0]["read"], now + 2)
+        trio.save_limits({"gpt": dict(tried=now+3, failed=False, rows=[dict(name="Week", left=93, resets=None)])})
+        self.assertNotIn("renewal", trio.read_json(self.home / "limits.json")["gpt"]["rows"][0])
 
     def result_file(self, j, name, data, suffix=""):
         rel = f"results/{j['id']}{suffix}/{name}"

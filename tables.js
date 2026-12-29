@@ -69,7 +69,9 @@ const trioTables = (() => {
     if (r.next === "test running") return ["Test running", "working", 1];
     if (r.beside || ["round running","clean-up running","clean-up stopping"].includes(r.next)) return ["Working now", "working", 2];
     if (r.next === "starts by itself") return ["Starts by itself", "auto", 3];
+    if (r.next === "approved") return ["Needs a start", "waiting", 4];
     if (r.next === "waits for the person") return ["Waits for you", "waiting", 4];
+    if (r.next === "planned") return ["Planned", "idle", 5];
     return ["Nothing planned", "idle", 5];
   };
   const capital = text => text.replace(/(^|\.\s+)(\p{Ll})/gu, (_, gap, letter) => gap + letter.toUpperCase());
@@ -90,7 +92,7 @@ const trioTables = (() => {
            r.auto_tests && !r.ended && note("Automatic tests can run without asking you.")],
           [answer, node("span", capital(r.sentence)), sources[r.basis] && note(sources[r.basis]),
            r.source && note("Source · " + r.source), r.check && note(r.check)],
-          [r.ended ? note(detail) : mark(title, tone), !r.ended && note(detail)], [b]
+          [r.ended ? note(detail) : mark(title, tone), !r.ended && note(detail), ...(r.tests || []).map(note)], [b]
         ];
       }), "studyTable");
       const out = data.warnings.map(x => node("p", x, "bad"));
@@ -136,7 +138,9 @@ const trioTables = (() => {
           lines.push(x.state + (x.until ? " · " + time(x.until) : ""));
         } else {
           if (x.since) lines.push("Planned since " + time(x.since));
+          if (x.approved) lines.push(x.approved);
           if (x.state === "automatic") lines.push("Starts by itself");
+          if (x.state === "needs yes") lines.push("Waits for you");
           if (x.when) lines.push(x.when);
           if (x.follows) lines.push("After " + x.follows);
           if (x.after) lines.push("After " + (names.get(x.after) || "the preceding work"));

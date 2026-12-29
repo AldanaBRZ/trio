@@ -2420,8 +2420,9 @@ class Loop(Base):
             self.assertNotIn("src/tool.py", json.loads(p.read_text())["tree"])
         self.assertFalse(s.git("ls-tree", "round-2", "src/tool.py"))
         self.assertFalse((self.d / "src/tool.py").exists())
-        self.assertEqual(s.git("rev-parse", "repairs-to-check").strip(), ref)
-        self.assertEqual(trio.clean.read(s.meta)["pending"], pending)
+        self.assertEqual(s.git("rev-parse", "repairs-to-check^").strip(), s.head())
+        self.assertEqual(s.git("rev-parse", "refs/trio-old-repairs/r1-K1").strip(), ref)
+        self.assertEqual(trio.clean.read(s.meta)["pending"]["r1-K1"]["ref"], s.git("rev-parse", "repairs-to-check").strip())
         with mock.patch.dict(os.environ, self.env):
             d = page.research()
             self.assertEqual((d["cleaning"]["waiting"], d["cleaning"]["no_small"]), (1, ""))
@@ -2436,12 +2437,9 @@ class Loop(Base):
         self.cli("run", "--rounds", "1")
         s = trio.Study(self.d); self.assertEqual(s.known()[0]["fixed"], 2)
         head, read = s.head(), len(self.calls())
-        self.assertIn("r1-K1", trio.clean.read(s.meta)["pending"])
+        self.assertNotIn("r1-K1", trio.clean.read(s.meta)["pending"])
         with mock.patch.dict(os.environ, self.env):
             page = trio.Page(self.d)
-            page.do({"do": "check-repairs"})
-            self.addCleanup(page.child.kill)
-            self.assertEqual(page.child.wait(15), 0, (s.meta / "run.log").read_text())
             info = page.research()["cleaning"]
             self.assertEqual(info["waiting"], 0)
             self.assertIn("0 waiting for a check", info["last"]["says"])
@@ -2473,7 +2471,7 @@ class Loop(Base):
         self.say_(repairs={"r1-K2": {"write": {"src/other.py": "ok\n"}}}); s = self.alone()
         (self.d / "src").mkdir(); (self.d / "src/tool.py").write_text("by hand\n"); s.commit("edits")
         s = self.alone(check=True); b = trio.clean.board(trio, s, False)
-        self.assertEqual([f["state"] for f in s.known()], ["open", "fixed"]); self.assertIn("no longer fits", b["rows"]["r1-K1"]["says"])
+        self.assertEqual([f["state"] for f in s.known()], ["open", "fixed"]); self.assertEqual("written for an older state", b["rows"]["r1-K1"]["says"])
         self.assertEqual((self.d / "src/tool.py").read_text(), "by hand\n"); self.assertNotIn("tool.py", (self.ctl / "repair-diff").read_text())
 
     def test_a_cut_off_step_does_not_work_on_in_the_next_part(self):
@@ -3802,7 +3800,7 @@ with credit_link.ask("audit", "opus") as (data, check):
         self.assertEqual(self.req("GET", "/front", key=None)[0], 403); d = get("/front"); i = h.listed()[0]["id"]
         self.assertEqual([(c["key"], c["path"], c["says"]) for c in d["modes"]], [("research", "/studies", "1 study"), ("studio", "/studio", "No film yet")]); self.assertIn("Nothing is running", d["modes"][0]["idle"])
         self.cli("run", "--rounds", "1"); d = get("/front"); x = d["needs"][0]
-        self.assertEqual((x["at"], x["go"], x["button"], x["path"], x["text"]), (i, "Experiments", "Read and decide", "/studies", "an experiment is ready and waits for your yes.")); self.assertIn("Round 1 passed", d["latest"][0]["text"])
+        self.assertEqual((x["at"], x["go"], x["button"], x["path"], x["text"]), (i, "Experiments", "Read and decide", "/studies", "Test · Waits for you")); self.assertIn("Round 1 passed", d["latest"][0]["text"])
         by = {x["ai"]: x for x in d["left"]}; self.assertEqual([(r["name"], r["left"]) for r in by["gpt"]["rows"]], [("5 hours", 80), ("Week", 40)]); self.assertEqual((by["gpt"]["plan"], by["gemini"]["plan"], by["gemini"]["rows"]), ("Pro", "", []))
         self.assertEqual(self.req("POST", "/do", {"do": "plan-name", "ai": "gemini", "name": " big_one "})[0], 200); self.assertEqual(self.req("POST", "/do", {"do": "plan-name", "ai": "gemini", "name": "x" * 31})[0], 400)
         self.assertEqual({x["ai"]: x["plan"] for x in get("/front")["left"]}["gemini"], "Big one"); c = get("/front?settings=1"); self.assertEqual((c["gpt"]["asks"], c["gemini"]["asks"], list(c["claude"]["studies"])), (False, True, [i])); self.assertIn("easy_model", c["claude"]["studies"][i])
@@ -3990,7 +3988,7 @@ class Many(Web):
         ts = [threading.Thread(target=lambda n=n: codes.append(self.req("POST", "/do", {"do": "approve", "id": "r1-pilot", "study": self.ids[n]})[0])) for n in ("study", "b")]
         [t.start() for t in ts]; [t.join() for t in ts]; self.assertEqual(codes, [200, 200])
         self.until(lambda: (self.ctl / "jobs").exists()); time.sleep(1.5); self.assertEqual((self.ctl / "jobs").read_text().count("in "), 1)
-        now = sorted(self.one(n)["now"] for n in ("study", "b")); self.assertEqual(now, ["The test is running on your PC.", "The test is waiting for the graphics card."])
+        now = sorted(self.one(n)["now"] for n in ("study", "b")); self.assertEqual(now, ["Approved, waiting for the graphics card.", "The test is running on your PC."])
         (self.ds[2] / "BRIEF.md").write_text("another question"); self.at(self.ds[2], "run", "--rounds", "1")  # the AIs work meanwhile
         self.assertEqual((self.ctl / "jobs").read_text().count("out "), 0); (self.ctl / "slow").unlink()
         self.until(lambda: all((d / "results/r1-pilot/n").exists() and self.state_of(d)["jobs"][0]["status"] == "finished" for d in self.ds[:2]))
@@ -4355,9 +4353,9 @@ class Many(Web):
 
     def test_many_what_an_experiment_is_for(self):
         (self.d / "BRIEF.md").write_text("## Question\nIs it so?\n\n## Order of work\n1. Settle the design. 2. A small harness, tested without the GPU.\n"); (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh", "role": "check", "step": 1, "what": "Counts."}]})); self.two_jobs()
-        look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); work = lambda: [x["work"] for x in look()["research"]["stages"]]; self.assertEqual((look()["jobs"][0]["kind"], work()), ("Check for the design", ["1 check: waiting", ""])); self.assertEqual(self.one("study")["tests"], ["Counts. check for the design, waits for you"])
-        s = json.loads((self.d / ".trio/state.json").read_text()); s["jobs"].insert(0, {"id": "r0-old", "script": "jobs/old.sh", "commit": s["jobs"][0]["commit"], "status": "finished", "files": {}}); (self.d / ".trio/state.json").write_text(json.dumps(s)); self.assertEqual(work(), ["1 check: waiting", ""])
-        (self.d / ".trio/roles.json").write_text(json.dumps({"jobs": {"r0-old": {"role": "check", "step": 1}}, "stages": {"2": "Build the test setup"}})); self.assertEqual(work(), ["2 checks: 1 done, 1 waiting", ""]); self.assertEqual([x["plain"] for x in look()["research"]["stages"]], ["", "Build the test setup"])
+        look = lambda: json.loads(self.req("GET", "/look?from=-1")[1]); work = lambda: [x["work"] for x in look()["research"]["stages"]]; self.assertEqual((look()["jobs"][0]["kind"], work()), ("Check for the design", ["1 check: waits for you", ""])); self.assertEqual(self.one("study")["tests"], ["Counts. check for the design, waits for you"])
+        s = json.loads((self.d / ".trio/state.json").read_text()); s["jobs"].insert(0, {"id": "r0-old", "script": "jobs/old.sh", "commit": s["jobs"][0]["commit"], "status": "finished", "files": {}}); (self.d / ".trio/state.json").write_text(json.dumps(s)); self.assertEqual(work(), ["1 check: waits for you", ""])
+        (self.d / ".trio/roles.json").write_text(json.dumps({"jobs": {"r0-old": {"role": "check", "step": 1}}, "stages": {"2": "Build the test setup"}})); self.assertEqual(work(), ["2 checks: 1 done, 1 waits for you", ""]); self.assertEqual([x["plain"] for x in look()["research"]["stages"]], ["", "Build the test setup"])
         self.assertEqual(json.loads(self.req("GET", "/research")[1])["results"][0]["kind"], "Check for the design"); (self.ctl / "slow").touch(); self.do(do="approve", id="r1-pilot"); self.until(lambda: work()[0] == "2 checks: 1 done, 1 running"); (self.ctl / "slow").unlink(); self.until(lambda: work()[0] == "2 checks: 2 done")
 
     def test_many_live_progress(self):
@@ -4851,17 +4849,15 @@ class View(unittest.TestCase):
         self.assertNotIn(".busy", quiet)
         for word in ("d.night.on", "exps.length", ".working"):
             self.assertIn(word, quiet)
-        self.assertTrue('stopper("Pause automatic starts")' in page)
+        self.assertIn('stopper("Pause automatic rounds")', page)
 
     def test_resting_card_has_a_step_or_no_next_line(self):
-        page = (SRC.parent / "page.html").read_text()
-        progress = page.split("function progressOf(s)")[1].split("function status(")[0]
-        self.assertIn("s.missing_step", progress)
-        self.assertNotIn(": s.next", progress)
-        self.assertIn("if (!next) return [line]", progress)
-        css = re.search(r"\.find\{([^}]+)", page)[1]
-        self.assertIn("line-clamp:2", css)
-        self.assertNotIn("nowrap", css)
+        table = (SRC.parent / "tables.js").read_text()
+        self.assertIn("r.detail || (r.paused ?", table)
+        self.assertIn("No next step is recorded.", table)
+        self.assertNotIn("note(r.next)", table)
+        css = (SRC.parent / "themes.css").read_text()
+        self.assertIn("white-space:normal", re.search(r"\.overviewTable :is\(th,td\)\{([^}]+)", css)[1])
 
     def test_only_one_schedule_start(self):
         page = (SRC.parent / "page.html").read_text()
@@ -4893,7 +4889,7 @@ class View(unittest.TestCase):
         self.assertNotIn(".behind", now)
 
     def test_story_scout_and_library_open_in_place(self):
-        page = (Path(SRC).parent / "page.html").read_text(); parts, tiles = page.index('<div id="parts">'), page.index('<div id="tiles">'); home = page.index('<div id="studies">')
+        page = (Path(SRC).parent / "page.html").read_text(); parts, tiles = page.index('<div id="parts">'), page.index('<div id="tiles">'); home = page.index('<div id="studies" class="studyRows">')
         self.assertTrue(parts < home < tiles)
         for k, name in (("scout", "Scout"), ("library", "Library")):  # the tile holds its own panel, so its name and its button are there once
             tile = page[page.index(f'<div id="t{k}">'):]; tile = tile[:tile.index("</section>")]; self.assertGreater(page.index(f'<div id="t{k}">'), tiles)

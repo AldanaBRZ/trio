@@ -7,7 +7,7 @@ In **Home → Settings → Claude credit**, enter a Claude API key from the link
 the expiry day and a limit no higher than your remaining credit ($90 by default, $100 maximum).
 Trio stops at the start of that day, local time. Set the next date when new credit arrives.
 Only the page process keeps the key. **Load it** carries it over. Closing Trio forgets it.
-Saving makes no request. **Try it with one tiny question** sends one Haiku API request
+Saving makes no request. **Test with Claude credit** sends one Haiku API request
 (up to 50 output tokens). Check **Promotional credits** in the Console afterwards.
 
 Both switches start off. They work with the [Python Agent SDK](https://code.claude.com/docs/en/agent-sdk/python)

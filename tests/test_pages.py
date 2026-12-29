@@ -65,6 +65,138 @@ class Pages(unittest.TestCase):
         trio.write_json(f, rec | over)
         return f
 
+    def home(self):
+        studio = mock.Mock()
+        studio.front.return_value = dict(needs=[], latest=[], tools=[dict(name="FFmpeg", ready=False, help="Check the folder.")])
+        with mock.patch.object(self.h, "read_memory", return_value={"pc": 8, "card": 3, "use": "Free"}):
+            return self.h.front({"/api/studio": studio})
+
+    def test_home_combines_queue_limits_and_pc(self):
+        now = trio.time.time()
+        trio.save_limits({"gpt": dict(tried=now, failed=False, rows=[dict(name="Week", left=48, resets=now+3600)])})
+        trio.write_json(self.root / "renewed.json", {"gpt": now})
+        data = self.home()
+        self.assertEqual(data["pc"]["memory"], {"pc": 8, "card": 3})
+        self.assertEqual(data["tables"]["queue"][0]["use"], "Free")
+        self.assertTrue(any(x.get("help") == "Check the folder." for x in data["pc"]["tools"]))
+        gpt = next(x for x in data["left"] if x["ai"] == "gpt")
+        self.assertEqual(gpt["previous"][0]["resets"], now+3600)  # no fresh reading from the page yet
+        self.assertEqual(gpt["renewed"], now)
+        self.assertEqual(data["release"], self.h.release)
+        self.assertEqual(HOME.count("What's new"), 1)
+        self.assertEqual(PAGE.count('id="hold"'), 1)
+
+    def test_cleanup_warning_before_pause_and_switch(self):  # 63
+        p = self.study()
+        s = p.study()
+        s.switch("claude", False)
+        fault = dict(id="c1-K1", by="gpt", text="Missing count", place="", when="", round=1, **{"pass": 1})
+        trio.write_json(s.meta / "clean.json", {"new": [fault]})
+        now = trio.time.time()
+        trio.save_limits({a: dict(tried=now, failed=False, rows=[dict(name="Week", left=v, resets=None)])
+                          for a, v in (("gemini", 60), ("gpt", 80), ("claude", 10))})
+        self.assertFalse(p.look(-1)["cleanup"])
+        trio.write_json(self.root / "plan.json", {"work": {"on": True, "tidy": True}})
+        team = "GPT repairs, Gemini checks"
+        self.assertEqual(p.look(-1)["cleanup"]["pause"], team)
+        s.switch("gemini", False)
+        s.pause()
+        def queued():
+            return [x for w in self.h.tables()["queue"] for x in w["then"] if x["id"].endswith("/clean")]
+        self.assertEqual(p.look(-1)["cleanup"]["switch"], {"gemini": team})
+        self.assertFalse(queued())
+        s.switch("gemini", True)
+        clean, = queued()
+        self.assertEqual((clean["state"], clean["wait"]), ("automatic", team + "."))
+        self.assertEqual(p.look(-1)["cleanup"]["pause"], team)
+        self.assertTrue((s.meta / "wake-gemini").exists())
+        with mock.patch.object(trio.Study, "busy", return_value=True):
+            self.assertFalse(p.look(-1)["cleanup"])
+            self.assertFalse(queued())
+        self.start.assert_not_called()
+        self.assertIn('cleanHint("clean-" + a.name, !a.on && d.cleanup?.switch?.[a.name])', PAGE)
+        self.assertIn('s.cleanup?.switch?.[a]', PAGE)
+        js("""
+const boxes={}, $=id=>boxes[id]??={}, put=(id,t)=>$(id).textContent=t, changed=()=>false;
+""" + part(PAGE, "function cleanHint(", '$("endform").onsubmit') + """
+studyState({cleanup:{pause:"GPT repairs, Gemini checks"}});
+if($("holdClean").hidden || $("holdClean").textContent!=="Clean-up may start here: GPT repairs, Gemini checks.")throw Error("Warning");
+studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Error("Old warning");
+""")
+
+    def test_approval_on_home_study_and_queue(self):  # 64
+        p = self.study()
+        s = p.study()
+        self.record(s, 1, summary={"experiments": [dict(script="a.sh", asks="Is it wet?")]})
+        j = dict(id="r1-a", script="a.sh", status="waiting", commit="made-up")
+        s.state.update(round=1, jobs=[j])
+        s.save()
+
+        def check(state, label, who="card"):
+            home, study = self.home(), p.look(-1)
+            row, = home["tables"]["studies"]
+            queue = next(x for x in home["tables"]["queue"] if x["who"] == who)
+            task, = queue["then"] + queue["ask"]
+            self.assertEqual(task["state"], state)
+            if state == "needs yes":
+                self.assertEqual((row["next"], row["detail"]), ("waits for the person", "Is it wet?"))
+            else:
+                self.assertIn(label, row["detail"])
+            self.assertIn(label, study["story"]["now"])
+            self.assertEqual(any(n.get("approval") for n in home["needs"]), state == "needs yes")
+            job, = study["jobs"]
+            if state == "automatic":
+                self.assertEqual(task["approved"], label)
+                self.assertEqual(job["run"]["wait"], label)
+            elif state == "approved":
+                self.assertIn(label, task["wait"])
+                self.assertIn(label, job["row"])
+            else:
+                self.assertFalse(job["row"])
+
+        check("needs yes", "Waits for you")
+        s.pause()
+        check("needs yes", "Waits for you")
+        trio.upnext.add(trio, s, j["id"], s.approval(j)["request"])
+        check("approved", "Approved, waiting for the graphics card. Start in Experiments")
+        with mock.patch.object(trio, "processor", return_value={"cores": 1, "bytes": 2**30}):
+            check("needs yes", "Waits for you", "trio")
+            trio.upnext.add(trio, s, j["id"], s.approval(j)["request"])
+            check("approved", "Approved, waiting for the processor. Start in Experiments", "trio")
+        trio.upnext.add(trio, s, j["id"], s.approval(j)["request"])
+        j["commit"] = "changed"
+        s.save()
+        check("needs yes", "Waits for you")
+        jobs = s.meta / "jobs"
+        jobs.mkdir()
+        with open(jobs / "r1-a.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for cpu in (False, True):
+                trio.write_json(jobs / "r1-a.json", dict(status="waiting", at=trio.time.time(), why="Busy", cpu=cpu))
+                check("automatic", "Approved, waiting for the " + ("processor" if cpu else "graphics card"),
+                      "trio" if cpu else "card")
+
+    def test_two_tests_keep_their_own_decisions(self):
+        p = self.study()
+        s = p.study()
+        self.record(s, 1, summary={"experiments": [dict(script="a.sh", asks="Is it wet?"),
+                                                   dict(script="b.sh", asks="Is it cold?")]})
+        a, b = [dict(id="r1-" + key, script=key + ".sh", status="waiting", commit="made-up") for key in "ab"]
+        s.state.update(round=1, jobs=[a, b])
+        s.save()
+        trio.upnext.add(trio, s, a["id"], s.approval(a)["request"])
+        data = self.home()
+        row, = data["tables"]["studies"]
+        self.assertEqual((row["next"], row["detail"]), ("waits for the person", "Is it cold?"))
+        line, = row["tests"]
+        self.assertIn("Is it wet? · Approved, waiting for the graphics card", line)
+        card = data["tables"]["queue"][0]
+        self.assertEqual([x["what"] for x in card["ask"]], ["Is it cold?"])
+        self.assertEqual([x["what"] for x in card["then"]], ["Is it wet?"])
+        jobs = {j["id"]: j["row"] for j in p.look(-1)["jobs"]}
+        self.assertTrue(jobs[a["id"]])
+        self.assertFalse(jobs[b["id"]])
+
     def test_take_part_only_while_away(self):
         page = self.study()
         s = page.study()
@@ -161,15 +293,53 @@ if(calls[1].answer!=="one" || replying)throw Error("Sent to the wrong question")
             self.assertFalse(q["answered"])
         self.assertRaises(ValueError, page.do, {"do": "say", "to": "all", "text": "Large", "answer": "old"})
 
+    def test_scout_switch_on_closed_card(self):
+        self.assertIn('id="tileWeekly"', part(PAGE, '<div id="tscout"', 'id="tlibrary"'))
+        js("""
+const boxes={}, $=id=>boxes[id]??={}, lastScout={on:false,day:3}, calls=[], act=async q=>{calls.push(q);return false};
+""" + part(PAGE, '$("tileWeekly").onchange', '$("looknow").onclick') + """
+$("scoutday").value="3";$("tileWeekly").checked=true;
+await $("tileWeekly").onchange({target:$("tileWeekly")});
+if(calls.length!==1 || !calls[0].on || calls[0].day!==3 || calls[0].do!=="scout" ||
+   $("tileWeekly").checked || $("scouton").checked)throw Error("Wrong switch or failed to restore");
+""")
+
+    def test_short_study_headings(self):
+        js(part(PAGE, "function summaryText(", "function attempt(") + """
+if(summaryText("**Check** [count](https://invalid.test) in results/run/answer.json")!=="Check count in a study file")
+  throw Error("Raw heading");
+""")
+        self.assertIn('k.name = "map-claim"', PAGE)
+        self.assertIn('c.name = "round-summary"', PAGE)
+        self.assertIn('#map .side{display:contents}#map .q{order:-1}', PAGE)
+        self.assertIn("Trio removes some common private details. Check the file", PAGE)
+        self.assertNotIn("Your name, folders, addresses and keys are not in it", PAGE)
+        for page in [STUDIO, HOME, PAGE]:
+            self.assertNotRegex(page, r'new Date\([^;\n]*?\.toLocale(?:Date|Time)?String\("en-US"')
+        self.assertIn("Work beside the rounds", PAGE)
+
+    def test_current_picture_for_batch(self):
+        js("""
+const shots=[{id:"s",shot:"new"}], media=[{shot:"s",makes:"picture",text:"old",state:"done"}];
+""" + part(STUDIO, "const mine=(shot,kind)", "function drawMedia(") + part(
+            STUDIO, "const from=kind", "const listed=") + """
+if(missing("picture").length!==1)throw Error("Old text");
+media[0].hand=true;
+if(missing("picture").length!==0)throw Error("Hand-made picture");
+media[0].hand=false;media[0].text="new";
+if(missing("picture").length!==0)throw Error("New text");
+""")
+
     def test_settings_in_header(self):  # 27
         self.assertNotIn("#settings>div{max-width:calc(100vw", (ROOT / "themes.css").read_text())
         self.assertRegex(PAGE, r"header\{[^}]*position:relative")
         self.assertNotIn("#settings{position:relative}", PAGE)
-        self.assertRegex(PAGE, r"#settings>div\{[^}]*right:0;[^}]*max-width:100%")
+        self.assertRegex(PAGE, r"#settings>div\{[^}]*position:static;[^}]*max-width:100%")
+        self.assertIn("#sayopen,#sayopen.tiny{position:static", PAGE)
 
     def test_last_reading_beside_warning(self):
         js(RESERVE + part(HOME, "function plan(x)", "function needButton(") + """
-const clock=t=>"time"+t, when=clock;
+const clock=t=>"time"+t, when=clock, trioTables={time:clock};
 const card=JSON.stringify(plan({...x,warning:"Try again",previous:[{name:"Week",left:13,read:41}]}));
 for(const word of ["Try again","Old","13%","time41"])if(!card.includes(word))throw Error(word);
 if(card.includes("Low:")||card.includes("Runs out"))throw Error("Treated as current");
@@ -177,11 +347,13 @@ if(card.includes("not known"))throw Error("Lost old reading");
 const limits=left=>JSON.stringify(plan({...x,rows:[{name:"Week",left:25,read:12,resets:999},{name:"5 hours",left}]}));
 if(limits(30).includes("5 hours")||!limits(29).includes("29% of 5 hours left"))throw Error("Short window");
 if(!limits(29).includes("25% of the week left, renews")||!limits(29).includes("read at time12"))throw Error("Week");
+if(!JSON.stringify(plan({...x,renewed:42})).includes("weekly amount rose early on time42"))throw Error("Lost early renewal");
 """)
         js(RESERVE + part(PAGE, "const usableLimits =", "function limits(") + """
 const clockAt=t=>"time"+t, a="gpt", fable=true, failed={failed:true,warning:"Try again",at:0,
  windows:{Week:41,"5-hour":81},rows:[{name:"Week",left:0},{name:"5-hour",left:40},{name:"other",left:null}]};
 if(usableLimits(failed).length)throw Error("Used a failed reading");
+if(renewal({renewal:1}) || !renewal({renewal:Date.now()/1000+3600}) || renewal({renewal:"Monday"})!=="Monday")throw Error("Renewal time");
 function quick(x) {
 """ + part(PAGE, "    const visible = (x?.rows", '    return el("section", null, a, kid') + """
  return rows;
@@ -194,10 +366,10 @@ for(const rows of [allLimits(a,failed),quick(failed)]) {
 """)
 
     def test_night_ignores_failed_readings(self):
-        js(part(PAGE, "const usableLimits =", "// everything that is known") + """
+        js(part(PAGE, "const usableLimits =", "function allLimits(") + """
 const boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.kids=kids;}},
  put=(id,t)=>$(id).text=t, el=(tag,text,cls,...kids)=>({tag,text,kids,dataset:{}}),
- NAMES={gpt:"GPT",claude:"Claude"}, who=a=>NAMES[a], showParts=()=>{}, nightRows=()=>{}, nightFaults=()=>{},
+ document={querySelectorAll:()=>[]}, NAMES={gpt:"GPT",claude:"Claude"}, who=a=>NAMES[a], showParts=()=>{}, nightRows=()=>{}, nightFaults=()=>{},
  local=String, hm=String, nightOf=()=>({n:{}}), changed=(id,x)=>{
    const key=JSON.stringify(x);if(key===seen)return false;seen=key;return true;
  };
@@ -502,6 +674,28 @@ if (result.kids[1].text !== "Three grew." || result.kids[2].text !== "One tray m
 if (evidenceMark({name:"Trial",first:"First look",there:true,lost:[]}).text.includes("✓")) throw Error("early tick");
 """)
 
+    def test_copy_review_before_local_download(self):
+        js("""
+const all=[], stored=[], URL={createObjectURL:b=>stored.push(b),revokeObjectURL(){}},
+ Blob=class {constructor(parts){this.text=parts.join("")}}, setTimeout=()=>{},
+ document={body:{append(){}},createElement(tag){
+   const e={tag,kids:[],value:"",append(...xs){this.kids.push(...xs)},showModal(){},close(){},click(){},focus(){},
+     replaceChildren(x){this.firstChild=x},querySelectorAll(){return []},
+     get outerHTML(){return JSON.stringify(this.kids.map(x=>x.textContent))},set innerHTML(x){throw Error("HTML")}};
+   all.push(e);return e;}};
+""" + part(PAGE, "const el =", "const svg =") + part(PAGE, "function copyArticle(", "// all studies on one page") + """
+reviewCopy({question:"Which [item]?",answer:"One [ITEM].",status:"Finished",read:true,
+ bars:[{label:"Count",count:1,of:2}],charts:[],limits:["Early"]});
+const save=all.find(e=>e.textContent==="Save on this PC"), [hide,ok]=all.filter(e=>e.tag==="input");
+save.onclick(); if(stored.length || !save.disabled)throw Error("Skipped review");
+ok.checked=true;ok.onchange();hide.value="[item]";hide.oninput();
+if(ok.checked || !save.disabled)throw Error("Kept consent");
+ok.checked=true;ok.onchange();save.onclick();
+const file=stored[0].text;
+if(/\\[item\\]|<script|https?:/i.test(file) || !file.includes("Read by AIs") || !file.includes("Early") ||
+ !file.includes("1 of 2") || !file.includes("default-src 'none'")) throw Error(file);
+""")
+
     def test_result_table_numbers_have_no_badge(self):
         self.assertIn(".tablebox .num{", PAGE)
         self.assertNotIn(".num{display:grid", PAGE)
@@ -521,6 +715,30 @@ if (evidenceMark({name:"Trial",first:"First look",there:true,lost:[]}).text.incl
             self.assertTrue(need["approval"])
         self.assertIn("d.auto_tests", part(PAGE, "function runNote(", '$("rounds").oninput'))
         self.assertIn("autoNote(s)", part(PAGE, "function nightRows(", "function nightFaults("))
+
+    def test_shares_wait_for_save(self):
+        self.study("First")
+        self.study("Second")
+        a, b = self.h.listed()
+        q = dict(do="work", how="turns", shares=True, portions={a["id"]: 70, b["id"]: 30}, on=False)
+        before = trio.plan(own=True)["shares"]
+        self.assertRaises(ValueError, self.h.set_work, q | {"many": 0})
+        self.assertEqual(trio.plan(own=True)["shares"], before)
+        self.h.set_work(q)
+        self.assertEqual(trio.plan(own=True)["shares"], {a["path"]: 70, b["path"]: 30})
+        self.start.assert_not_called()
+        self.assertNotIn('act({do: "plan"', part(PAGE, "function howCard(", "function tidyCard("))
+        js("""
+const boxes={}, $=id=>boxes[id]??={}, same={}, look=()=>{}, calls=[], act=async q=>calls.push(q);
+let changing=true, draft={how:"turns",shares:true,portions:{a:70,b:30}};
+const next={...draft}; $("howgo").value="save";
+""" + part(PAGE, '$("howform").onsubmit', "// what was fixed") + """
+$("howback").onclick();
+if(draft || calls.length) throw Error("Cancel kept the change");
+draft=next;
+await $("howform").onsubmit({preventDefault(){}});
+if(calls.length!==1 || calls[0].on || calls[0].portions.a!==70) throw Error("Save lost the change");
+""")
 
     def test_zero_share_means_last_in_line(self):
         a, b = self.study(), self.study("Wind")
@@ -597,7 +815,7 @@ if (evidenceMark({name:"Trial",first:"First look",there:true,lost:[]}).text.incl
         self.assertEqual(d["story"]["next"], "")
         k = d["research"]["known"]
         self.assertEqual((k["answer"], k["missing"], k["decide"]), ("", "", []))
-        self.assertEqual([x["status"] for x in d["research"]["stages"]], ["done", "not run", "not run"])
+        self.assertEqual([x["status"] for x in d["research"]["stages"]], ["done", "unfinished", "not run"])
         with mock.patch.object(sys, "argv", ["trio.py", "status", str(s.dir)]), mock.patch("builtins.print") as out:
             trio.main()
             out.assert_any_call(d["ending"]["text"])
@@ -996,20 +1214,21 @@ if(!headline({tables,needs:[]}).includes("in Seeds, tomorrow."))throw Error("Los
             card, = d["studies"]
             study = p.look(-1)["story"]
             self.assertEqual((card["now"], study["now"]), (text, text))
-            self.assertIn("until you press Allow new rounds", study["next"])
+            if "Approved" not in text:
+                self.assertIn("until you press Allow new rounds", study["next"])
             home = front.research(d, trio.NAMES)
             self.assertEqual((home["quiet"] + home["rows"])[0]["now"], text)
         says("Nothing planned")
         self.record(s, 1, summary={"experiments": [dict(script="a.sh", asks="Is it wet?")]})
         s.state.update(round=1, jobs=[dict(id="r1-a", script="a.sh", status="waiting", commit="made-up")])
         s.save()
-        says("Next step waits for you")
+        says("Waits for you")
         jobs = s.meta / "jobs"
         jobs.mkdir()
         with open(jobs / "r1-a.lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             trio.write_json(jobs / "r1-a.json", dict(status="waiting", at=1, why=""))
-            says("Approved test waits for its turn")
+            says("Is it wet? Approved, waiting for the graphics card.")
             trio.write_json(jobs / "r1-a.json", dict(status="running", at=1, why=""))
             says("Test running, no new round after it")
             with mock.patch.object(trio.Study, "busy", return_value=True):
@@ -1020,7 +1239,7 @@ if(!headline({tables,needs:[]}).includes("in Seeds, tomorrow."))throw Error("Los
         for field in ("endlearned", "endreopen", "endnote"):
             self.assertIn(f'id="{field}" maxlength="200"', PAGE)
         js("""
-const study="a", boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.kids=kids;}},
+const study="a", md=t=>el("p",t), fold=()=>el("details"), summaryText=String, boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.kids=kids;}},
  put=(id,t)=>$(id).textContent=t, changed=()=>true,
  document={createElement:tag=>({tag,dataset:{},append(...kids){this.kids=kids;}})};
 let sent; const act=async q=>{sent=q;return true};
@@ -1058,7 +1277,7 @@ const boxes={}, $=id=>boxes[id], put=(k,t)=>$(k).textContent=t, study="a",
    remove(){delete boxes[this.id];},set innerHTML(x){throw Error("HTML");}})};
 let sent, mine, asked=0, yes=false;
 const ask=async (title,words)=>{asked++; if(title!==s.name+" goes first from now on."||
- words.join()!=="This keeps the current settings for automatic rounds.")throw Error(title);return yes;},
+ words.join()!=="Running work continues. This keeps the current settings for automatic rounds.")throw Error(title);return yes;},
  act=async q=>sent=q;
 """ + part(PAGE, "const el =", "const svg =") + part(PAGE, "const same =", "// a sheet")
            + part(PAGE, "function endLinesOf(", "function studyState(")
@@ -1096,7 +1315,7 @@ if(sent.on!==false||sent.main!=="a"||sent.order)throw Error("Did more than save"
         studies = [dict(id=i, name=i, paused=True, queued=False, needs=[]) for i in w["line"]]
         self.assertIn("No new rounds start until you press Allow new rounds", front.idle(studies, w))
         studies[1].update(paused=False, limit="Waits for GPT's limit.")
-        self.assertIn("goes on", front.idle(studies, w))
+        self.assertEqual(front.idle(studies, w), "Waits for GPT's limit.")
         studies[1].update(limit="", ready=False, can_work=False)
         self.assertIn("brief", front.idle(studies, w))
         self.assertIn("Allow new rounds", front.idle(studies, w | dict(how="one", main="a", others=False)))
@@ -1258,7 +1477,9 @@ rows[0].next="planned";rows[0].detail="Try later.";rows[4].beside="Read";rows[3]
 rows[3].answer="Yes, clearly.";rows[3].sentence="some grew.";rows[3].check="Check again.";rows[3].source=bad;
 table();
 const tags=all("span").filter(x=>x.className?.startsWith("tag ")&&x.textContent!=="main").map(x=>x.textContent);
-check(tags.join()==="Nothing planned,Test running,Working now,Working now,Working now,Starts by itself,Nothing planned,Nothing planned","marks");
+check(tags.join()==="Nothing planned,Test running,Working now,Working now,Working now,Starts by itself,Planned,Nothing planned","marks");
+rows[3].beside="";rows[3].detail="Count";table();
+check(all("span").some(x=>x.textContent==="Waits for you"),"study without approval");
 check(all("strong").some(x=>x.textContent==="Yes, clearly. ")&&all("span").some(x=>x.textContent==="Some grew."),"saved verdict");
 check(all("small").some(x=>x.textContent==="Source · "+bad),"source");
 const task={name:bad,what:"Count",id:"a",state:"running",from:100,until:300,progress:{done:3,total:7,unit:"trays"}};
@@ -1269,6 +1490,12 @@ check(all("progress").length===1 && all("progress")[0].value===3,"measured progr
 check(all("summary")[0].textContent==="4 more after that"&&!all("details")[0].open,"queue");
 check(!all("small").some(x=>/off in/i.test(x.textContent)),"switches in queue");
 check(all("small").some(x=>/Since .*Until about/.test(x.textContent)),"start and end");
+check(all("small").some(x=>x.textContent.includes("Waits for you")),"missing approval");
+const approved="Approved, waiting for the graphics card", saved="Approved, waiting for the graphics card. Start in Experiments.";
+worker.then=[{...task,state:"automatic",approved},{...task,state:"approved",from:null,wait:saved}];
+trioTables.queue(box,{queue:[worker]},[{ai:"gpt",rows:[{low:true,name:"Week"}]}]);
+check(all("small").some(x=>x.textContent.includes(approved+" · Starts by itself")),"approved wait");
+check(all("small").some(x=>x.textContent===saved),"written approval");
 for(const t of ["Now","Then","At its limit · Week"])
  check(box.all().some(e=>e.textContent===t),t);
 worker.then=[];worker.now=[{...task,progress:null}];trioTables.queue(box,{queue:[worker]},[]);

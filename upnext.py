@@ -26,12 +26,20 @@ def changing(T):
         yield
 
 
-def holds(study, x):
-    """Whether this yes still counts: the test waits, and its request is the one that got the yes. If in doubt, it asks again."""
+def approved(study, x):
+    """Only the request that got the yes, while the test waits. If in doubt, ask again."""
     try:
-        return any(j["id"] == x["job"] and study.approval(j)["request"] == x["request"] for j in study.waiting())
+        for j in study.waiting():
+            if j["id"] == x["job"]:
+                request = study.approval(j)
+                if request["request"] == x["request"]:
+                    return request
     except Exception:  # an unreadable request never has a yes
-        return False
+        return None
+
+
+def holds(study, x):
+    return approved(study, x) is not None
 
 
 def add(T, study, job, request):
@@ -57,8 +65,8 @@ def drop(T, study, job, also=None):
             also()
 
 
-def places(T, study, asked):
-    """{test: (its place, how many)} for the tests in `asked`. A test that has begun, was declined or was changed does not count."""
+def places(T, study, asked, describe=False):
+    """Places or their labels for the tests in `asked`, using the same checked request for both."""
     rows = read(T)
     if not any(x["study"] == str(study.dir) for x in rows):
         return {}
@@ -68,16 +76,21 @@ def places(T, study, asked):
             s = study if x["study"] == str(study.dir) else T.Study(x["study"])
         except (Exception, SystemExit):  # a study that is gone holds nobody up
             continue
-        if holds(s, x):
-            open_.append(x)
+        if request := approved(s, x):
+            open_.append((x, request.get("cpu")))
     mine = {j["id"]: j.get("request") for j in asked if "error" not in j}  # the page names the request that it shows
-    return {x["job"]: (n, len(open_)) for n, x in enumerate(open_, 1)
+    return {x["job"]: says((n, len(open_)), cpu) if describe else (n, len(open_)) for n, (x, cpu) in enumerate(open_, 1)
             if x["study"] == str(study.dir) and x["job"] in mine and mine[x["job"]] in (None, x["request"])}
 
 
-def says(place):
-    n, of = place
-    return "Approved, needs a start" + (f" ({n} of {of} in the row)" if of > 1 else "")
+def waiting(cpu=False):
+    return "Approved, waiting for the " + ("processor" if cpu else "graphics card")
+
+
+def says(place=None, cpu=False):
+    """A written yes has no runner yet, even if the card is free."""
+    n, of = place or (1, 1)
+    return waiting(cpu) + (f" ({n} of {of} in the row)" if of > 1 else "") + ". Start in Experiments"
 
 
 def note(T, study):

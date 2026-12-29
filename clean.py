@@ -246,9 +246,9 @@ def ending(run, left):
     return "most" if len(whole) >= most else "cut" if len(run["passes"]) - len(whole) >= 2 else ""
 
 
-ENDS = {"locked": "The faults that are left are in files of an experiment that runs or waits. They come after it.", "empty": "It went through the whole list.", "most": "It ended after as many passes as one clean-up may take.",
+ENDS = {"locked": "The faults that are left are in files of an experiment that runs or waits. They come after it.", "empty": "It went through the whole list.", "most": "It reached the limit on clean-up rounds.",
         "prepared": "The study stays as it was until another AI checks the work.", "checked": "Only repairs that passed went into the study.",
-        "worse": "It ended because its last pass closed fewer faults than it added.",
+        "worse": "It ended because its last clean-up round closed fewer faults than it added.",
         "cut": "It ended because an AI could not go on, twice.", "stop": "It was stopped.", "limits": "It ended because fewer than two AIs had enough left."}
 
 
@@ -810,7 +810,7 @@ def cost(T, s, story, faults, ais, small=False):
     used = [x for x in T.usage() if x.get("clean")]
     if used:
         text = "The last ones took up to: " + ", ".join(f"{T.NAMES[a]} {max(x['drops'].get(a, 0) for x in used if 'drops' in x):.0f}%" for a in ais if any(
-            a in x.get("drops", {}) for x in used)) + " of the 5 hours a pass."
+            a in x.get("drops", {}) for x in used)) + " of the 5 hours per clean-up round."
     else:
         text = "How much it uses has not been measured yet, but it should be less than a whole round." + (" Whole rounds took: " + x if (x := T.takes(ais)) else "")
     return {"n": n, "new": len(new), "passes": passes, "time": time_, "takes": text}
