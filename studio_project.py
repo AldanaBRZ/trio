@@ -14,7 +14,7 @@ from makers import MAKERS, google
 from studio import TEAM, film_material, in_order, key, project, read, seconds, text, write
 
 
-OFF = "Making films from here comes with a later version."
+OFF = "Making films from project plans is switched off during testing. You can still ask for changes."
 CHANGED = "The plan, films, team or prices changed. Ask for a new plan before starting."
 WRITTEN = "written shot list only"
 CONTEXT = """Build only on the material listed for each film. A written direction is not a picture,

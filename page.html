@@ -18,6 +18,7 @@ header{position:relative;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 @media (prefers-color-scheme:dark){#mark circle{mix-blend-mode:screen}}
 .hb{display:none}.home .hb{display:flex}#hneeds{font-size:14px;margin-right:auto;align-items:center;color:var(--dim)}.home header h1{margin-right:6px}.home header h1 small{display:none}#hneeds.some{color:var(--plum);font-weight:600}#hbar{flex-wrap:wrap;gap:8px}#hlimits{display:flex;flex-wrap:wrap;gap:4px 14px;border-radius:99px;font-size:14px}#hlimits span{display:flex;gap:6px;align-items:center}#hlimits .low{color:var(--lowtext);font-weight:600}
 .ring{width:22px;height:22px;transform:rotate(-90deg);fill:none;stroke-width:4;flex:none}.ring .bg{stroke:color-mix(in srgb,var(--dim) 25%,var(--card))}.ring .fg{stroke:var(--me)}
+.strip .g-redo{background:var(--lowtext)}.stand .g-redo{--at:var(--lowtext)}
 .strip .g-pending{background:var(--pc)}.stand .g-pending,.k-pending{--at:var(--pc)}
 #home:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);gap:16px}#home>.card{border-radius:18px}#knownlist{display:grid;gap:0;grid-template-columns:minmax(0,1fr)}.stand{display:grid;gap:7px;margin:4px 0}.stand>div{display:grid;grid-template-columns:118px minmax(0,1fr);gap:2px 12px;align-items:center}.stand b{font-size:14px;font-weight:600}.stand .strip{display:flex;gap:2px;height:6px;border-radius:99px;overflow:hidden;background:var(--soft)}.strip i{display:block;min-width:4px}.strip .g-doing{background:var(--accent)}.strip .g-part{background:color-mix(in srgb,var(--good) 45%,var(--card))}.strip .g-open{background:var(--lowtext)}.strip .g-fixed{background:var(--good)}.strip .g-closed{background:var(--dim)}.stand .nums{grid-column:2;display:flex;flex-wrap:wrap;gap:0 10px}.stand .nums button{padding:1px 2px;border:0;background:none;font-size:14px;font-weight:500;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line)}.stand .nums button::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--at)}.stand .g-doing{--at:var(--accent)}.stand .g-open{--at:var(--lowtext)}.stand .g-fixed{--at:var(--good)}.stand .g-closed{--at:var(--dim)}.filters{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}.filters button[aria-pressed=true]{background:var(--fill);border-color:var(--fill);color:#fff}#knownlist h3{margin:14px 0 6px;font-size:15px}.cleannow{display:grid;gap:6px;padding:10px 0}.cleannow p{margin:0}.deal{display:grid;gap:12px}.deal h2,.deal p{margin:0;overflow-wrap:anywhere}.deal .says{font-weight:600}.deal .two{display:flex;flex-wrap:wrap;gap:10px 22px}.deal .two>div{display:grid;gap:5px;justify-items:start;max-width:280px}.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:12px 26px;padding:13px 0;border-block:1px solid var(--line)}.three>div{display:grid;gap:3px;align-content:start}.deal>details{margin:0}.deal details>summary~*{margin:8px 0}.otherway{padding:6px 0}.res h2{overflow-wrap:anywhere}.res .says{font-size:17px;margin:6px 0 14px}.res .says .pill{font-size:14px;margin-right:4px}.res .bars{display:grid;grid-template-columns:minmax(120px,max-content) minmax(80px,360px) max-content;gap:9px 14px;align-items:center;margin:0 0 14px}.res .bars .track{height:12px;border-radius:4px;background:var(--soft);overflow:hidden}.res .bars i{display:block;height:100%;min-width:0;border-radius:0 4px 4px 0;background:var(--accent)}.res .bars b{font-variant-numeric:tabular-nums}.res dl{display:grid;grid-template-columns:max-content 1fr;gap:5px 16px;margin:0 0 14px}.res dt{color:var(--dim)}.res dd{margin:0}.facts{display:flex;flex-wrap:wrap;gap:10px 34px;margin:0 0 10px}.facts span{display:grid}@media(max-width:560px){.res .bars{grid-template-columns:1fr max-content}.res .bars .track{grid-row:2;grid-column:1/-1}.res .bars>span:first-child{grid-column:1}.res dl{grid-template-columns:1fr;gap:1px}.res dd{margin-bottom:7px}}.pill.calm{background:var(--soft);color:var(--ink)}.tablebox{overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin:8px 0}.tablebox table{border-collapse:collapse;font-size:13px}.tablebox th,.tablebox td{padding:6px 10px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);min-width:70px;max-width:280px}.tablebox th{font-weight:600;color:var(--dim)}.tablebox tr:last-child td{border-bottom:0}.tablebox .long{min-width:260px}.tablebox .num{font-variant-numeric:tabular-nums;white-space:nowrap}.cleannow .strip{display:flex;height:6px;border-radius:99px;overflow:hidden;background:var(--soft)}#fixedline{margin:0}.states{list-style:none;margin:6px 0 0;padding:0}.states li{display:grid;grid-template-columns:212px minmax(0,1fr);gap:2px 14px;padding:12px 0;border-top:1px solid var(--line)}.states p{margin:0}.states small{display:block}.state{font-size:14px;font-weight:600}.state::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;background:var(--at)}.s-doing{--at:var(--accent);color:var(--accent)}.s-part,.k-part{--at:color-mix(in srgb,var(--good) 45%,var(--card))}.s-wait,.k-wait{--at:var(--line)}.k-doing{--at:var(--accent)}.k-fixed{--at:var(--good)}.k-closed{--at:var(--dim)}.k-open{--at:var(--lowtext)}.key{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:14px}.key span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--at)}.s-fixed{--at:var(--good);color:var(--good)}.s-closed{--at:var(--dim)}.s-open{--at:var(--lowtext)}@media(max-width:620px){.states li{grid-template-columns:minmax(0,1fr)}}.fault{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 12px;align-items:start;padding:12px 0;border-top:1px solid var(--line)}.fault>input{width:18px;height:18px;margin:2px 0 0;accent-color:var(--fill)}.fault .row{justify-content:flex-end}.fault .says>p{margin:0}.fault .says>.at{font-size:14px;font-weight:600}.fault .says>.at.now{color:var(--accent)}.fault .says>small{display:block}.fault .says>p+p{margin-top:6px}.fault .says details p{margin:6px 0;overflow-wrap:anywhere}#smalls{padding:12px 0 0;border-top:1px solid var(--line)}#knownall{position:sticky;bottom:0;background:var(--card);padding:12px 0 0;border-top:1px solid var(--line)}@media(max-width:700px){.fault{grid-template-columns:auto minmax(0,1fr)}.fault>.row{grid-column:2;justify-content:flex-start}}.home{gap:16px}
 .glow{padding:18px 24px;background:radial-gradient(45% 110% at 0 0,color-mix(in srgb,var(--claude) 10%,transparent),transparent 70%),radial-gradient(45% 110% at 45% 0,color-mix(in srgb,var(--gpt) 9%,transparent),transparent 70%),radial-gradient(50% 120% at 100% 0,color-mix(in srgb,var(--gemini) 10%,transparent),transparent 70%),var(--card)}
@@ -136,6 +137,7 @@ button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration
 body.loading>:not(#loading):not(#alert){display:none!important}.lost #hneeds{display:none}
 #panel[hidden],#panel:has(#panelhead:empty),#say[hidden]{display:none!important}
 #settings :is(input,button,select),#nightform :is(input,select){max-width:100%;min-width:0}
+.updateLine{grid-column:1/-1;flex-basis:100%;font-size:14px;color:var(--ink)}
 #map{align-items:start}#map .claim{min-width:0;overflow-wrap:anywhere}
 #map .claim .more summary{display:list-item;list-style:revert}
 #logbody details[open] summary .one,#rnds details[open] summary .one{white-space:normal;overflow-wrap:anywhere}
@@ -299,7 +301,7 @@ function reveal(by) {
   const p = $("panel").getBoundingClientRect(), high = innerHeight; if (high - p.top >= Math.min(high / 3, p.height)) return;
   const by1 = Math.min(p.top - high / 3, p.bottom + 16 - high, by.getBoundingClientRect().top - 10); if (by1 > 0) window.scrollBy({top: by1, behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "instant" : "smooth"});
 }
-function openTab(t) { if (t && !Object.hasOwn(TABS, t)) return; if (!t && panelBy) return openHere("", $(panelBy)); if (t) { back = document.activeElement; panelBy = ""; $("sayopen").before($("panel")); $("panel").classList.remove("top"); } tab = t; show(); if (t) { $("panel").scrollIntoView({block: "start"}); $("panel").focus({preventScroll: true}); } else if (back && back.isConnected) back.focus(); }
+function openTab(t) { if (t && !Object.hasOwn(TABS, t)) return; if (!t && panelBy) return openHere("", $(panelBy)); if (t) { back = document.activeElement; panelBy = ""; $("sayopen").before($("panel")); $("panel").classList.remove("top"); } tab = t; const shown = show(); if (t) { $("panel").scrollIntoView({block: "start"}); $("panel").focus({preventScroll: true}); } else if (back && back.isConnected) back.focus(); return shown; }
 $("panelshut").onclick = () => openTab(""); $("briefgo").onclick = () => openHere(tab === "Brief" && panelBy === "briefgo" ? "" : "Brief", $("briefgo")); $("detailsgo").onclick = () => { $("settings").open = false; openTab("Details"); }; $("allfinds").onclick = () => openTab("Map");
 // one Tab stop per list: inside it, the arrow keys move
 function lines(e) { const xs = [...e.currentTarget.querySelectorAll("summary")].filter(x => x.checkVisibility()), at = xs.indexOf(document.activeElement), to = move(e, xs, at < 0 && e.key === "ArrowUp" ? xs.length : at, "ArrowUp", "ArrowDown"); if (to) to.focus(); }
@@ -475,6 +477,15 @@ function endLinesOf(x) {
   if (x.note) lines.push(el("small", "Write-up · " + x.note));
   return lines;
 }
+function copyButton(name, path) {
+  const save = el("button", name);
+  save.onclick = async () => {
+    save.disabled = true;
+    try { reviewCopy(await api(path)); }
+    catch (e) { problem(e.message); } finally { save.disabled = false; }
+  };
+  return save;
+}
 function cleanHint(id, roles) {
   $(id).hidden = !roles;
   put(id, roles ? "Clean-up may start here: " + roles + "." : "");
@@ -482,9 +493,10 @@ function cleanHint(id, roles) {
 function studyState(d) {
   const off = !!(d.ending || d.warning);
   $("reopen").hidden = !d.ending || !!d.warning; $("endstudy").hidden = off;
-  $("standing").hidden = !off;
-  if (changed("standing", [d.ending, d.warning])) {
-    $("standing").replaceChildren(...(d.ending ? endLinesOf(d.ending) : []));
+  $("standing").hidden = !off && !d.paused;
+  if (changed("standing", [d.ending, d.warning, d.paused, d.pause_label])) {
+    $("standing").replaceChildren(...(d.ending ? endLinesOf(d.ending) : d.paused ? [el("b", d.pause_label || "Paused")] : []),
+      ...(d.ending && !d.warning ? [copyButton("Save study result on this PC", "/study-copy")] : []));
     if (d.warning) $("standing").append(el("p", d.warning));
   }
   if (off) $("say").hidden = true;
@@ -493,8 +505,7 @@ function studyState(d) {
   $("runwhy").hidden = off || d.busy || d.ready && !d.paused;
   put("runwhy", d.paused ? "New rounds are paused." : "A round needs a question first.");
   $("hold").hidden = $("holdAction").hidden = off;
-  put("holdWhy", d.paused ? (d.busy ? "New rounds are paused." : "No round is running.") +
-    " You can leave it paused. Allowing new rounds may start work right away." : "Pausing lets current work finish and stops new rounds.");
+  put("holdWhy", d.paused ? "Approved tests and repairs can still run. Allowing new rounds may start work right away." : "Pausing lets current work finish and stops new rounds.");
   cleanHint("holdClean", !off && d.cleanup?.pause);
 }
 $("endform").onsubmit = async e => {
@@ -746,6 +757,21 @@ function summary(d) {
 const STATEPILL = {shown: "good", first: "mid", idea: "plain", out: "plain"}, openBook = {}, dayTime = t => new Date(t * 1000).toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
 function shutter(name, button, body) { const on = !!openBook[name]; $(body).hidden = !on; $(button).textContent = on ? "Close" : "Open"; $(button).setAttribute("aria-expanded", String(on)); }
 for (const [name, button, body] of [["paper", "papershut", "paperbody"], ["log", "logshut", "logbody"]]) $(button).onclick = () => { openBook[name] = !openBook[name]; shutter(name, button, body); };
+function updateLine(x) {
+  const change = x.update;
+  if (!change) return [];
+  const link = el("button", change.recount ? "See the new count" : "See the later test", "all");
+  link.onclick = async event => {
+    event.preventDefault();
+    wholeList.add("results " + study);
+    same.results = "";
+    if (!await openTab("Experiments") || tab !== "Experiments") return;
+    const target = $((change.recount ? "recount-" : "test-") + change.test);
+    if (!target) return problem("This test is no longer on the page.");
+    target.tabIndex = -1; target.focus({preventScroll:true}); target.scrollIntoView({block:"start"});
+  };
+  return [el("span", null, "row updateLine", change.text + " ", link)];
+}
 function evidenceMark(e) {
   const ok = !e.problem && !e.first && !e.checked && e.there && !e.lost.length;
   const note = e.problem || (!e.there ? "no saved result" : e.checked ? e.checked + " checked this count"
@@ -759,14 +785,14 @@ function paperPage(d) {
   const stage = el("p", null, "", ...d.stages.map((s, i) => el(i === at ? "b" : "span", (i < at ? "✓\u00a0" : i === at ? "● " : "○ ") + s))), many = s => x.claims.filter(c => c.state === s).length; stage.id = "paperstage";
   put("paperline", [d.stage, ...(!x ? ["not written yet"] : [[many("shown"), n => `${count(n, "claim")} shown`], [many("first"), n => `${count(n, "claim")} seen in a first test`], [many("idea"), n => count(n, "idea")]].filter(p => p[0]).map(([n, f]) => f(n)))].join(" · "));
   if (!x) return $("paperbody").replaceChildren(el("p", "There is no paper page yet. The AI that leads the next round writes it, and the others check it.", "dim"));
-  const claim = c => el("details", null, "claim", el("summary", null, "row", el("span", d.names[c.state], "pill " + STATEPILL[c.state]), el("b", cut(summaryText(c.text), 160))), md(c.text), ...(c.note ? [el("p", `The AIs called this "${d.names[c.said]}". ${c.note}`, "dim")] : []),
+  const claim = c => el("details", null, "claim", el("summary", null, "row", ...updateLine(c), el("span", d.names[c.state], "pill " + STATEPILL[c.state]), el("b", cut(summaryText(c.text), 160))), md(c.text), ...(c.note ? [el("p", `The AIs called this "${d.names[c.said]}". ${c.note}`, "dim")] : []),
     ...(c.evidence.length ? [el("ul", null, "", ...c.evidence.map(e => el("li", null, "", el("span", e.says || "It does not say what came out."), evidenceMark(e))))] : [el("p", "No test supports this yet.", "dim")]));
   const gap = g => { const n = d.looks[g.id] || 0, a = x.after_looks.find(a => a.gap === g.id); return el("li", null, "", el("span", g.text), ...(n ? [el("small", ` (${count(n, "first look")}${a ? `, so now: ${d.choices[a.choice]}. ${a.why}` : ""})`)] : [])); };
   $("paperbody").replaceChildren(stage, el("div", null, "half", el("div", null, "", el("h3", "The question"), el("p", x.question || "Not written yet."), ...(x.why ? [el("p", x.why, "dim")] : [])),
     el("div", null, "claims", el("h3", "What it could claim"), ...(x.claims.length ? x.claims.map(claim) : [el("p", "Nothing yet.", "dim")]))), el("div", null, "half",
     ...(x.gaps.length ? [el("div", null, "", el("h3", "What is still missing, most important first"), el("ol", null, "", ...x.gaps.slice(0, 3).map(gap)), ...(x.gaps.length > 3 ? [fold("More open questions", x.gaps.length - 3, Object.assign(el("ol", null, "", ...x.gaps.slice(3).map(gap)), {start: 4}))] : []))] : []),
     ...(x.others.length ? [fold("Other possible explanations", x.others.length, ...x.others.map(md))] : []), ...part("What it does not show", x.limits),
-    ...(x.charts.length ? [el("div", null, "", el("h3", "Charts the paper needs"), el("ul", null, "", ...x.charts.map(c => el("li", null, "", el("span", c.shows), ...(c.chart ? [chart(c.chart)] : [el("small", " (not there yet)")])))))] : [])));
+    ...(x.charts.length ? [el("div", null, "", el("h3", "Charts the paper needs"), el("ul", null, "", ...x.charts.map(c => el("li", null, "", ...updateLine(c), el("span", c.shows), ...(c.chart ? [chart(c.chart)] : [el("small", " (not there yet)")])))))] : [])));
 }
 let allLines = false; const openRows = new Set();
 // what this entry brought, in one line: for work that was set aside what stopped it, else what came out
@@ -781,13 +807,13 @@ function logBook(xs) {
   put("logline", `${count(xs.length, "entry", "entries")} · last: ${name(xs[0])} · ${low(xs[0].state)}${xs[0].at ? ", " + timeOf(xs[0]) : ""}`);
   const line = x => { const test = x.kind === "Test", good = !x.first && ["Passed", "Finished"].includes(x.state), rows = [["Why", test ? "" : x.asks], ["What was done", x.did], ["What came out", x.result], ["In numbers", x.number], ["What it means", x.means === x.result ? "" : x.means], ["What follows", x.next]].filter(r => r[1]);
     const key = `${study} ${x.id} ${x.at} ${x.attempt || ""}`, d = el("details"); d.open = openRows.has(key); d.ontoggle = () => d.open ? openRows.add(key) : openRows.delete(key);
-    d.append(el("summary", null, "", el("span", timeOf(x), "when"), el("b", name(x)), el("span", x.state, "pill " + (good ? "good" : "mid")), el("span", brought(x), "one")), el("div", null, "inside", ...(x.first || x.corrects || x.open ? [el("p", null, "row", ...(x.first ? [el("span", x.first, "pill mid")] : []), ...(x.corrects ? [el("span", "Corrects an earlier entry", "pill plain")] : []), ...(x.open ? [el("span", "Being put into words", "pill plain")] : []))] : []), ...(test ? [el("p", x.id, "asked")] : []), el("dl", null, "", ...rows.flatMap(([a, b]) => [el("dt", a), el("dd", b)])), ...(x.drawn ? [chart(x.drawn)] : []))); return d; };
+    d.append(el("summary", null, "", ...updateLine(x), el("span", timeOf(x), "when"), el("b", name(x)), el("span", x.state, "pill " + (good ? "good" : "mid")), el("span", brought(x), "one")), el("div", null, "inside", ...(x.first || x.corrects || x.open ? [el("p", null, "row", ...(x.first ? [el("span", x.first, "pill mid")] : []), ...(x.corrects ? [el("span", "Corrects an earlier entry", "pill plain")] : []), ...(x.open ? [el("span", "Being put into words", "pill plain")] : []))] : []), ...(test ? [el("p", x.id, "asked")] : []), el("dl", null, "", ...rows.flatMap(([a, b]) => [el("dt", a), el("dd", b)])), ...(x.drawn ? [chart(x.drawn)] : []))); return d; };
   const more = el("button", allLines ? "Show only the newest 5" : `Show all ${xs.length}`, "quiet"); more.onclick = () => { allLines = !allLines; logBook(xs); };
   $("logbody").replaceChildren(el("p", "Trio writes it by itself and never changes an entry. A correction is a new one.", "dim"), ...(allLines && xs.length > 5 ? [more.cloneNode(true)] : []), ...(allLines ? xs : xs.slice(0, 5)).map(line), ...(xs.length > 5 ? [more] : [])); if (allLines && xs.length > 5) $("logbody").children[1].onclick = more.onclick;
 }
 
 // where the faults and remarks stand: a thin line and the numbers in words. Each number opens the list there
-const GROUPS = {person:"for you", doing: "being fixed", pending: "waiting for a check", open: "open", fixed: "fixed", closed: "closed"}, KINDS = {must: "Must be fixed", known: "Known faults", small: "Small remarks"};
+const GROUPS = {person:"for you", doing: "being fixed", redo: "to do again", pending: "waiting for a check", open: "open", fixed: "fixed", closed: "closed"}, KINDS = {must: "Must be fixed", known: "Known faults", small: "Small remarks"};
 function stand(b, pick, name) {
   const some = Object.keys(KINDS).filter(k => Object.values(b.counts[k]).some(Boolean) && (!name || k !== "must" || b.counts.must.doing + b.counts.must.open));
   return el("div", null, "stand", ...some.map(k => { const has = Object.keys(GROUPS).filter(g => b.counts[k][g]), strip = el("span", null, "strip", ...has.map(g => { const i = el("i", "", "g-" + g); i.style.flexGrow = b.counts[k][g]; return i; })); strip.setAttribute("aria-hidden", "true");
@@ -807,11 +833,18 @@ const FAULT = {open: "", next: "Fix in the next round", left: "Left as it is", f
 // a fault without a plain sentence: the first sentence of it, without the places in the code
 const firstOf = t => { const s = t.split("\n\n")[0].replace(/^[\w/.]+\.\w+[\w:,\-–\s]*?\d\S*\s+(and\s+\S+\s+)?/, "").split(/(?<=[.!?])\s/)[0]; return s[0].toUpperCase() + (s.length > 180 ? s.slice(1, 178).trimEnd() + "…" : s.slice(1)); };
 // a clean-up that runs: how far it is, and one state for each fault. Only what Trio really knows
-const STATES = {person:["For you", "open"], decided:["Answer saved", "open"], pending: ["Waiting for a check", "pending"], fixing: ["Being fixed", "doing"], repaired: ["Repaired, not checked yet", "part"], checking: ["Being checked", "part"], waiting: ["Waiting", "wait"], fixed: ["Fixed", "fixed"], gone: ["No longer matters", "closed"], left: ["Couldn't be fixed", "open"]};
+const STATES = {person:["For you", "open"], decided:["Answer saved", "open"], redo:["To do again", "open"], pending: ["Waiting for a check", "pending"], fixing: ["Being fixed", "doing"], repaired: ["Repaired, not checked yet", "part"], checking: ["Being checked", "part"], waiting: ["Waiting", "wait"], fixed: ["Fixed", "fixed"], gone: ["No longer matters", "closed"], left: ["Couldn't be fixed", "open"]};
 const at24 = t => new Date(t * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}), endOf = e => { if (!e) return "No end time yet, because none of the earlier clean-ups can be compared."; const [a, b] = e.map(t => at24(Math.round(t / 300) * 300)); return e[1] * 1000 < Date.now() + 9e4 ? "It takes longer than earlier ones. It should end soon." : a === b ? `Ends about ${a}.` : `Ends about ${a} to ${b}.`; };
 function cleaning(R) {
   const strip = el("span", null, "strip"), n = g => R.rows.filter(r => STATES[r.state][1] === g).length; strip.setAttribute("role", "progressbar"); strip.setAttribute("aria-valuemin", 0); strip.setAttribute("aria-valuemax", R.of); strip.setAttribute("aria-valuenow", R.done); strip.setAttribute("aria-label", "Clean-up"); for (const g of ["fixed", "closed", "open", "pending", "part", "doing"]) if (n(g)) { const i = el("i", "", "g-" + g); i.style.width = 100 * n(g) / R.of + "%"; strip.append(i); }
-  const key = el("p", null, "key", ...["fixed", "gone", "person", "decided", "left", "pending", "checking", "repaired", "fixing", "waiting"].map(s => [s, R.rows.filter(r => r.state === s).length]).filter(x => x[1]).map(([s, c]) => el("span", s === "decided" ? count(c, "answer saved", "answers saved") : `${c} ${STATES[s][0][0].toLowerCase() + STATES[s][0].slice(1)}`, "k-" + STATES[s][1])));
+  const key = el("p", null, "key");
+  for (const s of ["fixed", "gone", "person", "decided", "left", "redo", "pending", "checking", "repaired", "fixing", "waiting"]) {
+    const c = s === "person" ? R.person : R.rows.filter(r => r.state === s).length;
+    if (!c) continue;
+    const label = s === "person" ? c + " for you in this study" : s === "decided" ? count(c, "answer saved", "answers saved") :
+      c + " " + STATES[s][0][0].toLowerCase() + STATES[s][0].slice(1);
+    key.append(el("span", label, "k-" + STATES[s][1]));
+  }
   return el("div", null, "cleannow run", el("p", null, "", el("b", `${R.done} of ${R.of} done`), (R.mode === "alone" ? " · GPT works alone" : R.mode === "check" ? " · Checking GPT’s work" : ` · Clean-up round ${R.pass} of at most ${R.most}`) + (R.small ? " · With the small remarks" : "")), strip, key, el("p", `${R.says}${/[.!?]$/.test(R.says) ? "" : ", since " + at24(R.since) + "."}` + (R.waits || R.mode ? "" : " " + endOf(R.end))));
 }
 function known(d) {
@@ -827,15 +860,15 @@ function known(d) {
   const line = f => {
     const says = el("div", null, "says", el("p", f.plain || f.text || firstOf(f.full))), more = el("details", null, "more"), who = f.by.map(b => NAMES[b] || b).join(" and "); more.dataset.of = f.id; more.open = was.has(f.id);
     const at1 = B.rows[f.id] || {group: "open", kind: "known", says: "", how: "", t: 0};
-    says.append(...(at1.says ? [el("p", at1.says + (at1.t && at1.group === "fixed" ? `, ${dated(at1.t)}.` : /[.!?]$/.test(at1.says) ? "" : "."), at1.group === "doing" ? "at now" : at1.group === "fixed" ? "at good" : "at dim")] : []), ...(at1.how ? [el("small", at1.how)] : []), ...(f.ask ? [el("small", f.ask + " Answer above.")] : []),
+    says.append(...(at1.says ? [el("p", at1.says + (at1.t && at1.group === "fixed" ? `, ${dated(at1.t)}.` : /[.!?]$/.test(at1.says) ? "" : "."), at1.group === "doing" ? "at now" : at1.group === "fixed" ? "at good" : "at dim")] : []), ...(at1.how ? [el("small", at1.how)] : []), ...(f.ask ? [el("small", f.ask + (d.cleaning?.ended ? "" : " Answer above."))] : []),
       ...(f.decision ? [el("p", f.decision.ask), el("p", "Your answer · " + f.decision.answer), el("small", dated(f.decision.answered))] : []), ...(f.aside && !f.weight && !["fixed", "gone"].includes(f.state) ? [el("small", `From round ${f.round}, which was set aside. ` + (f.note ? `Its work was ${f.note}, so this may not matter any more.` : "Nobody has checked if it still holds."))] : []));
     more.append(el("summary", "Where, when it would matter, and who found it"), el("p", "Where: " + (f.place || "not given")), el("p", "When it would matter: " + (f.when || "The auditor did not say.")), el("p", f.pass ? `Found by ${who} in a clean-up after round ${f.round}.` : `Found by ${who} in round ${f.round}.`), ...(f.full || f.plain && f.text ? [el("p", "In the auditor's words: " + (f.full || f.text))] : [])); says.append(more);
     const tick = el("input"); tick.type = "checkbox"; tick.checked = picked.has(f.id); tick.dataset.fault = "t" + f.id; tick.setAttribute("aria-label", "Choose: " + (f.plain || f.text || f.full).slice(0, 120)); tick.onchange = () => { tick.checked ? picked.add(f.id) : picked.delete(f.id); count1(); }; if (d.cleaning?.ended || f.state !== "open" || at1.group !== "open" || at1.kind === "must") tick.style.visibility = "hidden";
     return el("div", null, "fault", tick, says, el("div", null, "row", ...(d.cleaning?.ended || at1.kind === "must" || at1.group === "doing" && f.state !== "next" ? [] : f.state === "open" ? [go1("Fix it in the next round", [f.id], "next", "f"), go1("Leave it", [f.id], "left", "l")] : f.state === "fixed" ? [] : [go1("Undo", [f.id], "open", "u")])));
   };
   // the list: one closed group for each state, one line for each fault, and all about one only when it is opened
-  const place = f => { if (f.ask) return "person";  const r = B.run && B.run.rows.find(x => x.id === f.id), s = r && r.state; if (s && s !== "decided") return s === "pending" ? "pending" : s === "waiting" ? "waiting" : s === "fixed" ? "fixed" : s === "gone" ? "gone" : s === "left" ? "left" : "doing"; const g = (B.rows[f.id] || {}).group || "open"; return g !== "closed" ? g : f.state === "left" ? "left" : "gone"; };
-  const HEADS = {person:"For you", pending: "Waiting for a check", doing: "Being fixed now", waiting: "Waiting", open: B.run ? "Not in this clean-up" : "Open", fixed: "Fixed", gone: "No longer matters", left: "Left, and why"};
+  const place = f => { if (f.ask && !d.cleaning?.ended) return "person"; const r = B.run && B.run.rows.find(x => x.id === f.id), s = r && r.state; if (s && s !== "decided") return ["pending", "redo", "waiting", "fixed", "gone", "left"].includes(s) ? s : "doing"; const g = (B.rows[f.id] || {}).group || "open"; return g !== "closed" ? g : f.state === "left" ? "left" : "gone"; };
+  const HEADS = {person:"For you", redo:"To do again", pending: "Waiting for a check", doing: "Being fixed now", waiting: "Waiting", open: B.run ? "Not in this clean-up" : "Open", fixed: "Fixed", gone: "No longer matters", left: "Left, and why"};
   const full = f => { const l = line(f), s = l.querySelector(".says"); s.firstChild.remove(); if (B.run && B.run.rows.some(x => x.id === f.id)) s.querySelector(".at")?.remove(); const m = s.querySelector("details.more"); m.replaceWith(...[...m.children].slice(1)); return l; };
   const row = f => {
     const x = el("details", null, "one"), text = f.plain || f.text || firstOf(f.full), r = B.run && B.run.rows.find(x => x.id === f.id), k = (B.rows[f.id] || {}).kind; x.dataset.of = "row " + f.id; x.append(el("summary", null, "", el("span", cut(summaryText(text), 150)), ...(k === "must" ? [el("i", "Must be fixed", "pill bad")] : k === "small" ? [el("i", "Small remark", "pill")] : [])));
@@ -849,15 +882,16 @@ function known(d) {
     const alone = cl.paused && cl.alone, on = el("input"); on.type = "checkbox"; on.checked = cl.alone; on.disabled = cl.busy || !cl.paused && !cl.alone; on.dataset.fault = "alone";
     on.onchange = async () => { if (!await act({do: "alone", on: on.checked})) on.checked = cl.alone; dataOf = ""; show(); };
     clean.append(el("label", null, "row", on, "Allow GPT to prepare repairs while paused"), el("small", cl.paused ? `GPT needs at least ${cl.least}% of its week left to repair alone. This permission stays on. GPT can use its plan right away. No graphics card test starts. Only repairs another AI passes go into the study.` : "Pause this study to let GPT work alone."));
-    if (cl.waiting) {
-      const check = el("button", "Have another AI check repairs"); check.disabled = cl.busy || !!cl.no_small; check.dataset.fault = "check";
+    const prepared = cl.waiting || cl.redo;
+    if (prepared) {
+      const check = el("button", cl.redo ? "Retry and check repairs" : "Have another AI check repairs"); check.disabled = cl.busy || !!cl.no_small; check.dataset.fault = "check";
       check.onclick = async () => { if (await act({do: "check-repairs"})) { dataOf = ""; show(); } };
-      clean.append(el("div", null, "row", check, el("small", cl.busy ? "Wait for this study to finish its current work." : cl.no_small || "Checks all waiting repairs, including small remarks. Uses AI plans or enabled credit. No graphics card test. Only checked repairs are kept.")));
+      clean.append(el("div", null, "row", check, el("small", cl.busy ? "Wait for this study to finish its current work." : cl.no_small || "GPT can retry a repair that failed. Another AI checks repairs, including small remarks. Uses AI plans or enabled credit. No graphics card test. Only checked repairs are kept.")));
     }
-    const b = el("button", cl.on ? "The clean-up is running" : "Have AIs repair faults", "main"); const hint = el("small"), can = () => { const no = also.checked ? cl.no_small : cl.no; b.disabled = cl.busy || !!no || !!cl.waiting && !(also.checked ? cl.cost_small : cl.cost).n; hint.textContent = !b.disabled ? "" : cl.busy ? "Wait for the current work to finish." : no || "The repairs need a check first."; }; also.onchange = can; can(); b.dataset.fault = "clean";
+    const b = el("button", cl.on ? "The clean-up is running" : "Have AIs repair faults", "main"); const hint = el("small"), can = () => { const no = also.checked ? cl.no_small : cl.no; b.disabled = cl.busy || !!no || !!prepared && !(also.checked ? cl.cost_small : cl.cost).n; hint.textContent = !b.disabled ? "" : cl.busy ? "Wait for the current work to finish." : no || (cl.redo ? "Retry and check the repairs first." : "The repairs need a check first."); }; also.onchange = can; can(); b.dataset.fault = "clean";
     b.onclick = async () => {
-      const c = also.checked ? cl.cost_small : cl.cost, title = alone || cl.waiting ? "Have AIs repair faults?" : also.checked ? `Clean up ${count(c.n, "fault or remark", "faults and remarks")}?` : `Clean up ${count(c.n, "known fault")}?`;
-      const steps = alone || cl.waiting ? [...(cl.waiting ? ["When two AIs can work, the waiting faults are checked first."] : []), ...(alone ? ["GPT can prepare repairs alone. Each waits for another AI to check it."] : [])] : [
+      const c = also.checked ? cl.cost_small : cl.cost, title = alone || prepared ? "Have AIs repair faults?" : also.checked ? `Clean up ${count(c.n, "fault or remark", "faults and remarks")}?` : `Clean up ${count(c.n, "known fault")}?`;
+      const steps = alone || prepared ? [...(prepared ? ["GPT can retry repairs that failed. Another AI checks the work."] : []), ...(alone ? ["GPT can prepare repairs alone. Each waits for another AI to check it."] : [])] : [
         "Two AIs sort them: what no longer matters is closed with a reason, and you can open it again. The rest is repaired and checked. The question, the design and finished results stay as they are.",
         `Up to ${count(c.passes, "clean-up round")}` + (c.time ? `, ${c.time}. ` : ". There is no time yet, because nothing like it has run. ") + c.takes];
       if (await ask(title, [...(also.checked ? ["The known faults come first, then the small remarks."] : []), ...steps, "Uses AI plans or enabled credit. No graphics card test starts. Only checked repairs go into the study."], "Clean up", "Not now", true)) { await act({do: "clean", small: also.checked}); dataOf = ""; show(); }
@@ -866,7 +900,7 @@ function known(d) {
     for (const x of clean.querySelectorAll("details")) { x.dataset.of ||= "last-clean"; x.open = was.has(x.dataset.of); }
   }
   $("knownbar").hidden = false; $("knownwhat").hidden = !!R || !listed; const shut = el("button", listed ? "Close" : "Show the faults"), n = xs.length + tiny.length; shut.dataset.fault = "list"; shut.setAttribute("aria-expanded", String(listed)); shut.onclick = () => { setList(!listed); toGroup = ""; show(); };
-  const list = listed ? [...["person", "doing", "pending", "waiting", "open", "fixed", "gone", "left"].flatMap(groupOf), all] : []; toGroup = "";
+  const list = listed ? [...["person", "doing", "redo", "pending", "waiting", "open", "fixed", "gone", "left"].flatMap(groupOf), all] : []; toGroup = "";
   $("knownlist").replaceChildren(...(R ? [cleaning(R)] : [...(now2 ? [now2] : []), clean]), el("div", null, "row listbar" + (listed ? " on" : ""), shut, el("small", listed ? "" : count(n, "fault or remark", "faults and remarks") + " in all")), ...list);
   count1();
   if (at) { const x = $("knownlist").querySelector(`[data-fault="${at}"]`) || $("knownlist").querySelector(`[data-fault$="${at.slice(1)}"]`); if (x) x.focus({preventScroll: true}); }
@@ -915,7 +949,7 @@ function map(d) {
   if (!changed("map", [d.question, d.claims, d.loose])) return; const box = $("t-Map"), sides = [el("div", null, "side"), el("div", null, "side")];
   const q = el("div", null, "q", el("small", "The question"), el("p", summaryText(d.question) || "The brief has no question yet."));
   if (!d.claims.length) return box.replaceChildren(q, el("p", d.loose ? "The list has text that could not be read as separate claims. You can read it under Details." : "No claims yet. They appear here when a round that established something has passed its audit.", "empty"));
-  d.claims.forEach((c, i) => { const [text, cls] = STATUS[c.status], k = el("details", null, "claim " + c.status), o = el("div", null, "open"); k.append(el("summary", null, "", el("div", null, "row", el("span", text, "pill " + cls)), el("h3", cut(summaryText(c.title), 150))), o);
+  d.claims.forEach((c, i) => { const [text, cls] = STATUS[c.status], k = el("details", null, "claim " + c.status), o = el("div", null, "open"); k.append(el("summary", null, "", ...updateLine(c), el("div", null, "row", el("span", text, "pill " + cls)), el("h3", cut(summaryText(c.title), 150))), o);
     k.style.order = i; k.name = "map-claim"; if (summaryText(c.title).length > 150) o.append(md(c.title));
     for (const [h, t] of [["In detail", c.text], ["How sure they are", c.confidence], ["Evidence", c.evidence], ["What would overturn it", c.overturn]]) if (t) o.append(fold(h, 0, md(t))); k.ontoggle = wires; sides[i % 2].append(k); });
   const lines = svg("svg", {"aria-hidden": "true"}), m = el("div"); m.id = "map"; m.append(lines, sides[0], q, sides[1]);
@@ -1029,6 +1063,7 @@ function jobs(xs) {
     if (j.correction) born(b);
     b.onclick = () => { if (confirm(`${j.name}\nStart this test when your PC is ready?\n\nIt runs in the protected area described here. ${j.card.cpu || "It can use the graphics card."}`)) act({do: "approve", id: j.id, request: j.request}); };
     return approval(j, b, no, box); }));
+  xs.forEach((j, i) => $("jobs").children[i].id = "test-" + j.id);
 }
 function undecline(id, name) { const b = el("button", "Undo"); b.setAttribute("aria-label", "Undo declining " + name); b.onclick = async () => { if (await act({do: "undecline", id})) hear("You took back your decision."); }; return el("div", null, "row", b, el("small", "Possible until the next round starts. Then the AIs are told.")); }
 // One test that has ended: in plain words if the AIs put it so and another one checked that, and everything else folded.
@@ -1041,7 +1076,12 @@ function outcome(r) {
   const w = r.ok && r.words, long = r.seconds == null ? "" : r.seconds < 90 ? r.seconds + " s" : Math.round(r.seconds / 60) + " min", n = r.count, inner = [];
   const state = el("span", r.label, "pill " + (!r.ok || r.label === "Stopped by an error" ? "bad" : r.label === "Finished" && !r.first && !r.small ? "good" : "calm"));
   const facts = [long && ["Took", long], n && n.done && [n.unit[0].toUpperCase() + n.unit.slice(1), num(n.done)], n && n.done && ["Unusable", num(n.bad)]].filter(Boolean);
-  const c = el("section", null, "sum res", el("div", null, "row", el("h2", w && r.name === "This test" ? w.question : r.name), state, ...kind(r)));
+  const c = el("section", null, "sum res", ...updateLine(r), el("div", null, "row", el("h2", w && r.name === "This test" ? w.question : r.name), state, ...kind(r)));
+  c.id = "test-" + r.id;
+  if (r.recount) {
+    const note = el("p", r.recount, "says"); note.id = "recount-" + r.id;
+    c.append(el("b", "New count"), note, el("b", "Original result"));
+  }
   if (r.answer) c.append(el("p", r.answer, "answer"));
   if (r.explanation) c.append(el("p", r.explanation));
   if (w) {
@@ -1056,22 +1096,18 @@ function outcome(r) {
   if (r.tail) inner.push(el("h4", "The end of its output"), el("pre", r.tail));
   const d = el("details", null, "more"); d.append(el("summary", "Charts, full results and saved files"), ...inner.filter(Boolean), el("h4", `Files (${r.files.length})`), el("pre", r.files.join("\n"))); c.append(d);
   if (r.ok && r.id && r.label !== "Files not verified") {
-    const save = el("button", "Save a clean copy of this result");
-    save.onclick = async () => {
-      save.disabled = true;
-      try { reviewCopy(await api("/result-copy?id=" + encodeURIComponent(r.id))); }
-      catch (e) { problem(e.message); } finally { save.disabled = false; }
-    };
-    c.append(save);
+    c.append(copyButton("Save a clean copy of this result", "/result-copy?id=" + encodeURIComponent(r.id)));
   }
   return c;
 }
 function results({results: xs, declined, running, replaced = []}) {
   if (!changed("results", [xs, declined, running, replaced, $("jobs").childElementCount])) return;
   const more = [...running.map(name => el("section", null, "sum", el("div", null, "row", el("h2", name), el("span", "Its results come in before the next round", "dim")))), ...declined.map(x => el("section", null, "sum", el("div", null, "row", el("h2", x.name && x.name !== "This test" ? x.name : x.id), ...kind(x), el("span", "– Not run, you declined it", "pill mid")), el("p", x.reason ? "Your reason: " + x.reason : "You gave no reason."), ...(x.undo ? [undecline(x.id, x.name === "This test" ? x.id : x.name)] : [])))];
+  declined.forEach((x, i) => more[running.length + i].id = "test-" + x.id);
   for (const x of replaced) {
     const name = x.new === "This test" ? "the test" : `“${x.new}”`;
-    more.push(el("p", `Round ${x.id.split("-")[0].slice(1)} · ${x.name} — Replaced by ${name} from round ${x.by.split("-")[0].slice(1)}`, "dim"));
+    const line = el("div", null, "dim", ...updateLine(x), `Round ${x.id.split("-")[0].slice(1)} · ${x.name} — Replaced by ${name} from round ${x.by.split("-")[0].slice(1)}`);
+    line.id = "test-" + x.id; more.push(line);
   }
   if (!xs.length && !more.length) return $("results").replaceChildren(el("p", ($("jobs").childElementCount ? "No experiment has run yet." : "No experiments yet.") + " Results and charts appear here, drawn only from files that an experiment wrote.", "empty"));
   $("results").replaceChildren(...more.slice(0, running.length), ...lastFive("results", xs.map(outcome), "results", () => same.results = ""), ...more.slice(running.length));
@@ -1178,14 +1214,23 @@ function copyArticle(data, hide) {
   const words = hide.split(",").map(x => x.trim()).filter(Boolean).sort((a,b) => b.length-a.length);
   const remove = words.length && new RegExp(words.map(x => x.replace(/[.*+?^\x24{}()|[\]\\]/g, "\\$&")).join("|"), "gi");
   const d = remove ? JSON.parse(JSON.stringify(data, (_, v) => typeof v === "string" ? v.replace(remove, "[removed]") : v)) : data;
-  const box = el("article", null, "", el("h2", d.question || "Test result"), el("b", data.status),
+  const box = el("article", null, "", el("h2", d.question || (d.tests ? "Study result" : "Test result")), el("b", d.status),
     el("p", d.answer || "No short answer was recorded."));
-  if (d.read) box.append(el("p", "Read by AIs. Trio records no human check of the replies."));
-  if (d.count?.done) box.append(el("p", d.count.done + " " + d.count.unit + " · Unusable " + d.count.bad));
-  for (const b of d.bars) box.append(el("p", b.label + " · " + b.count + " of " + b.of));
-  for (const c of d.charts) box.append(chart(c));
+  if (d.tests) box.append(el("h3", "How it was tested"));
+  if (d.tests && !d.tests.length) box.append(el("p", "No finished test with verified numbers is available."));
+  for (const t of d.tests || [d]) {
+    if (d.tests) {
+      box.append(el("h4", t.kind + " · " + t.question), el("p", t.method || "No short description was recorded."),
+        el("b", t.status), el("p", t.answer || "No short answer was recorded."));
+      for (const line of t.limits) box.append(el("p", line));
+    }
+    if (t.read) box.append(el("p", "Read by AIs. Trio records no human check of the replies."));
+    if (t.count?.done) box.append(el("p", t.count.done + " " + t.count.unit + " · Unusable " + t.count.bad));
+    for (const b of t.bars) box.append(el("p", b.label + " · " + b.count + " of " + b.of));
+    for (const c of t.charts) box.append(chart(c));
+  }
   box.append(el("h3", "Limits"), ...d.limits.map(t => el("p", t)));
-  if (!d.limits.length) box.append(el("p", "No limits were recorded. This result covers only the test shown here."));
+  if (!d.limits.length) box.append(el("p", "No further limits are listed. The result covers only what was tested."));
   return box;
 }
 function reviewCopy(data) {
@@ -1209,7 +1254,7 @@ function reviewCopy(data) {
     if (!checked.checked) return;
     const head = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<title>Test result</title><style>body{--s1:#2153ae;--s2:#a03962;--s3:#007659;--ink:#17202d;--card:white;color:var(--ink);font:17px/1.5 system-ui;max-width:760px;margin:auto;padding:20px;overflow-wrap:anywhere}
+<title>Result</title><style>body{--s1:#2153ae;--s2:#a03962;--s3:#007659;--ink:#17202d;--card:white;color:var(--ink);font:17px/1.5 system-ui;max-width:760px;margin:auto;padding:20px;overflow-wrap:anywhere}
 .grid{stroke:#ddd}.d{font-size:12px}.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}table{width:100%;text-align:left}td,th{border-bottom:1px solid #ddd}details{overflow:auto}summary{cursor:pointer}</style><body>`;
     const a = el("a"), url = URL.createObjectURL(new Blob([head, preview.firstChild.outerHTML, "</body></html>"], {type: "text/html"}));
     a.download = "result.html"; a.href = url; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30000); d.close();
@@ -1710,7 +1755,7 @@ function nightRows(d) {
   const picked = new Map([...$("nightpaused").querySelectorAll("input:checked")].map(i => [i.value, i.dataset.pause]));
   $("nightpaused").replaceChildren(...(paused.length ? [el("h3", "Paused studies"), el("small", "Choose which studies take part this time. They join this plan only. They pause again when it ends.")] : []), ...paused.map(s => {
     const c = el("input"); c.type = "checkbox"; c.value = s.id; c.dataset.pause = s.pause_id; c.checked = !!s.pause_id && picked.get(s.id) === s.pause_id;
-    return el("div", null, "row", el("label", null, "", c, s.name, ...autoNote(s)), s.turn ? el("small", "Working now. Later rounds are paused.") : "");
+    return el("div", null, "row", el("label", null, "", c, s.name, ...autoNote(s)), el("small", s.pause_label || "Paused"), s.turn ? el("small", "Working now. Later rounds are paused.") : "");
   }));
   $("nightlist").replaceChildren(...order.map((id, n) => { const s = ok.find(s => s.id === id), c = el("input"); c.type = "checkbox"; c.value = id; c.checked = !off.has(id); return el("div", null, "row", el("label", null, "", c, s.name, ...autoNote(s))); }));
   const check = () => { const picked = !!document.querySelector("#nightlist input:checked, #nightpaused input:checked"); $("nightform").querySelector("button.main").disabled = !picked; $("nightwhy").hidden = picked; };
@@ -1726,7 +1771,7 @@ $("nightclean").onchange = $("nightsmall").onchange = $("nightone").onchange = (
 function tidied(r) {
   if (r.none) return [el("p", r.none, "dim")];
   const list = (head, xs) => xs.length ? [el("h4", head), el("ul", null, "", ...xs)] : [], two = (a, b) => { const s = el("small", b); s.style.display = "block"; return el("li", null, "", firstOf(a), ...(b ? [s] : [])); };
-  const more = el("details", null, "more"); more.dataset.of = "tidied"; more.append(el("summary", "What happened to each fault"), ...list("Fixed", r.fixed.map(t => el("li", firstOf(t)))), ...list("No longer matters", r.gone.map(x => two(x.text, x.why))), ...list("For you to decide", r.person.map(x => two(x.text, x.ask))), ...list("New on the list", r.added.map(t => el("li", firstOf(t)))), ...r.back.map(t => el("p", t, "dim")), el("p", [r.passes === 1 ? "One pass." : `${r.passes} passes.`, r.why].filter(Boolean).join(" "), "dim"));
+  const more = el("details", null, "more"); more.dataset.of = "tidied"; more.append(el("summary", "What happened to each fault"), ...list("Fixed", r.fixed.map(t => el("li", firstOf(t)))), ...list("No longer matters", r.gone.map(x => two(x.text, x.why))), ...list("Still for you to decide in this study", r.person.map(x => two(x.text, x.ask))), ...list("New on the list", r.added.map(t => el("li", firstOf(t)))), ...r.back.map(t => el("p", t, "dim")), el("p", [r.passes === 1 ? "One pass." : `${r.passes} passes.`, r.why].filter(Boolean).join(" "), "dim"));
   const no = r.left || [], left = el("details", null, "more", el("summary", `Left, and why (${no.length})`), el("ul", null, "", ...no.map(x => two(x.text, x.why)))); left.dataset.of = "left";
   return [el("p", null, "", el("b", r.says)), ...(no.length ? [left] : []), ...r.changes.map(t => el("p", "⚠ A result changes: " + t, "bad")), ...(r.same ? [el("p", `${count(r.same, "experiment")} counted again: no result changes.`, "dim")] : []), more];
 }

@@ -110,7 +110,7 @@ const trioTables = (() => {
         }
         const [title, tone] = state(r);
         const detail = r.beside ? [r.detail, r.beside].filter(Boolean).join(" · ") :
-          r.detail || (r.paused ? "New rounds are paused." : "No next step is recorded.");
+          r.detail || "No next step is recorded.";
         const question = note(r.question); question.className = "studyQuestion"; question.title = r.question;
         const answer = r.answer !== "none" && node("strong", capital(r.answer) + (/[.!?]$/.test(r.answer) ? " " : ". "));
         const sentence = node("span", capital(r.sentence));
@@ -122,7 +122,8 @@ const trioTables = (() => {
           questions(local, (r.local_questions || []).map(q => ({...q, id:r.id, name:r.name})), send);
         }
         return [
-          [node("b", r.name), r.main && mark("main", "priority"), question,
+          [node("b", r.name), r.main && mark("main", "priority"),
+           r.paused && mark(r.pause_label || "Paused", "idle"), question,
            r.auto_tests && !r.ended && note("Automatic tests can run without asking you.")],
           [answer, sentence, /^can't tell\b/i.test(r.answer) && note("The evidence leaves the question open."),
            sources[r.basis] && note(sources[r.basis]), r.check && note(r.check)],

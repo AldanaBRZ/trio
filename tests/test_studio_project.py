@@ -95,7 +95,7 @@ class Projects(unittest.TestCase):
         self.assertEqual(len(self.sent), 4)
         with self.assertRaises(ValueError):
             self.s.do(self.msg | dict(text="Different"))
-        with self.assertRaisesRegex(ValueError, "later version"):
+        with self.assertRaisesRegex(ValueError, "project plans is switched off during testing"):
             self.start(m)
         self.assertFalse(self.s.kept.exists())
         self.assertFalse(list(self.s.root.glob("*/loop-*")))
@@ -885,8 +885,9 @@ assert.equal(box.firstElementChild.textContent,"Exact directions");
 assert.equal(box.open,false);assert.equal(box.querySelectorAll("li").length,2);
 assert.ok(find(film.short));assert.ok(!box.contains(find(film.short)));
 assert.ok(box.contains(find(film.change)));
-assert.ok(log.all().some(x=>x.textContent.includes("Film: 42 s")));
-assert.ok(log.all().some(x=>x.textContent.includes("Working time: up to 30 min per film")));
+assert.equal(log.all().filter(x=>x.textContent.includes("Film: 42 s · Up to 30 min of work")).length,2);
+assert.ok(log.all().some(x=>x.textContent.includes("up to 60 min") && x.textContent.includes("may go over")));
+assert.ok(find("Start").disabled);
 delete film.short;await load();
 assert.ok(log.querySelector("details").contains(find(film.change)));
 assert.ok(find("Start"));
@@ -925,7 +926,7 @@ assert.ok(!debate.all().some(x=>x.textContent.includes(plan.headline)));
 assert.ok(find("0–4s A pause. Keep still.\n4-6s The title.\n6–10s Fade."));
 const text=card.all().map(x=>x.textContent).join(" ");
 assert.match(text,/for the first time from its shot list/);
-assert.match(text,/A step in progress may go slightly over/);assert.match(text,/Waits while Research works/);
+assert.match(text,/Waiting counts\. A step in progress may go over/);assert.match(text,/Waits while Research works/);
 assert.doesNotMatch(text,/Old versions stay/);
 assert.ok($("sendCost").textContent.includes("Stops at the share you keep"));
 """)

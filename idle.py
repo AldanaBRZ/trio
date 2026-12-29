@@ -102,6 +102,7 @@ def preview(T, s, limits, digest):
     if not ready_again(T, s, data, done.get(path)):
         return {}
     pending = T.later.waiting(s, data)
+    retry = pending and "retry" in data["pending"][pending[0]["id"]]
     last = (data["runs"] or [{}])[-1]
     resume = last.get("mode") == "alone" and last.get("why") in ("stop", "cut", "")
     prepare = alone and T.later.todo(s, data, small)
@@ -116,6 +117,8 @@ def preview(T, s, limits, digest):
             gpt = "gpt" in good
             others = [a for a in good if a != "gpt"]
             if pending and others and (gpt or len(others) > 1) and not (prepare and resume):
+                if retry:
+                    return "GPT tries the repair again" if gpt else ""
                 return f"{T.NAMES[others[0]]} checks GPT’s repairs"
             if prepare and gpt:
                 return "GPT prepares repairs for another AI to check"
@@ -126,6 +129,8 @@ def preview(T, s, limits, digest):
         # A new plan may not have readings yet. Never guess which AI will have most left.
         if not rows:
             if pending and len(on) >= 2:
+                if retry:
+                    return "GPT tries the repair again" if "gpt" in on else ""
                 return "another AI checks GPT’s repairs"
             if prepare and "gpt" in on:
                 return "GPT prepares repairs for another AI to check"

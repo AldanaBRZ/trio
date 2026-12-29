@@ -68,7 +68,7 @@ class Pages(unittest.TestCase):
     def home(self):
         studio = mock.Mock()
         studio.front.return_value = dict(needs=[], latest=[], tools=[dict(name="FFmpeg", ready=False, help="Check the folder.")])
-        with mock.patch.object(self.h, "read_memory", return_value={"pc": 8, "card": 3, "use": "Quiet, 7% busy."}):
+        with mock.patch.object(self.h, "read_memory", return_value={"pc": 8, "pc_total": 16, "card": 3, "card_total": 6, "use": "Quiet, 7% busy."}):
             return self.h.front({"/api/studio": studio})
 
     def test_home_combines_queue_limits_and_pc(self):
@@ -76,7 +76,12 @@ class Pages(unittest.TestCase):
         trio.save_limits({"gpt": dict(tried=now, failed=False, rows=[dict(name="Week", left=48, resets=now+3600)])})
         trio.write_json(self.root / "renewed.json", {"gpt": now})
         data = self.home()
-        self.assertEqual(data["pc"]["memory"], {"pc": 8, "card": 3})
+        self.assertEqual(data["pc"]["memory"], {"pc": 8, "pc_total": 16, "card": 3, "card_total": 6})
+        js("const p=" + json.dumps(data["pc"]) + """, seen=[], row=(name,text)=>seen.push(text);
+""" + part(HOME, "const free = (n, total)", "if (local.length)") + """
+if(seen.join()!=="8.0 of 16.0 GB free,3.0 of 6.0 GB free" || free(0)!=="0.0 GB free" ||
+   free(null)!=="Could not read" || free(undefined)!=="Reading…")throw Error(seen);
+""")
         self.assertEqual(data["tables"]["queue"][0]["use"], "Quiet, 7% busy.")
         self.assertTrue(any(x.get("help") == "Check the folder." for x in data["pc"]["tools"]))
         gpt = next(x for x in data["left"] if x["ai"] == "gpt")
@@ -113,6 +118,8 @@ class Pages(unittest.TestCase):
         with mock.patch.object(trio.Study, "busy", return_value=True):
             self.assertFalse(p.look(-1)["cleanup"])
             self.assertFalse(queued())
+        trio.write_json(s.meta / "clean.json", {"new": [fault], "pending": {fault["id"]: {"retry": {}}}})
+        self.assertEqual(p.look(-1)["cleanup"]["pause"], "GPT tries the repair again")
         self.start.assert_not_called()
         self.assertIn('cleanHint("clean-" + a.name, !a.on && d.cleanup?.switch?.[a.name])', PAGE)
         self.assertIn('s.cleanup?.switch?.[a]', PAGE)
@@ -795,7 +802,7 @@ if(!sw.checked || !seen.includes("Example"))throw Error("No warning");
         self.assertNotIn("Checked by the other AIs", box)
 
     def test_test_answer_before_explanation_and_no_tick_for_early_evidence(self):
-        js(part(PAGE, "function bars(", "function results(") + part(PAGE, "function evidenceMark(", "function paperPage(") + """
+        js(part(PAGE, "function bars(", "function results(") + part(PAGE, "function updateLine(", "function paperPage(") + """
 const kind=()=>[], memoryBack=()=>[], smallNote=()=>[], chart=x=>x, el=(tag,text,cls,...kids)=>({
   text,kids,append(...xs){kids.push(...xs)},setAttribute(){}
 });
@@ -804,6 +811,18 @@ const result=outcome({name:"Main count",label:"Not finished",answer:"Three grew.
 if (result.kids[1].text !== "Three grew." || result.kids[2].text !== "One tray missing." ||
     result.kids[3].text !== "A later explanation.") throw Error("The test's own answer must come first");
 if (evidenceMark({name:"Trial",first:"First look",there:true,lost:[]}).text.includes("✓")) throw Error("early tick");
+""")
+
+    def test_later_test_link_opens_hidden_results(self):
+        js(part(PAGE, "function updateLine(", "function evidenceMark(") + """
+let tab, focused, scrolled;
+const wholeList=new Set(), study="s", same={results:"old"}, el=(tag,text,cls,...kids)=>({tag,text,kids}),
+ openTab=async t=>{tab=t;return true;}, $=id=>({focus(){focused=id},scrollIntoView(){scrolled=id}});
+if(updateLine({}).length)throw Error("No record");
+const [line]=updateLine({update:{test:"r2-new",text:"A later test."}});
+await line.kids[1].onclick({preventDefault(){}});
+if(!wholeList.has("results s") || same.results || tab!=="Experiments" || focused!=="test-r2-new" || focused!==scrolled)
+ throw Error("Did not reach the later test");
 """)
 
     def test_copy_review_before_local_download(self):
@@ -826,6 +845,17 @@ ok.checked=true;ok.onchange();save.onclick();
 const file=stored[0].text;
 if(/\\[item\\]|<script|https?:/i.test(file) || !file.includes("Read by AIs") || !file.includes("Early") ||
  !file.includes("1 of 2") || !file.includes("default-src 'none'")) throw Error(file);
+all.length=0;
+reviewCopy({question:"Does it help?",status:"Answered",answer:"Yes.",limits:["One season."],
+ tests:[{method:"Compare two groups.",status:"Finished",kind:"Main run",question:"Which [item]?",answer:"Three grew.",
+ count:{done:8,bad:1,unit:"cases"},limits:[],bars:[],charts:[]}]});
+const [hide2,ok2]=all.filter(e=>e.tag==="input");
+hide2.value="[item]";hide2.oninput();ok2.checked=true;ok2.onchange();
+all.find(e=>e.textContent==="Save on this PC").onclick();
+const copy=stored[1].text;
+for(const required of ["Yes.","How it was tested","Compare two groups.","8 cases","One season.","default-src 'none'"])
+ if(!copy.includes(required)) throw Error(required);
+if(/\\[item\\]|<script|https?:/i.test(copy) || stored.length!==2)throw Error(copy);
 """)
 
     def test_result_table_numbers_have_no_badge(self):
@@ -1412,6 +1442,7 @@ for(const k of ["run","hold","pitch","endstudy"])if(!$(k).hidden)throw Error(k);
 if($("reopen").hidden)throw Error("Next");
 if(!$("holdAction").hidden)throw Error("Not ended");
 const [line,note]=$("standing").kids;
+if(!$("standing").kids.some(x=>x.textContent==="Save study result on this PC"))throw Error("Missing download");
 if(line.textContent!==ending.text||note.tag!=="small"||!note.textContent.includes(ending.note))throw Error("Text");
 await $("reopen").onclick();if(sent.do!=="reopen")throw Error("Reopen");
 let mine;others({studies:[{id:"b",needs:[{}]}],endings:[d],work:{how:"one",main:"b"}});
@@ -1644,6 +1675,9 @@ rows[3].answer="Yes, clearly.";rows[3].sentence="some grew.";rows[3].check="Chec
 table();
 const tags=all("span").filter(x=>x.className?.startsWith("tag ")&&x.textContent!=="main").map(x=>x.textContent);
 check(tags.join()==="Nothing planned,Test running,Working now,Working now,Working now,Starts by itself,Planned,Resting","marks");
+rows[1].paused=true;rows[1].pause_label="Paused by you";rows[7].paused=true;table();
+for(const label of ["Test running","Paused by you","Paused","Resting"])
+ check(all("span").some(x=>x.textContent===label),"missing "+label);
 rows[3].beside="";rows[3].detail="Count";table();
 check(all("span").some(x=>x.textContent==="Waits for you"),"study without approval");
 check(all("strong").some(x=>x.textContent==="Yes, clearly. ")&&all("span").some(x=>x.textContent==="Some grew."),"saved verdict");

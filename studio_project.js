@@ -141,7 +141,8 @@ const projectPage=(()=>{
     exact.append(make("summary","Exact directions"),directions);
     for(const f of p.films){
       const li=make("li"), full=make("li");
-      li.append(make("strong",(f.id?"":"New film · ")+f.title),make("span"," · Film: "+f.seconds+" s","small"));
+      li.append(make("strong",(f.id?"":"New film · ")+f.title),
+        make("span"," · Film: "+f.seconds+" s · Up to "+limits.minutes+" min of work","small"));
       if(f.short)li.append(make("p",(f.first?"Make this film for the first time from its shot list. ":"")+f.short));
       films.append(li);
       const lines=f.change.replace(/\s+(?=[[(]?\d+(?:\.\d+)?s?\s*[-–—]\s*\d+(?:\.\d+)?\s*s\b)/gi,"\n");
@@ -153,9 +154,9 @@ const projectPage=(()=>{
       const row=make("span");
       row.append(make("strong",names[a]),make("span"," · "+job));jobs.append(row);
     }
-    box.append(jobs,make("p","Working time: up to "+limits.minutes+" min per film · Up to "+limits.week+"% of each AI’s week per film."+
+    box.append(jobs,make("p","Up to "+limits.week+"% of each AI’s week per film."+
       (n>1?" Across "+n+" films, up to "+(n*limits.minutes)+" min and "+(n*limits.week)+"% each.":"")+
-      " A step in progress may go slightly over. One film at a time. Waits while Research works. No paid tools."+
+      " Waiting counts. A step in progress may go over. One film at a time. Waits while Research works. No paid tools."+
       (p.films.some(f=>f.id && !f.first)?" Old versions stay.":""),"small"));
     if(m.state==="plan"){
       const row=make("div","","row"),feedback=make("small");

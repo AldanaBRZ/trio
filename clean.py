@@ -252,34 +252,68 @@ ENDS = {"locked": "The faults that are left are in files of an experiment that r
         "cut": "It ended because an AI could not go on, twice.", "stop": "It was stopped.", "limits": "It ended because fewer than two AIs had enough left."}
 
 
-def report(run, faults, tried=None):
+def questions(faults):
+    return [f["id"] for f in open_(faults) if f.get("ask")]
+
+
+def prepared(faults, pending):
+    """Only still-open repairs belong in the counts, even before an old repair is discarded."""
+    return {f["id"]: pending[f["id"]] for f in open_(faults) if f["id"] in pending and not f.get("ask")}
+
+
+def current_report(s, run, data):
+    return report(run, on_list(s, True), data.get("tried"), pending=data.get("pending", {}), ended=s.ended())
+
+
+def report(run, faults, tried=None, *, pending=None, ended=False):
     """One line about a run, and the reasons for below the fold."""
     got = lambda k: [i for p in run["passes"] for i in p[k]]
     by, start = {f["id"]: f for f in faults}, run["start"]
-    fixed, gone, person, added = got("fixed"), got("gone"), got("person"), got("added")
-    person = [i for i in person if by.get(i, {}).get("ask")]
+    fixed, gone, added = got("fixed"), got("gone"), got("added")
+    person = [] if ended else questions(faults)
+    # A previous run's list can include repairs since checked, refused or dropped.
+    waiting = prepared(faults, run.get("waiting", {}) if pending is None else pending)
     left = max(0, start - len(fixed) - len(gone))
     n = lambda k, one, many: f"{k} {one if k == 1 else many}"
     says = f"{n(start, 'fault', 'faults') if not run.get('small') else n(start, 'fault or remark', 'faults and remarks')}: {len(fixed)} fixed, {n(len(gone), 'no longer matters', 'no longer matter')}, {left} left"
-    if person:
-        says += f" ({len(person)} for you to decide)"
     if run.get("mode") == "alone":
-        waiting = sum(f["id"] in run.get("waiting", {}) for f in open_(faults))
-        says = f"{n(start, 'fault', 'faults')}, {waiting} waiting for a check, {len(person)} for you to decide"
+        says = f"{n(start, 'fault', 'faults')} in this clean-up"
+    if run.get("mode") in ("alone", "check"):
+        redo = sum("retry" in x for x in waiting.values()) if pending is not None else sum(
+            text == waits({"retry": True}) for text in waiting.values())
+        says += f". Now in this study, {len(waiting) - redo} waiting for a check"
+        if redo:
+            says += f", {redo} to do again"
+        if person:
+            says += f", {len(person)} for you to decide"
+    elif person and set(person) <= set(run.get("ids", [])):
+        says += f" ({len(person)} for you to decide)"
+    elif person:
+        says += f". Now in this study, {len(person)} for you to decide"
     paid = [p["step"] for p in run["passes"] if p.get("step", {}).get("credit")]
     if paid:
         says += ". Claude used credit for " + n(len(paid), "check", "checks")
     word = lambda i: (f := by.get(i)) and (f.get("plain") or f["text"] or f["full"][:200]) or i
     counts = [x for p in run["passes"] for x in p["recounts"]]
     why = run.get("reason") or ENDS.get(run.get("why"), "")
+
+    def why_left(i):
+        if i in waiting:
+            return waits(waiting[i]) if pending is not None else waiting[i]
+        if by[i].get("decision"):
+            return "Your answer is saved."
+        if by[i].get("ask"):
+            return "The study ended with this question open." if ended else f"Only you can decide this: {by[i]['ask']}"
+        return (tried or {}).get(i) or "It was not its turn before the clean-up ended."
+
     return {"t": run["t"], "end": run.get("ended", 0), "night": bool(run.get("night")), "passes": len(run["passes"]), "says": says + ".",
             "why": why[:1].upper() + why[1:], "changes": [x["plain"] for x in counts if x["changes"]],
             "same": sum(x["counted"] and not x["changes"] for x in counts),
             "fixed": [word(i) for i in fixed], "added": [word(i) for i in added],
             "gone": [{"text": word(i), "why": by[i]["gone"]["why"] if i in by and by[i].get("gone") else ""} for i in gone],
-            "person": [{"text": word(i), "ask": by[i].get("ask", "") if i in by else ""} for i in person],
-            "left": [{"text": word(i), "why": f"Only you can decide this: {by[i]['ask']}" if by[i].get("ask") else run.get("waiting", {}).get(i) or (tried or {}).get(i) or (
-                "It was not its turn before the clean-up ended.")} for i in run.get("ids") or [] if i in by and by[i]["state"] in ("open", "next")] if run.get("ended") else [],
+            "person": [{"text": word(i), "ask": by[i]["ask"]} for i in person],
+            "left": [{"text": word(i), "why": why_left(i)} for i in run.get("ids") or []
+                     if i in by and by[i]["state"] in ("open", "next")] if run.get("ended") else [],
             "back": [p["back"] for p in run["passes"] if p["back"]]}
 
 
@@ -825,6 +859,10 @@ def waits(x):
     return "GPT says it is gone, waits for the check" if "gone" in x else "Repaired by GPT, waits for the check"
 
 
+def repair_state(x):
+    return ("redo" if "retry" in x else "pending"), waits(x)
+
+
 def progress(T, s, data, now, faults):
     """Each fault of the clean-up that runs, with one state, from what Trio really knows. What is worked on comes first, then what is next."""
     of, by = now.get("run") or {}, {f["id"]: f for f in faults}
@@ -845,8 +883,6 @@ def progress(T, s, data, now, faults):
             state, says = "gone", f["gone"]["why"]
         elif f.get("ask"):
             state, says = "person", f["ask"]
-        elif f.get("decision"):
-            state, says = "decided", "Your answer is saved."
         elif f["state"] == "left":
             state, says = "left", "You left it as it is."
         elif i in at and step == "repair":
@@ -855,7 +891,9 @@ def progress(T, s, data, now, faults):
             state = "checking"
             says = {"sort": f"{name(now['lead'])} looks if it still matters.", "sortcheck": f"{who} checks if it still matters."}.get(step) or f"{who} checks the repair."
         elif i in data.get("pending", {}):
-            state, says = "pending", waits(data["pending"][i])
+            state, says = repair_state(data["pending"][i])
+        elif f.get("decision"):
+            state, says = "decided", "Your answer is saved."
         elif tries >= TRIES:
             state, says = "left", tried or "Two repairs did not pass the check."
         else:
@@ -863,12 +901,14 @@ def progress(T, s, data, now, faults):
         rows.append({"id": i, "state": state, "says": says})
     new, fix = todo(faults, data, {"added": of.get("added") or []})
     line = {f["id"]: n for n, f in enumerate([*fix, *new])}
-    order = {"fixing": 0, "repaired": 0, "checking": 0, "waiting": 1, "pending": 2 if of.get("mode") == "alone" else 1, "fixed": 2, "gone": 3, "left": 4, "person": 4, "decided": 4}
+    order = {"fixing": 0, "repaired": 0, "checking": 0, "waiting": 1, "redo": 1, "pending": 2 if of.get("mode") == "alone" else 1, "fixed": 2, "gone": 3, "left": 4, "person": 4, "decided": 4}
     rows.sort(key=lambda r: (order[r["state"]], line.get(r["id"], 999) if r["state"] == "waiting" else 0))
     done = sum(r["state"] in ("fixed", "gone") for r in rows)
     pending = sum(r["state"] in ("pending", "repaired") for r in rows)
-    person = sum(r["state"] == "person" for r in rows)
+    redo = sum(r["state"] == "redo" for r in rows)
+    person = len(questions(faults))
     apart = " · ".join(filter(None, (f"{pending} waiting for a check" if pending else "",
+                                     f"{redo} to do again" if redo else "",
                                      f"{person} for you to decide" if person else "")))
     passes = next((r["passes"] for r in data["runs"] if r["id"] == of.get("id")), [])
     many = len(at)
@@ -880,7 +920,7 @@ def progress(T, s, data, now, faults):
         says += " on credit"
     left = [r for r in rows if order[r["state"]] < 2]
     fresh = sum(r["id"] not in data["sorted"] for r in left)
-    return {"rows": rows, "done": done, "of": len(rows), "pending": pending, "person": person, "apart": apart,
+    return {"rows": rows, "done": done, "of": len(rows), "pending": pending, "redo": redo, "person": person, "apart": apart,
             "pass": max(1, len(passes)), "most": MOST * 2 if of.get("small") else MOST, "says": says, "since": now["t"],
             "mode": of.get("mode"), "small": bool(of.get("small")), "end": rest(T, step, now["t"], len(left), fresh) if left and step != "wait" and not of.get("mode") else None, "waits": step == "wait"}
 
@@ -888,7 +928,7 @@ def progress(T, s, data, now, faults):
 def board(T, s, alive):
     """Where every fault and remark of a study stands, for both pages: open, being fixed, fixed or closed, and in
     one sentence what happens to it. `alive`: whether a program works in this study now."""
-    faults, small = s.known(), s.small()
+    faults, small, ended = s.known(), s.small(), s.ended()
     data, last, c, o = read(s.meta), s.last_record(), s.choice_made(), T.read_json(s.meta / "open.json", None) or {}
     rec, now = o.get("rec") or {}, (T.read_json(s.meta / "clean-now.json", None) or {}) if alive else {}
     n, wished = o.get("n"), {k["id"] for k in rec.get("known") or [] if k.get("wish")}
@@ -924,7 +964,7 @@ def board(T, s, alive):
         elif st == "left":
             group, says = "closed", "You left it as it is."
         elif f.get("ask"):
-            group, says = "person", "Only you can decide this."
+            group, says = ("open", "The study ended with this question open.") if ended else ("person", "Only you can decide this.")
         elif must and rec:
             group = "doing"
             says = f"Being fixed in round {n}: " + ("the last check calls it fixed. It counts once the round passes" if (fresh.get(i) or {}).get("fixed") else step) + ("" if alive else ". The round is stopped, and goes on when this study works again")
@@ -936,7 +976,7 @@ def board(T, s, alive):
         elif i in wished:
             group, says = "doing", f"Chosen for round {n}, which " + ("runs now" if alive else "is stopped at the moment")
         elif i in data.get("pending", {}):
-            group, says = "pending", waits(data["pending"][i])
+            group, says = repair_state(data["pending"][i])
         elif why := data.get("left_by_gpt", {}).get(i):
             group, says = "open", why
         elif st == "next":

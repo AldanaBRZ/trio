@@ -477,6 +477,69 @@ def sift(v):
                 "verdict": "block" if stay else "pass", **({"moved": go} if go else {})}
 
 
+def later_results(s, results, roles, rounds, verified, replaced, page, claims, book):
+    """Attach pointers to the display copies only. A shared stage or a later date alone says nothing."""
+    jobs = {j["id"]: j for j in s.state["jobs"]}
+    times = {key: s.result_time(j, verified) for key, j in jobs.items() if verified.get(key)}
+    by = {r["id"]: r for r in results}
+    updates = {r["id"]: {"test": r["by"], "text": "A later test replaced this one."}
+               for r in replaced if r["by"] in jobs}
+    mains = s.main_times({key: files for key, files in verified.items() if jobs[key].get("script")})
+    answers = {r["answer_test"] for r in rounds if r["passed"] and r["rule"] == "full" and r["answer"]
+               and r["rules"] >= 2 and view.answer_ready(r, mains)}
+    latest, study_answer = {}, None
+    for key in sorted(by, key=lambda k: times.get(k, 0), reverse=True):
+        r, role = by[key], roles[key]
+        if not times.get(key) or r["label"] not in ("Finished", "Can't tell"):
+            continue
+        question = view.asks(s.handed_in(jobs[key])) if jobs[key].get("script") else ""
+        main = role["role"] == "main" and not role["small"] and not role["first"]
+        # A passed round explicitly tied each answer to its own test.
+        target = latest.get(question)
+        if target:
+            text = "A later main test has a result for the same question."
+            before, after = r["words"] or {}, by[target]["words"] or {}
+            if before.get("question") == after.get("question") and {before.get("answer"), after.get("answer")} == {"yes", "no"}:
+                text = "A later main test gave the opposite answer."
+        elif main and key in answers:
+            target, text = study_answer, "A later test was used to answer the study question."
+        if target and times[target] > times[key]:
+            updates[key] = {"test": target, "text": text}
+        if main and r["label"] == "Finished" and (r["answer"] or r["words"] or key in answers):
+            if question:
+                latest.setdefault(question, key)
+            if key in answers and not study_answer:
+                study_answer = key
+
+    for run in clean.read(s.meta)["runs"]:
+        for step in run["passes"]:
+            for count in step.get("recounts", []):
+                if not isinstance(count, dict):
+                    continue
+                key = count.get("experiment")
+                if (isinstance(key, str) and key in by and verified.get(key) and count.get("counted") is True
+                        and count.get("changes") is True and isinstance(count.get("plain"), str) and count["plain"].strip()):
+                    by[key]["recount"] = count["plain"]
+                    updates[key] = {"test": key, "text": "A later count changed this result.", "recount": True}
+
+    def mark(row, keys):
+        for key in keys:
+            if (change := updates.get(key)) and (change.get("recount") or change["test"] not in keys):
+                row["update"] = change
+                break
+
+    for row in results + replaced + [x for x in book if x["kind"] == "Test" and not x.get("interrupted")]:
+        mark(row, [row["id"]])
+    for c in (page or {}).get("claims", []):
+        mark(c, [e["test"] for e in c["evidence"]])
+    for chart in (page or {}).get("charts", []):
+        if chart["chart"]:
+            mark(chart, [chart["file"].split("/")[1]])
+    for c in claims:
+        keys = re.findall(r"(?<![\w/.-])results/(r\d+-[\w.-]+?)(?=/|[\s,;)`\]]|\.$|$)", c["evidence"])
+        mark(c, [k if k in jobs else k.removesuffix("-read-by-ais") for k in keys])
+
+
 # -- the logbook
 
 def of_round(r):

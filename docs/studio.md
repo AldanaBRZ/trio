@@ -155,7 +155,7 @@ the discussion without repeating a request that may have gone out.
 **Send** makes no film. **Ask for changes** takes another sentence and asks for a
 new proposal. **Set aside** keeps a plan in the conversation. **Bring back** checks
 the plan, films, shared details, team and prices again. It starts no work.
-Each new plan shows the length of each film and what viewers will notice. Open
+Each new plan shows the length of each film, its work time limit and what viewers will notice. Open
 **Exact directions** to read the full instructions, including on older plans.
 **Start** is disabled while making films from project plans is switched off, as it
 is by default. You can still talk, plan, edit films and watch saved drafts.
@@ -166,7 +166,7 @@ when they are folded away.
 The jobs on the plan tell each writer what to focus on during planning and review.
 The loop chooses tools for individual pieces. Before sending a wish, open **Film
 limits** to set working time and a share of each AI’s week per film. The plan shows the
-total for all films. Waiting counts and a step in progress may go slightly over. Research tests
+total for all films. Waiting counts and a step in progress may go over. Research tests
 go first on the graphics card. Project plans cannot place paid orders.
 
 Studio checks the plan, team, shared details, films and prices again before starting.

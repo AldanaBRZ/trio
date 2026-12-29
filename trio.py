@@ -2255,14 +2255,19 @@ MEMORY_AGE = 60
 def free_memory(seen=MEMORY, fresh=False):
     """GB of memory that this PC has free: what Windows says, else Linux. None if it cannot be read."""
     if fresh or time.time() > seen["at"] + MEMORY_AGE:
-        seen.update(at=time.time(), gb=None)
-        with contextlib.suppress(OSError, ValueError, StopIteration, subprocess.SubprocessError):
+        seen.update(at=time.time(), gb=None, total=None)
+        with contextlib.suppress(OSError, ValueError, IndexError, KeyError, subprocess.SubprocessError):
             if exe := shutil.which("powershell.exe"):  # Linux in Windows sees only its own part
-                out = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-Command", "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory"],
+                out = subprocess.run([exe, "-NoProfile", "-NonInteractive", "-Command",
+                                      "$os=Get-CimInstance Win32_OperatingSystem; [string]$os.FreePhysicalMemory; [string]$os.TotalVisibleMemorySize"],
                                      capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL).stdout
-                seen["gb"] = int(out) / 1e6
+                fields = out.splitlines()
+                seen["gb"] = int(fields[0]) / 1e6
+                seen["total"] = int(fields[1]) / 1e6
             else:
-                seen["gb"] = int(next(x for x in Path("/proc/meminfo").read_text().splitlines() if x.startswith("MemAvailable")).split()[1]) / 1e6
+                fields = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines() if ":" in line)
+                seen["gb"] = int(fields["MemAvailable"].split()[0]) / 1e6
+                seen["total"] = int(fields["MemTotal"].split()[0]) / 1e6
     return seen["gb"]
 
 
@@ -3422,18 +3427,23 @@ def card_now():
 
 def memory_report():
     """One display sample for Home and the queue. Never used to grant the card to a test."""
-    pc = free_memory(seen={}, fresh=True)
+    sample = {}
+    pc = free_memory(seen=sample, fresh=True)
     report = {"pc": pc * 1.024 if pc is not None and pc >= 0 else None, "card": None,
               "used": None, "use": "Can't be read now"}
+    if report["pc"] is not None and sample.get("total") and sample["total"] >= pc:
+        report["pc_total"] = sample["total"] * 1.024
 
     def query(fields):
         return subprocess.run([card_tool(), "--query-" + fields, "--format=csv,noheader,nounits"],
                               capture_output=True, text=True, timeout=5, check=True).stdout.splitlines()
     try:
-        fields = query("gpu=memory.used,utilization.gpu,memory.free")[0].split(",")
+        fields = query("gpu=memory.used,utilization.gpu,memory.free,memory.total")[0].split(",")
         with contextlib.suppress(ValueError, IndexError):
             if (free := int(fields[2])) >= 0:
                 report["card"] = free * 1024**2 / 1e9
+                if (total := int(fields[3])) > 0 and total >= free:
+                    report["card_total"] = total * 1024**2 / 1e9
         mb, load = map(int, fields[:2])
         if mb < 0 or not 0 <= load <= 100:
             raise ValueError
@@ -4481,7 +4491,7 @@ class Study:
         if self.ended():
             return END_NOTICE
         if (self.meta / "paused.json").exists() and not self.away_only():
-            return "You paused this study. Press \"Allow new rounds\" to continue it."
+            return self.pause_label(sentence=True) + '. Press "Allow new rounds" to continue it.'
         rec = self.last_record()
         if not rec or kept(rec):
             return ""
@@ -4516,13 +4526,29 @@ class Study:
         c = self.choice_made()
         return bool(c and c["how"] == "pause")
 
-    def pause(self, on=True):
+    def pause_reason(self):
+        """Only the pause record can explain a pause. A limit can be unrelated."""
+        file = self.meta / "paused.json"
+        x = read_json(file) if file.exists() else self.choice_made()
+        if not isinstance(x, dict):
+            return ""
+        if x.get("reopened") is True:
+            return "reopened"
+        reason = x.get("reason") or x.get("by")
+        return reason if reason in ("person", "limit", "fault") else ""
+
+    def pause_label(self, sentence=False):
+        return {"person": "You paused this study" if sentence else "Paused by you",
+                "reopened": "Paused after reopening", "limit": "Paused · A limit was reached",
+                "fault": "Paused · A fault stopped the work"}.get(self.pause_reason(), "Paused")
+
+    def pause(self, on=True, *, by="person"):
         """The study starts no round until the person lets it go on. A round that runs goes on to its end, and
         what the person chose for the next round stays saved."""
         if self.ended():
             raise ValueError(END_NOTICE)
         if on:
-            return write_json(self.meta / "paused.json", {"t": time.time()})
+            return write_json(self.meta / "paused.json", {"t": time.time(), "by": by})
         if (c := self.choice_made()) and c["how"] == "pause":
             (self.meta / "next.json").unlink()
         (self.meta / "paused.json").unlink(missing_ok=True)
@@ -6612,7 +6638,7 @@ class Page:
             if needs:
                 told["now"] = "Next step waits for you"
             elif (c := s.choice_made()) and not c.get("sent"):
-                told["now"] = "You chose to pause this study" if c["how"] == "pause" else "Your choice for the next round is saved"
+                told["now"] = s.pause_label() if c["how"] == "pause" else "Your choice for the next round is saved"
             elif (s.meta / "open.json").exists():
                 told["now"] = "A round is unfinished"
             elif told["now"] == "Nothing planned" and s.next_step():
@@ -6621,7 +6647,7 @@ class Page:
             "automatic clean-up", lambda: idle.preview(ME, s, self.limits, self.digest), {})
         return {"auto_tests": s.auto_tests(), "pause_id": s.pause_id() if paused else "", "cleanup": s.cleanup,
                 "local_questions": [r for r in rows or [] if r.get("local")],
-                "paused": paused, "ending": ending, "needs": needs, "warning": s.warning,
+                "paused": paused, "pause_label": s.pause_label() if paused else "", "ending": ending, "needs": needs, "warning": s.warning,
                 "notices": notices, "unread": rows is None}
 
     def look(self, start):
@@ -6736,9 +6762,10 @@ class Page:
             if x["at"]:
                 title = x["name"] + " " if x["name"] != "This test" else ""
                 out.append({"at": x["at"], "text": title + self.view.result_line(x)})
-        for r in clean.read(s.meta)["runs"][-3:]:
+        data = clean.read(s.meta)
+        for r in data["runs"][-3:]:
             if r.get("ended") and any(p["fixed"] or p["gone"] for p in r["passes"]):
-                x = clean.report(r, s.known())
+                x = clean.current_report(s, r, data)
                 out.append({"at": r["ended"], "text": "Known faults cleaned up. " + (f"A result changes: {x['changes'][0]}" if x["changes"] else x["says"])})
         if not busy and not s.ended() and (f := s.meta / "open.json").exists():
             out.append({"at": f.stat().st_mtime, "text": f"Round {s.state['round'] + 1} stopped in the middle. It goes on when you start the study."})
@@ -7386,8 +7413,21 @@ class Page:
                      "weak": r["weak"] or old.get(r["round"], []), "weak_by_hand": bool(old.get(r["round"])),
                      "by_hand": not r["did"] and str(r["round"]) in said} for r in out]
 
-    def research(self, older=False):
+    def study_copy(self):
+        """Build the preview afresh, with the same answer and evidence as the study page."""
         s = CardStudy(self.path)
+        if not s.ended() or s.warning:
+            raise ValueError("Open an ended study to save its result.")
+        if s.changed_results(self.digest):
+            raise ValueError("A result changed or is missing. Restore it before saving a copy.")
+        research = self.research(s=s)
+        known = self.current(s, self.story, [])["known"]
+        if s.summary.get("invalid"):
+            raise ValueError("The study result changed. Check its source before saving a copy.")
+        return byhand.study_copy(ME, s, research, known)
+
+    def research(self, older=False, *, s=None):
+        s = s or CardStudy(self.path)
         rounds = s.card_rounds = self.rounds(s)
         text = (s.dir / "CLAIMS.md").read_text() if (s.dir / "CLAIMS.md").exists() else ""
         found, loose = self.view.claims(text)
@@ -7426,6 +7466,9 @@ class Page:
         replaced = [{"id": j["id"], "name": kinds[j["id"]]["name"], "by": j["replaced_by"],
                      "new": kinds[j["replaced_by"]]["name"]} for j in reversed(s.state["jobs"]) if j["status"] == "replaced"]
         board = clean.board(ME, s, s.busy())
+        sheet = self.part("paper", lambda: self.paper(s), None)
+        book = self.part("logbook", lambda: self.logbook(s, kinds), [])
+        paper.later_results(s, results, kinds, rounds, verified, replaced, (sheet or {}).get("page"), found, book)
 
         def model_counts(cheaper):
             rows = [r for r in rounds if isinstance(r["routine"], dict) and r["routine"].get("cheaper") is cheaper]
@@ -7435,7 +7478,7 @@ class Page:
                 "history": [read_ending(f) for f in sorted((s.meta / "endings").glob("*.json"), reverse=True)],
                 "cleaning": self.cleaning(s), "declined": no, "replaced": replaced, "running": [kinds[j["id"]]["name"] for j in s.state["jobs"] if j["status"] in ("waiting", "running") and (
                     i := s.job_now(j["id"])) and i["status"] in ENDED],
-                "paper": self.part("paper", lambda: self.paper(s), None), "logbook": self.part("logbook", lambda: self.logbook(s, kinds), []),
+                "paper": sheet, "logbook": book,
                 "claims": found, "loose": loose, "results": results,
                 "rounds": rounds if older else rounds[:50], "total": len(rounds),
                 "cheaper": model_counts(True), "main": model_counts(False),
@@ -7495,12 +7538,14 @@ class Page:
         T, story, data = ME, self.follow(s.meta / "feed.jsonl"), clean.read(s.meta)
         runs = data["runs"]
         last = next((r for r in reversed(runs) if r.get("ended") or r["passes"]), None)
-        report = clean.report(last, clean.on_list(s, True), data.get("tried")) if last else None
+        report = clean.current_report(s, last, data) if last else None
         if s.ended() or getattr(s, "warning", ""):
             return {"ended": True, "last": report}
         on = [a for a in AIS if not s.is_off(a)]
+        waiting = clean.prepared(clean.on_list(s, True), data.get("pending", {}))
+        redo = sum("retry" in x for x in waiting.values())
         return {"least": idle.wanted(work())[1], "on": s.busy() and story.part.startswith("Clean-up"), "busy": s.busy(), "no": clean.why_not(T, s, digest=self.digest),
-                "alone": s.option("alone") is True, "paused": s.paused(), "waiting": len(later.waiting(s, data)),
+                "alone": s.option("alone") is True, "paused": s.paused(), "waiting": len(waiting) - redo, "redo": redo,
                 "no_small": clean.why_not(T, s, digest=self.digest, small=True), "cost_small": clean.cost(T, s, story, s.known(), on, small=True),
                 "cost": clean.cost(T, s, story, s.known(), on), "last": report}
 
@@ -7549,7 +7594,7 @@ class Page:
         resume = s.paused()
         legacy = resume and not (s.meta / "paused.json").exists()
         if legacy:
-            s.pause()
+            s.pause(by=s.pause_reason())
         try:
             s.go_on(way["how"], words, resume=False)
             if not s.busy():
@@ -7853,7 +7898,7 @@ class Home:
         account = self.credit.state() if self.credit and self.credit.book.path.exists() else None
         return {"tables": data, "modes": cards, "needs": needs, "latest": history["items"], "release": self.release,
                 "left": front.left(look, self.plan_names(), NAMES, account, read_json(home() / "limits.json", {})),
-                "pc": self.this_card(look["studies"]) | {"memory": {k: memory[k] for k in ("pc", "card") if k in memory}, "tools": [
+                "pc": self.this_card(look["studies"]) | {"memory": {k: memory[k] for k in ("pc", "pc_total", "card", "card_total") if k in memory}, "tools": [
                     x | {"mode": c["name"]} for c in cards for x in c.pop("tools", [])]}, "update": look["update"]}
 
     def read_memory(self):
@@ -7962,8 +8007,9 @@ class Home:
         for p in n.get("clean", []):
             with contextlib.suppress(SystemExit, OSError, ValueError):
                 s = Study(p)
-                runs = [r for r in clean.read(s.meta)["runs"] if r.get("night") == n["since"]]
-                tidied[ids.get(p, "")] = clean.report(runs[-1], clean.on_list(s, True)) if runs else {"none": s.paused() and "This study is paused." or clean.why_not(ME, s, small=n.get("clean_small") is True) or "No place was free for it."}
+                data = clean.read(s.meta)
+                runs = [r for r in data["runs"] if r.get("night") == n["since"]]
+                tidied[ids.get(p, "")] = clean.current_report(s, runs[-1], data) if runs else {"none": s.pause_label() if s.paused() else clean.why_not(ME, s, small=n.get("clean_small") is True) or "No place was free for it."}
         if on:
             ids = {p: i for p, i in ids.items() if not study_ended(p)}
         return out | {"plan": n | {"studies": [ids[p] for p in n["studies"] if p in ids], "clean": [ids[p] for p in n.get("clean", []) if p in ids]}, "tidied": tidied,
@@ -8015,7 +8061,7 @@ class Home:
         for path in tonight:  # an old pause in next.json must survive a change of round
             s = Study(path)
             if not (s.meta / "paused.json").exists() and s.pause_id() == tonight[path]:
-                s.pause()
+                s.pause(by=s.pause_reason())
                 tonight[path] = s.pause_id()
         new = {"on": True, "since": time.time(), "until": end, "studies": chosen, "tonight": tonight, "clean": tidy,
                "clean_small": bool(tidy) and q.get("cleanSmall") is True, "fix": q.get("fix") is True,
@@ -8813,6 +8859,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     return self.send(200, page.research(older=q.get("older") == "1"))
                 if url.path == "/result-copy":
                     return self.send(200, byhand.result_copy(ME, page.study(), page.research(), q.get("id")))
+                if url.path == "/study-copy":
+                    return self.send(200, page.study_copy())
                 if url.path == "/doc" and q.get("name") in DOCS:
                     if q["name"] == "LOG":
                         return self.send(200, {"text": page.study().history()})

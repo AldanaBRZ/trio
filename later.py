@@ -569,4 +569,4 @@ def work(T, s, data, run, requested):
             run["waiting"] = {i: clean.waits(x) for i, x in data["pending"].items() if i in run["ids"]}
             run["ended"] = time.time()
             save(T, s, data)
-    T.say(f"clean-up: finished. {clean.report(run, clean.on_list(s, True))['says']}")
+    T.say(f"clean-up: finished. {clean.current_report(s, run, data)['says']}")

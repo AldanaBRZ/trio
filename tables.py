@@ -92,10 +92,10 @@ def main_result(T, page, s, row, changed, rounds):
                     if r["passed"] and r["answer_test"] == job and r["checked_by"] and 0 < ended < (r["began"] or 0):
                         check = r["checked_by"] + " checked the round that reported this result"
                         break
-        row.update(answer=saved["answer"], sentence=saved["sentence"], source=name,
+        row.update(answer=saved["answer"], sentence=saved["sentence"], source=name, open=saved.get("open", ""),
                    check=" · ".join(filter(None, (check, saved.get("open") and "Still open: " + saved["open"]))))
     except (ValueError, KeyError, TypeError, OSError, RuntimeError):
-        row.update(answer="none", sentence="This result has changed.", check="",
+        row.update(answer="none", sentence="This result has changed.", check="", invalid=True,
                    source=(saved.get("source") if isinstance(saved, dict) else ""))
     row["basis"] = "main"
     return True
@@ -400,6 +400,8 @@ def study(T, house, about, row, plan, pool, snapshot=None):
     question = view.section(brief, "In plain words") or view.section(brief, "In short") or view.question(brief)
     row.update(question=about.get("ask") or re.split(r"(?<=[.!?])\s+", question, maxsplit=1)[0] or "No question yet.",
                ended=s.ended(), paused=s.paused(), auto_tests=s.auto_tests())
+    if row["paused"]:
+        row["pause_label"] = s.pause_label()
     if s.warning:
         raise ValueError(s.warning)
     rounds = page.rounds(s)
@@ -571,8 +573,7 @@ def recent(T, page, s, roles, rounds, since, changed):
     for run in clean.read(s.meta, strict=True)["runs"]:
         if (at := run.get("ended") or 0) >= since:
             fixed = sum(len(p.get("fixed", [])) for p in run["passes"])
-            pending = sum(len(p.get("person", [])) for p in run["passes"])
-            events.append((at, f"Clean-up ended. {fixed} fixed, {pending} referred to you."))
+            events.append((at, f"Clean-up ended. {fixed} fixed."))
     return events
 
 
@@ -738,7 +739,8 @@ def read(T, house, snapshots=None):
     for row in studies.values():
         for group in row.pop("faults", {}).values():
             for k, count in group.items():
-                totals[{"fixed": "checked", "doing": "open"}.get(k, k)] += count
+                key = {"fixed": "checked", "doing": "open"}.get(k, k)
+                totals[key] = totals.get(key, 0) + count
         history["items"].extend({"when": t, "who": row["name"], "text": text}
                                 for t, text in row.pop("events", []) if t <= now)
     history["items"].sort(key=lambda x: -x["when"])

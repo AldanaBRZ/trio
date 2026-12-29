@@ -260,7 +260,7 @@ function draw1() {
   const counts = data.faults, history = data.history;
   draw("faults", [counts, data.warnings], () => [
     data.warnings.length && el("small", "Some records may be missing."),
-    ...Object.entries({checked:"checked and fixed", pending:"waiting for a check", open:"open", person:"for you", closed:"closed otherwise"})
+    ...Object.entries({checked:"checked and fixed", pending:"waiting for a check", ...(counts.redo ? {redo:"to do again"} : {}), open:"open", person:"for you", closed:"closed otherwise"})
       .map(([k, text]) => {
         const link = k === "person" && counts[k];
         const item = el(link ? "button" : "span", null, link ? "quiet" : "", el("strong", counts[k]), " " + text);
@@ -283,8 +283,9 @@ function draw1() {
   const p = d.pc, local = p.tools.filter(x => !x.plan), gone = local.filter(x => !x.ready), plans = p.tools.filter(x => x.plan).map(x => x.name);
   if (d.release) $("release").textContent = "Trio " + new Date(d.release.date * 1000).toLocaleDateString("en-GB", {day:"numeric", month:"short", year:"numeric"}) + " · " + d.release.number;
   draw("pc", [p.tools, p.memory], () => { const dl = el("dl"), row = (a, b) => dl.append(el("dt", a), el("dd", b));
-    const free = n => Number.isFinite(n) ? n.toFixed(1) + " GB free" : n === null ? "Could not read" : "Reading…";
-    row("PC memory", free(p.memory?.pc)); row("Graphics card memory", free(p.memory?.card));
+    const free = (n, total) => Number.isFinite(n) ? n.toFixed(1) + (Number.isFinite(total) ? " of " + total.toFixed(1) : "") + " GB free" : n === null ? "Could not read" : "Reading…";
+    row("PC memory", free(p.memory?.pc, p.memory?.pc_total));
+    row("Graphics card memory", free(p.memory?.card, p.memory?.card_total));
     if (local.length) row("Film tools", gone.length ? `${local.length - gone.length} of ${local.length} ready` : `All ${local.length} ready`);
     for (const x of gone) row(x.name + " missing", x.help);
     if (plans.length) row("On your plans", plans.join(", ")); return [el("h2", "Your PC"), dl]; });

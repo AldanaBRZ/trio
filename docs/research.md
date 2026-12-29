@@ -110,7 +110,11 @@ the parts it finished and those still missing. A partial run cannot prove a clai
 still need reading. **Not finished** means the run ended early. **Stopped by an error** means the
 test or the reading reported an error. When a reading finishes, its count replaces the request for readers.
 
-**Save a clean copy of this result** opens a preview of a checked result. Trio leaves out the
+When a later main test answers the same question, the paper, map and earlier test can link
+to it. The original words stay in place. A corrected count appears above the original result.
+
+On an ended study, **Save study result on this PC** previews the answer, methods, numbers
+and limits. **Save a clean copy of this result** previews one checked test. Trio leaves out the
 study files and messages and removes common private details. Check the text and chart labels
 for names or other clues. Enter extra words to remove before you confirm. The copy is a
 single HTML file on your PC. You can open it offline. Trio sends nothing.
@@ -198,7 +202,10 @@ GPT can repair up to eight faults in one step when they name separate files. Tri
 changed paths and tries the repairs individually if it cannot separate them. Repairs sharing a file
 get separate checks. Each repair stays on `repairs-to-check` in the study's own repository. Even a fault GPT says is gone
 stays open. Switching the option off or pressing **Allow new rounds** leaves the repairs there for checking.
-Press **Have another AI check repairs**, or let the next clean-up with two available AIs check them. Only what another
+Press **Have another AI check repairs**, or let the next clean-up with two available AIs check them.
+If a check finds a problem, the repair moves to **To do again**. **Retry and check repairs**
+lets GPT try again before another AI checks the work. **For you** counts all unanswered
+clean-up questions in this study, including those from earlier clean-ups. Only what another
 AI passes goes into the study. If a round has already fixed the fault, Trio drops the waiting repair.
 After each round and before GPT prepares more repairs, Trio puts the waiting repairs onto the
 current study one at a time. If one no longer fits, its fault goes back on the list with

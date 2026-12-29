@@ -6,6 +6,8 @@ import re
 import time
 from pathlib import Path
 
+import view
+
 AI = "gemini"
 STEPS = {"audit": ("check", "verdict"), "critique": ("review the ideas of", "reviews"), "propose": ("propose an idea for", "")}
 USED = "Gemini app, by hand"
@@ -64,28 +66,40 @@ def clean(text, home="", private=()):
     return re.sub(rf"(?i)\b{re.escape(user)}[\w-]*(/[\w.-]+)?", lambda m: "person/[project]" if m[1] else "the person", text) if len(user) > 3 else text
 
 
-def result_copy(T, s, research, key):
-    """Pick only checked fields. The person reviews all remaining prose before saving."""
-    r = next((x for x in research["results"] if x["id"] == key), None)
-    if not r or not r["ok"] or r["label"] == "Files not verified":
-        raise ValueError("Trio could not check this result. Open the results again.")
+def copy_filter(T, s):
+    """Keep local names and messages out of every field, including chart labels."""
     private = words(T) + [s.name, s.dir.name, Path.home().name]
     notes = [" ".join(line.lower().split()) for m in s.messages() for line in m["text"].splitlines() if line.strip()]
 
     def safe(text):
         line = " ".join(text.split())
         lower = line.lower()
-        if any(note in lower for note in notes):
+        if (any(note in lower for note in notes)
+                or re.search(r"""(?i)\b(?:user|name|author|owner|authorization|cookie)["']?\s*[:=]""", line)):
             return "[private line removed]"
         line = clean(line, private=private)
-        line = re.sub(r"(?i)\b(?:(?:api[ _-]?)?key|token|password|secret|bearer)\s*[:= ]\s*\S+", "[removed]", line)
-        suspect = re.compile(r"(?i)[/\\@~]|https?:|\w{24,}|\b(?:\d+\.){3}\d+\b|\w\.[a-z]{2,}\b")
+        line = re.sub(r"(?i)\b(?:claude|gpt|gemini|chatgpt)(?:[-.][\w.-]+)?\b", "AI", line)
+        line = re.sub(r"""(?ix)\b(?:(?:api|access|auth|refresh)[\s_-]?)?(?:key|token|password|secret|bearer|username)
+                       ["']?\s*(?:[:=]|\bis\b|\s)\s*\S+""", "[removed]", line)
+        suspect = re.compile(r"(?i)[/\\@~]|https?:|[\w-]{24,}|\b(?:\d+\.){3}\d+\b|\w\.[a-z]{2,}\b")
         return " ".join("[removed]" if suspect.search(t) and not re.fullmatch(r"\d+/\d+[.,]?", t) else t
                         for t in line.split())
 
+    return safe
+
+
+def result_copy(T, s, research, key):
+    """Pick only checked fields. The person reviews all remaining prose before saving."""
+    r = next((x for x in research["results"] if x["id"] == key), None)
+    if not r or not r["ok"] or r["label"] == "Files not verified":
+        raise ValueError("Trio could not check this result. Open the results again.")
+    limits = ((research.get("paper") or {}).get("page") or {}).get("limits", [])
+    return copy_test(r, copy_filter(T, s), research.get("question", ""), list(limits))
+
+
+def copy_test(r, safe, fallback, limits):
     w, n = r["words"] or {}, r["count"]
-    question = w.get("question") or (r["name"] if r["name"] != "This test" else research["question"])
-    limits = list(((research.get("paper") or {}).get("page") or {}).get("limits", []))
+    question = w.get("question") or (r["name"] if r["name"] != "This test" else fallback)
     if r["first"] or r["small"]:
         limits.insert(0, "This was an early check. It needs a fuller test.")
     if r["explanation"]:
@@ -104,6 +118,35 @@ def result_copy(T, s, research, key):
             "limits": [safe(t) for t in limits], "charts": charts,
             "count": n and {"unit": safe(n["unit"]), "done": n["done"], "bad": n["bad"]},
             "bars": [{"label": safe(b["label"]), "count": b["count"], "of": b["of"]} for b in w.get("bars", [])]}
+
+
+def study_copy(T, s, research, known):
+    """Only the result, the handed-in methods, verified measurements and limits. No study records."""
+    safe = copy_filter(T, s)
+    paper = (research.get("paper") or {}).get("page") or {}
+    jobs = {j["id"]: j for j in s.state["jobs"]}
+    tests = []
+    for r in research["results"]:
+        key = r["id"]
+        if not r["ok"] or r["label"] not in ("Finished", "Can't tell") or not jobs[key].get("files"):
+            continue
+        method = view.few(s.handed_in(jobs[key]).get("what"), 35) if jobs[key].get("script") else ""
+        test = copy_test(r, safe, r["kind"] or "Test", [])
+        test.update(method=safe(method), kind=safe(r["kind"] or "Test"))
+        if r.get("recount"):
+            test.update(answer=safe(r["recount"]), status="Counted again", charts=[], bars=[], count=None)
+        elif r.get("update"):
+            test["limits"].append(r["update"]["text"])
+        tests.append(test)
+    limits = [safe(t) for t in paper.get("limits", [])]
+    if s.summary.get("open"):
+        limits.insert(0, safe(s.summary["open"]))
+    answer = " ".join(filter(None, (known["answer"], known.get("more"))))
+    if s.summary["basis"] == "test" and s.summary["answer"] == "can't tell":
+        answer = "Can't tell. " + s.summary["sentence"]
+    return {"question": safe(research["question"] or paper.get("question", "")),
+            "answer": safe(answer), "status": T.read_ending(s.meta / "ended.json")["status"],
+            "tests": tests, "limits": limits}
 
 
 def pack(folder, task, private=()):

@@ -50,10 +50,21 @@ class Records(unittest.TestCase):
             meter.side_effect = [mock.Mock(stdout="200, 30, 1024\n100, 40, 2048"), mock.Mock(stdout="")]
             self.assertEqual(T.memory_report(), {"pc": 2.048, "card": 1024**3 / 1e9, "used": 0.2,
                                                  "use": "Used by another program, 30% busy."})
-            self.assertIn("--query-gpu=memory.used,utilization.gpu,memory.free", meter.call_args_list[0].args[0])
+            self.assertIn("--query-gpu=memory.used,utilization.gpu,memory.free,memory.total", meter.call_args_list[0].args[0])
             pc.assert_called_once_with(seen={}, fresh=True)
             meter.side_effect, pc.return_value = OSError, None
             self.assertEqual(T.memory_report(), {"pc": None, "card": None, "used": None, "use": "Can't be read now"})
+
+    def test_free_and_total_memory_from_one_sample(self):
+        for windows in (True, False):
+            with self.subTest(windows=windows), mock.patch.object(T.shutil, "which", return_value="shell" if windows else None), \
+                    mock.patch.object(Path, "read_text", return_value="MemTotal: 4000000 kB\nMemAvailable: 1000000 kB"), \
+                    mock.patch.object(T, "card_tool", return_value="meter"), mock.patch.object(T.subprocess, "run") as meter:
+                meter.side_effect = ([mock.Mock(stdout="1000000\n4000000\n")] if windows else []) + [
+                    mock.Mock(stdout="200, 30, 0, 2048\n100, 40, 2048, 4096"), mock.Mock(stdout="")]
+                result = T.memory_report()
+                self.assertEqual((result["pc"], result["pc_total"]), (1.024, 4.096))
+                self.assertEqual((result["card"], result["card_total"]), (0, 2 * 1024**3 / 1e9))
 
     def test_model_lists_from_output_only(self):
         ask = mock.Mock(side_effect=[
