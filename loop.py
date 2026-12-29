@@ -45,9 +45,10 @@ For voice supply only the new spoken words. Use the existing direction if it sti
 Use the program's word check as given. Never infer unseen content or judge pronunciation.
 When no frames are supplied you can judge timing only for a clip. Give a fit score
 0 to 10 and either fits or remake with one concrete replacement direction (only words to
-speak for voice). Return {"verdict":"fits","score":8,"change":""}.""",
+speak for voice). Return {"verdict":"remake","score":4,"about":"appearance","change":"one direction"}
+or {"verdict":"fits","score":8,"change":""}.""",
     "watch": """Independently list up to five faults. Return {"faults":[]} if none. Each fault looks like
-{"shot":1,"piece":"1-clip","basis":"plan","wrong":"short fault","weight":4,
+{"shot":1,"piece":"1-picture","about":"appearance","basis":"plan","wrong":"short fault","weight":4,
 "action":"remake","change":"one concrete replacement direction"}.
 Weight 1 to 5, heavy from 4. Basis: plan (including open issues), frame (only for
 supplied stills), sound (measured levels or timing only). No listening. Do not check
@@ -293,12 +294,19 @@ def task(d, phase, a, options):
 This still shows one moment only, identified in 'moment'. Score only its visible appearance.
 Leave movement, timing and sound for the finished clip. For any change add "about" with
 exactly one of "appearance", "movement", "timing" or "sound". Only appearance can
-require a new picture. Other wishes go to the clip."""
+require a new picture. Name a visible fault first, even if you also want a change
+to the clip. For sound, give the voice, sound or music piece ID in "target"."""
+            context["audio pieces"] = audio_pieces(d, d["pieces"][d["checking"]]["shot"])
         elif phase == "compare" and context.get("wishes for the finished clip"):
             instruction += "\nAdd wishes_met: true only if supplied frames confirm all visual wishes, otherwise false."
+        elif phase == "compare" and context.get("open wishes"):
+            instruction += "\nAdd wishes_met: true only if the measurements prove all open wishes, otherwise false."
         if phase == "watch":
-            instruction += ('\nAddress movement, timing and sound to the clip or sound. '
-                            'For a fault in a picture itself, add "about":"appearance".')
+            instruction += ('\nAddress movement and timing to the clip, sound to the relevant audio piece. '
+                            'For a visible picture fault always include "about":"appearance".')
+        if d["requests"] and d["requests"][-1].get("retry_about"):
+            instruction += ('\nTry once more. Every picture change needs "about": '
+                            '"appearance", "movement", "timing" or "sound". Use "appearance" for visible faults.')
     if d["nudges"]:
         m = d["nudges"][-1]
         context["messages"].insert(0, {k: m[k] for k in ("time", "text")})
@@ -413,7 +421,7 @@ def fix(d, rows, options):
     d.update(table=fixed, needs=needs, settled=True)
 
 
-def finish(d, raw=None, options=None, unknown=False):
+def finish(d, raw=None, options=None, unknown=False, out_of_time=False):
     r = d["requests"][-1]
     if r["state"] != "pending":
         raise ValueError("That request has ended.")
@@ -424,6 +432,10 @@ def finish(d, raw=None, options=None, unknown=False):
         return
     if unknown:
         r.update(state="unknown", reason="The outcome is unknown. This request will not be sent again.")
+        if out_of_time and (d.get("cut") or answers(d, "propose")):
+            # Never ask this turn again, including if paused before the next step.
+            d["shorten"] = True
+            return
     else:
         try:
             if not isinstance(raw, dict):
@@ -473,12 +485,22 @@ def scene_for(d, k):
     p = d["pieces"][k]
     if p.get("scene"):
         return p["scene"]
-    if p["kind"] == "clip" and paired(d, k):
+    if p["kind"] == "clip" and paired(d, k) and not p.get("wishes"):
         picture = d["pieces"][f'{p["shot"]}-picture']
         take = picture.get("take")
-        scene = version(picture, take).get("scene") if take else picture.get("scene")
-        if scene and (not p.get("take") or version(p, p["take"]).get("scene") != scene):
-            return scene
+        if take and (not p.get("take") or p.get("new_picture")):
+            return version(picture, take).get("scene")
+
+
+def earlier_scene(d, k):
+    """Edit the selected version, or the new opening frame it must match."""
+    p = d["pieces"][k]
+    if p["kind"] == "clip" and paired(d, k) and (not p.get("take") or p.get("new_picture")):
+        p = d["pieces"][f'{p["shot"]}-picture']
+    if p.get("take"):
+        v = version(p, p["take"])
+        if v.get("scene") and v.get("tool", "").partition("-")[0] in ("", d["table"][k]["tool"].partition("-")[0]):
+            return v
 
 
 def current(d):
@@ -567,22 +589,38 @@ def evidence(p, info, speech=None):
 
 def reviewer(d):
     v = current(d)
-    eligible = [a for a in team(d) if a not in (v["by"], v["chooser"])]
-    viewers = v.get("evidence", {}).get("viewers", ())
-    eligible = [a for a in eligible if a in viewers] or eligible
+    eligible = [a for a in team(d) if a != v["by"]]
+    if d["pieces"][d["checking"]]["kind"] in VISUAL:
+        eligible = [a for a in eligible if a in v.get("evidence", {}).get("viewers", ())]
+    eligible = [a for a in eligible if a != v["chooser"]] or eligible
+    if d["requests"] and d["requests"][-1].get("retry_about"):
+        a = d["requests"][-1]["by"]
+        if a in eligible:
+            return a
     # Spread the work, with stable ties. No substitute self-review with two AIs.
     return min(eligible, key=lambda a: sum(r["phase"] == "compare" and r["by"] == a
                                           for r in d["requests"]), default=None)
 
 
+def audio_pieces(d, shot):
+    keys = [k for k, p in d["pieces"].items() if p["shot"] == shot and p["kind"] in ("voice", "sound")]
+    return keys + (["0-music"] if "0-music" in d["pieces"] else [])
+
+
 def compare(d, result):
     k, v = d["checking"], current(d)
     p = d["pieces"][k]
-    if p["kind"] == "picture" and result.get("change") and result.get("about") != "appearance":
-        clip = d["pieces"][f'{p["shot"]}-clip']
-        wish = dict(about=result.get("about", "unspecified"), change=result["change"])
-        if wish not in (clip.get("wishes") or []):
-            clip["wishes"] = [*(clip.get("wishes") or []), wish]
+    if p["kind"] == "picture" and result.get("change") and result.get("about") in ("movement", "timing", "sound"):
+        if result["about"] == "sound":
+            audio = audio_pieces(d, p["shot"])
+            # With no audio track leave the wish open on the still.
+            dest = result.get("target")
+            target = d["pieces"][dest if dest in audio else next(iter(audio), k)]
+        else:
+            target = d["pieces"][f'{p["shot"]}-clip']
+        wish = dict(about=result["about"], change=result["change"])
+        if wish not in (target.get("wishes") or []):
+            target["wishes"] = [*(target.get("wishes") or []), wish]
         result = dict(result, verdict="deferred")
     v["comparisons"].append(result)
     d["checking"] = None
@@ -613,9 +651,9 @@ def compare(d, result):
             source = previous.get("of")
             scene = version(p, p["take"]).get("scene")
             if ((source and source != p["take"]) or
-                    (scene and previous.get("paired") and previous.get("scene") != scene)):
+                    (not source and scene and previous.get("paired") and previous.get("scene") != scene)):
                 if can_remake(d, clip):
-                    child["state"] = "todo"
+                    child.update(state="todo", new_picture=True)
                     if d.get("nudges") and clip not in d["affected"]:
                         d["affected"].append(clip)
                 else:
@@ -636,7 +674,8 @@ def production(d):
             return "inspect", d["checking"]
         if a := reviewer(d):
             return "compare", a
-        compare(d, dict(by=None, reason="No independent reviewer. Left for the group."))
+        compare(d, dict(by=None, reason="No independent reviewer had pictures." if d["pieces"][d["checking"]]["kind"] in VISUAL
+                        else "No independent reviewer. Left for the group."))
     if d["step"] == 4:
         for k in dict.fromkeys([*d.get("priority", []), *d["pieces"]]):
             p = d["pieces"][k]
@@ -648,6 +687,9 @@ def production(d):
                     continue
             if k in d.get("provided", {}) or can_remake(d, k):
                 return "make", k
+            if p.get("take") and p["attempts"] <= min(2, d["max_remakes"]) and p["attempts"] > d.get("pace", {}).get("remakes", 2):
+                d["pace"].setdefault("skip", {})[k] = "Remake left for later."
+                continue
             missing(d, k, "Please bring this file.")
         return "join", ""
     w = d["watches"][-1]
@@ -670,6 +712,8 @@ def joined(d, film, **facts):
     for k in w.get("omitted", []):
         w["takes"][k] = None
     d["watches"].append(w)
+    if sum(bool(t) for t in w["takes"].values()) > sum(bool(t) for t in best(d)["takes"].values()):
+        d["best"] = w["film"]
 
 
 def faults(w, except_for=None):
@@ -685,8 +729,10 @@ def review_data(d, phase, a):
         if p["kind"] == "picture":
             ctx["moment"] = v.get("moment", "Middle frame of the scene" if v.get("scene") else
                                   "Standalone still, used as the opening picture. No time measured.")
-        if p.get("wishes"):
+        if p.get("wishes") and p["kind"] == "clip":
             ctx["wishes for the finished clip"] = p["wishes"]
+        elif p.get("wishes"):
+            ctx["open wishes"] = p["wishes"]
     elif phase == "route":
         ctx.update(pieces={k: p["direction"] for k, p in d["pieces"].items()})
     else:
@@ -705,6 +751,16 @@ def review_data(d, phase, a):
     return ctx
 
 
+class PictureChange(ValueError):
+    """Only an answered review with an unclear picture change gets one retry."""
+
+
+def picture_about(row):
+    if row.get("about") not in ("appearance", "movement", "timing", "sound"):
+        raise PictureChange
+    return row["about"]
+
+
 def checked_review(d, phase, a, raw):
     if phase == "route":
         step = raw.get("step")
@@ -718,19 +774,19 @@ def checked_review(d, phase, a, raw):
             raise ValueError
         info = current(d)["evidence"]
         unseen = a not in info.get("viewers", ())
-        wish = (d["pieces"][d["checking"]]["kind"] == "picture" and raw.get("change")
-                and raw.get("about") in ("timing", "movement", "sound"))
-        if unseen and not any(info.get(k) for k in ("seconds", "levels", "words")):
-            if not wish:
-                return dict(reason="No evidence for a comparison.")
-            # A wish can be passed on even when the writer cannot score the picture.
-            return dict(verdict=verdict, about=raw["about"], change=words(raw, "change"))
+        p = d["pieces"][d["checking"]]
+        wish = p["kind"] == "picture" and raw.get("change")
+        measured = any(info.get(k) for k in ("seconds", "levels", "words"))
+        if unseen and not measured:
+            return dict(reason="No evidence for a comparison.")
         result = dict(score=score, verdict=verdict, change=words(raw, "change") if verdict == "remake" or wish else "")
-        if d["pieces"][d["checking"]]["kind"] == "picture" and result["change"]:
-            about = raw.get("about")
-            result["about"] = about if about in ("appearance", "movement", "timing", "sound") else "unspecified"
-        elif d["pieces"][d["checking"]].get("wishes"):
-            result["wishes_met"] = not unseen and raw.get("wishes_met") is True
+        if p["kind"] == "picture" and result["change"]:
+            result["about"] = picture_about(raw)
+            if result["about"] == "sound" and raw.get("target") in audio_pieces(d, p["shot"]):
+                result["target"] = raw["target"]
+        elif p.get("wishes"):
+            enough = not unseen if p["kind"] in VISUAL else measured
+            result["wishes_met"] = enough and raw.get("wishes_met") is True
         return result
     w = d["watches"][-1]
     if phase == "vote":
@@ -753,8 +809,13 @@ def checked_review(d, phase, a, raw):
                 or basis == "frame" and a not in info.get("viewers", [])
                 or basis == "sound" and not info.get("levels")):
             raise ValueError
-        if action != "cut" and d["pieces"][k]["kind"] == "picture" and f.get("about") != "appearance":
-            k = f"{shot}-clip"
+        if action != "cut" and d["pieces"][k]["kind"] == "picture":
+            about = picture_about(f)
+            if about in ("movement", "timing"):
+                k = f"{shot}-clip"
+            elif about == "sound":
+                # Ask for an audio piece directly. Never put instructions in spoken words.
+                raise PictureChange
         item = dict(id=a+str(i), shot=shot, piece=k, weight=weight, basis=basis, action=action,
                     wrong=text(f, "wrong", 400, True), change=words(f, "change"))
         if action == "cut":
@@ -766,7 +827,7 @@ def checked_review(d, phase, a, raw):
 
 
 def finish_review(d, r, raw, unknown):
-    """One attempt per review. Losing one leaves a visible gap, never an implicit vote."""
+    """Losing a review leaves a visible gap, never an implicit vote."""
     a, phase = r["by"], r["phase"]
     try:
         if unknown or not isinstance(raw, dict):
@@ -774,9 +835,14 @@ def finish_review(d, r, raw, unknown):
         result = checked_review(d, phase, a, raw)
         json.dumps(result, ensure_ascii=False).encode("utf-8")
         r.update(state="done", answer=result)
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError) as exc:
         r.update(state="unknown" if unknown else "invalid",
                  reason="Outcome unknown. Not sent again." if unknown else "No usable answer.")
+        if isinstance(exc, PictureChange):
+            r["reason"] = "The review did not make clear what to change in the picture."
+            if len(d["requests"]) < 2 or not d["requests"][-2].get("retry_about"):
+                r["retry_about"] = True
+                return
         result = None
     if phase == "route":
         d["routing"]["votes"][a] = result
@@ -846,7 +912,7 @@ def rank(d, w):
             f["only"] = "Flagged by one AI from measurements only"
         if f["weight"] >= HEAVY and f["agree"]:
             agreed.append(f)
-    w["rank"] = [sum(r["state"] != "done" for r in d["requests"] if r.get("film") == w["film"]),
+    w["rank"] = [sum(r["state"] != "done" and not r.get("retry_about") for r in d["requests"] if r.get("film") == w["film"]),
                  sum(not t for t in w["takes"].values()), sum(f["weight"] for f in agreed),
                  sum(bool(p["objection"]) for p in w["pieces"].values()), -len(d["watches"])]
     d["best"] = min((x for x in d["watches"] if "rank" in x), key=lambda x: x["rank"])["film"]
@@ -904,13 +970,19 @@ def gaps(d, w=None):
     if not w:
         lines.append("No draft yet." if d.get("cut") else "No shot list yet.")
     shots = ((w or d).get("cut") or {}).get("shots", [])
+    left_out = set()
     for i, _ in enumerate(shots, 1):
         if w and "included" in w and i not in w["included"]:
             lines.append(f"Shot {i} was left out.")
-        elif not takes.get(f"{i}-clip"):
-            if w and takes.get(f"{i}-picture"):
+            left_out.add(str(i))
+            continue
+        picture = takes.get(f"{i}-picture")
+        if not w and not picture and not takes.get(f"{i}-moving"):
+            lines.append(f"Shot {i} has no picture.")
+        if not takes.get(f"{i}-clip") and (picture or not takes.get(f"{i}-moving")):
+            if w and picture:
                 lines.append(f"Shot {i} uses a slow move over the picture instead of a clip.")
-            elif w and not takes.get(f"{i}-moving"):
+            elif w:
                 lines.append(f"Shot {i} has a title card instead of a picture or clip.")
             else:
                 lines.append(f"Shot {i} has no clip.")
@@ -918,16 +990,18 @@ def gaps(d, w=None):
         number, _, kind = k.partition("-")
         name = f"Shot {number}" if number != "0" else "Music"
         take = takes.get(k)
-        if not take and kind not in ("picture", "clip"):
-            what = kind.replace("moving", "moving text").replace("voice-en", "English voice").replace("voice-es", "Spanish voice")
+        what = kind.replace("moving", "moving text").replace("voice-en", "English voice").replace("voice-es", "Spanish voice")
+        if number not in left_out and not take and kind not in ("picture", "clip"):
             lines.append(f"{name} has no {what}." if number != "0" else "Music is missing.")
+        if number != "0":
+            name += " · " + what
         if p.get("wishes"):
             v = version(d["pieces"][k], take) if take else None
             met = v and any(c.get("wishes_met") for c in v["comparisons"])
             for wish in p["wishes"]:
-                if not met or wish["about"] == "sound":
+                if not met or wish["about"] == "sound" and kind in VISUAL:
                     lines.append(f'{name} · Still open · {wish["change"]}')
-        if p.get("objection") and (take or not p.get("bring")):
+        if p.get("objection") and p["objection"] != "Please bring this file.":
             lines.append(f'{name} · {p["objection"]}')
     return list(dict.fromkeys(lines))
 
@@ -944,7 +1018,7 @@ def branch(old, q):
     if not w or w not in old["watches"]:
         raise ValueError("Choose a saved film first.")
     d = deepcopy(old)
-    for field in ("best", "tool_ids", "tool_names", "since", "provided", "priority", "joining", "base", "shown", "pace"):
+    for field in ("best", "tool_ids", "tool_names", "since", "provided", "priority", "joining", "base", "shown", "pace", "shortened"):
         d.pop(field, None)
     now = time.time()
     d.update(version=VERSION, run=secrets.token_hex(8), created=now, step=6, previous=deepcopy(w),
@@ -953,6 +1027,7 @@ def branch(old, q):
     d["nudges"].append(dict(id=key(q["message"]), time=now, text=q["text"], parent=old["run"], film=w["film"]))
     for k, p in d["pieces"].items():
         p.pop("scene", None)
+        p.pop("new_picture", None)
         p.update(w["pieces"][k])
         p.update(take=w["takes"][k], attempts=0, wording=p["direction"], state="kept" if w["takes"][k] else "needs")
     return d

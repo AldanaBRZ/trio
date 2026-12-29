@@ -99,7 +99,10 @@ planner = (() => {
       return box;
     }));
   }
-  const durationText=seconds=>seconds<60?Math.ceil(seconds)+" s":Math.floor(seconds/60)+" min "+Math.floor(seconds%60)+" s";
+  const durationText=seconds=>{
+    seconds=Math.ceil(seconds);
+    return seconds<60?seconds+" s":Math.floor(seconds/60)+" min "+seconds%60+" s";
+  };
   const space=()=>disk<10000?Math.ceil(disk/1000)+" KB":(disk/1e6).toFixed(2)+" MB";
   const allFaults=w=>Object.values(w.watch).flat();
   function preview(id,kind,label){
@@ -197,7 +200,7 @@ planner = (() => {
       for(const [a,why] of Object.entries(f.disagree||{}))split.push(piece(f.piece)+" · "+f.wrong+"\n"+author(a)+" disagrees · "+why);
     }
     if(!w.rank)weak.push("The group has not finished checking this film.");
-    if(d.requests.some(r=>["watch","vote","compare"].includes(r.phase)&&["unknown","invalid"].includes(r.state)))weak.push("Some reviews are missing.");
+    if(d.requests.some(r=>["watch","vote","compare"].includes(r.phase)&&!r.retry_about&&["unknown","invalid"].includes(r.state)))weak.push("Some reviews are missing.");
     const viewers=w.evidence?.viewers||[];
     weak.push(viewers.length?"Stills supplied to "+listed(viewers.map(author))+" only.":"No stills supplied.");
     weak.push("Nobody heard the sound. "+(w.evidence?.levels?"They got measured levels.":"No levels available."));
@@ -218,7 +221,7 @@ planner = (() => {
     const wrapper=make("div","","loopPiece"), box=make("details"), label=piece(k);
     const chosen=w?w.takes[k]:p.take, last=p.versions.at(-1);
     const active=record.orders?.find(o=>o.piece===k && ["pending","sent"].includes(o.state));
-    const state=active?.piece===k && ["pending","sent"].includes(active.state)?"Making":
+    const state=record.status==="working" && active?"Making":
       ({todo:"Waiting",checking:"Checking",kept:"Ready",needs:"Needs you"})[p.state]||"Waiting";
     const head=make("summary",label+" · "+(w?(chosen?"Ready":"Missing"):state));
     box.append(head);
@@ -228,7 +231,7 @@ planner = (() => {
       const line=make("div","","loopVersion"), by=[v.maker,v.scene && v.by?"Written by "+author(v.by):"",v.took?durationText(v.took):""].filter(Boolean).join(" · ");
       line.append(make("strong","Version "+(i+1)+(chosen===v.take?" · Selected":"")),make("small",by),make("p",v.sent_text||v.wording));
       for(const c of v.comparisons){
-        const review=[c.by?author(c.by):"",c.score!=null?c.score+"/10":"",c.verdict==="fits"?"Fits the evidence":c.verdict==="deferred"?"For the clip · "+c.change:c.change,c.reason,c.scope].filter(Boolean);
+        const review=[c.by?author(c.by):"",c.score!=null?c.score+"/10":"",c.verdict==="fits"?"Fits the evidence":c.verdict==="deferred"?(c.about==="sound"?"For sound · ":"For the clip · ")+c.change:c.change,c.reason,c.scope].filter(Boolean);
         line.append(make("p",review.join(" · "),"small"));
       }
       if(v.scene)line.append(button("Save scene text",async()=>{
@@ -302,7 +305,10 @@ planner = (() => {
       const steps={waiting:"Waiting",plan:"Planning",pieces:"Making and checking pieces",cut:"Cutting",review:"Reviewing the film"};
       const time=Object.entries(steps).filter(([k])=>d.spent?.[k]!=null)
         .map(([k,title])=>title+" · "+durationText(d.spent[k]));
+      const earlier=d.elapsed-Object.values(d.spent||{}).reduce((a,b)=>a+b,0);
+      if(earlier>.001)time.unshift("Earlier work without step times · "+durationText(earlier));
       time.push("Total so far · "+durationText(d.elapsed));
+      if(d.unmeasured?.length)time.push("The last requests still need a weekly reading.");
       for(const old of d.earlier||[]){
         const use=Object.entries(old.usage).map(([a,x])=>author(a)+" "+x.used+"%");
         time.push("Before continuing · "+[durationText(old.elapsed),...use].join(" · "));
@@ -331,7 +337,7 @@ planner = (() => {
     if(!$("loopPieces").hidden){
       for(const [k,p] of Object.entries(d.pieces)){
         const old=previousRows.get(k), order=d.orders?.find(o=>o.piece===k && ["pending","sent"].includes(o.state));
-        const mark=JSON.stringify([d.run,visible?w?.film:null,p.state,p.take,p.versions.length,p.objection,
+        const mark=JSON.stringify([d.run,d.status,visible?w?.film:null,p.state,p.take,p.versions.length,p.objection,
           p.versions.at(-1)?.evidence!==undefined,order?.piece===k && order.state]);
         if(old?.dataset.mark!==mark){
           const row=pieceRow(k,p,visible?w:null);
@@ -481,7 +487,8 @@ planner = (() => {
     catch(e){return fail(e);}finally{busy=false;controls();}
     if(saved!==p || dirty || state.active || continuing && record?.run!==continuing)return;
     const [low,high]=info.estimate.map(durationText);
-    const estimate="Work left · about "+low+" to "+high+" before waits or extra tries. ";
+    const estimate="Work left · about "+low+" to "+high+" before waits or extra tries. "+
+      (info.loop?.cut?"":"The estimate may change when the shot list is ready. ");
     if(!await confirmAction(continuing?"Continue this plan?":"Plan with "+listed(p.team.map(a=>names[a]))+"?",
       estimate+terms(limits,info.loop?.status==="limit"),
       continuing?"Continue":"Start",true))return;
@@ -519,13 +526,14 @@ planner = (() => {
   };
   function terms(limits,fresh=false){
     return "They can make pictures, sounds and scenes using your plans and this PC. They share the first scene to keep the same look. Scenes run only in the sealed area. Reviews share stills with supported AIs, plus text, speech times and sound levels. No paid orders. Up to "+limits.week+"% each and "+limits.minutes+" minutes"+
-      (fresh?" from now. Earlier use stays on the record.":", including work since the last limits began.");
+      (fresh?" from now. Earlier use stays on the record.":", including work since the last limits began.")+
+      " Requests in progress can go over the weekly share. Cutting on this PC can take up to 90 seconds more.";
   }
   async function nudge(m){
     const d=record, p=saved, film=selected().film;
     if(!$("loopWeek").reportValidity() || !$("loopMinutes").reportValidity())return;
     const limits={week:+$("loopWeek").value,minutes:+$("loopMinutes").value};
-    if(!await confirmAction("Send to the team?",terms(limits),"Send",true))return;
+    if(!await confirmAction("Send to the team?","Time depends on the step you or the team choose and what needs changing. "+terms(limits),"Send",true))return;
     if(!handover() || saved!==p || record.run!==d.run || sending || busy)return;
     const step=Number($("loopRoute").value)||null;
     sending=true;activity();

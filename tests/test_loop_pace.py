@@ -32,8 +32,12 @@ class Pace(FilmService):
                 dict(shot=f"Shape {i}", seconds=5, voice="", fx="") for i in range(1, 5)])
             if phase == "decide":
                 raw["moving"] = {}
-        if phase == "compare" and ctx["piece"].endswith("-picture"):
+        if phase == "compare" and ctx["piece"] == "1-picture" and self.test_mode in ("wish", "long draw"):
             raw.update(verdict="remake", about="timing", change="Move at the end")
+        if phase == "compare" and self.test_mode == "wish" and ctx["piece"] == "1-clip":
+            raw.update(wishes_met=True)
+        if phase == "compare" and self.test_mode == "remake" and ctx["piece"] == "1-clip" and len(self.draws) == 2:
+            raw.update(verdict="remake", change="Shape 1 should move faster", score=3)
 
     def spend_wave(self):
         self.now += 480 if self.test_mode == "slow" else 360
@@ -50,7 +54,9 @@ class Pace(FilmService):
             data = json.loads(prompt.splitlines()[-1])
             n = int(data["shot"].split()[1])
             self.scene_calls.append((n, ai, data, minutes))
-            if n == 1:
+            if self.test_mode == "fast":
+                self.now += 30
+            elif n == 1 or n == 4 and len(loop.team(self.s.loop.data)) == 2 and self.test_mode != "resume":
                 self.now += 360
             elif self.test_mode != "serial":
                 self.wave.wait()
@@ -61,6 +67,8 @@ class Pace(FilmService):
             code = f"import bpy\nshape_number = {n}"
             if "remotion" in self.tools:
                 code = f"export default function Shape() {{ return {n} }}"
+            if "earlier program" in data:
+                code += "\n// revised" if "remotion" in self.tools else "\n# revised"
             return {"about": "Shape", "code": code}
         phase = self.s.loop.data["requests"][-1]["phase"]
         if phase in loop.DEBATE or phase == "decide":
@@ -79,6 +87,8 @@ class Pace(FilmService):
         def draw(data, check):
             self.draws.append((tool, self.held, data))
             self.now += 60 if data["clip"] else 17
+            if self.test_mode == "broken" and len(self.draws) == 1:
+                raise ValueError("This scene could not be drawn.")
             if self.test_mode == "long draw" and data["clip"]:
                 self.now += self.s.loop.left() + 1
             check()
@@ -87,6 +97,8 @@ class Pace(FilmService):
         return program
 
     def ff(self, args, folder, check, *rest):
+        if self.test_mode == "fail cut" and args[-1] in ("mix.wav", "film.mp4"):
+            raise ValueError("Could not join.")
         if self.test_mode == "bad mix" and args[-1] == "mix.wav":
             raise ValueError("No sound mix.")
         if args[-1] == "film.mp4":
@@ -97,6 +109,252 @@ class Pace(FilmService):
         self.test_mode = mode
         self.start(make=True)
         return self.result()
+
+    def four_shots(self, size, resume):
+        self.p = self.s.do({"do": "create", "film": test_loop.film(size) | {"seconds": 20}})["film"]
+        self.ident = self.q["id"] = self.p["id"]
+        self.wave = threading.Barrier(2 if resume else size, timeout=3, action=self.spend_wave)
+        with patch("secrets.SystemRandom.shuffle", return_value=None):
+            if resume:
+                d = self.previous_run()
+                studio.write(self.s.loop.path(self.ident, d["run"]), d)
+                self.test_mode = "resume"
+                self.start("loop-resume", round=d["run"], minutes=40)
+                return self.result()
+            return self.play()
+
+    def test_six_minute_scenes_from_start_and_continue(self):
+        for size in (2, 3):
+            for resume in (False, True):
+                with self.subTest(size=size, resume=resume):
+                    self.scene_calls.clear()
+                    self.compares.clear()
+                    d = self.four_shots(size, resume)
+                    self.assertEqual(d["status"], "your turn", d["reason"])
+                    self.assertLessEqual(d["elapsed"], film_time.end(d))
+                    self.assertEqual(len(self.scene_calls), 2 if resume else 4)
+                    self.assertEqual(len(self.compares), 5 if resume else 8)
+                    self.assertEqual(loop.gaps(d, loop.best(d)), [])
+                    self.assertTrue(all(loop.best(d)["takes"].values()))
+                    for p in d["pieces"].values():
+                        v, = p["versions"]
+                        a = v["comparisons"][0]["by"]
+                        self.assertNotEqual(a, v["by"])
+                        self.assertIn(a, v["evidence"]["viewers"])
+
+    def test_hard_limit_during_make_or_cut(self):
+        for phase, extra in (("compare", 0), ("cut", 10), ("cut", 91)):
+            with self.subTest(phase=phase, extra=extra):
+                self.calls.clear()
+                original = self.s.finish
+                def expire():
+                    d = self.s.loop.data
+                    self.now = d["since"] + film_time.end(d) - d["elapsed"] + extra
+                def finish(*args):
+                    if phase == "cut":
+                        expire()
+                    original(*args)
+                self.after = lambda step, ai: expire() if phase == step else None
+                with patch.object(self.s, "finish", side_effect=finish):
+                    d = self.play()
+                self.assertEqual(d["status"], "limit", d["reason"])
+                self.assertEqual(bool(d["watches"]), extra < 90)
+                self.assertFalse(any(step in ("watch", "vote") for _, step, _ in self.calls))
+                if phase == "compare":
+                    self.assertEqual(loop.best(d)["included"], [1])
+
+    def test_weekly_drop_at_deadline_survives_continue(self):
+        def late_wave():
+            d = self.s.loop.data
+            self.now = d["since"] + film_time.end(d) - d["elapsed"]
+            for ai in studio.TEAM:
+                self.remaining[ai] -= 5
+        self.wave = threading.Barrier(3, timeout=3, action=late_wave)
+        d = self.play()
+        self.assertEqual(d["status"], "limit")
+        self.assertEqual(loop.best(d)["included"], [1])
+        self.start("loop-resume", round=d["run"])
+        after = self.result()
+        self.assertEqual(after["status"], "your turn", after["reason"])
+        self.assertEqual(len(self.scene_calls), 4)
+        for a in loop.team(d):
+            self.assertEqual(after["usage"][a]["used"], 5)
+            self.assertEqual(after["earlier"][0]["usage"][a]["used"], 5)
+            self.assertEqual(after["base_week"][a], 5)
+
+    def test_short_plan_keeps_two_and_tries_unmeasured_scene(self):
+        self.s.desk.switched = lambda: ["gpt", "claude"]
+        self.q["minutes"] = 10
+        def short(step, ai):
+            if step == "propose":
+                self.now += self.s.loop.left() - 5
+        self.after = short
+        d = self.play("fast")
+        self.assertTrue(d["shortened"])
+        self.assertEqual(len(loop.team(d)), 2)
+        self.assertEqual([phase for _, phase, _ in self.calls if phase in loop.DEBATE], ["propose"])
+        self.assertTrue(self.scene_calls)
+        self.assertLess(self.scene_calls[0][-1], 6)
+        self.assertTrue(d["watches"])
+
+    def test_planning_timeout_is_unknown_but_not_repeated(self):
+        self.s.desk.switched = lambda: ["claude", "gpt"]
+        self.q["minutes"] = 10
+        def short(step, ai):
+            if len(self.calls) == 2:
+                self.now += self.s.loop.left()
+                raise TimeoutError
+        self.after = short
+        d = self.play("fast")
+        self.assertEqual(d["requests"][1]["state"], "unknown")
+        self.assertEqual(len(loop.team(d)), 2)
+        self.assertEqual(sum(r["phase"] == "propose" for r in d["requests"]), 2)
+        self.assertTrue(d["watches"])
+
+    def test_short_plan_without_pc_uses_included_tools(self):
+        self.tools.clear()
+        self.s.card = None
+        self.q["minutes"] = 12
+        d = self.play()
+        self.assertTrue(d["shortened"])
+        self.assertEqual(d["table"]["1-picture"]["runs"], "plan")
+        self.assertTrue(self.sent)
+        self.assertFalse(any(o["runs"] == "money" for o in d["orders"]))
+
+    def test_failed_picture_does_not_repeat_broken_scene(self):
+        d = self.play("broken")
+        self.assertEqual(len(self.draws), 7)
+        self.assertNotIn("scene", d["pieces"]["1-picture"])
+        p = d["pieces"]["1-clip"]
+        self.assertEqual(p["state"], "needs")
+        self.assertIn("could not be drawn", p["objection"])
+
+    def test_failed_cut_clears_both_markers(self):
+        d = self.play("fail cut")
+        self.assertEqual(d["status"], "paused")
+        self.assertNotIn("joining", d)
+        self.assertNotIn("joining_details", d)
+
+    def test_empty_reference_uses_five_second_shots(self):
+        d = loop.new(self.p | dict(seconds=40), {}, self.q)
+        blank = dict(shot="", seconds=40, voice="", fx="")
+        d["brief"]["reference"] = dict(shots=[blank])
+        estimate = film_time.estimate(d, {})
+        d["brief"]["reference"]["shots"] = [dict(blank, shot="Blue", seconds=5)] * 8
+        self.assertEqual(estimate, film_time.estimate(d, {}))
+        d["brief"]["reference"]["shots"] = [dict(blank, shot="Blue")]
+        self.assertLess(film_time.estimate(d, {})[1], estimate[1])
+
+    def test_slow_extra_writer_does_not_cancel_fast_one(self):
+        worker = self.s.loop
+        worker.data = d = self.previous_run()
+        worker.phase = "pieces"
+        d.update(since=self.now, status="working", base_time=d["elapsed"],
+                 pace=dict(pieces=d["elapsed"]+200, skip={}))
+        for a, took in zip("AB", (60, 300)):
+            d["orders"].append(dict(id=a.lower()*16, maker=d["authors"][a]+"-scene", took=took, state="done"))
+        with patch.object(worker, "run_order") as send:
+            worker.make("3-picture")
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[1]["piece"], "3-picture")
+        self.assertEqual(d["status"], "working")
+        self.assertEqual(len(d["orders"]), 3)
+
+    def test_limit_cancels_sibling_writers(self):
+        stops = []
+        def expire():
+            self.now += self.s.loop.left() + 1
+            with self.assertRaises(InterruptedError):
+                self.s.loop.check()
+        self.wave = threading.Barrier(3, timeout=3, action=expire)
+        ask = self.s.ask
+        def writer(*args, **kwargs):
+            answer = ask(*args, **kwargs)
+            if args[4] == "code" and self.s.loop.data["status"] == "limit":
+                stops.append(kwargs["poll"](False))
+                raise InterruptedError
+            return answer
+        with patch.object(self.s, "ask", side_effect=writer):
+            d = self.play()
+        self.assertEqual(stops, [("off", "")]*3)
+        self.assertEqual(sum(o["state"] == "unknown" for o in d["orders"]), 3)
+        self.assertTrue(d["watches"])
+
+    def test_stop_before_dispatch_clears_the_wave(self):
+        one = self.s.one
+        def stop(film, order, number):
+            with self.s.guard:
+                if len(self.scene_calls) == 1 and not self.s.cancel.is_set():
+                    self.control("stop")
+            return one(film, order, number)
+        with patch.object(self.s, "one", side_effect=stop):
+            d = self.play()
+        self.assertEqual(d["status"], "stopped")
+        self.assertEqual([o["state"] for o in d["orders"][-3:]], ["interrupted"]*3)
+        self.assertEqual(len(self.scene_calls), 1)
+
+    def test_timeout_before_send_does_not_block_piece(self):
+        minutes = self.s.loop.minutes
+        def expire(cap):
+            if cap == 8:
+                self.now += self.s.loop.left() + 1
+            return minutes(cap)
+        with patch.object(self.s.loop, "minutes", side_effect=expire):
+            d = self.play()
+        self.assertFalse(self.scene_calls)
+        self.assertEqual(d["orders"][0]["state"], "interrupted")
+        self.assertFalse(d["pieces"]["1-picture"].get("blocked"))
+        self.start("loop-resume", round=d["run"])
+        self.assertEqual(self.result()["status"], "your turn")
+        self.assertEqual(len(self.scene_calls), 4)
+
+    def test_deadline_while_saving_before_send(self):
+        worker = self.s.loop
+        save = worker.save
+        for kind in ("scene", "compare"):
+            self.scene_calls.clear()
+            def slow_save():
+                save()
+                d = worker.data
+                if (kind == "scene" and d["orders"] and d["orders"][-1]["state"] == "sent" or
+                        kind == "compare" and d["requests"] and d["requests"][-1]["phase"] == "compare"
+                        and d["requests"][-1]["state"] == "pending"):
+                    self.now = d["since"] + film_time.end(d) - d["elapsed"]
+            with patch.object(worker, "save", side_effect=slow_save):
+                d = self.play()
+            self.assertEqual(d["status"], "limit")
+            self.assertFalse(d["unmeasured"])
+            self.assertFalse(self.compares)
+            if kind == "scene":
+                self.assertEqual(d["orders"][0]["state"], "interrupted")
+                self.assertFalse(self.scene_calls)
+            else:
+                self.assertEqual(loop.best(d)["included"], [1])
+
+    def test_order_and_inspection_updates_hold_guard(self):
+        held = []
+        worker = self.s.loop
+        order, inspect, sample = worker.order, worker.inspect, worker.sample
+        guard = self.s.guard
+        class Observed(dict):
+            def update(self, *args, **fields):
+                if "evidence" in fields:
+                    held.append(guard._is_owned())
+                super().update(*args, **fields)
+        def observe(*args, **kwargs):
+            held.append(guard._is_owned())
+            return order(*args, **kwargs)
+        def observe_evidence(*args):
+            d = worker.data
+            rows = d["pieces"][d["checking"]]["versions"] if d["checking"] else d["watches"]
+            rows[-1] = Observed(rows[-1])
+            return inspect(*args) if args else sample()
+        with patch.object(worker, "order", side_effect=observe), patch.object(worker, "inspect", side_effect=observe_evidence), \
+                patch.object(worker, "sample", side_effect=observe_evidence):
+            d = self.play()
+        self.assertEqual(d["status"], "your turn", d["reason"])
+        self.assertEqual(len(held), 12 + 8 + 1)
+        self.assertTrue(all(held))
 
     def test_four_scenes_in_an_hour(self):
         d = self.play()
@@ -117,7 +375,7 @@ class Pace(FilmService):
             for v in (picture, clip):
                 self.assertEqual(d["authors"][v["by"]], ai)
                 self.assertNotEqual(v["by"], v["comparisons"][0]["by"])
-            self.assertIn("Move at the end", clip["sent_text"])
+                self.assertIn(v["comparisons"][0]["by"], v["evidence"]["viewers"])
         for i, (tool, held, data) in enumerate(self.draws):
             self.assertEqual((tool, held, data["clip"]), ("blender", 1, bool(i % 2)))
             if i % 2 == 0:
@@ -125,11 +383,36 @@ class Pace(FilmService):
                 self.assertEqual(data["code"], self.draws[i+1][2]["code"])
                 self.assertEqual(self.compares[i][2], 2)
                 self.assertIn("First frame", self.compares[i][1]["moment"])
-                self.assertIn("wishes for the finished clip", self.compares[i+1][1])
         self.assertAlmostEqual(d["spent"]["plan"], 1140)
         self.assertEqual(d["spent"]["cut"], 12)
         self.assertEqual(d["spent"]["review"], 240)
         self.assertAlmostEqual(sum(d["spent"].values()), d["elapsed"])
+
+    def test_paired_wish_edits_the_accepted_scene(self):
+        for tool in ("blender", "remotion"):
+            self.tools = {tool}
+            self.scene_calls.clear()
+            self.draws.clear()
+            self.compares.clear()
+            d = self.play("wish")
+            self.assertEqual(d["status"], "your turn", d["reason"])
+            self.assertEqual(len(self.scene_calls), 5)
+            repair = self.scene_calls[1][2]
+            self.assertEqual(repair["earlier program"]["program"], self.draws[0][2]["code"])
+            self.assertIn("Move at the end", repair["shot"])
+            self.assertIn("revised", self.draws[1][2]["code"])
+            self.assertIn("Move at the end", d["pieces"]["1-clip"]["versions"][0]["sent_text"])
+            self.assertIn("wishes for the finished clip", self.compares[1][1])
+            self.assertEqual(loop.gaps(d, loop.best(d)), [])
+
+    def test_remake_fits_and_edits_clip(self):
+        d = self.play("remake")
+        self.assertGreaterEqual(d["pace"]["remakes"], 1)
+        self.assertEqual(d["pieces"]["1-clip"]["attempts"], 2)
+        self.assertEqual(self.scene_calls[1][2]["earlier program"]["program"], self.draws[1][2]["code"])
+        self.assertIn("faster", self.scene_calls[1][2]["shot"])
+        self.assertIn("revised", self.draws[2][2]["code"])
+        self.assertEqual(d["status"], "your turn", d["reason"])
 
     def test_remotion_pair(self):
         self.tools = {"remotion"}
@@ -166,18 +449,12 @@ class Pace(FilmService):
     def test_only_the_two_switched_on_writers(self):
         self.s.desk.switched = lambda: ["gpt", "claude"]
         self.wave = threading.Barrier(2, timeout=3, action=self.spend_wave)
-        # Two writers for the middle shots, then one for the last.
-        original = self.s.ask
-        def ask(*args, **kwargs):
-            if args[4] == "code" and "Shape 4" in args[3]:
-                self.test_mode = "serial"
-            return original(*args, **kwargs)
-        self.s.ask = ask
         d = self.play()
         self.assertEqual(d["status"], "your turn")
         self.assertEqual({ai for _, ai, *_ in self.scene_calls[1:3]}, {"gpt", "claude"})
         self.assertNotIn("gemini", [ai for _, ai, *_ in self.scene_calls])
         self.assertNotIn("gemini", [ai for ai, *_ in self.calls])
+        self.assertEqual(len(self.compares), 8)
 
     def test_stop_every_writer_and_continue_without_replaying(self):
         d = self.play("stop")
@@ -213,6 +490,8 @@ class Pace(FilmService):
         self.assertLessEqual(d["elapsed"], 3600)
         self.assertEqual(loop.best(d)["included"], [1])
         self.assertEqual(len(loop.best(d)["vote"]), 3)
+        self.assertEqual(d["spent"]["cut"], 12)
+        self.assertEqual(d["spent"]["review"], 240)
         self.assertIn("zoompan", self.joins[0])
         gaps = "\n".join(loop.gaps(d, loop.best(d)))
         self.assertIn("Shot 2 was left out", gaps)
@@ -295,11 +574,12 @@ class Pace(FilmService):
         self.assertLessEqual(d["elapsed"], 34 * 60)
         self.assertFalse(any(o["runs"] == "money" for o in d["orders"]))
 
-    def test_previous_version_stopped_with_only_shot_two_picture(self):
+    def previous_run(self, voice_track=False):
         # Invent the old v2 state directly. It has no new timing, wish or pairing fields.
         d = loop.new(self.p, {}, self.q | {"make": True})
         shots = [dict(id=str(i)*16, shot=f"Shape {i}", seconds=5, voice="", fx="") for i in range(1, 5)]
-        shots[0]["voice"] = "EN - Now"
+        if voice_track:
+            shots[0]["voice"] = "EN - Now"
         d.update(cut=dict(shots=shots, hook="Shapes", question="Where?", music="Silence"),
                  settled=True, decision=dict(winner="A", proposer="A", totals={}, reasons={}, dissent={}),
                  status="limit", elapsed=3600, usage={"A": dict(used=3, left=87)})
@@ -317,6 +597,11 @@ class Pace(FilmService):
                                          state="done", kind="png" if i != 2 else "mp4", loop=d["run"], seconds=5))
             loop.made(d, k, take, "Local", "A", scene=scene, evidence=dict(viewers=["B"]))
             loop.compare(d, dict(by="B", score=9, verdict="fits", change=""))
+        return d
+
+    def test_previous_version_stopped_with_only_shot_two_picture(self):
+        d = self.previous_run(voice_track=True)
+        shots = d["cut"]["shots"]
         voice = "1-voice-en"
         take = "a"*16
         d["table"][voice]["tool"] = "chatterbox-voice"

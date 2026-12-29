@@ -6,6 +6,8 @@ import draft
 import loop
 from makers import MAKERS, scenes
 
+SCENE = 360  # first estimate for writing a scene, in seconds
+
 
 def end(d):
     return d.get("base_time", 0) + 60 * d["limits"]["minutes"]
@@ -34,11 +36,16 @@ def review(d, phases, default):
     return min(120, median(samples)) if samples else default
 
 
+def plan_request(d):
+    """Leave a plausible turn, even before the first timing is available."""
+    return max(15, review(d, loop.DEBATE + ("decide",) + loop.TOOLS, 15))
+
+
 def making(d, times, skip=(), remakes=0):
     """Count serial renders, one first scene and waves of up to three later writers."""
     orders = d.get("orders", [])
     samples = [o["took"] for o in orders if o["makes"] == "scene" and o["state"] == "done" and o.get("took")]
-    scene = median(samples) if samples else 360
+    scene = median(samples) if samples else SCENE
     compare = review(d, ("compare",), 40)
     writers, costs = {}, []
     for k, p in d["pieces"].items():
@@ -70,7 +77,9 @@ def making(d, times, skip=(), remakes=0):
     first = len(writers.pop(1, ()))
     count = sum(map(len, writers.values()))
     waves = first + max(math.ceil(count / max(1, len(loop.team(d)))), max(map(len, writers.values()), default=0))
-    return (sum(costs) + waves * scene) * (1 + remakes)
+    # Reserve one piece per extra try, including a rewrite for a scene.
+    retry = max(costs, default=0) + (scene if waves else 0)
+    return sum(costs) + waves * scene + remakes * retry
 
 
 def costs(d, measured):
@@ -81,17 +90,20 @@ def costs(d, measured):
 
 def estimate(d, measured):
     """Range for one pass of the outstanding work, without optional retries or waits."""
-    times, join, watch = costs(d, measured)
     if d["status"] in ("done", "your turn"):
         return [0, 0]
     if not d["pieces"] and not d.get("routing"):
-        shots = d["brief"].get("reference", {}).get("shots") or [
-            dict(seconds=d["brief"]["seconds"], shot="", voice="", fx="")]
+        shots = d["brief"].get("reference", {}).get("shots", [])
+        if not any(s[f] for s in shots for f in ("shot", "voice", "fx")):
+            seconds = d["brief"]["seconds"]
+            n = min(40, math.ceil(seconds / 5))
+            shots = [dict(seconds=seconds / n, shot="", voice="", fx="") for _ in range(n)]
         d = dict(d, cut={"shots": [dict(s, id="") for s in shots], "music": ""})
         d["pieces"] = loop.pieces(d, {})
         plan = 1140 if not d["requests"] else planning(dict(d, cut=None))
     else:
         plan = planning(d)
+    times, join, watch = costs(d, measured)
     if d["step"] == 5 and not loop.unfinished(d):
         w = d["watches"][-1]
         join = 0

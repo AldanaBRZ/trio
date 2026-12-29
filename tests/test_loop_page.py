@@ -1,6 +1,8 @@
 """Both variants of the Studio page, assembled offline."""
 from html.parser import HTMLParser
 import re
+import shutil
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +11,26 @@ import studio
 
 
 class Page(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node is unavailable")
+    def test_time_panel_on_an_old_run(self):
+        js = (test_loop.ROOT / "studio_loop.js").read_text()
+        duration = js[js.index("const durationText"):js.index("const space")]
+        panel = js[js.index("const steps="):js.index("for(const old of d.earlier")]
+        script = duration + """
+            const d={elapsed:3647,spent:{cut:47}};
+            if(durationText(59.4)!=="1 min 0 s")throw Error("minute boundary");
+        """ + panel + """
+            if(!time[0].includes("Earlier")||!time[0].includes("60 min 0 s"))throw Error(time);
+            if(time.at(-1)!=="Total so far · 60 min 47 s")throw Error(time);
+        """
+        subprocess.run(["node", "-e", script], check=True)
+
+    def test_nudge_explains_time_before_sending(self):
+        js = (test_loop.ROOT / "studio_loop.js").read_text()
+        ask = js[js.index("async function nudge"):js.index('do:"loop-nudge"')]
+        self.assertIn('confirmAction("Send to the team?","Time depends on the step', ask)
+        self.assertIn("terms(limits)", ask)
+
     def test_estimate_before_confirmation_and_draft_report(self):
         js = (test_loop.ROOT / "studio_loop.js").read_text()
         start = js.split("startButton.onclick", 1)[1].split('$("pausePlan").onclick', 1)[0]

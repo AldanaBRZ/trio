@@ -155,7 +155,8 @@ const projectPage=(()=>{
     }
     box.append(jobs,make("p","Working time: up to "+limits.minutes+" min per film · Up to "+limits.week+"% of each AI’s week per film."+
       (n>1?" Across "+n+" films, up to "+(n*limits.minutes)+" min and "+(n*limits.week)+"% each.":"")+
-      " A step in progress may go slightly over. One film at a time. Waits while Research works. No paid tools."+
+      " A step in progress may go slightly over the weekly share. Cutting on this PC can take up to 90 seconds more per film."+
+      " One film at a time. Waits while Research works. No paid tools."+
       (p.films.some(f=>f.id && !f.first)?" Old versions stay.":""),"small"));
     if(m.state==="plan"){
       const row=make("div","","row"),feedback=make("small");
