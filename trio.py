@@ -5739,6 +5739,8 @@ class Study:
             label, note, answered = "Files not verified", "Trio could not check the saved result. Check the original files before using it.", False
         elif not complete and reason and reason not in said:
             note += " " + reason
+        elif "cause not known" in note and f"results/{key}/output.log" in files:
+            note += view.output_hint(self.dir / "results" / key / "output.log")
         answer = " ".join(filter(None, (view.result_answer(label, said), reading)))
         return {"answer": answer, "words": words, "reading": reading, "label": label,
                 "explanation": note, "answered": answered, "why": "" if complete else note}

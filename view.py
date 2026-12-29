@@ -993,6 +993,21 @@ def result_answer(label, text):
     return text
 
 
+def output_hint(log):
+    """What the end of a stopped test's output mentions. A clue for the person, not a proven cause."""
+    try:
+        with open(log, "rb") as f:
+            f.seek(max(0, f.seek(0, 2) - 3200))
+            tail = f.read().decode(errors="replace")
+    except OSError:
+        return ""
+    for sign, what in (("out of memory|MemoryError", "full memory"), ("No space left on device", "a full disk"),
+                       ("ModuleNotFoundError", "a missing program part"), ("Permission denied", "a refused access")):
+        if re.search(sign, tail, re.I):
+            return f" Its output mentions {what}."
+    return ""
+
+
 def test_state(complete, unclear, code, progress, answer, words, reading, planned, reason=""):
     """What the saved run establishes, independently of any later description."""
     if not complete:

@@ -3278,7 +3278,7 @@ n.run()
             self.assertTrue(row["approval"])
             self.assertIn("Is it blue?", row["text"])
             self.assertIn("Is it round?", other["text"])
-            self.assertIn("ran out of memory", other["text"])
+            self.assertIn("cause not known. Its output mentions full memory.", other["text"])
             self.assertEqual(other["retry"], "r1-a")
         self.assertEqual(self.p.research()["results"][0]["name"], "Is it round?")
 

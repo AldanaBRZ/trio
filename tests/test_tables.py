@@ -595,7 +595,8 @@ class Tables(unittest.TestCase):
             self.assertEqual(page.logbook(s)[0]["state"], label)
             if code in (-9, 137, 1):
                 self.assertIn("cause not known", got["explanation"])
-                self.assertNotIn("memory", got["explanation"])
+                self.assertIn("Its output mentions full memory.", got["explanation"])
+                self.assertNotIn("ran out", got["explanation"])
             elif isinstance(code, str):
                 self.assertIn("Trio stopped", got["explanation"])
 
