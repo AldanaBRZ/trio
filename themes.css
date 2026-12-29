@@ -369,6 +369,7 @@
 #holdAction button,#mainchoice button{white-space:normal}
 #quick .lim small{white-space:normal;overflow-wrap:anywhere}
 #hlimits{flex-wrap:wrap}
+#part{max-width:100%;min-width:0}
 @media(max-width:800px){
   .overviewTable,.overviewTable tbody,.overviewTable tr,.overviewTable :is(th,td){display:block;width:100%}
   .overviewTable thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
