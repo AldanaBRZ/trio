@@ -12,6 +12,20 @@ import studio
 
 class Page(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node is unavailable")
+    def test_draft_report_marks_unread_week(self):
+        js = (test_loop.ROOT / "studio_loop.js").read_text()
+        week = js[js.index("function weekUsed"):js.index("function report")]
+        report = js[js.index("for(const a of Object.keys(d.authors))", js.index("function report")):js.index("use.push(durationText")]
+        script = week + """
+            const use=[], author=a=>a, d={authors:{A:1,B:2,C:3},requests:[],
+              usage:{A:{used:0},B:{used:5}},unmeasured:["A"]};
+        """ + report + """
+            if(!use[0].includes("not read yet") || use[0].includes("0%"))throw Error(use);
+            if(!use[1].includes("5%") || !use[2].includes("not read yet"))throw Error(use);
+        """
+        subprocess.run(["node", "-e", script], check=True)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is unavailable")
     def test_time_panel_on_an_old_run(self):
         js = (test_loop.ROOT / "studio_loop.js").read_text()
         duration = js[js.index("const durationText"):js.index("const space")]

@@ -154,6 +154,9 @@ planner = (() => {
     play.setAttribute("aria-label","Play "+label);
     return play;
   }
+  function weekUsed(d,a){
+    return d.unmeasured?.includes(a) || !d.usage[a] ? "Weekly use not read yet" : d.usage[a].used+"% of the week so far";
+  }
   function report(w){
     const d=record, player=$("loopPlayer"), box=$("loopReport");
     if(player.dataset.film!==w?.film){
@@ -208,7 +211,7 @@ planner = (() => {
     if(w.evidence?.language)weak.push("Voice track · "+w.evidence.language.toUpperCase());
     for(const a of Object.keys(d.authors)){
       const count=d.requests.filter(r=>r.by===a).length+(d.orders||[]).filter(o=>o.by===a && o.runs==="plan" && o.state!=="interrupted").length;
-      use.push(author(a)+" · "+count+" requests this turn · "+(d.usage[a]?d.usage[a].used+"% of the week so far":"No reading"));
+      use.push(author(a)+" · "+count+" requests this turn · "+weekUsed(d,a));
     }
     use.push(durationText(d.elapsed)+" including waits and earlier turns", space()+" for this film and all its versions");
     const fresh=fold("What is new",change.join("\n")||"Same pieces.");
@@ -310,7 +313,7 @@ planner = (() => {
       time.push("Total so far · "+durationText(d.elapsed));
       if(d.unmeasured?.length)time.push("The last requests still need a weekly reading.");
       for(const old of d.earlier||[]){
-        const use=Object.entries(old.usage).map(([a,x])=>author(a)+" "+x.used+"%");
+        const use=Object.keys(old.usage).map(a=>author(a)+" "+weekUsed(old,a));
         time.push("Before continuing · "+[durationText(old.elapsed),...use].join(" · "));
       }
       summary.replaceChildren();

@@ -98,7 +98,8 @@ class Process(unittest.TestCase):
             self.assertIn("moment", picture)
             if reason == "sound":
                 self.assertNotIn("wishes for the finished clip", clip)
-                self.assertEqual(d["pieces"]["1-voice-en"]["wishes"][0]["change"], "Wait until later")
+                self.assertEqual(d["pieces"]["1-sound"]["wishes"][0]["change"], "Wait until later")
+                self.assertNotIn("wishes", d["pieces"]["1-voice-en"])
                 self.assertEqual(d["pieces"]["1-voice-en"]["wording"], "Go!")
             else:
                 self.assertEqual(clip["wishes for the finished clip"][0]["change"], "Wait until later")
@@ -154,6 +155,22 @@ class Process(unittest.TestCase):
                 else:
                     faults = d["watches"][-1]["watch"]["A"]
                     self.assertEqual([x["piece"] for x in faults], ["1-picture"] if correction == "appearance" else [])
+
+    def test_watch_retry_directs_sound_to_audio(self):
+        d = self.play()
+        d.update(status="working")
+        loop.joined(d, "a"*16, evidence={})
+        turn = loop.next_turn(d)
+        loop.begin(d, turn)
+        loop.finish(d, dict(faults=[fault(about="sound")]))
+        self.assertEqual(loop.next_turn(d), turn)
+        prompt, _ = loop.begin(d, turn)
+        retry = prompt.split("Try once more", 1)[1].split("Everything below")[0]
+        self.assertNotIn('"sound"', retry)
+        for word in ("appearance", "clip", "audio"):
+            self.assertIn(word, retry)
+        loop.finish(d, dict(faults=[fault(piece="1-sound", about="sound")]))
+        self.assertEqual(d["watches"][-1]["watch"]["A"][0]["piece"], "1-sound")
 
     def test_chooser_can_see_another_writers_picture(self):
         for n in (2, 3):

@@ -229,7 +229,7 @@ class FilmLoop:
                     # Older files do not say whether the last request was counted.
                     d.setdefault("unmeasured", list(d["usage"]))
                     d.setdefault("earlier", []).append(dict(elapsed=d["elapsed"], limits=d["limits"],
-                                                            usage=d["usage"].copy()))
+                                                            usage=d["usage"].copy(), unmeasured=d["unmeasured"].copy()))
                     d.update(base_time=d["elapsed"], base_week={a: x["used"] for a, x in d["usage"].items()},
                              new_reading=True, usage={a: x.copy() for a, x in d["usage"].items()})
                     if d["step"] == 5 and loop.unfinished(d):
@@ -318,14 +318,22 @@ class FilmLoop:
         with self.s.guard:
             return self.s.cancel.is_set() or self.data["status"] == "limit" or self.left() <= 0
 
+    def begin_cut(self):
+        self.phase = "cut"
+        self.cut_until = time.time() + 90
+
     def check(self):
         with self.s.guard:
             self.s.check()
             d = self.data
             if d["status"] != "working" and not (self.phase == "cut" and d["status"] == "limit"):
                 raise InterruptedError()
-            # Only the local join may use the last 90 seconds of grace.
-            if d["elapsed"] + max(0, time.time() - d["since"]) >= film_time.end(d) + (90 if self.phase == "cut" else 0):
+            if self.phase == "cut":
+                if time.time() >= self.cut_until:
+                    d.update(status="limit", reason="Cutting reached 90 seconds. Everything so far is saved.")
+                    raise InterruptedError()
+                return
+            if d["elapsed"] + max(0, time.time() - d["since"]) >= film_time.end(d):
                 d.update(status="limit", reason="This film reached its time limit. Everything so far is saved.")
                 raise InterruptedError()
             if self.phase == "pieces" and self.left() <= 0:
@@ -333,15 +341,15 @@ class FilmLoop:
                 d.update(status="limit", reason="Time for making pieces ran out. Everything so far is saved.")
                 raise InterruptedError()
 
-    def measure(self):
+    def measure(self, final=False):
         """Fetch reserves and weekly percentages together, outside the UI lock.
         Count decreases only. A weekly reset cannot give a film its allowance back."""
         s, d, weeks = self.s, self.data, {}
-        letters = loop.team(d)
+        letters = [] if final else loop.team(d)
         pending = d.get("unmeasured", [])
         readings = list(dict.fromkeys([*letters, *pending]))
         on = s.desk.team()
-        if d.get("batch") and not set(d["authors"].values()) <= set(on):
+        if not final and d.get("batch") and not set(d["authors"].values()) <= set(on):
             with s.guard:
                 self.check()
                 d.update(status="paused", reason="The team changed. Check who is on before continuing.")
@@ -365,6 +373,7 @@ class FilmLoop:
                             # The last request ended at the deadline. Account for it
                             # before starting the allowance just confirmed on Continue.
                             d["earlier"][-1]["usage"][a] = usage.copy()
+                            d["earlier"][-1]["unmeasured"] = pending.copy()
                             d["base_week"][a] = usage["used"]
                     if usage["used"] - d.get("base_week", {}).get(a, 0) >= d["limits"]["week"]:
                         stop = f"This film reached its limit for {scenes.NAMES[ai]}'s week. Everything so far is saved."
@@ -374,6 +383,8 @@ class FilmLoop:
                         stop = stop or why
                     else:
                         loop.exclude(d, a, why)
+            if final:
+                return
             self.check()
             if stop:
                 d.update(status="limit", reason=stop)
@@ -900,7 +911,7 @@ class FilmLoop:
                 d["pace"].setdefault("skip", {}).update({k: "Left for later." for k, p in d["pieces"].items()
                                                           if p["state"] == "todo"})
             self.save()
-            self.phase = "cut"
+            self.begin_cut()
         self.join(partial=True)
         with self.s.guard:
             if slow and d["status"] == "limit" and d["step"] == 5 and self.left() > 0 and not self.s.cancel.is_set():
@@ -920,20 +931,31 @@ class FilmLoop:
                 self.check()
                 if (s.folder(d["id"]) / "media").is_symlink():
                     raise ValueError("Check the media folder.")
+                routing = d.get("routing")
                 if (d.get("pace") and self.phase == "plan" and
                         (d.pop("shorten", False) or self.left() < film_time.plan_request(d))):
-                    self.shorten_plan()
+                    if routing:
+                        loop.route(d)
+                    else:
+                        self.shorten_plan()
                 turn = loop.next_turn(d)
-                if d["step"] == 4 and d.get("pace") and "skip" not in d["pace"]:
+                if routing and d["step"] in (2, 3):
+                    d["pace"]["plan"] = film_time.budget(d, s.times())["plan"]
+                if d["step"] == 4 and d.get("pace") and film_time.needs_fit(d):
                     self.save()
-                    d["pace"].update({k: v for k, v in film_time.budget(d, s.times()).items() if k != "plan"})
-                    film_time.fit(d, s.times())
+                    times = s.times()
+                    if "skip" not in d["pace"]:
+                        d["pace"].update({k: v for k, v in film_time.budget(d, times).items() if k != "plan"})
+                    film_time.fit(d, times)
                     turn = loop.next_turn(d)
                 if not turn:
                     return
                 phase, a = turn
-                self.phase = ("cut" if phase == "join" else "pieces" if phase in ("compare", "inspect", "make")
-                              else "review" if phase in ("sample", "watch", "vote") else "plan")
+                if phase == "join":
+                    self.begin_cut()
+                else:
+                    self.phase = ("pieces" if phase in ("compare", "inspect", "make")
+                                  else "review" if phase in ("sample", "watch", "vote") else "plan")
                 self.check()
                 if phase in actions:
                     self.save()
@@ -970,7 +992,7 @@ class FilmLoop:
                 if options and not unknown:
                     now = catalogue(s, d)
                     options = {k: {i: x for i, x in tools.items() if i in options[k]} for k, tools in now.items()}
-                clipped = self.phase == "plan" and d.get("pace") and minutes < cap and self.left() <= 1
+                clipped = self.phase == "plan" and d.get("pace") and self.left() <= 1
                 loop.finish(d, raw, options, unknown, out_of_time=clipped)
                 d["requests"][-1]["elapsed"] = d["elapsed"] + max(0, time.time() - d["since"])
                 self.save()
@@ -989,6 +1011,14 @@ class FilmLoop:
                 except InterruptedError:
                     if self.partial():
                         self.work()
+                finally:
+                    if d["status"] == "limit" and d.get("unmeasured"):
+                        # Read only the outstanding balances, still inside our turn.
+                        # A failed reading stays pending and must not hide the draft.
+                        try:
+                            self.measure(final=True)
+                        except Exception:
+                            pass
         except (InterruptedError, Closing):
             pass
         except Exception:

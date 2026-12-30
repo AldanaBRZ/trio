@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import test_loop
 from test_loop_worker import FilmService, MP4, PNG, WAV
+from test_production import fault
 import film_time
 import loop
 import studio
@@ -142,41 +143,77 @@ class Pace(FilmService):
                         self.assertNotEqual(a, v["by"])
                         self.assertIn(a, v["evidence"]["viewers"])
 
+    def test_nudge_back_to_debate_or_tools_has_time_to_plan(self):
+        old = self.play("fast")
+        for step in (2, 3):
+            def slow_route(phase, ai):
+                if step == 3 and phase == "route":
+                    self.now += 30
+            self.after = slow_route
+            self.start("loop-nudge", round=old["run"], message=str(step)*16, text="Plan again", step=step, minutes=120)
+            d = self.result()
+            self.assertEqual(d["status"], "your turn", d["reason"])
+            if step == 2:
+                self.assertEqual(set(loop.answers(d, "propose")), set(loop.team(d)))
+            self.assertTrue(loop.answers(d, "settle"))
+            self.assertFalse(d.get("shortened"))
+
     def test_hard_limit_during_make_or_cut(self):
-        for phase, extra in (("compare", 0), ("cut", 10), ("cut", 91)):
+        for phase, extra in (("compare", -5), ("compare", 0), ("compare", 95), ("cut", 91)):
             with self.subTest(phase=phase, extra=extra):
                 self.calls.clear()
                 original = self.s.finish
-                def expire():
+                def expire(step, ai):
+                    if phase != step or extra == 95 and not self.compares:
+                        return
                     d = self.s.loop.data
                     self.now = d["since"] + film_time.end(d) - d["elapsed"] + extra
                 def finish(*args):
                     if phase == "cut":
-                        expire()
+                        self.now += extra
                     original(*args)
-                self.after = lambda step, ai: expire() if phase == step else None
+                self.compares.clear()
+                self.after = expire
                 with patch.object(self.s, "finish", side_effect=finish):
                     d = self.play()
                 self.assertEqual(d["status"], "limit", d["reason"])
-                self.assertEqual(bool(d["watches"]), extra < 90)
+                self.assertEqual(bool(d["watches"]), phase == "compare")
                 self.assertFalse(any(step in ("watch", "vote") for _, step, _ in self.calls))
                 if phase == "compare":
                     self.assertEqual(loop.best(d)["included"], [1])
+                    self.assertEqual(bool(loop.best(d)["takes"]["1-clip"]), extra == 95)
 
-    def test_weekly_drop_at_deadline_survives_continue(self):
-        def late_wave():
-            d = self.s.loop.data
-            self.now = d["since"] + film_time.end(d) - d["elapsed"]
-            for ai in studio.TEAM:
-                self.remaining[ai] -= 5
-        self.wave = threading.Barrier(3, timeout=3, action=late_wave)
+    def late_wave(self):
+        d = self.s.loop.data
+        self.now = d["since"] + film_time.end(d) - d["elapsed"]
+        for ai in studio.TEAM:
+            self.remaining[ai] -= 5
+
+    def test_weekly_drop_at_deadline_survives_keep(self):
+        self.wave = threading.Barrier(3, timeout=3, action=self.late_wave)
         d = self.play()
         self.assertEqual(d["status"], "limit")
+        self.control("loop-done", version=1)
+        kept = self.result()
+        self.assertEqual(kept["status"], "done")
+        self.assertEqual([kept["usage"][a]["used"] for a in loop.team(d)], [5]*3)
+        self.assertFalse(kept["unmeasured"])
+
+    def test_weekly_drop_at_deadline_survives_continue(self):
+        def one_unread():
+            self.late_wave()
+            self.remaining[self.s.loop.data["authors"]["A"]] = None
+        self.wave = threading.Barrier(3, timeout=3, action=one_unread)
+        d = self.play()
+        self.assertEqual(d["status"], "limit")
+        self.assertEqual(d["unmeasured"], ["A"])
         self.assertEqual(loop.best(d)["included"], [1])
+        self.remaining[d["authors"]["A"]] = 85
         self.start("loop-resume", round=d["run"])
         after = self.result()
         self.assertEqual(after["status"], "your turn", after["reason"])
         self.assertEqual(len(self.scene_calls), 4)
+        self.assertFalse(after["earlier"][0]["unmeasured"])
         for a in loop.team(d):
             self.assertEqual(after["usage"][a]["used"], 5)
             self.assertEqual(after["earlier"][0]["usage"][a]["used"], 5)
@@ -210,6 +247,68 @@ class Pace(FilmService):
         self.assertEqual(len(loop.team(d)), 2)
         self.assertEqual(sum(r["phase"] == "propose" for r in d["requests"]), 2)
         self.assertTrue(d["watches"])
+
+    def test_first_proposal_timeout_keeps_two_and_allows_continue(self):
+        self.s.desk.switched = lambda: ["gpt", "claude"]
+        for minutes in (8, 10):
+            with self.subTest(minutes=minutes):
+                self.q["minutes"] = minutes
+                def timeout(step, ai):
+                    self.now += self.s.loop.left()
+                    raise TimeoutError
+                self.after = timeout
+                d = self.play("fast")
+                self.assertEqual(d["status"], "limit", d["reason"])
+                self.assertEqual(len(loop.team(d)), 2)
+                first, = d["requests"]
+                self.assertEqual(first["state"], "unknown")
+                self.after = lambda *args: None
+                self.start("loop-resume", round=d["run"], minutes=40)
+                new = self.result()
+                self.assertEqual(new["status"], "your turn", new["reason"])
+                self.assertNotIn(first["by"], loop.answers(new, "propose"))
+
+    def test_watch_has_own_retry_after_piece_time_runs_out(self):
+        def unclear(phase, raw, ctx):
+            self.choices(phase, raw, ctx)
+            if phase == "compare":
+                raw.update(change="Blue")
+                self.now += self.s.loop.left() + 1
+            if phase == "watch":
+                raw.update(faults=[fault(about=None)])
+        self.change = unclear
+        with patch.object(self.s, "generate", wraps=self.s.generate) as generate:
+            d = self.play("fast")
+        prompts = [args[1] for args, _ in generate.call_args_list if args[2] == "faults"]
+        self.assertNotIn("Try once more", prompts[0])
+        self.assertIn("Try once more", prompts[1])
+        self.assertEqual(len(prompts), 2 * len(loop.team(d)))
+
+    def test_clip_uses_saved_picture_when_remake_is_deferred(self):
+        d = self.previous_run()
+        picture = d["pieces"]["2-picture"]
+        picture.update(state="todo", objection="Darker")
+        studio.write(self.s.loop.path(self.ident, d["run"]), d)
+        self.test_mode = "fast"
+        self.start("loop-resume", round=d["run"], minutes=24)
+        new = self.result()
+        self.assertIn("2-picture", new["pace"]["skip"])
+        self.assertNotIn("2-clip", new["pace"]["skip"])
+        self.assertTrue(loop.best(new)["takes"]["2-clip"])
+        self.assertEqual(new["pieces"]["2-clip"]["versions"][0]["of"], picture["take"])
+
+    def test_short_run_uses_first_scene_time(self):
+        for minutes in (10, 15):
+            with self.subTest(minutes=minutes):
+                self.q["minutes"] = minutes
+                start = self.now
+                d = self.play("fast")
+                self.assertGreater(len(loop.best(d)["included"]), 1)
+                # The pretend reviewer always takes 40 seconds, even if given less.
+                for r in d["requests"]:
+                    self.assertLess(r["started"] - start, film_time.end(d))
+                for o in d["orders"]:
+                    self.assertLess(o["time"] - start, film_time.end(d))
 
     def test_short_plan_without_pc_uses_included_tools(self):
         self.tools.clear()

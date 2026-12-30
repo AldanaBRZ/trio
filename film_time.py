@@ -41,10 +41,14 @@ def plan_request(d):
     return max(15, review(d, loop.DEBATE + ("decide",) + loop.TOOLS, 15))
 
 
+def scene_times(d):
+    return [o["took"] for o in d.get("orders", []) if o["makes"] == "scene" and o["state"] == "done" and o.get("took")]
+
+
 def making(d, times, skip=(), remakes=0):
     """Count serial renders, one first scene and waves of up to three later writers."""
     orders = d.get("orders", [])
-    samples = [o["took"] for o in orders if o["makes"] == "scene" and o["state"] == "done" and o.get("took")]
+    samples = scene_times(d)
     scene = median(samples) if samples else SCENE
     compare = review(d, ("compare",), 40)
     writers, costs = {}, []
@@ -121,12 +125,21 @@ def budget(d, measured):
                 pieces=end(d) - cut - check, cut=cut, review=check)
 
 
+def needs_fit(d):
+    """Revisit deferred pieces once the first scene has a real writing time."""
+    pace = d["pace"]
+    return "skip" not in pace or (not pace.get("timed_scene")
+                                  and any(not d["pieces"][k].get("take") for k in pace["skip"])
+                                  and bool(scene_times(d)))
+
+
 def fit(d, measured):
     """Keep the original list and all takes. Only defer work for this allowance."""
     pace = d["pace"]
     times, _, _ = costs(d, measured)
     room = pace["pieces"] - d["elapsed"]
     skip = pace["skip"] = {}
+    pace["timed_scene"] = bool(scene_times(d))
     def fits():
         return making(d, times, skip, pace["remakes"]) <= room
 

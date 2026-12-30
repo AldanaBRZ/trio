@@ -168,9 +168,17 @@ def next_turn(d):
         return production(d)
     for phase in DEBATE if d["step"] == 2 else ():
         done = answers(d, phase)
+        # Continue can use the other proposals, but never resend a lost one.
+        lost = {r["by"] for r in d["requests"] if r["phase"] == phase and r["state"] == "unknown"}
         for a in writers:
-            if a not in done:
+            if a not in done and a not in lost:
                 return phase, a
+        if lost.intersection(writers):
+            if not finish_planning(d):
+                d.update(status="incomplete", reason="No proposal came back. Start a new plan.")
+                return
+            d["shortened"] = True
+            break
     if not d["cut"]:
         d["decision"] = decide(d)
         return "decide", d["decision"]["winner"]
@@ -240,6 +248,19 @@ def again(requests, phase, a):
     return bool(requests) and (requests[-1]["phase"], requests[-1]["by"], requests[-1]["state"]) == (phase, a, "invalid")
 
 
+def retry_reviewer(d, phase, back=1):
+    """A second try belongs to one reviewer and one take or screening."""
+    if len(d["requests"]) < back:
+        return
+    r = d["requests"][-back]
+    if r["phase"] != phase or not r.get("retry_about"):
+        return
+    if phase == "compare" and r.get("piece") == d["checking"] and r.get("take") == current(d)["take"]:
+        return r["by"]
+    if phase == "watch" and r.get("film") == d["watches"][-1]["film"]:
+        return r["by"]
+
+
 def anonymous(d, content):
     # Writers may give themselves away. Only a film that is itself about one of these AIs needs its name in their texts.
     own = {x.lower() for x in NAMES.findall(json.dumps([d["brief"][k] for k in ("title", "brief")], ensure_ascii=False))}
@@ -302,9 +323,11 @@ to the clip. For sound, give the voice, sound or music piece ID in "target"."""
         elif phase == "compare" and context.get("open wishes"):
             instruction += "\nAdd wishes_met: true only if the measurements prove all open wishes, otherwise false."
         if phase == "watch":
+            if retry_reviewer(d, phase) == a:
+                instruction += "\nTry once more."
             instruction += ('\nAddress movement and timing to the clip, sound to the relevant audio piece. '
                             'For a visible picture fault always include "about":"appearance".')
-        if d["requests"] and d["requests"][-1].get("retry_about"):
+        elif phase == "compare" and retry_reviewer(d, phase) == a:
             instruction += ('\nTry once more. Every picture change needs "about": '
                             '"appearance", "movement", "timing" or "sound". Use "appearance" for visible faults.')
     if d["nudges"]:
@@ -432,7 +455,7 @@ def finish(d, raw=None, options=None, unknown=False, out_of_time=False):
         return
     if unknown:
         r.update(state="unknown", reason="The outcome is unknown. This request will not be sent again.")
-        if out_of_time and (d.get("cut") or answers(d, "propose")):
+        if out_of_time:
             # Never ask this turn again, including if paused before the next step.
             d["shorten"] = True
             return
@@ -593,18 +616,18 @@ def reviewer(d):
     if d["pieces"][d["checking"]]["kind"] in VISUAL:
         eligible = [a for a in eligible if a in v.get("evidence", {}).get("viewers", ())]
     eligible = [a for a in eligible if a != v["chooser"]] or eligible
-    if d["requests"] and d["requests"][-1].get("retry_about"):
-        a = d["requests"][-1]["by"]
-        if a in eligible:
-            return a
+    retry = retry_reviewer(d, "compare")
+    if retry in eligible:
+        return retry
     # Spread the work, with stable ties. No substitute self-review with two AIs.
     return min(eligible, key=lambda a: sum(r["phase"] == "compare" and r["by"] == a
                                           for r in d["requests"]), default=None)
 
 
 def audio_pieces(d, shot):
-    keys = [k for k, p in d["pieces"].items() if p["shot"] == shot and p["kind"] in ("voice", "sound")]
-    return keys + (["0-music"] if "0-music" in d["pieces"] else [])
+    # Voice tools speak the script verbatim. Prefer a track that accepts wishes.
+    tracks = [k for k in (f"{shot}-sound", "0-music") if k in d["pieces"]]
+    return tracks + [k for k, p in d["pieces"].items() if p["shot"] == shot and p["kind"] == "voice"]
 
 
 def compare(d, result):
@@ -683,7 +706,7 @@ def production(d):
                 continue
             if p["kind"] == "clip" and (d["table"][k]["tool"] == "wan-clip" or paired(d, k)):
                 picture = str(p["shot"]) + "-picture"
-                if d["pieces"][picture]["state"] == "todo":
+                if d["pieces"][picture]["state"] == "todo" and picture not in d.get("pace", {}).get("skip", ()):
                     continue
             if k in d.get("provided", {}) or can_remake(d, k):
                 return "make", k
@@ -840,7 +863,7 @@ def finish_review(d, r, raw, unknown):
                  reason="Outcome unknown. Not sent again." if unknown else "No usable answer.")
         if isinstance(exc, PictureChange):
             r["reason"] = "The review did not make clear what to change in the picture."
-            if len(d["requests"]) < 2 or not d["requests"][-2].get("retry_about"):
+            if retry_reviewer(d, phase, back=2) != a:
                 r["retry_about"] = True
                 return
         result = None
