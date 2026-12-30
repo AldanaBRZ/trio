@@ -1,12 +1,12 @@
 """Offline checks for what the three pages say and do. No server or real studies."""
-import fcntl, json, os, shutil, subprocess, sys, unittest
+import fcntl, json, os, shutil, subprocess, sys, time, unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import temporary
-import front, trio
+import front, trio, view
 
 HOME, PAGE, STUDIO = [(ROOT / f).read_text() for f in ("home.html", "page.html", "studio.html")]
 
@@ -2218,6 +2218,113 @@ if (brought({result:long})!==long || brought({state:"Set aside",means:long,resul
         self.assertNotIn("90", brought)
         self.assertRegex(PAGE, r"#logbody summary \.one\{[^}]*text-overflow:ellipsis")
         self.assertIn('el("details")', part(PAGE, "function logBook(", "// where the faults"))
+
+    def test_running_and_paused_round_status_from_open_json(self):
+        # 1a: running round names round and step, including Trio's own check, even after resume
+        story = view.Story()
+        t = time.time() - 30
+        feed = lambda text: story.add({"who": "trio", "text": text, "t": t, "at": "12:00"})
+        st = lambda: story.state(True, list(trio.AIS), {a: 0 for a in trio.AIS})
+        feed("round 22: goes on from the audit, led by claude")
+        feed("round 22: Trio checks the work itself first")
+        s = st()
+        self.assertTrue(s["now"].startswith("Round 22: Trio checks the work itself"))
+        self.assertEqual(s["phase"], "own")
+        self.assertFalse(s["plain"])
+        row = dict(name="Lines", id="a", turn=True, working=False, story=s, color=0, needs=[], events=[], live=[])
+        self.assertEqual(front.research(dict(studies=[row], work=dict(how="turns")), trio.NAMES)["rows"][0]["now"],
+                         "Round 22: Trio checks the work itself")
+        feed("round 22: Trio found 2 things, claude repairs")
+        self.assertTrue(st()["now"].startswith("Round 22: Claude repairs 2 things"))
+        feed("round 22: claude leads \"Measure lines\"")
+        self.assertTrue(st()["now"].startswith("Round 22: Claude builds the next step."))
+
+        # 1b: paused round says what is saved and what comes next from open.json, without guessing
+        p = self.study()
+        study = p.study()
+        study.pause()
+        trio.write_json(study.meta / "open.json",
+                        {"n": 22, "at": "audit", "ref": "abc", "tries": 0, "rec": {"audits": [{}]}})
+        d = p.look(-1)
+        self.assertEqual(d["story"]["now"], "Round 22 is paused. Repairs saved. Next: the last checks.")
+        self.assertEqual(d["open_round"], {"round": 22, "text": "Round 22 is paused. Repairs saved. Next: the last checks."})
+        self.assertEqual(self.h.look()["studies"][0]["now"], "Round 22 is paused. Repairs saved. Next: the last checks.")
+        # When next step is not known, say only what is known.
+        trio.write_json(study.meta / "open.json", {"n": 22})
+        self.assertEqual(p.look(-1)["story"]["now"], "Round 22 is paused.")
+        trio.write_json(study.meta / "open.json", {})
+        self.assertEqual(p.look(-1)["story"]["now"], "A round is paused.")
+        # When not paused, still says what is saved and next.
+        study.pause(False)
+        trio.write_json(study.meta / "open.json",
+                        {"n": 22, "at": "fix", "lead": "claude", "ref": "abc", "rec": {"audits": [{}]}})
+        self.assertEqual(p.look(-1)["story"]["now"], "Round 22 stopped in the middle. Work saved. Next: Claude repairs the work.")
+        # Sleeping figures (#resting) stay hidden while a round is busy, even with 0 AI calls running (Trio precheck).
+        self.assertIn('$("resting").hidden = d.busy || works > 0 || d.beside.live.length > 0;', PAGE)
+
+    def test_continued_round_never_shows_pause_as_reason(self):
+        # 1c: leftover pause order must not show as ": pause this study." under Rounds
+        p = self.study()
+        s = p.study()
+        self.record(s, 21, passed=False, audits=[{"gpt": {"verdict": "block", "blocking": ["Missing count."]}}])
+        s.state["round"] = 21
+        s.save()
+        s.pause(by="person")
+        trio.write_json(s.meta / "open.json", {"n": 22, "at": "audit", "ref": "abc", "tries": 0, "rec": {"audits": [{}]}})
+        g = p.go_on(s, p.story, False, list(trio.AIS))
+        self.assertFalse(g["can"])
+        self.assertIsNone(g["chosen"])
+        trio.write_json(s.meta / "open.json", {"n": 22, "at": "audit", "ref": "abc", "tries": 0, "rec": {"fix_of": 21, "audits": []}})
+        g2 = p.go_on(s, p.story, False, list(trio.AIS))
+        self.assertEqual(g2["chosen"], "fix")
+        block = part(PAGE, "function goOn(", "function hover(")
+        js("""const box={classList:{toggle(){}},before(){},after(){},replaceChildren(x){this.result=x;}},
+ $=()=>box,changed=()=>true,put2=()=>{},who=String,Node=class{},
+ el=(tag,text,cls,...kids)=>({tag,text,cls,kids,value:"",append(...xs){kids.push(...xs);},setAttribute(){}});
+""" + part(PAGE, "let again = false", "function approval(") + block + """
+const ways=[{how:"fix",name:"One more fix"},{how:"pause",name:"Pause this study"}];
+goOn({can:false,began:true,round:21,next:22,chosen:"pause",ways},false);
+if(box.result.text!=="Round 21 was set aside. Continued in round 22.")throw Error(box.result.text);
+goOn({can:false,began:true,round:21,next:22,chosen:"fix",ways},false);
+if(box.result.text!=="Round 21 was set aside. Continued in round 22: one more fix.")throw Error(box.result.text);""")
+
+    def test_slash_fault_marks_not_doubled(self):
+        # 1d: P5/P7 must become "the faults" once, not "the faults/the faults"
+        self.assertEqual(view.round_line("Fixed P5/P7."), "Fixed the faults.")
+        self.assertEqual(view.round_line("Fixed P5/P7/P8 and r1-K1/r1-K2."), "Fixed the faults.")
+        self.assertEqual(view.round_line("Fixed audit objections P5/P7."), "Fixed audit objections.")
+        self.assertEqual(view.round_line("Fixed the faults/the faults."), "Fixed the faults.")
+        js(RESERVE + part(PAGE, "function summaryText(", "let allRounds") + """
+const who=String, cut=String, long=String, list=()=>[], problems=()=>[];
+const heading=did=>attempt({did,headline:"Fallback",audits:[],points:[],weak:[],steps:[]},false,false).kids[0].kids[2].textContent;
+if(heading("Fixed the faults/the faults.")!=="Fixed the faults.")throw Error(heading("Fixed the faults/the faults."));
+""")
+
+    def test_logbook_shows_ai_decision_and_override_and_recommendation(self):
+        # 2: logbook shows AI decisions with override form; questions show plain recommendation
+        log_fn = part(PAGE, "function brought(", "// where the faults")
+        js("""let allLines=false,dataOf="",sent=null,shown=0,heard="";const openRows=new Set();const boxes={},$=id=>boxes[id]??={textContent:"",hidden:false,children:[],replaceChildren(...xs){this.kids=xs;this.children=xs;}},
+ put=(id,t)=>{$(id).textContent=t;},changed=()=>true,study="s",show=async()=>{shown++;},hear=t=>{heard=t;},
+ act=async q=>{sent=q;return true;},count=(n,a,b=a+"s")=>n+" "+(n===1?a:b),dayTime=()=>"12 Jan",updateLine=()=>[],chart=()=>({}),
+ el=(tag,text,cls,...kids)=>({tag,text,cls,kids,value:"",hidden:false,append(...xs){kids.push(...xs);},setAttribute(){},focus(){},cloneNode(){return this;}});
+""" + log_fn + """
+logBook([{id:"decision r1-K1",kind:"Decision",fault:"r1-K1",by:"ai",can_change:true,seen:["Keep unclear replies.",10],
+ at:10,asks:"How unclear replies are counted",did:"Decided by the AIs during clean-up, not by you.",
+ state:"Decided by the AIs",result:"Keep unclear replies in the count.",means:"Dropping them would overstate the rate."}]);
+const tree=JSON.stringify(boxes.logbody.kids);
+if(!tree.includes("Decided by the AIs")||!tree.includes("Keep unclear replies in the count."))throw Error("Missing decision");
+if(tree.includes("r1-K1"))throw Error("Leaked fault mark into logbook text");
+if(!tree.includes("Change this decision"))throw Error("Missing override control");
+const det=boxes.logbody.kids[1],inside=det.kids[1],form=inside.kids.find(x=>x.tag==="form");
+form.kids[0].value="Drop them only if empty.";
+await form.onsubmit({preventDefault(){}});
+if(!sent||sent.do!=="override-decision"||sent.fault!=="r1-K1"||sent.text!=="Drop them only if empty.")throw Error("Override did not submit");
+""")
+        self.table_js("""
+trioTables.questions(box,[{id:"s",name:"Study",fault:"k1",seen:["Change question?",1],text:"Change question?",recommend:"Keep the narrower question so the test finishes today."}]);
+const out=all("p").map(x=>x.textContent).join(" ");
+check(out.includes("Recommendation: Keep the narrower question"),"Missing recommendation");
+""")
 
 
 if __name__ == "__main__":

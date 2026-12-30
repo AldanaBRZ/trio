@@ -171,7 +171,7 @@ def current(s, head):
 
 def sort(T, s, data, p, rows, ref):
     start(T, s, "sort", rows)
-    out, _ = clean.ask(T, s, "gpt", "sort", clean.SORT, "faults", ref, faults__json=clean.sort_rows(rows))
+    out, _ = clean.ask(T, s, "gpt", "sort", clean.SORT, "faults", ref, faults__json=clean.sort_rows(rows, data["person"]))
     got = out["faults"] if isinstance(out.get("faults"), list) else []
     s.talk("sort", "gpt", [], out | {"lines": clean.words(got, lambda r: f"{r.get('is')}, {r.get('weight')}. {r.get('why')}")})
     by = {x["id"]: x for x in got if isinstance(x, dict) and isinstance(x.get("id"), str)}
@@ -182,11 +182,16 @@ def sort(T, s, data, p, rows, ref):
         text = lambda k: " ".join(str(x.get(k) or "").split())[:400]
         item = {"weight": x["weight"] if x.get("weight") in clean.WEIGHTS else "conclusion", "why": text("why"), "t": time.time()}
         data["sorted"][i] = item
-        if x.get("is") == "person" and text("ask"):
-            data["person"][i] = item | {"ask": text("ask")}
+        if x.get("is") == "person" and x.get("topic") in clean.TOPICS and text("ask") and text("recommend"):
+            later = bool((data["person"].get(i) or {}).get("later"))
+            data["person"][i] = item | {"ask": text("ask"), "recommend": text("recommend"), "topic": x["topic"]} | ({"later": True} if later else {})
             p["person"].append(i)
+        elif x.get("is") == "decide" and text("decision") and text("why"):
+            data["pending"][i] = {"decide": item | {"id": i, "is": "decide", "decision": text("decision")}}
         elif x.get("is") == "gone" and text("kind") in clean.KINDS and text("why") and text("check") and f["state"] != "next" and i not in data["gone"]:
             data["pending"][i] = {"gone": item | {"id": i, "is": "gone", "kind": text("kind"), "check": text("check")}}
+        elif not (data["person"].get(i) or {}).get("answer"):
+            data["person"].pop(i, None)
 
 
 def together(rows, data):
@@ -297,14 +302,16 @@ def check(T, s, data, run, p, rows, checker, keep, done, paid=False):
         raise clean.Cut("Only another AI can check GPT's repairs.")
     pending, head = data["pending"], s.head()
     ref = head
-    gone = "gone" in pending[rows[0]["id"]]
+    first = pending[rows[0]["id"]]
+    sort_kind = "gone" if "gone" in first else "decide" if "decide" in first else ""
     batch, used = [], set()
     for f in rows[:clean.BATCH]:
         i = f["id"]
         x = pending[i]
-        if ("gone" in x) != gone or "retry" in x:
+        x_kind = "gone" if "gone" in x else "decide" if "decide" in x else ""
+        if x_kind != sort_kind or "retry" in x:
             continue
-        if not gone:
+        if not sort_kind:
             if used.intersection(changed(s, x["ref"] + "^", x["ref"])):
                 continue
             new = fit(s, x["ref"], ref)
@@ -322,22 +329,29 @@ def check(T, s, data, run, p, rows, checker, keep, done, paid=False):
         return head
     ids = [f["id"] for f in batch]
     items = [pending[i] for i in ids]
-    start(T, s, "sortcheck" if gone else "recheck", batch, checker, paid=paid)
+    start(T, s, "sortcheck" if sort_kind else "recheck", batch, checker, paid=paid)
     out = None
-    if gone:
-        said = [x["gone"] for x in items]
+    if sort_kind:
+        said = [x[sort_kind] for x in items]
         r, _ = clean.ask(T, s, checker, "sortcheck", clean.SORTCHECK, "faults", check_gpt=paid,
-                         faults__json=clean.sort_rows(batch), sorted__json=said)
+                         faults__json=clean.sort_rows(batch, data["person"]), sorted__json=said)
         got = r["faults"] if isinstance(r.get("faults"), list) else []
         s.talk("sortcheck", checker, ["gpt"], {"lines": clean.words(got, lambda x: x.get("why", ""))})
-        closed, _, matters = clean.verdicts(batch, said, got, "gpt", checker, time.time())
+        closed, _, decided, matters = clean.resolve(batch, said, got, "gpt", checker, time.time())
         data["sorted"].update(matters)
         for f in clean.on_list(s, True):
             if f["state"] != "open":
                 closed.pop(f["id"], None)
+        about = {f["id"]: (f.get("plain") or f["text"] or f["full"][:200]) for f in batch}
+        for i, x in decided.items():
+            x["about"] = about.get(i, "")
+        for i in closed.keys() | decided.keys() | matters.keys():
+            if not (data["person"].get(i) or {}).get("answer"):
+                data["person"].pop(i, None)
         data["gone"].update(closed)
-        p["gone"] = list(closed)
-        bad = set(ids) - closed.keys()
+        data["decided"].update(decided)
+        p["gone"], p["decided"] = list(closed), list(decided)
+        bad = set(ids) - closed.keys() - decided.keys()
     else:
         out = summary(items)
         r = clean.recheck(T, s, checker, "gpt", ref, out, clean.repair_rows(batch, data), done, check_gpt=paid)
@@ -356,7 +370,7 @@ def check(T, s, data, run, p, rows, checker, keep, done, paid=False):
                 how = pending[i]["out"]["faults"][0].get("how")
                 data["fixed"][i] = {"by": "gpt", "checked": checker, "how": " ".join(str(how or "").split())[:300], "t": time.time()}
     p["step"] = s.steps[-1]
-    for i in p["gone"] + p["fixed"]:
+    for i in p["gone"] + p.get("decided", []) + p["fixed"]:
         del pending[i]
     for i in bad:
         if pending[i].get("again"):
@@ -364,27 +378,29 @@ def check(T, s, data, run, p, rows, checker, keep, done, paid=False):
             leave(data, i, why or next(iter(r.get("blocking") or []), "The second repair did not pass."), True)
         else:
             pending[i]["retry"] = r
-    if p["fixed"] or p["gone"]:
-        if s.head() != head or s.git("status", "--porcelain") or not set(p["fixed"] + p["gone"]) <= {f["id"] for f in clean.open_(clean.on_list(s, True))}:
+    if p["fixed"] or p["gone"] or p.get("decided"):
+        if s.head() != head or s.git("status", "--porcelain") or not set(p["fixed"] + p["gone"] + p.get("decided", [])) <= {f["id"] for f in clean.open_(clean.on_list(s, True))}:
             raise clean.Cut("The study changed during the check.")
         clean.note(T, s, "finish")
-        ref = with_log(T, s, ref, p, batch, out)
+        ref = with_log(T, s, ref, p, batch, out, data["decided"])
     rebuild(s, data, ref)
     if ref != head:
         p["end"] = time.time()
         job = {"base": head, "ref": ref, "data": data}
         T.write_json(s.meta / "clean-merge.json", job)
         finish(T, s, job)
+        if p.get("decided"):
+            s.logbook()
     return ref
 
 
-def with_log(T, s, ref, p, rows, out):
+def with_log(T, s, ref, p, rows, out, decided=None):
     """Put the log after the checked repairs, so one fast-forward takes both."""
     names = {f["id"]: f["text"] or f["full"][:300] for f in rows}
     with temporary.directory() as tmp:
         folder, idx = Path(tmp), Path(tmp) / "index"
         log = s.git("show", "HEAD:LOG.md") if s.git("ls-tree", "HEAD", "LOG.md") else ""
-        (folder / "LOG.md").write_text(log + clean.log_text(T, p, names, out).rstrip() + "\n\n")
+        (folder / "LOG.md").write_text(log + clean.log_text(T, p, names, out, decided).rstrip() + "\n\n")
         s.git("read-tree", ref, tree=folder, index=idx)
         s.git("add", "LOG.md", tree=folder, index=idx)
         tree = s.git("write-tree", tree=folder, index=idx).strip()
@@ -522,10 +538,10 @@ def work(T, s, data, run, requested):
                 before, began = {} if paid else T.readings([who]), time.time()
                 if s.head() != head:
                     raise clean.Cut("The study changed while the clean-up ran.")
-                p = {"t": began, "fixed": [], "gone": [], "person": [], "added": [], "recounts": [], "back": ""}
+                p = {"t": began, "fixed": [], "gone": [], "person": [], "decided": [], "added": [], "recounts": [], "back": ""}
                 run["passes"].append(p)
                 if alone:
-                    if i not in data["sorted"] and i not in data["gone"]:
+                    if (i not in data["sorted"] and i not in data["gone"]) or clean.old_question(data["person"].get(i)):
                         batch = rows[:clean.BATCH]
                         sort(T, s, data, p, batch, live)
                         seen.update(x["id"] for x in batch if x["id"] not in data["sorted"])

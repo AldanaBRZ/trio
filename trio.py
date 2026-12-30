@@ -6692,12 +6692,15 @@ class Page:
         elif paused and not busy and not story.experiment:
             if needs:
                 told["now"] = "Next step waits for you"
+            elif (s.meta / "open.json").exists():
+                told["now"] = self.view.paused_round(read_json(s.meta / "open.json", None), paused=True)
             elif (c := s.choice_made()) and not c.get("sent"):
                 told["now"] = s.pause_label() if c["how"] == "pause" else "Your choice for the next round is saved"
-            elif (s.meta / "open.json").exists():
-                told["now"] = "A round is unfinished"
             elif told["now"] == "Nothing planned" and s.next_step():
                 told["now"] = "Paused, the next step is planned"
+        elif not busy and not story.experiment and (s.meta / "open.json").exists():
+            told["now"] = self.view.paused_round(read_json(s.meta / "open.json", None), paused=False)
+            told["next"] = 'Press "Run 1 round" to go on.'
         s.cleanup = {} if ending or s.warning else self.part(
             "automatic clean-up", lambda: idle.preview(ME, s, self.limits, self.digest), {})
         return {"auto_tests": s.auto_tests(), "pause_id": s.pause_id() if paused else "", "cleanup": s.cleanup,
@@ -6785,12 +6788,15 @@ class Page:
         if not known["answer"] and not known["findings"] and not s.changed_results(self.digest) and not s.warning:
             if text := self.part("other results", lambda: tables.other_result(ME, str(s.dir))):
                 known["findings"].append({"text": text, "checked": False, "basis": "", "source": "beside"})
+        open_file = read_json(s.meta / "open.json", None) or {}
+        open_n = open_file.get("n") if isinstance(open_file.get("n"), int) and not isinstance(open_file.get("n"), bool) and open_file.get("n") > 0 else None
+        open_round = {"round": open_n, "text": self.view.paused_round(open_file, paused=s.paused())} if not busy and not state["ending"] and open_n else None
         return {**state, "busy": busy, "scheduled": str(s.dir) in (in_force() or {}).get("studies", []),
                 "stopping": busy and (s.meta / "STOP").exists(),
                 "discuss": s.option("discuss"), "cheaper": s.option("cheaper"), "archive": s.option("archive"), "byhand": byhand.settings(s.meta, ME), "round": s.state["round"],
                 "rounds": s.cfg["loop"]["rounds"], "jobs": jobs, "folder": str(s.dir),
-                "name": s.name, "story": told,
-                "small": (now_ := (read_json(s.meta / "open.json", None) or {}).get("rec") or {}).get("small") is True, "why_lead": now_.get("why_lead") or "", "goon": None if state["ending"] or s.warning else self.part("goon", lambda: self.weigh(s, self.go_on(s, story, busy, on), story, on)), "ready": ready,
+                "name": s.name, "story": told, "open_round": open_round,
+                "small": (now_ := open_file.get("rec") or {}).get("small") is True, "why_lead": now_.get("why_lead") or "", "goon": None if state["ending"] or s.warning else self.part("goon", lambda: self.weigh(s, self.go_on(s, story, busy, on), story, on)), "ready": ready,
                 "gaps": bool(re.search(r"(?m)^\((the result that would settle it|models, data, code, hardware)",
                                        (s.dir / "BRIEF.md").read_text())),
                 "turn": "" if busy else Line.holder("turn"), "receipt": self.part("receipt", lambda: story.receipt(inbox, busy, on), ""),
@@ -6824,7 +6830,7 @@ class Page:
                 x = clean.current_report(s, r, data)
                 out.append({"at": r["ended"], "text": "Known faults cleaned up. " + (f"A result changes: {x['changes'][0]}" if x["changes"] else x["says"])})
         if not busy and not s.ended() and (f := s.meta / "open.json").exists():
-            out.append({"at": f.stat().st_mtime, "text": f"Round {s.state['round'] + 1} stopped in the middle. It goes on when you start the study."})
+            out.append({"at": f.stat().st_mtime, "text": self.view.paused_round(read_json(f, None), paused=s.paused())})
         return sorted(out, key=lambda x: -x["at"])[:10]
 
     def reap(self, s):
@@ -6955,10 +6961,24 @@ class Page:
         n, c, k = last["round"], s.choice_made(), max(2, len(on))
         ideas, fixes = k * (4 if s.option("discuss") else 2), s.cfg["loop"]["max_fixes"]
         whole = f"About {ideas + k} AI steps, up to {ideas + k + fixes * k} if it has to be fixed." if fixes else f"About {ideas + k} AI steps."
-        began = story.part == f"Round {n + 1}"
+        o = read_json(s.meta / "open.json", None) or {}
+        opened = o.get("n") == n + 1
+        began = story.part == f"Round {n + 1}" or opened
+        continued = None
+        if began:
+            if c and c.get("sent") and c["how"] in ("first", "smaller", "fix", "else"):
+                continued = c["how"]
+            elif opened:
+                rec = o.get("rec") or {}
+                if rec.get("fix_of") == n:
+                    continued = "fix"
+                elif rec.get("from") == n:
+                    continued = "smaller" if rec.get("small") else "first"
+        can = not began or (not opened and bool(c) and not busy)
+        chosen = continued if (not can or began and busy) else (c["how"] if c else "pause" if s.paused() else None)
         who, why = s.fixer(last["lead"], ahead=True)
         lead = self.view.NAMES[who or last["lead"]]
-        return {"round": n, "next": n + 1, "began": began, "chosen": c["how"] if c else "pause" if s.paused() else None, "paused": s.paused(), "can": not began or bool(c) and not busy,
+        return {"round": n, "next": n + 1, "began": began, "chosen": chosen, "paused": s.paused(), "can": can,
                 "sent": bool(c and c["sent"]), "ways": [
                     {"how": h, "name": name, "what": what, "steps": steps, "no": no,
                      "text": go_on_text(h, n, "", c)} for h, name, what, steps, no in (
@@ -7329,6 +7349,7 @@ class Page:
                 if f.get("ask"):
                     q = personal[f["id"]]
                     out.append({"fault": f["id"], "seen": [f["ask"], q.get("t")], "later": bool(q.get("later")),
+                                "recommend": self.view.round_line(q.get("recommend") or ""),
                                 "local": resting or "-S" in f["id"] or f.get("weight") == "detail",
                                 "short": f["ask"], "text": f["ask"], "go": "faults known person"})
         for j in asked:
@@ -7613,6 +7634,7 @@ class Page:
         if kinds is None:
             kinds = self.roles(s)
         jobs = {j["id"]: j for j in s.state["jobs"]}
+        seen_faults = set()
         for x in rows:
             if x["kind"] == "Test":
                 key = x["id"]
@@ -7627,6 +7649,11 @@ class Page:
             else:
                 for k in ("asks", "did", "result", "means"):
                     x[k] = self.view.round_line(x.get(k) or "")
+                if x["kind"] == "Decision":
+                    fault = x.get("fault") or x["id"].removeprefix("decision ")
+                    x["fault"] = fault
+                    x["can_change"] = not s.ended() and fault not in seen_faults
+                    seen_faults.add(fault)
             f = x.get("chart") or ""
             got = read_json(s.dir / f, None) if re.fullmatch(r"results/[\w.-]+/chart[\w-]*\.json", f) and f in verified.get(x["id"], {}) else None
             x["drawn"] = self.view.chart(got) if got else None
@@ -7718,7 +7745,7 @@ class Page:
         if what == "reopen":
             return s.reopen()
         if s.ended() and what in ("run", "pitch", "clean", "check-repairs", "alone", "go-on", "pause", "spend",
-                                  "once", "review-job", "undo-review", "approve", "retry", "undecline", "go-job", "byhand", "faults"):
+                                  "once", "review-job", "undo-review", "approve", "retry", "undecline", "go-job", "byhand", "faults", "override-decision"):
             raise ValueError(END_NOTICE)
         if what == "say":
             text, to = str(q.get("text", "")).strip(), q.get("to")
@@ -7854,6 +7881,8 @@ class Page:
             self.start(s, "clean", *(["--small"] if small else []))
         elif what in ("answer-fault", "later-fault"):
             clean.decide(ME, s, q.get("fault"), q.get("text"), later=what == "later-fault", seen=q.get("seen") or [])
+        elif what == "override-decision":
+            clean.override(ME, s, q.get("fault"), q.get("text"), seen=q.get("seen"))
         elif what == "faults":
             s.want(q.get("ids"), q.get("to"))
         elif what == "undecline":
@@ -9530,7 +9559,11 @@ def main():
             elif a.cmd == "next":
                 upnext.step(ME, s, a.text, a.rests, a.nothing_planned)
             elif a.cmd == "answer":
-                clean.decide(ME, s, a.fault, a.text)
+                data = clean.read(s.meta)
+                if a.fault in data["decided"] and not (data["person"].get(a.fault) or {}).get("ask"):
+                    clean.override(ME, s, a.fault, a.text)
+                else:
+                    clean.decide(ME, s, a.fault, a.text)
             elif a.out:
                 upnext.drop(ME, s, a.job)
             elif a.request:

@@ -276,6 +276,7 @@ const trioTables = (() => {
         };
         form.onsubmit = e => { e.preventDefault(); reply(false); };
         later.onclick = () => reply(true);
+        if (q.recommend) form.append(node("p", "Recommendation: " + q.recommend, "recommend"));
         form.append(input, save, later, note("Saved with the fault. No message is sent and no work starts."));
         item.append(form); box.append(item);
       }
