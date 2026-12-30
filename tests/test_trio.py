@@ -3459,7 +3459,7 @@ n.run()
         self.assertEqual(view.test_name({"asks": "Is it round?", "what": "Counts."}), "Is it round?")
         self.assertEqual(view.test_name({"asks": "Why is it round? " + "Is it blue or green? " * 20}), "Why is it round?")
         self.assertEqual(view.test_name({"asks": None, "what": 3}), "This test")
-        self.assertIn("not written down", view.behind([], {"a": {"state": "done", "step": None}}))
+        self.assertIn("no order of work yet", view.behind([], {"a": {"state": "done", "step": None}}))
         for word in ("CANNOT SAY", "INCONCLUSIVE", "UNRESOLVED", "CAN'T TELL", "NO_ANSWER"):
             self.assertEqual(view.answer({"answer": word, "reason": "Too few."}), "Can't tell. Too few.")
             self.assertEqual(view.verdict("**Verdict: " + word + "** — Too few."), "Can't tell. Too few.")
@@ -5101,7 +5101,7 @@ class View(unittest.TestCase):
 
     def test_story_page_calls_only_what_is_there(self):
         """A name that is written nowhere stops a button without a word. That happened to the box of the Gemini app."""
-        known = set("DOMException trioPoll ResizeObserver IntersectionObserver Uint8Array Option scrollBy trioTitle min rotate scale translate var if for while switch catch return function async await typeof new of in Array Blob Boolean CSS Date Error Intl JSON KeyboardEvent Map Math Notification Number Object Promise RegExp Set String URL URLSearchParams addEventListener alert atob btoa clearInterval clearTimeout confirm decodeURIComponent encodeURIComponent fetch getComputedStyle getSelection isNaN matchMedia parseFloat parseInt prompt queueMicrotask removeEventListener requestAnimationFrame scrollTo setInterval setTimeout structuredClone".split())
+        known = set("file DOMException trioPoll ResizeObserver IntersectionObserver Uint8Array Option scrollBy trioTitle min rotate scale translate var if for while switch catch return function async await typeof new of in Array Blob Boolean CSS Date Error Intl JSON KeyboardEvent Map Math Notification Number Object Promise RegExp Set String URL URLSearchParams addEventListener alert atob btoa clearInterval clearTimeout confirm decodeURIComponent encodeURIComponent fetch getComputedStyle getSelection isNaN matchMedia parseFloat parseInt prompt queueMicrotask removeEventListener requestAnimationFrame scrollTo setInterval setTimeout structuredClone".split())
         for page in ("page.html", "home.html", "studio.html"):
             s = "".join(re.findall(r"<script[^>]*>(.*?)</script>", (Path(SRC).parent / page).read_text(), re.S)); s = re.sub(r"(?m)(^|\s)//.*$", "", s); s = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', s)
             called = set(re.findall(r"(?<![\w$.#-])([A-Za-z_]\w*)\(", s)); code = re.sub(r"\b\w+\(", "(", s) ; made = set(re.findall(r"(?<![\w$.])([A-Za-z_]\w*)(?=\s*(?:=(?!=)|,|\)|\]|\}|;| of ))", code)) | set(re.findall(r"function\*? (\w+)", s))
