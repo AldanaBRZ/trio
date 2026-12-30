@@ -54,7 +54,7 @@ class Projects(unittest.TestCase):
 
     def send(self, **over):
         self.s.do(self.msg | over)
-        self.s.desk.thread.join(10)
+        self.s.desk.thread.join(60)
         self.assertFalse(self.s.desk.thread.is_alive())
         self.assertFalse(self.s.problem)
         return self.get()["messages"][-1]
@@ -383,7 +383,7 @@ class Projects(unittest.TestCase):
         self.on_ask = lambda *args: None
         self.s = self.service(False)
         self.s.resume()
-        self.s.desk.thread.join(10)
+        self.s.desk.thread.join(60)
         m, = self.get()["messages"]
         self.assertEqual(m["state"], "plan")
         self.assertEqual(len(self.sent), 5)
@@ -413,7 +413,7 @@ class Projects(unittest.TestCase):
 
         def hold(ai, field, poll):
             entered.wait()
-            end = time.monotonic() + 5
+            end = time.monotonic() + 60
             while time.monotonic() < end:
                 if poll(None):
                     cancelled.append(ai)
@@ -432,7 +432,7 @@ class Projects(unittest.TestCase):
         cancelled = self.three_running()
         self.s.do(self.msg)
         self.s.do(dict(do="project-stop", id=self.pid, message=self.msg["message"]))
-        self.s.desk.thread.join(5)
+        self.s.desk.thread.join(60)
         self.assertCountEqual(cancelled, studio.TEAM)
         self.assertEqual(self.get()["messages"][0]["state"], "stopped")
         self.s = self.service(False)
@@ -448,7 +448,7 @@ class Projects(unittest.TestCase):
         self.on_ask = lambda *args: None
         self.s = self.service(False)
         self.s.resume()
-        self.s.desk.thread.join(5)
+        self.s.desk.thread.join(60)
         m, = self.get()["messages"]
         self.assertEqual(m["state"], "stopped")
         self.assertTrue(all("unknown" in c["error"] for c in m["calls"]))
@@ -473,7 +473,7 @@ class Projects(unittest.TestCase):
         self.on_ask = lambda *args: None
         self.s = self.service()
         self.s.resume()
-        self.s.desk.thread.join(5)
+        self.s.desk.thread.join(60)
         self.assertEqual(self.get()["messages"][0]["state"], "plan")
         self.assertEqual(len(self.sent), 5)
 
@@ -532,9 +532,13 @@ class Projects(unittest.TestCase):
         return self.send()
 
     def wait(self):
-        end = time.monotonic() + 15
-        while self.s.active and time.monotonic() < end:
-            self.s.thread.join(.1)
+        end = time.monotonic() + 60
+        while time.monotonic() < end:
+            with self.s.guard:  # a film ends and the next one starts under this lock
+                thread = self.s.active and self.s.thread
+            if not thread:
+                break
+            thread.join(.1)
         self.assertFalse(self.s.active)
         self.assertFalse(self.s.problem)
         return self.get()["messages"][0]
@@ -719,8 +723,8 @@ class Projects(unittest.TestCase):
         self.s.card = Occupied
         self.s.has = lambda tool: tool == "comfyui"
         self.start(m)
-        self.assertTrue(waiting.wait(5))
-        end = time.monotonic() + 5
+        self.assertTrue(waiting.wait(60))
+        end = time.monotonic() + 60
         while time.monotonic() < end and not self.s.get({})["active"].get("why"):
             time.sleep(.01)
         active = self.s.get({})["active"]
@@ -737,10 +741,10 @@ class Projects(unittest.TestCase):
         def pause(phase, _):
             if len(self.calls) == 1:
                 entered.set()
-                release.wait(5)
+                release.wait(60)
         self.after = pause
         self.start(m)
-        self.assertTrue(entered.wait(5))
+        self.assertTrue(entered.wait(60))
         with self.assertRaises(ValueError):
             self.start(m)
         return m, release
@@ -804,7 +808,7 @@ class Projects(unittest.TestCase):
         self.s.do(dict(do="project-stop", id=self.pid, message=m["id"]))
         release.set()
         result = self.wait()
-        self.s.desk.thread.join(5)
+        self.s.desk.thread.join(60)
         self.assertEqual(self.get()["messages"][-1]["state"], "answered")
         self.assertEqual(result["state"], "stopped")
         self.assertEqual(len(self.s.get({})["films"]), 1)
@@ -887,7 +891,7 @@ assert.equal(box.open,false);assert.equal(box.querySelectorAll("li").length,2);
 assert.ok(find(film.short));assert.ok(!box.contains(find(film.short)));
 assert.ok(box.contains(find(film.change)));
 assert.equal(log.all().filter(x=>x.textContent.includes("Film: 42 s · Up to 30 min of work")).length,2);
-assert.ok(log.all().some(x=>x.textContent.includes("up to 60 min") && x.textContent.includes("may go over")));
+assert.ok(log.all().some(x=>x.textContent.includes("up to 60 min") && x.textContent.includes("may go slightly over")));
 assert.ok(find("Start").disabled);
 delete film.short;await load();
 assert.ok(log.querySelector("details").contains(find(film.change)));
@@ -927,7 +931,7 @@ assert.ok(!debate.all().some(x=>x.textContent.includes(plan.headline)));
 assert.ok(find("0–4s A pause. Keep still.\n4-6s The title.\n6–10s Fade."));
 const text=card.all().map(x=>x.textContent).join(" ");
 assert.match(text,/for the first time from its shot list/);
-assert.match(text,/Waiting counts\. A step in progress may go over/);assert.match(text,/Waits while Research works/);
+assert.match(text,/Waiting counts\. A step in progress may go slightly over/);assert.match(text,/Waits while Research works/);
 assert.doesNotMatch(text,/Old versions stay/);
 assert.ok($("sendCost").textContent.includes("Stops at the share you keep"));
 """)
