@@ -26,7 +26,7 @@ MODES = (
     Workspace("studio", "Studio", "studio.html", Studio),
 )
 FILES = ("trio.py", "jsonl.py", "app.py", "byhand.py", "view.py", "front.py", "clean.py", "later.py", "readers.py", "inwords.py", "idle.py", "sidework.py", "upnext.py", "memory.py", "precheck.py", "paper.py", "workspaces.py", "studio.py", "studio_project.py", "loop.py", "studio_loop.py", "media.py", "draft.py", "hand.py", "switcher.html", "makers/__init__.py", "makers/google.py", "makers/scenes.py", "pc/run_remotion.mjs",
-         "children.py", "temporary.py", "credit.py", "credit_book.py", "credit_link.py", "claude_step.py", "lineup.py", "tables.py", "tables.js",
+         "children.py", "temporary.py", "credit.py", "credit_book.py", "credit_link.py", "claude_step.py", "lineup.py", "howfar.py", "tables.py", "tables.js",
          "appearance.html", "themes.css", "studio_loop.html", "studio_project.js", "studio_loop.js", "studio_loop.css", *app.LANDSCAPES,
          "makers/chatgpt_picture.py", "makers/chatgpt_sound.py", "makers/gemini_picture.py", "makers/pc.py", "pc/base.py",
          *(f"pc/run_{tool}.py" for tool in TOOLS if tool != "remotion"),

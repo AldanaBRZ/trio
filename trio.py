@@ -45,6 +45,7 @@ import clean
 import credit
 import credit_link
 import front
+import howfar
 import idle
 import inwords
 import jsonl
@@ -352,6 +353,8 @@ Give every jobs/ script that should run its own "experiments" entry for approval
 "asks", "why" and "outcomes" stand at the top of what the person reads: no technical terms and no abbreviations there. "role":
 a check settles a question of the design or shows that something works, a pilot is a small trial
 of the study itself, and the main run is the one that answers the question.
+If a test repeats a main test on a second model, recounts its results or tests it on fresh material
+after fixing the plan, name the original test id in "second_model_for", "recount_of" or "final_for" respectively.
 The person reads "short" and "points" first, so they must not claim more than the rest."""
 
 AUDIT = """\
@@ -5524,7 +5527,7 @@ class Study:
                 r = {"experiments": rec["summary"].get("experiments"), "rule": rec.get("rule")}
             old = hand.get(j["id"])
             e = view.entry(r and r["experiments"], j.get("script", "")) | (old if isinstance(old, dict) else {})
-            x = view.role(e) | {"name": view.test_name(e)}
+            x = view.role(e) | howfar.purpose(e) | {"name": view.test_name(e), "reading": bool(e.get("reading"))}
             state = ("done" if j["status"] == "finished" else "no answer yet" if self.no_answer(j) else "failed" if j["status"] == "failed" else
                      "not run" if j["status"] == "declined" or self.declined(j["id"]) is not None else
                      {"finished": "done", "unclear": "no answer yet", "failed": "failed"}.get(i["status"], "running" if i["live"] and i["status"] == "running"
@@ -7025,7 +7028,7 @@ class Page:
                     stage["status"] = "unfinished" if stage["status"] == "in progress" else "not run"
         elif not running and not own and rounds and s.finished_since(rounds[0]["at"]):
             known["missing"] = "A test has finished since the last round. The next round reads its result."
-        s.summary = top = tables.summary(ME, self, s, roles, changed, rounds)
+        s.summary = top = tables.summary(ME, self, s, roles, changed, rounds, brief)
         source = top.get("source") if top["basis"] == "main" or not known["answer"] else None
         if source:
             verdict = top["answer"]
@@ -7064,6 +7067,7 @@ class Page:
             known["why"] = top["check"]
         known["findings"] = [f | {"text": self.view.capitals(f["text"])} for f in known["findings"]]
         return {"question": self.view.question(brief), "stages": stages, "note": note, "behind": behind, "known": known,
+                "how_far": top["how_far"], "quiet": ended or step_note.get("rests") is True,
                 "plain": self.view.section(brief, "In plain words"),
                 "facts": f"{s.state['round']} round{'' if s.state['round'] == 1 else 's'} and {ran} "
                          f"experiment{'' if ran == 1 else 's'} finished",
@@ -7072,6 +7076,7 @@ class Page:
 
     def needs(self, s, busy, on, asked, story):
         """What waits for the person. `go` is the tab that has it."""
+        s.needs_yes = set()
         if s.ended():
             return []
         if getattr(s, "warning", ""):
@@ -7097,7 +7102,9 @@ class Page:
                                 " Switch it on to read the saved replies." if s.completed(j) else
                                 " You can decide about the test first. If it runs, switch this reader on before reading.")
                             out.append({"short": text, "text": text, "go": ""})
-        personal = clean.read(s.meta, strict=True)["person"]
+        faults = clean.read(s.meta, strict=True)
+        s.clean_runs = faults["runs"]
+        personal = faults["person"]
         if personal:
             resting = upnext.note(ME, s).get("rests") is True
             for f in clean.open_(clean.on_list(s, True)):
@@ -7118,6 +7125,7 @@ class Page:
                 out.append({"short": text, "text": text, "go": ""})
                 continue
             text = (title or "Test · ") + "Waits for you"
+            s.needs_yes.add(j["id"])
             out.append({"short": text, "text": text, "go": "Experiments", "approval": True, "test": name})
         changed = s.changed_results(self.digest)
         for j in s.broken() if not changed and not busy else []:
@@ -7206,7 +7214,10 @@ class Page:
                 did, last = rec["summary"], rec["audits"][-1]
                 checkers = paper.checker_names(rec)
                 one = rec.get("rules", 1) >= 2 and sum(paper.checked(v) and not v.get("by_hand") for v in last.values()) == 1
+                checks = rec.get("precheck")
+                check = checks[-1] if isinstance(checks, list) and checks and isinstance(checks[-1], dict) else {}
                 self.records[p] = (mark, {
+                    "proof": check.get("proof") if check.get("ref") and check["ref"] == rec.get("commit") else None,
                     "rules": rec.get("rules", 1), "answer_test": did.get("answer_test"), "checkers": len(checkers),
                     "checked_by": self.view.names(checkers) if checkers else "",
                     "stopped": rec.get("stopped"), "audit_note": rec.get("stopped") or ("Only one auditor with tools checked this round." if one else ""),
@@ -9077,6 +9088,7 @@ def main():
     sub.add_parser("scout").add_argument("--weekly", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("shorten")
     lineup.arguments(sub)
+    howfar.arguments(sub)
     question = sub.add_parser("ask", help="set the short question shown on the study and home pages")
     question.add_argument("study")
     question.add_argument("text")
@@ -9174,8 +9186,10 @@ def main():
         credit_link.inherit(a.credit_fd)
     if a.cmd == "doctor":
         return doctor()
-    if a.cmd in ("ask", "main-result"):
+    if a.cmd in ("ask", "main-result", "how-far"):
         try:
+            if a.cmd == "how-far":
+                return howfar.command(ME, a)
             path = sidework.place(ME, a.study)
             if path in sidework.WHERE:
                 raise ValueError("Choose a study.")

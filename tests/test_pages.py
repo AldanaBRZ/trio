@@ -1569,6 +1569,31 @@ if(calls.length!==3||copies[2][0].title!=="three")throw Error("Same count, new c
 """)
         self.assertIn('if (k === "library" && on) readShelf()', PAGE)
 
+    def test_how_far_strip_and_own_order(self):
+        self.assertNotIn("The way to an answer", PAGE)
+        self.assertIn('<details id="ownOrder" class="more" hidden><summary>This study’s own order of work', PAGE)
+        js("""
+const boxes={}, $=id=>boxes[id]??={parentElement:{},replaceChildren(...kids){this.kids=kids;}},
+ put=(id,t)=>$(id).textContent=t, changed=()=>true, pic=()=>{}, mine={}, md=String,
+ document={createElement:tag=>({tag,kids:[],append(...kids){this.kids.push(...kids);},setAttribute(k,v){this[k]=v;}})};
+""" + part(PAGE, "const el =", "const svg =") + part(PAGE, "function research(", "const put2 =") + """
+const bad="<img onerror=alert(1)>", steps=["done","done","done","done","now","later"].map((state,i)=>({
+  name:"Name "+i,question:"Question "+i,state,label:["Yes","Yes","Yes","Yes, both","Being planned","Not started"][i]}));
+steps[4].set=bad;
+const r={known:{findings:[]},question:"Rain?",stages:[{name:"Count drops",status:"done"}],how_far:{done:4,steps}};
+research(r,{live:[]});
+const items=$("milestones").kids;
+if($("distance").textContent!=="How far: 4 of 6 done"||items.length!==6)throw Error("Count");
+if(items.filter(x=>x.kids[0].kids[0]?.textContent==="✓").length!==4)throw Error("Checks");
+if(items[3].kids[3].textContent!=="Yes, both"||items[4]["aria-current"]!=="step"||
+   items[4].kids[3].kids[0].textContent!==bad||items[5].kids[2].textContent!=="Question 5")throw Error("Labels");
+if($("ownOrder").hidden||$("stages").kids.length!==1)throw Error("Lost order of work");
+r.stages=[];r.quiet=true;r.how_far.done=2;steps[2]={...steps[2],state:"again",label:"Needs another try",why:bad};
+research(r,{live:[]});
+if(!$("ownOrder").hidden||$("milestones").className!=="farQuiet"||
+   $("milestones").kids[2].kids[3].kids[0].textContent!==bad)throw Error("Correction");
+""")
+
     def test_tables_and_drafts_on_refresh(self):
         for page in (HOME, PAGE):
             self.assertIn("trioTables.studies(", page)
@@ -1636,6 +1661,16 @@ const field=all("textarea")[0];field.value="Both.";rows[0].detail="Later.";table
 check(all("textarea")[0]===field,"lost resting draft");
 await all("form")[0].onsubmit({preventDefault(){}});
 check(started.study==="s7"&&started.fault==="a"&&started.text==="Both.","wrong reply");
+const steps=["done","now","again","ready","later","later"].map((state,i)=>({state,name:"Test "+i,
+ label:["Yes","Being planned","Needs another try","Waits for your yes","Not started","Not started"][i]}));
+for(const r of rows) r.how_far={done:1,steps};
+table();
+check(all("thead")[0].querySelectorAll("th").map(x=>x.textContent).slice(0,3).join()==="Study,How far,What we know so far","order");
+const bars=all("div").filter(x=>x.className?.startsWith("farBars"));
+check(bars.length===9&&bars.every(b=>b.children.length===6&&b.role==="img"&&b["aria-label"].includes("Waits for your yes")),"six bars");
+check(bars.filter(b=>b.className.includes("farQuiet")).length===2,"resting and ended");
+check(all("strong").some(x=>x.textContent==="1 of 6 done")&&all("small").some(x=>x.textContent==="Step 2, test 1: is being planned"),"words");
+check(all("div").some(x=>x.className==="farKey"&&x.children.length===5),"key");
 const today=(h,m)=>new Date().setHours(h,m,0,0)/1000;
 const task={name:bad,what:"Count",id:"a",state:"running",from:today(16,37),until:today(17,42),progress:{done:3,total:7,unit:"trays"}};
 const worker={who:"gpt",now:[task],then:[1,2,3,4].map(id=>({...task,id,state:"automatic"})),
