@@ -6974,8 +6974,9 @@ class Page:
                     continued = "fix"
                 elif rec.get("from") == n:
                     continued = "smaller" if rec.get("small") else "first"
-        can = not began or (not opened and bool(c) and not busy)
-        chosen = continued if (not can or began and busy) else (c["how"] if c else "pause" if s.paused() else None)
+        # A fix that was stopped in the middle can go on or be replaced. An old order to pause is no such choice.
+        can = not began or bool(c) and c["how"] != "pause" and not busy
+        chosen = continued if began and not can else (c["how"] if c else "pause" if s.paused() else None)
         who, why = s.fixer(last["lead"], ahead=True)
         lead = self.view.NAMES[who or last["lead"]]
         return {"round": n, "next": n + 1, "began": began, "chosen": chosen, "paused": s.paused(), "can": can,
