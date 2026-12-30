@@ -51,6 +51,13 @@ Replace the note without a flag to clear that mark, or give `""` as the text to 
 
 The study and Home show the same result until the named test or file changes. Both notes are optional.
 
+    python3 trio.py how-far STUDY                                # show all six steps and their sources
+    python3 trio.py how-far STUDY 5 now "Choosing fresh material" --by Helper
+    python3 trio.py how-far STUDY 5 auto                         # read the records again
+
+Use `done`, `now`, `again`, `ready` or `later` to fill gaps in the record without approving anything.
+Trio can read the main test named in `recount_of`, `second_model_for` or `final_for` in an experiment entry and looks for the shareable write-up in `PAPER.md`.
+
 ## Queue notes
 
 `python3 trio.py queue list` shows the queue and studies. A note records a plan. It never gives approval or starts a command.

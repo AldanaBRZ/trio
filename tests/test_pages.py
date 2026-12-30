@@ -1902,6 +1902,111 @@ if(items[1].tag!=="details"||items[1].open||!items[1].kids[0].textContent.starts
         self.assertEqual(studio.pc.TOOLS.keys(), studio.pc.PURPOSE.keys())
         self.assertIn('row(x.name + " missing", x.help)', HOME)
 
+    def test_study_first_with_slow_other_studies(self):
+        js((ROOT / "tables.js").read_text() + """
+const assert = require("node:assert/strict"), location={hash:"#a"}, history={replaceState(_,x,h){location.hash=h}},
+  sessionStorage={getItem:()=>"Map",removeItem(){}}, document={body:{classList:{toggle(){}}}}, $=()=>({}),
+  KEY="test", calls=[], drawn=[], queue=[], delays=[], research=()=>{}, others=d=>drawn.push(d),
+  api=async path=>{assert.ok(!queue.length || queue.at(-1).signal.aborted);calls.push(path);return await (delays.shift() || study);},
+  studyView=d=>{last=d;drawn.push(d);}, fetch=(path,{signal})=>{calls.push(path);return new Promise((ok,no)=>{
+    signal.addEventListener("abort",()=>no(Error("cancelled")));queue.push({ok,no,signal});
+  });},
+  tick=()=>new Promise(resolve=>setImmediate(resolve)), noAnswer=()=>assert.fail("Study interrupted");
+let study="a",next=-1,house=null,goTo="",turns=-1,looking,last,detailsAt=0,edits=0;
+const show=async()=>{calls.push("details");return true},openAt=()=>{};
+const homeUpdates=trioTables.updates("/home",KEY);
+""" + part(PAGE, "function choose()", "function others(").replace("{{STUDIES}}", "all a b")
+           + part(PAGE, "function look(afterChange", "function studyView(") + """
+choose();assert.equal(goTo,"Map");
+const first=look();await tick();
+assert.deepEqual(calls,["/look?from=-1","details","/home?poll=1"]);assert.deepEqual(drawn,["a"]);
+await first;await look();assert.ok(queue.shift().signal.aborted);assert.equal(queue.length,1);
+queue.shift().no(Error("slow list failed"));await tick();
+turns=-1;await look();assert.deepEqual(drawn,["a","a","a"]);
+let finish;delays.push(new Promise(r=>finish=r));
+const old=look();location.hash="#b";finish("old study");await old;
+queue.shift().ok({ok:true,json:async()=>"old list",headers:new Map()});await tick();
+assert.deepEqual(drawn,["a","a","a"]);
+study="b";turns=-1;choose();await look();assert.equal(drawn.at(-1),"b");
+queue.shift().ok({ok:true,json:async()=>"new list",headers:new Map()});await tick();
+assert.equal(drawn.at(-1),"new list");
+""")
+
+    def test_no_redraw_and_save_during_read(self):
+        js((ROOT / "tables.js").read_text() + """
+const assert=require("node:assert/strict"), requests=[], draw=[], tick=()=>new Promise(r=>setImmediate(r));
+const fetch=(path,{headers})=>new Promise(r=>requests.push({path,headers,r}));
+const page=trioTables.updates("/front","key"), read=()=>page.read(x=>draw.push(x));
+function send(n,value){requests[n].r({ok:true,headers:new Map([["ETag",value]]),json:async()=>value});}
+let first=read();assert.equal(first,read());send(0,"before");await first;
+const waiting=read();assert.equal(requests[1].headers["If-None-Match"],"before");
+requests[1].r({status:304});assert.equal(await waiting,false);
+const old=read();page.reset();const after=read();send(2,"obsolete");await tick();
+assert.equal(requests.length,4);assert(!requests[3].headers["If-None-Match"]);
+send(3,"after");await Promise.all([old,after]);assert.deepEqual(draw,["before","after"]);
+""")
+
+    def test_one_timer_hidden_and_visible(self):
+        for page in [HOME, PAGE, STUDIO]:
+            self.assertIn("trioPoll(", page)
+        switch = (ROOT / "switcher.html").read_text()
+        js(part(switch, "function trioPoll(", "(() => {") + """
+let change,calls=0,finish,timer,ms;
+const document={hidden:false,addEventListener:(k,fn)=>change=fn};
+const setTimeout=(fn,delay)=>{timer=fn;ms=delay;return 1},clearTimeout=()=>timer=null;
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+trioPoll(()=>{calls++;return new Promise(resolve=>finish=resolve)},()=>3500);
+document.hidden=true;change();finish();await flush();
+if(ms<15000||calls!==1)throw Error("Asking often in background");
+document.hidden=false;change();if(calls!==2||timer)throw Error("Not immediate");
+document.hidden=true;change();document.hidden=false;change();
+if(calls!==2)throw Error("Two at once");
+finish();await flush();if(calls!==3)throw Error("Did not catch up");
+finish();await flush();if(ms!==3500)throw Error("Wrong delay");
+""")
+
+    def test_library_on_open_and_change(self):
+        js((ROOT / "tables.js").read_text()+"""
+const KEY="test", opened=new Set(), calls=[], copies=[], currentStudy=()=>true,
+  lastHome={library:{tag:"one",length:1}}, shelf=entries=>copies.push(entries),
+  fetch=async path=>{calls.push(path);return {ok:true,headers:new Map([["ETag",lastHome.library.tag]]),
+    json:async()=>[{title:lastHome.library.tag}]};};
+""" + part(PAGE, "const shelfUpdates", "let lastShelf") + """
+await readShelf();if(calls.length)throw Error("Closed");
+opened.add("library");await readShelf();await readShelf();
+if(calls.length!==1||copies[0][0].title!=="one")throw Error("First open");
+opened.clear();lastHome.library.tag="two";await readShelf();
+if(calls.length!==1)throw Error("Fetched in background");
+opened.add("library");await readShelf();lastHome.library.tag="three";await readShelf();
+if(calls.length!==3||copies[2][0].title!=="three")throw Error("Same count, new content");
+""")
+        self.assertIn('if (k === "library" && on) readShelf()', PAGE)
+
+    def test_how_far_strip_and_own_order(self):
+        self.assertNotIn("The way to an answer", PAGE)
+        self.assertIn('<details id="ownOrder" class="more" hidden><summary>This study’s own order of work', PAGE)
+        js("""
+const boxes={}, $=id=>boxes[id]??={parentElement:{},replaceChildren(...kids){this.kids=kids;}},
+ put=(id,t)=>$(id).textContent=t, changed=()=>true, pic=()=>{}, mine={}, md=String,
+ document={createElement:tag=>({tag,kids:[],append(...kids){this.kids.push(...kids);},setAttribute(k,v){this[k]=v;}})};
+""" + part(PAGE, "const el =", "const svg =") + part(PAGE, "function research(", "const put2 =") + """
+const bad="<img onerror=alert(1)>", steps=["done","done","done","done","now","later"].map((state,i)=>({
+  name:"Name "+i,question:"Question "+i,state,label:["Yes","Yes","Yes","Yes, both","Being planned","Not started"][i]}));
+steps[4].set=bad;
+const r={known:{findings:[]},question:"Rain?",stages:[{name:"Count drops",status:"done"}],how_far:{done:4,steps}};
+research(r,{live:[]});
+const items=$("milestones").kids;
+if($("distance").textContent!=="How far: 4 of 6 done"||items.length!==6)throw Error("Count");
+if(items.filter(x=>x.kids[0].kids[0]?.textContent==="✓").length!==4)throw Error("Checks");
+if(items[3].kids[3].textContent!=="Yes, both"||items[4]["aria-current"]!=="step"||
+   items[4].kids[3].kids[0].textContent!==bad||items[5].kids[2].textContent!=="Question 5")throw Error("Labels");
+if($("ownOrder").hidden||$("stages").kids.length!==1)throw Error("Lost order of work");
+r.stages=[];r.quiet=true;r.how_far.done=2;steps[2]={...steps[2],state:"again",label:"Needs another try",why:bad};
+research(r,{live:[]});
+if(!$("ownOrder").hidden||$("milestones").className!=="farQuiet"||
+   $("milestones").kids[2].kids[3].kids[0].textContent!==bad)throw Error("Correction");
+""")
+
     def table_js(self, code):
         js((ROOT / "tables.js").read_text() + """
 class Element {
@@ -1935,7 +2040,7 @@ for(const detail of ["Count the drops.", "No next step is recorded."]){
   trioTables.studies(box,{studies:[row],warnings:[]});
   const cells=all("details")[0].querySelector("tbody").firstChild.children;
   check(cells[0].querySelector("span")?.textContent==="Paused by you","pause label");
-  check(cells[2].children.map(x=>x.textContent).join("|")==="What happens next|Resting|"+detail,"next step");
+  check(cells[3].children.map(x=>x.textContent).join("|")==="What happens next|Resting|"+detail,"next step");
   row.detail="";
 }
 """)
@@ -1993,6 +2098,16 @@ const field=all("textarea")[0];field.value="Both.";rows[0].detail="Later.";table
 check(all("textarea")[0]===field,"lost resting draft");
 await all("form")[0].onsubmit({preventDefault(){}});
 check(started.study==="s7"&&started.fault==="a"&&started.text==="Both.","wrong reply");
+const steps=["done","now","again","ready","later","later"].map((state,i)=>({state,name:"Test "+i,
+ label:["Yes","Being planned","Needs another try","Waits for your yes","Not started","Not started"][i]}));
+for(const r of rows) r.how_far={done:1,steps};
+table();
+check(all("thead")[0].querySelectorAll("th").map(x=>x.textContent).slice(0,3).join()==="Study,How far,What we know so far","order");
+const bars=all("div").filter(x=>x.className?.startsWith("farBars"));
+check(bars.length===9&&bars.every(b=>b.children.length===6&&b.role==="img"&&b["aria-label"].includes("Waits for your yes")),"six bars");
+check(bars.filter(b=>b.className.includes("farQuiet")).length===2,"resting and ended");
+check(all("strong").some(x=>x.textContent==="1 of 6 done")&&all("small").some(x=>x.textContent==="Step 2, test 1: is being planned"),"words");
+check(all("div").some(x=>x.className==="farKey"&&x.children.length===5),"key");
 const today=(h,m)=>new Date().setHours(h,m,0,0)/1000;
 const task={name:bad,what:"Count",id:"a",state:"running",from:today(16,37),until:today(17,42),progress:{done:3,total:7,unit:"trays"}};
 const worker={who:"gpt",now:[task],then:[1,2,3,4].map(id=>({...task,id,state:"automatic"})),
@@ -2018,6 +2133,13 @@ worker.now=[{...task,what:"Count · step 4 of 7",round_end:{about:today(18,13),s
 trioTables.queue(box,{queue:[worker]},[]);
 const times=all("small").map(x=>x.textContent).join();
 check(times.includes("This round ends at about 18:15 to 19:00.")&&!times.includes("3 of 7 steps")&&all("progress").length===1,"round");
+const realNow=Date.now;
+worker.now[0].round_end={about:today(18,13)};
+Date.now=()=>today(18,12)*1000;trioTables.queue(box,{queue:[worker]},[]);
+check(all("small").some(x=>x.textContent.includes("ends at about 18:15.")),"single estimate");
+Date.now=()=>today(18,14)*1000;trioTables.queue(box,{queue:[worker]},[]);
+check(all("small").some(x=>x.textContent.includes("taking longer than expected")),"same answer after estimate");
+Date.now=realNow;
 worker.then=[];worker.now=[{...task,progress:null,until:null}];trioTables.queue(box,{queue:[worker]},[]);
 check(!all("progress").length&&!all("small").some(e=>e.textContent==="Nothing planned"),"ask counts as next");
 worker.ask=[];trioTables.queue(box,{queue:[worker]},[]);

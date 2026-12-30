@@ -107,11 +107,29 @@ html{scroll-padding:16px 0 118px;scrollbar-gutter:stable}textarea::placeholder{c
 #crumb{display:flex;gap:8px;align-items:center;margin-right:auto;min-width:0}#crumb b{font-size:18px;letter-spacing:-.01em;overflow-wrap:break-word;min-width:min-content}body:not(.home) header h1{margin-right:0}body:not(.home) #word{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#runnote.none{display:none}
 button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration:underline;font-size:14px;text-align:left}button.quiet:hover{color:var(--ink)}
 #setmore{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#settings #many{display:flex;flex-basis:100%;justify-content:space-between}#settings #pickicon{flex-basis:100%}#settings #pickicon>summary{display:inline-block}#settings #pickicon>div{position:static;box-shadow:none;margin-top:8px}
-#answer{border:2px solid var(--c);border-radius:18px;padding:22px 26px;display:grid;grid-template-columns:minmax(0,64fr) minmax(0,36fr);gap:18px 34px}#answer.alone{grid-template-columns:1fr}#ask{font:400 17px/1.45 Georgia,"Iowan Old Style",serif;color:var(--dim);margin:0}#ans{font-size:30px;line-height:1.2;letter-spacing:-.02em;margin:6px 0 8px;text-wrap:balance}#knows>.row{gap:6px 18px;margin-top:14px;align-items:start}#knows .more[open]{flex-basis:100%}
+#answer{border:2px solid var(--c);border-radius:18px;padding:22px 26px;display:grid;grid-template-columns:minmax(0,1fr);gap:18px}#ans{max-width:48ch}#ask{font:400 17px/1.45 Georgia,"Iowan Old Style",serif;color:var(--dim);margin:0}#ans{font-size:30px;line-height:1.2;letter-spacing:-.02em;margin:6px 0 8px;text-wrap:balance}#knows>.row{gap:6px 18px;margin-top:14px;align-items:start}#knows .more[open]{flex-basis:100%}
 #finds{list-style:none;padding:0;display:grid;gap:10px;margin-top:12px}#finds li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px}#finds i{width:20px;height:20px;margin-top:2px;border-radius:50%;background:radial-gradient(circle,var(--dim) 0 3px,transparent 3.5px)}#finds .now i{border:0;background:radial-gradient(circle,var(--accent) 0 5px,color-mix(in srgb,var(--accent) 25%,var(--card)) 5.6px)}#finds .word i{visibility:hidden}#finds p{font-weight:500}
 #endform{display:grid;gap:8px;margin-top:8px}#endform input,#endform select{display:block;width:100%}#endform button{justify-self:start}
 #standing,#pastends{overflow-wrap:anywhere}#standing{margin-bottom:10px}#stages .past i{border:0;background:var(--line);line-height:18px}
-#project{border-left:1px solid var(--line);padding-left:30px}#project h3{margin-bottom:12px}#project #stages{font-size:15px;gap:9px;margin-bottom:12px}#project .work{color:var(--ink)}#facts{display:block}
+#project{border-top:1px solid var(--line);padding-top:16px}#project h3{font-size:18px}
+#milestones{list-style:none;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin:15px 0}
+#milestones li{position:relative;text-align:center;display:grid;grid-template-rows:auto auto 1fr auto;gap:4px;padding:0 7px;isolation:isolate}
+#milestones li:not(:last-child)::after{content:"";position:absolute;z-index:-1;background:var(--stroke);height:2px;top:17px;left:50%;width:100%}
+#milestones .circle{display:grid;place-items:center;position:relative;border-radius:50%;width:36px;height:36px;margin:0 auto 4px;font-weight:650;color:var(--ink);background:var(--card);border:3px solid var(--step)}
+#milestones .far-done .circle{background:var(--step);color:var(--card)}
+#milestones .circle i{position:absolute;right:-8px;top:-5px;border-radius:50%;background:var(--ink);color:var(--card);font:700 12px/18px system-ui;width:18px;text-align:center}
+#milestones .far-ready .circle{background:linear-gradient(var(--card),var(--card)) padding-box,var(--stripes) border-box,var(--step) border-box;border:4px solid transparent}
+#milestones .word{font-size:14px;font-weight:600}#milestones .far-later .word{color:var(--dim)}
+#milestones .reason,#milestones .setBy{display:block;font-weight:400;margin-top:3px}
+#project details,#behind{margin:8px 0}
+@media(max-width:950px){
+  #milestones{grid-template-columns:minmax(0,1fr)}
+  #milestones li{grid-template-columns:36px minmax(0,1fr);grid-template-rows:auto;gap:1px 16px;text-align:left;padding:0 0 13px}
+  #milestones li:not(:last-child)::after{width:2px;height:100%;left:17px;top:18px}
+  #milestones .circle{grid-row:1/4}
+  #milestones li>:not(.circle){grid-column:2}
+}
+#project #stages{font-size:15px;gap:9px;margin-bottom:12px}#project .work{color:var(--ink)}#facts{display:block}
 #exps{padding:18px 26px;border-radius:18px}#exps h2{font-size:20px;margin:4px 0}.exp+.exp{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}.exp .row{gap:8px 16px}#hero{border-radius:18px}
 #resting{display:flex;gap:12px 18px;align-items:center;padding:10px 22px}#faces{display:flex;gap:2px}#faces svg{width:62px;height:46px}#faces text{display:none}#restsay{color:var(--dim)}
 #cols.w1:has(.on){grid-template-columns:repeat(4,minmax(0,1fr))}#cols.w1 .on{grid-column:span 2;order:-1}#cols:not(.w0) .ai:not(.on)>:is(.fw,.ld){display:none}.ld{padding:0 16px 10px}.ld .limits{margin:6px 0 0}
@@ -122,7 +140,7 @@ button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration
 #sayopen{position:fixed;right:22px;bottom:20px;z-index:7;border-radius:99px;padding:12px 20px;box-shadow:var(--lift)}#say{position:fixed!important;right:22px;bottom:20px!important;width:min(620px,calc(100vw - 28px))}body:not(.home){padding-bottom:96px}#sayopen.tiny{padding:8px 12px;font-size:13px;right:6px}
 #since{border-color:var(--accent)}#since ul{list-style:none;padding:0;margin-top:10px;display:grid;gap:9px}#since li{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:start}#since .quiet{font-weight:600;color:var(--ink);font-size:15px}#quickat{position:relative}#quick{max-height:75vh;overflow:auto;position:absolute;right:0;top:calc(100% + 10px);z-index:30;width:432px;padding:12px 16px;background:color-mix(in srgb,var(--card) 94%,#fff);border:1px solid var(--line);border-radius:18px;box-shadow:0 2px 6px #0003,0 16px 44px #0004;font-size:14px;color:var(--ink);cursor:default}#quick h2{font-size:16px}#quick .top{display:flex;gap:10px;align-items:baseline;margin-bottom:4px}#quick .top button{margin-left:auto;font-size:13px;padding:3px 10px}#quick section{display:grid;grid-template-columns:32px minmax(0,1fr);gap:0 12px;padding:9px 0;border-top:1px solid var(--line)}#quick .kid{width:32px;height:32px}#quick .nm{display:flex;flex-wrap:wrap;gap:10px;align-items:center;min-height:26px}#quick .nm b{margin-right:auto}#quick .nm button,#quick .nm input[type=number]{font-size:13px;padding:2px 9px}#quick .nm input[type=number]{width:62px}#quick .lim{display:grid;grid-template-columns:50px minmax(0,1fr) 62px 98px;gap:8px;align-items:center;font-size:13px;min-height:21px}#quick .lim b{text-align:right}#quick .lim small{overflow-wrap:anywhere}#quick .low b{color:var(--lowtext)}#quick .bar{position:relative;height:7px;border-radius:9px;background:color-mix(in srgb,var(--dim) 25%,var(--card))}#quick .bar i{position:absolute;inset:0 auto 0 0;border-radius:9px;background:var(--me)}#quick .bar u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}#quick .foot{border-top:1px solid var(--line);padding-top:9px;display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between}#quick .quiet{font-size:13px}#quickmore{flex-basis:100%;display:grid;gap:8px;max-height:210px;overflow:auto}#quickmore[hidden]{display:none}#quick .sw{appearance:none;flex:none;margin:0;padding:0;border:0;box-sizing:border-box;min-width:0;width:36px;height:21px;border-radius:99px;background:color-mix(in srgb,var(--dim) 55%,var(--card));position:relative;cursor:pointer}.sw::after{content:"";position:absolute;width:15px;height:15px;top:3px;left:3px;border-radius:50%;background:#fff;transition:left .15s}#quick .sw:checked{background:var(--fill)}.sw:checked::after{left:18px}#sharelist{flex-basis:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:8px 28px}#sharelist label{justify-content:space-between}#sharelist small{color:var(--dim)}@media (max-width:700px){#quickat{position:static}#quick{left:12px;right:12px;width:auto;top:auto;margin-top:10px}#quick .lim{grid-template-columns:48px minmax(0,1fr) 66px 96px;gap:6px}}
 #quick .choices{margin:8px 0;padding:4px 10px 10px;background:var(--soft);border-radius:10px}#quick .choices label{display:flex;gap:8px;align-items:center;padding:6px 0;overflow-wrap:anywhere}#quick .choices .sw{margin-left:auto}#quick .choices button{font-size:13px;margin-top:6px}#quick .cleanHint{font-size:13px}#quick .cleanHint summary{cursor:pointer}#quick .cleanHint ul{padding-left:20px}
-@media (max-width:1000px){#answer{grid-template-columns:1fr}#project{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:16px}#cols.w1:has(.on),#cols.w2{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1000px){#cols.w1:has(.on),#cols.w2{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:700px){#answer,#rnds,#exps{padding:16px}#ans{font-size:26px}#crumb{order:-1;flex-basis:100%}body:not(.home) header h1{display:none}#cols.st{grid-template-columns:1fr!important}#cols.w1 .on{grid-column:auto}#rnds .try>summary,#rnds .try.now{grid-template-columns:18px minmax(0,1fr)}#rnds .end{grid-column:2;grid-row:3;text-align:left}#rnds .try .one{grid-column:2/-1;grid-row:2}#rnds .try[open]>:not(summary){margin-left:0}#resting{flex-wrap:wrap}#sayopen{right:14px;bottom:12px}#say{right:14px;bottom:12px!important}}
 .home .st{display:none!important}#controls{display:contents}#study{overflow-wrap:anywhere}
 [hidden]{display:none!important}
@@ -200,7 +218,10 @@ body.loading>:not(#loading):not(#alert){display:none!important}.lost #hneeds{dis
 <small>Automatic rounds pause. An away plan that includes this study ends.</small></label>
 <button>End study</button></form></details>
 <details id="pastends" class="more" hidden><summary>Earlier endings</summary><div id="endlist"></div></details></div></div>
-<div id="project"><h3>The way to an answer</h3><p id="behind" hidden></p><ol id="stages"></ol><small id="facts"></small></div></section>
+<div id="project"><h3 id="distance">How far</h3><ol id="milestones" aria-labelledby="distance"></ol>
+<p id="behind" hidden></p>
+<details id="ownOrder" class="more" hidden><summary>This study’s own order of work</summary><ol id="stages"></ol><small id="orderNote"></small></details>
+<small id="facts"></small></div></section>
 <div id="notices" class="st" hidden></div>
 <section id="needs" class="card"><h2 id="needshead">Needs you</h2><ul id="needslist"></ul><div id="decisions" class="decisions"></div></section>
 <section id="exps" class="card st" aria-label="Running on your PC" hidden></section>
@@ -246,10 +267,18 @@ const long = (text, n = 320) => { if (text.length <= n) return el("p", text); co
 const TABS = {Conversation: "Conversation", Map: "Research map", Experiments: "Experiments", Pitches: "Pitches", Brief: "Brief", Details: "Details"};
 let study = location.hash.slice(1), next = -1, tab = "", mine = {}, briefDirty = false, briefVersion = "", last = null, cols = {}, lost = false;
 
+const homeUpdates = trioTables.updates("/home", KEY);
 async function api(path, body) {
   if (study && study !== "all") { if (body) body = {study, ...body}; else path += (path.includes("?") ? "&" : "?") + "study=" + encodeURIComponent(study); }
+  const id = study;
   const r = await fetch(path, {method: body ? "POST" : "GET", headers: {"X-Trio-Key": KEY}, body: body && JSON.stringify(body)});
-  const d = await r.json(); if (!r.ok) throw Object.assign(Error(d.error), {code: r.status, current: d.current}); return d;
+  if (body) {
+    homeUpdates.reset(); turns = -1; detailsAt = 0; edits++;
+    if (body.do === "library-out" || body.do === "library-in") shelfUpdates.reset();
+  }
+  const d = await r.json();
+  if (!body && !currentStudy(id)) throw new DOMException("", "AbortError");
+  if (!r.ok) throw Object.assign(Error(d.error), {code: r.status, current: d.current}); return d;
 }
 function problem(text) { put("alert", text); $("alert").hidden = !text; }
 const born = b => { b.dataset.born = performance.now(); };
@@ -265,7 +294,6 @@ let stopNotice;
 async function act(body) {
   try {
     await api("/do", body); problem("");
-    if (["make-main", "end", "reopen"].includes(body.do)) turns = -1;
     if (["stop", "stop-now", "stop-job", "stop-all"].includes(body.do)) {
       clearTimeout(stopNotice);
       put("heard", body.do === "stop" ? "Asked to stop after this step." : "Asked to stop.");
@@ -594,7 +622,7 @@ function retry(n, id) {
 function openAt(where) { if (where === "hand") return $("needs").scrollIntoView({block: "start"}); if (where.startsWith("faults ")) { const [, k, g] = where.split(" "); return toFaults(k, g, 4); } if (where === "say") { const q = last.needs.find(n => n.go === "say" && n.question_id); return q ? openSay(true, q) : problem("That question is no longer waiting."); } if (where === "goon") { $("goon").scrollIntoView({block: "center"}); const f = $("goon").querySelector("input,button"); if (f) f.focus({preventScroll: true}); } else openTab(where); }
 function research(r, d) {
   const busy = d.busy, k = r.known, live = d.live.map(p => p.about || "An experiment is running."); if (!changed("research", [r, busy, live, mine])) return;
-  $("answer").className = `card st c${mine.color ?? 0}`; $("mypic").replaceChildren(pic(mine, "small")); put("facts", r.facts); put("ask", mine.ask || r.plain || r.question || (d.ending ? "No question." : "No question yet. Press Ask AIs for topics, or write one in the Brief.")); put("moreabout", r.stages.length ? "The exact question and all stages" : "The exact question"); $("moreabout").parentElement.hidden = !r.question;
+  $("answer").className = `card st c${mine.color ?? 0}`; $("mypic").replaceChildren(pic(mine, "small")); put("facts", r.facts); put("ask", mine.ask || r.plain || r.question || (d.ending ? "No question." : "No question yet. Press Ask AIs for topics, or write one in the Brief.")); put("moreabout", "The exact question"); $("moreabout").parentElement.hidden = !r.question;
   put("ans", k.answer || (r.question ? "No answer yet." : "It has no question yet."));
   put("ansmore", k.more || ""); $("ansmore").hidden = !k.more;
   $("answerSource").hidden = !k.source; put("sourceText", k.source || "");
@@ -616,17 +644,40 @@ function research(r, d) {
   if (k.word) $("finds").append(el("li", null, "word", el("i"), el("small", k.word)));
   const n = r.behind ? -1 : r.stages.findIndex(x => x.status === "in progress");
   const behind = [r.behind, n < 0 && k.missing].filter(Boolean).join(" ");
-  $("project").hidden = !r.stages.length && !behind && !k.nothing_planned; $("answer").classList.toggle("alone", $("project").hidden);
+  const far = r.how_far;
+  put("distance", far ? `How far: ${far.done} of 6 done` : "How far: steps unavailable");
+  $("milestones").className = r.quiet ? "farQuiet" : "";
+  $("milestones").replaceChildren(...(far?.steps || []).map((s, i) => {
+    const number = el("span", i + 1, "circle");
+    if (s.state === "done") {
+      const check = el("i", "✓");
+      check.setAttribute("aria-hidden", "true");
+      number.append(check);
+    }
+    const word = el("div", s.label, "word");
+    if (s.state === "again" && s.why) word.append(el("small", s.why, "reason"));
+    if (s.set) word.append(el("small", s.set, "setBy"));
+    const step = el("li", null, "far-" + s.state, number, el("b", s.name), el("small", s.question), word);
+    if (i === far.done) step.setAttribute("aria-current", "step");
+    return step;
+  }));
+  $("ownOrder").hidden = !r.stages.length; put("orderNote", r.note || "");
   put("behind", behind); $("behind").hidden = !behind && !k.nothing_planned;
   if (k.nothing_planned) $("behind").append(behind ? "\n" : "", el("b", "Nothing planned"), "\n", el("small", k.nothing_planned));
   $("stages").replaceChildren(...r.stages.map((x, i) => {
-    if (x.status === "unfinished") return el("li", null, "past", el("i", "–"), el("span", (x.plain || x.name) + " · Started but unfinished when the study ended"));
-    if (x.status === "not run") return el("li", null, "past", el("i", "–"), el("span", (x.plain || x.name) + " · not run"));
-    const l = el("li", null, x.status === "done" ? "done" : i === n ? "now" : "", el("i", x.status === "done" ? "✓" : ""), el("span", x.plain || x.name, "", ...(i === n && x.work ? [el("small", "So far " + x.work + ".", "work")] : []), ...(i === n && k.missing ? [el("small", k.missing, "work")] : []))); if (i === n) l.setAttribute("aria-current", "step"); return l; }));
-  $("about").replaceChildren(md(r.question || ""), ...r.stages.flatMap((x, i) => [
-    el("p", `${i + 1}. ${summaryText(x.plain || x.name)} · ${x.status}` + (x.work ? ". " + x.work : "") + (x.doubt ? ". " + x.doubt : "")),
-    ...(x.evidence || x.plain ? [fold("Original step and evidence", 0, md(x.name), ...(x.evidence ? [md(x.evidence)] : []))] : [])
-  ]), ...(r.stages.length ? [el("small", r.note)] : []));
+    const past = x.status === "unfinished" || x.status === "not run";
+    const state = x.status === "unfinished" ? "Started but unfinished when the study ended" : x.status;
+    const label = el("div", (x.plain || x.name) + " · " + state);
+    if (x.work) label.append(el("small", x.work, "work"));
+    if (i === n && k.missing) label.append(el("small", k.missing, "work"));
+    if (x.doubt) label.append(el("small", x.doubt, "work"));
+    if (x.evidence || x.plain) label.append(fold("Original step and evidence", 0, md(x.name), ...(x.evidence ? [md(x.evidence)] : [])));
+    const l = el("li", null, past ? "past" : x.status === "done" ? "done" : i === n ? "now" : "",
+      el("i", past ? "–" : x.status === "done" ? "✓" : ""), label);
+    if (i === n) l.setAttribute("aria-current", "step");
+    return l;
+  }));
+  $("about").replaceChildren(md(r.question || ""));
   const p = r.proposal, out = []; if (r.title) { out.push(el("p", (busy ? r.round + " tries this: " : r.round + " tried this: ") + (p && p.plain || r.title)));
     if (p) { const m = el("details", null, "more"); m.append(el("summary", "Why, and the plan as first proposed (technical)")); if (p.plain) m.append(el("p", r.title)); for (const [h, t] of [["Why", p.why], ["Plan", p.plan]]) if (t) m.append(el("small", h), el("p", t)); out.push(m); } }
   $("trying").replaceChildren(...out);
@@ -665,7 +716,7 @@ async function show() {
       if (changed("briefshow", d.text)) $("briefshow").replaceChildren(...parts("briefshow", d.text));
     }
     return true;
-  } catch (e) { if (first) noAnswer(e); else if (!lost) problem(e.message); }
+  } catch (e) { if (currentStudy(study) && !lost) problem(e.message); }
 }
 // Markdown as readable text: headings, lists, bold and code, all through textContent
 function words(e, text) { for (const p of text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/)) { if (/^\*\*[^*]+\*\*$/.test(p)) e.append(el("b", p.slice(2, -2))); else if (/^`[^`]+`$/.test(p)) e.append(el("code", p.slice(1, -1))); else if (p) e.append(p); } return e; }
@@ -1401,6 +1452,7 @@ const PARTS = ["night", "new"], INPLACE = ["scout", "library"]; let cameFrom = n
 // Scout and Library unfold where they stand, and the button that was pressed stays under the pointer
 function unfold(k, on) {
   const b = $(`t${k}open`), y = b.getBoundingClientRect().top; opened.clear(); if (on) opened.add(k); showParts();
+  if (k === "library" && on) readShelf();
   const t = $("tiles"), off = () => b.getBoundingClientRect().top - y; t.style.marginBottom = ""; let d = off(); window.scrollBy({top: d, behavior: "instant"});
   if ((d = off()) > 1) { t.style.marginBottom = d + "px"; window.scrollBy({top: d, behavior: "instant"}); }  // the page got too short for that
   b.focus({preventScroll: true});
@@ -1768,7 +1820,6 @@ function sinceCard(d) {
   const row = e => { const a = el("button", e.s.name, "quiet"); a.onclick = () => go(e.s.id); return el("li", null, "", pic(e.s, "small"), el("div", null, "", a, " ", cut(e.text, 220)), el("small", clockAt(e.at))); };
   $("since").replaceChildren(el("div", null, "row head2", el("h2", "Since you were last here"), b), el("ul", null, "", ...xs.slice(0, 8).map(row)), ...(xs.length > 8 ? [el("small", `And ${xs.length - 8} more, in the studies.`)] : []));
 }
-document.addEventListener("visibilitychange", () => { if (house && !document.hidden) { same.home = ""; look().catch(() => {}); } });
 function requestLine(n) {
   const b = el("button", n.go === "say" ? "Answer" : n.go ? "Read and decide" : "Open", "main");
   b.setAttribute("aria-label", b.textContent + " · " + n.name + " · " + n.text);
@@ -1776,19 +1827,27 @@ function requestLine(n) {
   return el("li", null, "", el("span", null, "", el("b", n.name), " · " + n.text, files(n)),
     ...(n.decision ? [lowInfo(n)] : []), n.retry ? retry(n, n.id) : n.ask ? asks(n, {study: n.id}) : b);
 }
+function homeTime(d) {
+  if (!same.home || waits && !still()) return homeView(d);
+  sinceCard(d); liveHome(d); limitsPill(d); quickCard(d); nightCard(d);
+  if (changed("ends", d.studies.filter(x => x.story).map(endSays))) nowCard(d);
+  if (d.scout.busy) scoutCard(d.scout);
+  fixedLine(d);
+}
 function homeView(d) {
   homeWork = d.work; sinceCard(d);
+  const endsChanged = changed("ends", d.studies.filter(x => x.story).map(endSays));
   trioTables.studies($("studies"), d.tables, r => go(r.id), act);
   trioTables.questions($("decisions"), d.needs.filter(n => n.fault), act);
   queueMicrotask(() => liveHome(d)); for (const s of d.studies) if (s.ended) hasEnded(s.id, s.name, s.ended, !document.hidden); d.studies.forEach(s => { s.live = s.live || []; });
-  limitsPill(d); quickCard(d); nightCard(d); if (!changed("home", {...d, limits: null, tables: null, studies: d.studies.map(s => ({...s, live: s.live.map(p => [p.id, p.attempt]), story: s.story && {...s.story, since: 0, ais: Object.entries(s.story.ais).map(([a, x]) => [a, !!x.since, x.does])}}))}) && !(waits && !still())) { if (d.scout.busy) scoutCard(d.scout); return; } if ($("needs").nextElementSibling !== $("home")) $("home").before($("needs")); $("update").hidden = !d.update;
+  limitsPill(d); quickCard(d); nightCard(d); if (!changed("home", {...d, limits: null, tables: null, studies: d.studies.map(s => ({...s, live: s.live.map(p => [p.id, p.attempt]), story: s.story && {...s.story, since: 0, ais: Object.entries(s.story.ais).map(([a, x]) => [a, !!x.since, x.does])}}))}) && !endsChanged && !(waits && !still())) { if (d.scout.busy) scoutCard(d.scout); return; } if ($("needs").nextElementSibling !== $("home")) $("home").before($("needs")); $("update").hidden = !d.update;
   const needs = d.needs, w = d.work, main = w.how === "one" ? d.studies.find(s => s.id === w.main && !s.missing) : null, stopped = w.ended && !w.on;
   $("needs").classList.toggle("some", needs.length > 0 || stopped); $("needs").hidden = !needs.length && !stopped; put("needshead", "Needs you"); const total = needs.length + stopped; put("hneeds", total ? count(total, "thing needs you", "things need you") : d.tables.warnings.length ? "Some requests could not be checked." : d.tables.faults.person ? "✓ Nothing urgent" : "✓ Nothing needs you"); $("hneeds").classList.toggle("some", total > 0);
   trioTitle("Research", total);
   const over = () => { const b = el("button", "Choose what comes next", "main"); b.onclick = () => { if ($("howform").hidden) return openPart("new", true, "newname"); $("how").scrollIntoView({block: "center"}); $("ways").querySelector("input:checked").focus({preventScroll: true}); }; return el("li", null, "", el("span", (main ? `${main.name} has reached its last stage` : "All stages of all studies are done") + ", so no new rounds start. Choose which study is next."), ...(main && main.close ? [decision(main.close), wayList(main.close.ways), later(main.close)] : []), b); };
   if (changed("requests", [needs, stopped, main?.name]))
     $("needslist").replaceChildren(...needs.filter(n => !n.fault).map(requestLine), ...(stopped ? [over()] : []));
-  homeStudies = d.studies; homeCost = d.cost; fixedLine(d); place(d); nowCard(d); howCard(d); tidyCard(d); tiles(d); scoutCard(d.scout); shelf(d.library);
+  homeStudies = d.studies; homeCost = d.cost; fixedLine(d); place(d); nowCard(d); howCard(d); tidyCard(d); tiles(d); scoutCard(d.scout);
   if (knew !== null) for (const n of needs) if (!knew.has(n.id + n.text) && canNotify && Notification.permission === "granted" && document.hidden) new Notification("Trio: " + n.name, {body: n.text}); knew = new Set(needs.map(n => n.id + n.text));
   const extras = [...backs.values()].filter(x => x.off).map(x => x.line);
   for (const s of d.studies) {
@@ -1802,7 +1861,7 @@ function homeView(d) {
   $("exceptions").hidden = !extras.length;
   $("exceptions").replaceChildren(...extras);
 }
-$("pickicon").ontoggle = async () => { if (!$("pickicon").open) return; const me = (await api("/home")).studies.find(s => s.id === study) || {}; $("pickicon").querySelector("div").replaceChildren(...Object.keys(GLYPH).map(k => { const b = el("button", null, "", pic({icon: k, color: me.color})); b.setAttribute("aria-label", "Picture: " + k); b.setAttribute("aria-pressed", String(me.icon === k)); b.onclick = async () => { await act({do: "icon", id: study, icon: k}); $("pickicon").open = false; $("pickicon").firstChild.focus(); }; return b; })); };
+$("pickicon").ontoggle = async () => { if (!$("pickicon").open) return; const me = (await api("/home?poll=1")).studies.find(s => s.id === study) || {}; $("pickicon").querySelector("div").replaceChildren(...Object.keys(GLYPH).map(k => { const b = el("button", null, "", pic({icon: k, color: me.color})); b.setAttribute("aria-label", "Picture: " + k); b.setAttribute("aria-pressed", String(me.icon === k)); b.onclick = async () => { await act({do: "icon", id: study, icon: k}); $("pickicon").open = false; $("pickicon").firstChild.focus(); }; return b; })); };
 async function rename(id, name) { const x = prompt("A name for this study. Its folder stays as it is.", name); if (x !== null && x.trim() && x.trim() !== name) await act({do: "rename", id, name: x}); }
 $("rename").onclick = () => last && rename(study, last.name);
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]; $("scoutday").append(...DAYS.map((d, i) => { const o = el("option", d); o.value = i; return o; }));
@@ -1872,6 +1931,19 @@ $("tileWeekly").onchange = $("scouton").onchange = $("scoutday").onchange = asyn
   }
 };
 $("looknow").onclick = () => { const low = lastScout ? [...new Set(lastScout.ask.filter(x => x.said !== "use").map(x => who(x.ai)))] : []; if (confirm("Search for new ideas now? The AIs use their cheaper models. No study or graphics card test starts. That uses a little of your plans." + (low.length ? ` ${low.join(" and ")} ${low.length > 1 ? "are" : "is"} low and will be left out, unless you say otherwise under the scout.` : ""))) { openPart("scout", true); act({do: "look-now"}); }; };
+const shelfUpdates = trioTables.updates("/library", KEY);
+let shelfTag = "";
+async function readShelf() {
+  if (!opened.has("library") || !lastHome || lastHome.library.tag === shelfTag) return;
+  try {
+    await shelfUpdates.read((entries, tag) => {
+      if (currentStudy("all")) { shelf(entries); shelfTag = tag; }
+    });
+  } catch (e) {
+    same.shelf = shelfTag = "";
+    $("shelf").replaceChildren(el("small", e.message));
+  }
+}
 let lastShelf = []; const reshelf = () => { same.shelf = ""; shelf(lastShelf); };
 function shelf(xs) {
   lastShelf = xs; if (!changed("shelf", xs)) return; steady(() => shelves(xs));
@@ -1985,22 +2057,27 @@ function hundred(v, fixed = -1) {
   const rest = v.map((x, i) => i).filter(i => i !== fixed), left = 100 - (fixed < 0 ? 0 : v[fixed]), sum = rest.reduce((t, i) => t + v[i], 0), exact = rest.map(i => sum ? v[i] * left / sum : left / rest.length), out = [...v]; rest.forEach((i, k) => out[i] = Math.floor(exact[k]));
   rest.map((i, k) => [exact[k] - Math.floor(exact[k]), i]).sort((a, b) => b[0] - a[0]).slice(0, 100 - out.reduce((a, b) => a + b, 0)).forEach(([, i]) => out[i]++); return out;
 }
-async function choose() {
-  const d = await api("/home"), all = d.studies.concat(d.endings);
-  const known = all.some(s => s.id === study), many = all.length > 1;
-  if (!known && study !== "all") { study = !many && d.studies.length ? d.studies[0].id : "all"; history.replaceState(null, "", "#" + study); }
+function choose() {
+  const [fallback, ...ids] = "{{STUDIES}}".split(" ");
+  if (study !== "all" && !ids.includes(study)) { study = fallback; history.replaceState(null, "", "#" + study); }
   house = study === "all"; document.body.classList.toggle("home", house); $("home").hidden = !house;
-  if (house) {
-    homeView(d); readyPage(); let part = "";
-    try { part = sessionStorage.getItem("go"); if (PARTS.includes(part) || part === "main") sessionStorage.removeItem("go"); } catch {}
-    if (part === "main") {
-      changing = true; howCard(d);
-      ($("howmore").querySelector("select") || $("hnew")).focus();
-    } else if (PARTS.includes(part)) openPart(part, true, part === "new" ? "newname" : undefined);
-    return;
-  }
-  others(d);
-  let where = ""; try { where = sessionStorage.getItem("go"); sessionStorage.removeItem("go"); } catch {} if (where) goTo = where;
+  try {
+    goTo = sessionStorage.getItem("go") || "";
+    if (!house || PARTS.includes(goTo) || INPLACE.includes(goTo) || goTo === "main") sessionStorage.removeItem("go");
+  } catch {}
+}
+function openHome(d) {
+  if (goTo === "main") {
+    changing = true; howCard(d);
+    ($("howmore").querySelector("select") || $("hnew")).focus();
+  } else if (PARTS.includes(goTo) || INPLACE.includes(goTo)) openPart(goTo, true, goTo === "new" ? "newname" : undefined);
+  goTo = "";
+}
+const currentStudy = id => study === id && location.hash.slice(1) === id;
+function readOthers(id) {
+  homeUpdates.read(d => {
+    if (currentStudy(id)) { others(d); research(last.research, last); }
+  }).catch(() => {}); // Retry later without interrupting the study.
 }
 function others(d) {
   mine = d.studies.concat(d.endings).find(s => s.id === study) || {};
@@ -2014,8 +2091,8 @@ function others(d) {
   next.replaceChildren(...($("endnext").hidden ? [] : mainOptions(options)));
   if (options.some(s => s.id === was)) next.value = was;
 }
-$("new").onsubmit = async e => { e.preventDefault(); const name = $("newname").value, had = new Set((await api("/home")).studies.map(s => s.id)); if (!await act({do: "new-study", name, question: $("newask").value, ...(fromIdea ? {idea: fromIdea} : {})})) return; fromIdea = ""; preview(); $("new").reset(); const d = await api("/home"), s = d.studies.find(s => !had.has(s.id)); if (s) go(s.id, "Brief"); };
-let looking = null, turns = 0, goTo = "", silent = 0;
+$("new").onsubmit = async e => { e.preventDefault(); const name = $("newname").value, had = new Set((await api("/home?poll=1")).studies.map(s => s.id)); if (!await act({do: "new-study", name, question: $("newask").value, ...(fromIdea ? {idea: fromIdea} : {})})) return; fromIdea = ""; preview(); $("new").reset(); const d = await api("/home?poll=1"), s = d.studies.find(s => !had.has(s.id)); if (s) go(s.id, "Brief"); };
+let looking = null, turns = -1, goTo = "", silent = 0, detailsAt = 0, edits = 0;
 function readyPage() {
   silent = 0; $("loading").hidden = true; document.body.classList.remove("loading", "lost");
   if (lost) { lost = false; problem(""); }
@@ -2033,9 +2110,38 @@ function look(afterChange = false) {
   return looking ||= look1().finally(() => looking = null);
 }
 async function look1() {
-  let d; try { if (house === null) { await choose(); if (house) return; } if (house) { const d = await api("/home"); seenAt = Date.now() / 1000; if (lost) same.home = ""; homeView(d); readyPage(); return; } if (++turns % 5 === 0) others(await api("/home")); d = await api("/look?from=" + next); } catch (e) { noAnswer(e); throw e; } silent = 0;
+  const id = study, before = edits;
+  let d;
+  try {
+    if (house) {
+      const fresh = await homeUpdates.read(data => {
+        if (!currentStudy(id)) return;
+        if (lost) same.home = "";
+        homeView(data); readyPage(); if (goTo) openHome(data);
+      });
+      if (!currentStudy(id)) return;
+      seenAt = Date.now() / 1000;
+      if (!fresh) homeTime(lastHome);
+      await readShelf();
+      return;
+    }
+    // Drop a slow background read before the next study poll. Try the list again afterwards.
+    if (homeUpdates.cancel()) turns = -1;
+    d = await api("/look?from=" + next);
+    if (!currentStudy(id) || before !== edits) return;
+  } catch (e) { if (currentStudy(id) && before === edits) noAnswer(e); throw e; }
+  studyView(d);
+  if (document.hidden || Date.now() >= detailsAt) {
+    if (await show() && currentStudy(id)) {
+      detailsAt = Date.now() + 4000;
+      if (goTo) { openAt(goTo); goTo = ""; }
+    }
+  }
+  if (currentStudy(id) && ++turns % 3 === 0) readOthers(id);
+}
+function studyView(d) {
   next = d.next; d.events.forEach(event); put("study", d.name); put("folder", d.folder); $("update").hidden = !d.update;
-  $("pitch").disabled = d.busy; $("run").disabled = d.busy || !d.ready || d.paused; { const h = $("hold"); h.textContent = d.paused ? "Allow new rounds" : "No new rounds after this one"; h.classList.toggle("main", d.paused && !d.busy); h.onclick = () => act({do: "pause", on: !d.paused}); } $("rounds").disabled = !d.ready; $("run").classList.toggle("main", d.ready && !d.paused); $("pitch").classList.toggle("main", !d.ready); { const to = $(d.ready ? "setmore" : "controls"); if ($("pitch").parentElement !== to) to.prepend($("pitch")); } $("receipt").hidden = !d.receipt; put("receipt", d.receipt); goOn(d.goon, d.busy); $("stop").disabled = !d.busy || d.stopping; $("stopwhy").hidden = !d.busy || !d.stopping; $("stopnow").disabled = !d.busy; if ($("run").hidden !== !!(d.busy || d.ending)) for (const k of ["run", "stop", "stopnow"]) born($(k)); runNote(d); for (const k of ["stop", "stopnow"]) $(k).hidden = !d.busy; $("discuss").checked = d.discuss; { const h = d.byhand, busy = document.activeElement; $("handon").checked = h.on; $("handmore").hidden = !h.on; if (busy !== $("handwait")) $("handwait").value = h.wait; if (busy !== $("handthen")) $("handthen").value = h.then; } $("cheaper").checked = d.cheaper; $("archive").checked = d.archive; top(d); jobs(d.jobs); live(d); news(d); if (!first) readyPage();
+  $("pitch").disabled = d.busy; $("run").disabled = d.busy || !d.ready || d.paused; { const h = $("hold"); h.textContent = d.paused ? "Allow new rounds" : "No new rounds after this one"; h.classList.toggle("main", d.paused && !d.busy); h.onclick = () => act({do: "pause", on: !d.paused}); } $("rounds").disabled = !d.ready; $("run").classList.toggle("main", d.ready && !d.paused); $("pitch").classList.toggle("main", !d.ready); { const to = $(d.ready ? "setmore" : "controls"); if ($("pitch").parentElement !== to) to.prepend($("pitch")); } $("receipt").hidden = !d.receipt; put("receipt", d.receipt); goOn(d.goon, d.busy); $("stop").disabled = !d.busy || d.stopping; $("stopwhy").hidden = !d.busy || !d.stopping; $("stopnow").disabled = !d.busy; if ($("run").hidden !== !!(d.busy || d.ending)) for (const k of ["run", "stop", "stopnow"]) born($(k)); runNote(d); for (const k of ["stop", "stopnow"]) $(k).hidden = !d.busy; $("discuss").checked = d.discuss; { const h = d.byhand, busy = document.activeElement; $("handon").checked = h.on; $("handmore").hidden = !h.on; if (busy !== $("handwait")) $("handwait").value = h.wait; if (busy !== $("handthen")) $("handthen").value = h.then; } $("cheaper").checked = d.cheaper; $("archive").checked = d.archive; top(d); jobs(d.jobs); live(d); news(d); readyPage();
 }
 $("loadnew").onclick = async () => { try { await api("/do", {do: "load-new"}); } catch (e) { return problem(e.message); } $("loadnew").disabled = true; for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 500)); try { if (i > 1 && (await fetch("/", {cache: "no-store"})).ok) return location.reload(); } catch {} } problem("The new version did not answer. Double-click Trio again."); };
 $("pitch").onclick = async () => { if (await ask("Ask the AIs for topics?", ["Uses AI plans and replaces the list of suggestions. Your question stays. No test or graphics card starts."], "Ask the AIs", "Cancel", true)) act({do: "pitch"}); }; const howMany = () => Math.min(50, Math.max(1, Math.floor(+$("rounds").value) || 1));
@@ -2094,7 +2200,11 @@ $("briefedit").onclick = () => { editing(true); $("saved").textContent = ""; $("
 addEventListener("click", e => { if (!e.composedPath().includes($("settings"))) $("settings").open = false; });
 $("setshut").onclick = () => { $("settings").open = false; $("settings").firstElementChild.focus(); };
 addEventListener("keydown", e => { if (e.key === "Escape" && $("settings").open) { $("settings").open = false; $("settings").firstElementChild.focus(); } });
-noteState(); let first = true; (async function loop() { try { await look(); if (first && house === false && await show()) { first = false; readyPage(); if (goTo) openAt(goTo); } } catch {} setTimeout(loop, house ? 2000 : 1000); })(); setInterval(() => { if (!first && house === false) show(); }, 5000);
+choose(); noteState();
+trioPoll(wake => {
+  if (wake) { turns = -1; detailsAt = 0; }
+  return look().catch(() => {});
+}, () => house ? 3500 : 1400);
 })();
 // "Tell them something" floats, so it looks for a place where no button and no text is under it: first as it is, then smaller, then higher
 function sayPlace() {

@@ -459,7 +459,9 @@ Keep the terminal window open while they work: closing it stops them.
 
 A study's page starts with the question and the answer so far. The round giving an answer must have
 started after the main test it cites finished. An answer you accepted with open notes is provisional.
-Below are at most three findings and the stages. A completed stage needs a study file. A measurement
+After the findings, **How far** counts the steps finished in order, from the question through the first look, main test, checks, final test and write-up.
+Open **This study’s own order of work** for the stages in its brief.
+A completed stage needs a study file. A measurement
 needs an unchanged result file, from a finished main test if the step calls for one.
 Earlier rounds and their unchanged entries keep their original rules. To see the differences without
 changing anything or running the study's tests, use `python3 tools/stricter.py STUDY...`.

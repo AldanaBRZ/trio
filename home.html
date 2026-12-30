@@ -79,7 +79,12 @@ const same = {}, changed = (id, v) => { const s = JSON.stringify(v); if (same[id
 const day = t => new Date(t * 1000).toDateString(), clock = t => new Date(t * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
 const when = t => (day(t) === day(Date.now() / 1000) ? "" : new Date(t * 1000).toLocaleDateString("en-GB", Math.abs(t * 1000 - Date.now()) < 6 * 864e5 ? {weekday: "short"} : {day: "numeric", month: "short"}) + " ") + clock(t);
 const five = t => clock(Math.ceil(t / 300) * 300);  // an estimate, so no exact minute
-async function api(path, body) { const r = await fetch(path, {method: body ? "POST" : "GET", headers: {"X-Trio-Key": KEY}, body: body && JSON.stringify(body)}), d = await r.json(); if (!r.ok) throw Error(d.error); return d; }
+const frontUpdates = trioTables.updates("/front", KEY);
+async function api(path, body) {
+  const r = await fetch(path, {method: body ? "POST" : "GET", headers: {"X-Trio-Key": KEY}, body: body && JSON.stringify(body)});
+  if (body) frontUpdates.reset();
+  const d = await r.json(); if (!r.ok) throw Error(d.error); return d;
+}
 function problem(text) { $("alert").textContent = text; $("alert").hidden = !text; }
 async function act(path, body) { try { await api(path, body); problem(""); await look(); return true; } catch (e) { problem(e.message); return false; } }
 // a place in another mode: the address says which thing, "go" says which part of it opens
@@ -239,12 +244,16 @@ function headline(d) {
   const now = n ? `Nothing urgent. ${n} ${n === 1 ? "question" : "questions"} can wait.` : "Nothing needs you right now.";
   return now + (next ? " Next: a yes for “" + next.what + "” in " + next.name + time + "." : "");
 }
+function frontTime() {
+  greet();
+  trioTables.queue($("queue"), last.tables, last.left);
+  const title = headline(last);
+  if ($("needsTitle").textContent !== title) $("needsTitle").textContent = title;
+}
 function draw1() {
   const d = last, data = d.tables, needs = d.needs.filter(x => !x.fault);
-  greet();
+  frontTime();
   trioTitle("", d.needs.length);
-  const title = headline(d);
-  if ($("needsTitle").textContent !== title) $("needsTitle").textContent = title;
   $("needs").classList.toggle("clear", !d.needs.length);
   draw("requests", needs, () => needs.map((x, i) => {
     const b = named(needButton(x), [x.at, x.text, i].join("/"));
@@ -252,7 +261,6 @@ function draw1() {
     return el("div", null, "need", el("span", null, "", el("b", x.who), " · " + x.text), b);
   }));
   trioTables.questions($("decisions"), d.needs.filter(x => x.fault), q => act("/do", q));
-  trioTables.queue($("queue"), data, d.left);
   trioTables.studies($("studies"), data, r => { location.href = "/studies#" + r.id; }, q => act("/do", q));
   const modes = d.modes.filter(c => c.key !== "research");
   draw("modes", modes.map(c => ({...c, bar: c.bar && [c.bar.at, c.bar.round]})), () => modes.map(mode)); progress(d);
@@ -291,11 +299,18 @@ function draw1() {
     if (plans.length) row("On your plans", plans.join(", ")); return [el("h2", "Your PC"), dl]; });
   $("update").hidden = !d.update;
 }
-let revision = 0;
 async function look() {
-  const request = ++revision;
-  try { const data = await api("/front"); if (request !== revision) return; last = data; draw1(); $("needs").hidden = false; $("loading").hidden = true; document.body.classList.remove("loading"); if (lost) problem(""); lost = false; }
-  catch (e) { if (request !== revision) return; $("needs").hidden = true; lost ||= Date.now(); $("loading").hidden = true; problem("Trying to reach Trio again…" + (Date.now() - lost > 40000 ? " If you closed its window, double-click Trio." : "")); throw e; }
+  try {
+    if (!await frontUpdates.read(data => { last = data; draw1(); })) {
+      frontTime();
+      return;
+    }
+    $("needs").hidden = false; $("loading").hidden = true; document.body.classList.remove("loading");
+    if (lost) problem(""); lost = false;
+  } catch (e) {
+    $("needs").hidden = true; lost ||= Date.now(); $("loading").hidden = true;
+    problem("Trying to reach Trio again…" + (Date.now() - lost > 40000 ? " If you closed its window, double-click Trio." : "")); throw e;
+  }
 }
 
 function credit(c) {
@@ -398,7 +413,7 @@ async function settings() {
 $("setopen").onclick = settings; $("setshut").onclick = () => $("set").close();
 $("away").onclick = () => { try { sessionStorage.setItem("go", "night"); } catch {} location.href = "/studies#all"; };
 $("loadnew").onclick = async () => { try { await api("/do", {do: "load-new"}); } catch (e) { return problem(e.message); } $("loadnew").disabled = true; for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 500)); try { if (i > 1 && (await fetch("/", {cache: "no-store"})).ok) return location.reload(); } catch {} } problem("The new version did not answer. Double-click Trio again."); };
-let lost = false; async function poll() { try { await look(); } catch {} setTimeout(poll, document.hidden ? 15000 : 4000); }
-addEventListener("visibilitychange", () => { if (!document.hidden) look().catch(() => {}); }); poll();
+let lost = false;
+trioPoll(() => look().catch(() => {}), () => 4000);
 })();
 </script></body></html>

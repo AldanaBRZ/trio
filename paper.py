@@ -379,7 +379,7 @@ def judge(T, s, x, rules=None, verified=None):
     return x
 
 
-def wrong(T, s, text, rules=None):
+def wrong(T, s, text, rules=None, proved=None):
     """What is wrong with the page, one line each, for the AI that leads."""
     if text is None:
         return [f"{PAPER} is missing. Write it as your task said, at most 5,000 characters."]
@@ -389,7 +389,10 @@ def wrong(T, s, text, rules=None):
     if len(text) > TOP:
         out.append(f"{PAPER} has {len(text):,} characters. Shorten it to at most 5,000.")
     out += [f"{PAPER} has nothing in \"{k}\", or it is too long." for k in ("question", "why", "claims", "gaps") if not x[k]]
+    strict = {c["id"] for c in x["claims"] if view.stricter(rules or {}, c)}
     for c in judge(T, s, x, rules)["claims"]:
+        if proved is not None and c["id"] in strict and c["state"] in ("shown", "out"):
+            proved.update(e["test"] for e in c["evidence"])
         if not c["text"]:
             out.append(f"Claim {c['id']} in {PAPER} is empty or has more than 40 words.")
         for e in c["evidence"]:

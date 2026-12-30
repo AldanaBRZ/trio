@@ -87,12 +87,46 @@ const trioTables = (() => {
     return ["Nothing planned", "idle", 5];
   };
   const capital = text => text.replace(/(^|\.\s+)(\p{Ll})/gu, (_, gap, letter) => gap + letter.toUpperCase());
+  const meanings = {done:"Done", now:"In progress", again:"Needs another try", ready:"Waits for your yes", later:"Later"};
+  function key() {
+    const list = node("div", null, "farKey");
+    for (const [state, words] of Object.entries(meanings)) {
+      const item = node("span");
+      item.append(node("i", null, "far-" + state), words);
+      list.append(item);
+    }
+    return list;
+  }
+  function distance(row) {
+    const far = row.how_far;
+    if (!far || row.missing) return [note("Steps unavailable.")];
+    const {steps, done} = far, next = steps[done];
+    const lines = steps.map((s, i) => `Step ${i+1}, ${s.name}: ${s.state === "done" ? "Done" : s.label}`);
+    const bars = label(node("div", null, "farBars" + (row.resting || row.ended ? " farQuiet" : "")), lines.join(". "));
+    bars.setAttribute("role", "img");
+    steps.forEach((s, i) => {
+      const bar = node("i", null, "far-" + s.state);
+      bar.title = [lines[i], s.set].filter(Boolean).join(" · ");
+      bars.append(bar);
+    });
+    const cells = [bars, node("strong", done + " of 6 done")];
+    if (next) {
+      const what = next.label === "Being planned" ? "is being planned" : next.label.toLowerCase();
+      cells.push(note(`Step ${done+1}, ${next.name.toLowerCase()}: ${what}`));
+      if (next.state === "again" && next.why) cells.push(note(next.why));
+      // When a study goes back, later work can still be done or waiting.
+      steps.forEach((s, i) => {
+        if (i > done && s.state !== "later") cells.push(note(lines[i]));
+      });
+    }
+    return cells;
+  }
   function studies(box, data, open, send) {
     const replies = box.replies ||= new Map();
     render(box, [data.studies, data.warnings], () => {
       const rows = [...data.studies], rank = r => r.main ? 0 : state(r)[2];
       rows.sort((a,b) => rank(a) - rank(b));
-      const group = (name, list) => table(name, ["Study", "What we know so far", "What happens next", "Action"], list.map(r => {
+      const group = (name, list) => table(name, ["Study", "How far", "What we know so far", "What happens next", "Action"], list.map(r => {
         const b = label(node("button", "Open", "go"), "Open " + r.name);
         b.dataset.focus = r.id; b.onclick = () => open(r);
         const start = r.start && node("button", "Start when ready", "go");
@@ -125,6 +159,7 @@ const trioTables = (() => {
           [node("b", r.name), r.main && mark("main", "priority"),
            r.paused && mark(r.pause_label || "Paused", "idle"), question,
            r.auto_tests && !r.ended && note("Automatic tests can run without asking you.")],
+          distance(r),
           [answer, sentence, /^can't tell\b/i.test(r.answer) && note("The evidence leaves the question open."),
            sources[r.basis] && note(sources[r.basis]), r.check && note(r.check)],
           [r.ended ? note(detail) : mark(title, tone), !r.ended && note(detail), start, ...(r.tests || []).map(note), local], [b]
@@ -133,6 +168,7 @@ const trioTables = (() => {
       const out = data.warnings.map(x => node("p", x, "bad"));
       const active = rows.filter(r => !r.ended && !r.resting);
       out.push(active.length ? group("Studies", active) : note("No active studies."));
+      if (rows.length) out.push(key());
       for (const [name, list] of [["Resting studies", rows.filter(r => r.resting && !r.ended)],
                                   ["Ended studies", rows.filter(r => r.ended)]]) {
         const names = list.map(r => r.name).join(", ");
@@ -154,7 +190,8 @@ const trioTables = (() => {
       if (week && a.keep > 0 && week.left <= a.keep && !a.exceptions?.some(e => e.row === "Week"))
         saved[a.ai] = "Saves its week" + (week.resets ? " until " + (typeof week.resets === "string" ? week.resets : time(week.resets)) : "") + ", " + week.left + "% left";
     }
-    render(box, [data.queue, low, saved, new Date().toDateString()], () => {
+    const ends = data.queue.flatMap(w => w.now.map(x => x.round_end || x.clean_end).filter(Boolean).map(e => endText(e)));
+    render(box, [data.queue, low, saved, ends, new Date().toDateString()], () => {
       const names = new Map();
       for (const w of data.queue) for (const x of [...w.now,...w.then,...w.ask,...w.other]) names.set(x.id, x.what);
       function task(x) {
@@ -253,5 +290,46 @@ const trioTables = (() => {
     }
     box.hidden = !rows.length;
   }
-  return {studies, queue, questions, time, endText};
+  // Keep the tag only once the page has used the answer. A save during a read
+  // makes that read obsolete, even if its response arrives after the save.
+  function updates(path, key) {
+    let tag = "", revision = 0, pending, controller;
+    async function read(draw, signal) {
+      for (;;) {
+        const before = revision, headers = {"X-Trio-Key": key};
+        if (tag) headers["If-None-Match"] = tag;
+        try {
+          const r = await fetch(path + "?poll=1", {headers, signal});
+          if (signal.aborted) return false;
+          if (before !== revision) continue;
+          if (r.status === 304) return false;
+          const data = await r.json();
+          if (signal.aborted) return false;
+          if (before !== revision) continue;
+          if (!r.ok) throw Object.assign(Error(data.error), {code: r.status});
+          const next = r.headers.get("ETag");
+          draw(data, next);
+          tag = next;
+          return true;
+        } catch (e) {
+          if (signal.aborted) return false;
+          if (before !== revision) continue;
+          tag = "";
+          throw e;
+        }
+      }
+    }
+    return {
+      reset() { tag = ""; revision++; },
+      cancel() { if (pending) { controller.abort(); return true; } },
+      read(draw) {
+        if (!pending) {
+          controller = new AbortController();
+          pending = read(draw, controller.signal).finally(() => pending = null);
+        }
+        return pending;
+      }
+    };
+  }
+  return {studies, queue, questions, time, endText, updates};
 })();

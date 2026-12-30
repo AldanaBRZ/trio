@@ -22,6 +22,30 @@
   </select>
 </label>
 <script nonce="{{NONCE}}">
+// One timer per page. If it becomes visible during a read, follow up as soon as that read ends.
+function trioPoll(check, delay, first = 0) {
+  let timer, running = false, again = false;
+  function schedule(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(poll, document.hidden ? 30000 : ms);
+  }
+  async function poll(wake = false) {
+    if (running) { again ||= wake; return; }
+    running = true;
+    try { await check(wake); }
+    finally {
+      running = false;
+      if (again && !document.hidden) { again = false; poll(true); }
+      else { again = false; schedule(delay()); }
+    }
+  }
+  document.addEventListener("visibilitychange", () => {
+    clearTimeout(timer);
+    if (!document.hidden) poll(true);
+    else if (!running) schedule();
+  });
+  if (first) schedule(first); else poll();
+}
 (() => {
   const icons = {
     home:"M3 10 12 3 21 10V20H15V14H9V20H3Z",

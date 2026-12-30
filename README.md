@@ -23,7 +23,7 @@ When a step needs an experiment, the AIs write the script and say in plain words
 
 ![An experiment that waits for approval, with its length, what it uses and what you will know after it.](docs/images/approval.webp)
 
-Several studies can take turns or run side by side. **Pause** lets the current round finish. **End study** keeps the work and stops all new work on that study. **Reopen** leaves it paused. Trio keeps an eye on what is left of each plan, holds back the share you want for yourself, and waits for a reset instead of dropping a round halfway. The details are in [docs/research.md](docs/research.md).
+Several studies can take turns or run side by side. **How far** on Home and in each study shows how many of six steps are done, from the question to the write-up. **Pause** lets the current round finish. **End study** keeps the work and stops all new work on that study. **Reopen** leaves it paused. Trio keeps an eye on what is left of each plan, holds back the share you want for yourself, and waits for a reset instead of dropping a round halfway. The details are in [docs/research.md](docs/research.md).
 
 ## Studio
 

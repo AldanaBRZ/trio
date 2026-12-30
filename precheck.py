@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 import clean
+import howfar
 import paper
 import readers
 import temporary
@@ -388,10 +389,14 @@ def review(T, s, base, ref, summary, strict=True, rules=None):
             if f not in files and (source := read(f)) is not None:
                 files[f] = source
     faults = parses(files, changed, strict) + missing(files, there, scripts, strict)
-    advice = alone + form(summary, there, read) + numbers(summary, files) + paper.wrong(T, s, text, rules)
+    proved = set()
+    advice = alone + form(summary, there, read) + numbers(summary, files) + paper.wrong(T, s, text, rules, proved)
     if strict and isinstance(summary, dict) and summary.get("answer") and not summary.get("answer_test"):
         advice.append('Name the finished main test in "answer_test" or leave "answer" empty.')
-    return {"wrong": list(dict.fromkeys(block + faults + advice)), "block": list(dict.fromkeys(block + faults)) if strict else []}
+    report = {"wrong": list(dict.fromkeys(block + faults + advice)), "block": list(dict.fromkeys(block + faults)) if strict else []}
+    if paper.PLAN not in changed and (proof := howfar.proof(files.get(paper.PLAN), text, proved)):
+        report["proof"] = proof
+    return report
 
 
 def count(T, s, ref, p, argv):
