@@ -254,7 +254,7 @@ class Tables(unittest.TestCase):
         self.assertEqual(self.row()["question"], "Does shade matter?")
         self.assertEqual(self.house.listed()[0]["ask"], self.row()["question"])
 
-    def far_job(self, role, status="finished", **purpose):
+    def far_job(self, role, status="finished", answer="No. Both trays grew.", **purpose):
         s = self.s
         n = s.state["round"] + 1
         j = dict(id=f"r{n}-sprouts", script=f"jobs/sprouts{n}.sh", commit="abc", status=status)
@@ -263,7 +263,7 @@ class Tables(unittest.TestCase):
         if status != "waiting":
             self.finish(s, j, status)
             j["ended"] = n * 100 + 50
-            self.result_file(j, "answer.json", dict(answer="No. Both trays grew."))
+            self.result_file(j, "answer.json", dict(answer=answer))
         return j
 
     def far(self):
@@ -321,8 +321,95 @@ class Tables(unittest.TestCase):
         s.decline(j["id"])
         self.assertNotIn("ready", [x["state"] for x in self.far()["steps"]])
 
+    def test_how_far_first_look_needs_an_answer(self):
+        j = self.far_job("pilot")
+        for answer, state in [("No. Neither tray sprouted.", "again"), ("Nothing to compare.", "again"),
+                              ("Can't tell. Too few seeds.", "again"), ("They said yes or no.", "now"),
+                              (None, "now"), ("Yes. One tray sprouted sooner.", "done")]:
+            with self.subTest(answer=answer):
+                self.result_file(j, "answer.json", dict(answer=answer))
+                far = self.far()
+                look = far["steps"][1]
+                self.assertEqual(look["state"], state)
+                self.assertEqual(far["done"], 2 if state == "done" else 1)
+                if state == "now":
+                    self.assertEqual(look["label"], "Finished, no answer recorded")
+                if state == "again":
+                    self.assertTrue(look["why"])
+        del j["files"][f"results/{j['id']}/answer.json"]
+        self.s.save()
+        self.assertEqual(self.far()["steps"][1]["state"], "now")
+
+    def test_how_far_main_result_can_settle_the_first_look(self):
+        self.command("main-result", self.s.name, "Yes", "One tray grew.", "--from", "BRIEF.md")
+        self.assertEqual(self.far()["done"], 2)
+        (self.s.meta / "main-result.json").unlink()
+        self.far_job("main", answer="No.")
+        self.assertEqual(self.far()["done"], 3)
+
+    def test_how_far_earlier_yes_survives_an_unclear_look(self):
+        first = self.far_job("check", answer="Yes.")
+        f = self.s.meta / "rounds/001.json"
+        trio.write_json(f, trio.read_json(f) | dict(rule="first"))
+        self.far_job("pilot", "unclear")
+        self.assertEqual(self.far()["done"], 2)
+        self.far_job("pilot", answer="Can't tell.")
+        self.assertEqual(self.far()["done"], 2)
+        count = dict(experiment=first["id"], changes=True)
+        clean = self.s.meta / "clean.json"
+        trio.write_json(clean, {"runs": [{"ended": 900, "passes": [{"recounts": [count]}]}]})
+        self.assertEqual(self.far()["done"], 1)
+        clean.unlink()
+        first["status"] = "declined"
+        self.s.save()
+        self.assertEqual(self.far()["done"], 1)
+
+    def test_how_far_manual_look_only_reopens_for_new_evidence(self):
+        self.far_job("pilot", "unclear")
+        self.command("how-far", self.s.name, "2", "done")
+        self.assertEqual(self.far()["done"], 2)
+        self.far_job("pilot", "waiting")
+        self.far_job("pilot", "failed")
+        self.far_job("check", "unclear")
+        self.assertEqual(self.far()["done"], 2)
+        self.far_job("pilot", answer="Yes.")
+        self.assertEqual(self.far()["done"], 2)
+        no = self.far_job("pilot", answer="No.")
+        self.assertEqual(self.far()["steps"][1]["state"], "again")
+        self.command("how-far", self.s.name, "2", "done")
+        self.assertEqual(self.far()["done"], 2)
+        self.result_file(no, "answer.json", dict(answer="No. Neither tray grew."))
+        self.assertEqual(self.far()["steps"][1]["state"], "again")
+
+    def test_how_far_manual_look_keeps_track_of_the_original_yes(self):
+        first = self.far_job("pilot", answer="Yes.")
+        self.far_job("pilot", "unclear")
+        self.far_job("main")
+        self.command("how-far", self.s.name, "2", "done")
+        self.assertEqual(self.far()["done"], 3)
+        self.far_job("pilot", answer="Yes.")
+        self.assertEqual(self.far()["done"], 3)
+        (self.s.dir / next(iter(first["files"]))).unlink()
+        self.assertEqual(self.far()["steps"][1]["state"], "again")
+
+    def test_how_far_manual_main_and_check_remember_old_problems(self):
+        self.far_job("main", "failed")
+        self.command("how-far", self.s.name, "3", "done")
+        self.assertEqual(self.far()["steps"][2]["state"], "done")
+        main = self.far_job("main")
+        self.assertEqual(self.far()["steps"][2]["state"], "done")
+        self.far_job("check", "unclear", second_model_for=main["id"])
+        self.command("how-far", self.s.name, "4", "done")
+        self.far_job("check", recount_of=main["id"])
+        self.assertEqual(self.far()["steps"][3]["state"], "done")
+        self.far_job("check", "unclear", second_model_for=main["id"])
+        self.assertEqual(self.far()["steps"][3]["state"], "again")
+        self.command("main-result", self.s.name, "Can't tell", "Too few seeds.", "--from", main["id"])
+        self.command("how-far", self.s.name, "3", "done")
+        self.assertEqual(self.far()["steps"][2]["state"], "again")
+
     def test_how_far_two_checks_belong_to_the_main_test(self):
-        first = self.far_job("pilot")
+        first = self.far_job("pilot", answer="Yes.")
         main = self.far_job("main")
         self.assertEqual(self.far()["done"], 3)
         f = self.s.meta / "clean.json"
@@ -349,7 +436,7 @@ class Tables(unittest.TestCase):
     def test_how_far_unclear_pilot_and_unlabelled_result(self):
         self.far_job("pilot", "unclear")
         self.assertEqual([x["state"] for x in self.far()["steps"][1:3]], ["again", "later"])
-        self.far_job("pilot")
+        self.far_job("pilot", answer="Yes.")
         unknown = self.far_job("")
         self.assertEqual(self.far()["done"], 2)
         self.command("how-far", self.s.name, "3", "done")
@@ -360,7 +447,7 @@ class Tables(unittest.TestCase):
 
     def test_how_far_changed_withdrawn_or_unclear_beats_done(self):
         s = self.s
-        self.far_job("pilot")
+        self.far_job("pilot", answer="Yes.")
         main = self.far_job("main")
         rel = self.result_file(main, "answer.json", dict(answer="Nobody said yes or no."))
         self.record(s, 3, answer="Yes. It worked.", answer_test=main["id"])
