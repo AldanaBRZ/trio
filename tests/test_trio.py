@@ -5039,8 +5039,8 @@ class View(unittest.TestCase):
 
     def test_resting_card_has_a_step_or_no_next_line(self):
         table = (SRC.parent / "tables.js").read_text()
-        self.assertIn("r.detail || (r.paused ?", table)
-        self.assertIn("No next step is recorded.", table)
+        self.assertIn('r.detail || "No next step is recorded."', table)
+        self.assertIn('r.paused && mark(r.pause_label || "Paused"', table)
         self.assertNotIn("note(r.next)", table)
         css = (SRC.parent / "themes.css").read_text()
         self.assertIn("white-space:normal", re.search(r"\.overviewTable :is\(th,td\)\{([^}]+)", css)[1])
