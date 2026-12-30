@@ -222,12 +222,13 @@ def join(film, media, lang, move, folder, load, check):
     if film.get("loop") and film.get("silent_draft"):
         check()
         (folder / "film.txt").write_text(";\n".join([*chains, concat]), encoding="utf-8")
-        ffmpeg([*(x for row in inputs for x in row), "-filter_complex_script", "film.txt",
+        ffmpeg([*(x for row in inputs for x in row), "-/filter_complex", "film.txt",
                 "-map", "[film]", "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
                 "-map_metadata", "-1", "-movflags", "+faststart", "film.mp4"], folder, check)
         return "film.mp4", ["The full cut failed. This draft has pictures only."]
-    silent = f"anullsrc=r=48000:cl=stereo:d={at:.4f}"
-    mix.append(f"{silent}[z0];[z0]{''.join(voices)}amix=inputs={len(voices) + 1}:normalize=0:duration=first,asplit[voice][key]")
+    # An input of its own: FFmpeg 9 breaks off when a film has no input at all.
+    inputs.append(["-f", "lavfi", "-i", f"anullsrc=r=48000:cl=stereo:d={at:.4f}"])
+    mix.append(f"[{len(inputs) - 1}:a]{''.join(voices)}amix=inputs={len(voices) + 1}:normalize=0:duration=first,asplit[voice][key]")
     beds = "".join(sounds)
     if m := None if quiet(film["cut"]["music"]) else music(film, media):
         i = add(m, "-stream_loop", "-1")
@@ -242,8 +243,7 @@ def join(film, media, lang, move, folder, load, check):
     every = [x for i in inputs for x in i]
     check()
     (folder / "mix.txt").write_text(";\n".join(mix), encoding="utf-8")
-    # Older FFmpeg versions also understand the script option.
-    script = "-filter_complex_script" if film.get("loop") else "-/filter_complex"
+    script = "-/filter_complex"
     ffmpeg([*every, script, "mix.txt", "-map", "[all]", "-t", f"{at:.4f}", "-c:a", "pcm_f32le", "mix.wav"], folder, check)
     said = ffmpeg(["-i", "mix.wav", "-af", "loudnorm=print_format=json", "-f", "null", "-"], folder, check)
     now = float(json.loads(re.findall(r"\{[^{}]*\}", said)[-1])["input_i"])

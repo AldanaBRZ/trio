@@ -555,7 +555,10 @@ def study(T, house, about, row, plan, pool, snapshot=None, *, home=False):
             row.update(next=AUTO, detail=wait)
     elif not first and not need and s.choice_made() and T.chosen(path):
         row.update(next="planned", detail="Your choice is saved for the next round.")
-    if not first and row["next"] == IDLE and (note := written_step(T, s, roles)):
+    if not first and row["next"] == IDLE and (s.meta / "open.json").exists():
+        if not row["detail"]:
+            row["detail"] = view.paused_round(T.read_json(s.meta / "open.json", None), paused=row["paused"])
+    elif not first and row["next"] == IDLE and (note := written_step(T, s, roles)):
         row.update(next=IDLE if note.get("nothing_planned") is True else "planned", detail=note["text"])
     return tests
 

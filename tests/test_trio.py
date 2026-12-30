@@ -2541,7 +2541,7 @@ class Loop(Base):
 
     def test_alone_waits_on_one_branch(self):
         s = self.faulty("one", "two", "three", "four"); s.pause(); s.set_option("alone", True)
-        self.say_(sorting={"a r1-K3": {"is": "gone", "kind": "fixed"}, "a r1-K4": {"is": "person", "ask": "Which size?"}},
+        self.say_(sorting={"a r1-K3": {"is": "gone", "kind": "fixed"}, "a r1-K4": {"is": "person", "topic": "question", "ask": "Which question?", "recommend": "Keep the first question."}},
                   repairs={"r1-K2": {"write": {"src/other.py": "ok\n"}}})
         path = self.d / "draft"; path.write_text("by hand"); head, read = s.head(), len(self.calls())
         before = lambda: (s.head(), s.git("status", "--porcelain"), (self.d / "LOG.md").read_bytes(), (s.meta / "rounds/001.json").read_bytes(), s.state["round"])
@@ -2551,7 +2551,7 @@ class Loop(Base):
         self.assertEqual(s.git("log", "--reverse", "--format=%s", head + "..repairs-to-check").splitlines(), ["clean-up: r1-K1", "clean-up: r1-K2"])
         self.assertEqual(s.git("diff", "--name-only", "repairs-to-check^", "repairs-to-check").split(), ["src/other.py"])
         b = trio.clean.board(trio, s, False); self.assertEqual(b["counts"]["known"]["pending"], 3)
-        self.assertEqual(b["rows"]["r1-K3"]["says"], "GPT says it is gone, waits for the check"); self.assertEqual(s.known()[-1]["ask"], "Which size?")
+        self.assertEqual(b["rows"]["r1-K3"]["says"], "GPT says it is gone, waits for the check"); self.assertEqual(s.known()[-1]["ask"], "Which question?")
         read = len(self.calls()); s = self.alone(); self.assertEqual([f["state"] for f in s.known()], ["fixed", "fixed", "gone", "open"])
         self.assertEqual(len(self.calls()[read:]), 2); self.assertNotIn("gpt", [x["ai"] for x in self.calls()[read:]])
         self.assertIn("Clean-up of known faults", (self.d / "LOG.md").read_text()); self.assertFalse((self.d / "a.py").exists())
@@ -2811,7 +2811,7 @@ class Loop(Base):
     def test_clean_sorts_repairs_and_checks(self):
         s = self.faulty("one", "two", "three", "four", "five"); head = s.head(); read = len(self.calls()); s.want(["r1-K5"], "left")
         gone = {"is": "gone", "kind": "unused", "why": "Nothing uses it.", "check": "grep"}
-        self.say_(sorting={"a r1-K1": gone, "a r1-K2": gone, "b r1-K2": {"right": False, "weight": "conclusion"}, "a r1-K3": {"is": "person", "ask": "Which question?", "why": "x"}}, rechecks={"0": {"known": [{"text": "a new one", "place": "p", "when": "w"}]}})
+        self.say_(sorting={"a r1-K1": gone, "a r1-K2": gone, "b r1-K2": {"right": False, "weight": "conclusion"}, "a r1-K3": {"is": "person", "topic": "question", "ask": "Which question?", "recommend": "Keep the narrow one.", "why": "x"}}, rechecks={"0": {"known": [{"text": "a new one", "place": "p", "when": "w"}]}})
         s.tell("for the next round", "all"); out = self.cli("clean"); self.assertIn("clean-up: finished. 4 faults: 2 fixed, 1 no longer matters, 1 left (1 for you to decide).", out)
         s = trio.Study(self.d); by = {f["id"]: f for f in s.known()}; self.assertEqual({k: f["state"] for k, f in by.items()}, {"r1-K1": "gone", "r1-K2": "fixed", "r1-K3": "open", "r1-K4": "fixed", "r1-K5": "left", "c1-K1": "open"})
         self.assertEqual((by["r1-K3"]["ask"], by["r1-K1"]["gone"]["why"]), ("Which question?", "Nothing uses it.")); g = by["r1-K1"]["gone"]; self.assertNotEqual(g["by"], g["checked"])
@@ -2972,6 +2972,31 @@ class Loop(Base):
     def test_clean_runs_in_a_paused_study_when_you_start_it(self):
         s = self.faulty("one"); s.pause(); n = s.state["round"]; self.assertEqual(trio.clean.why_not(trio, s), ""); self.say_(repairs={"write": {"src/tool.py": "print(4)\n"}}); out = self.cli("clean")
         s = trio.Study(self.d); self.assertEqual([f["state"] for f in s.known()], ["fixed"], out); self.assertEqual((s.paused(), s.state["round"]), (True, n))
+
+    def test_clean_decides_method_and_old_open_questions_without_extra_calls(self):
+        s = self.faulty("How to count unclear replies", "Minimum sample size", "Change the main research question")
+        # Old open question of method (even with later=True) must be re-sorted at the next clean-up
+        data = trio.clean.read(s.meta)
+        data["person"]["r1-K1"] = {"ask": "Should unclear replies stay in the count?", "why": "method", "t": 1, "later": True}
+        trio.write_json(s.meta / "clean.json", data)
+        self.say_(sorting={
+            "a r1-K1": {"is": "decide", "decision": "Keep unclear replies in the denominator.", "why": "Dropping them inflates the score."},
+            "a r1-K2": {"is": "decide", "decision": "Use 30 cases.", "why": "Fast."},
+            "b r1-K2": {"right": False, "decision": "Use at least 50 cases.", "why": "Tighter interval.", "stricter": "second"},
+            "a r1-K3": {"is": "person", "topic": "question", "ask": "Should we widen the question?", "recommend": "Keep the current question.", "why": "Changes scope."},
+        })
+        read = len(self.calls())
+        out = self.cli("clean")
+        # Only the existing two steps (sort + sortcheck), no extra request
+        self.assertEqual(len(self.calls()[read:]), 2, out)
+        d = trio.clean.read(s.meta)
+        self.assertNotIn("r1-K1", d["person"])
+        self.assertEqual(d["decided"]["r1-K1"]["decision"], "Keep unclear replies in the denominator.")
+        self.assertEqual(d["decided"]["r1-K2"]["decision"], "Use at least 50 cases.")
+        self.assertEqual((d["person"]["r1-K3"]["ask"], d["person"]["r1-K3"]["recommend"]), ("Should we widen the question?", "Keep the current question."))
+        self.assertIn("Decided by the AIs (not the person)", (self.d / "LOG.md").read_text())
+        lines = trio.paper.lines(s.meta)
+        self.assertEqual({x["fault"] for x in lines if x["kind"] == "Decision"}, {"r1-K1", "r1-K2"})
 
     def test_clean_waits_for_your_choice(self):
         s = self.faulty("one"); (self.ctl / "audit.json").unlink(); (self.ctl / "block").touch(); (self.ctl / "always").touch(); (self.d / ".trio/config.toml").write_text((self.d / ".trio/config.toml").read_text().replace("max_fixes = 2", "max_fixes = 0")); self.cli("run", "--rounds", "1")

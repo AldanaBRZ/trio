@@ -613,8 +613,8 @@ class Integration(unittest.TestCase):
                 self.assertEqual(status, 200, body)
                 if path == "/front":
                     data = json.loads(body)
-                    self.assertEqual(data["tables"]["studies"][0]["name"], "Seeds")
-                    self.assertTrue(any(x.get("film") for x in data["modes"]))
+                    self.assertEqual(data["studies"][0]["name"], "Seeds")
+                    self.assertEqual(data["studio"]["film"]["name"], "A film")
 
     def test_same_login_separate_api(self):
         srv, fetch, key = self.login()

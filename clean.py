@@ -19,40 +19,69 @@ import time
 MOST, BATCH, TRIES = 3, 8, 2  # passes in one go, faults repaired in a pass, tries for one fault
 WEIGHTS = ("conclusion", "harm", "detail")
 KINDS = {"unused": "The code is not used any more.", "fixed": "It is fixed already.", "cannot": "It cannot happen in the protected area."}
+TOPICS = {"test": "starting a test", "question": "changing the study's question", "money": "money",
+          "limits": "usage limits", "publish": "publishing", "harm": "harm outside the study",
+          "study": "ending or resuming a study"}
 PARTS = {"sort": (("plain", "In plain words"), ("lines", "Sorted")), "sortcheck": (("lines", "Checked"),),
          "repair": (("short", "In one line"), ("summary", "Changed"), ("lines", "Fault by fault")),
          "recheck": (("verdict", "Verdict"), ("lines", "Fault by fault"), ("blocking", "Must be fixed"), ("checked", "Checked"))}
 
 SORT = """\
 _trio/faults.json lists known faults of this study that did not stop its work. Nobody has looked at them
-again since they were found. Go through all of them and say for each one, from the files as they are now:
-- "matters": it can still happen, and could change a conclusion, do harm or lose data, or is a detail
- that is still wrong.
+again since they were found, or an old open question needs re-sorting. Go through all of them and say for each one,
+from the files as they are now:
+- "matters": it can still happen, and can be repaired cleanly without changing the study's question or needing a
+ method decision.
 - "gone": it no longer matters, and that can be checked. Only for one of three reasons: "unused" (nothing
  that the study still runs or cites uses that code or text), "fixed" (it is right already) or "cannot" (the
  protected area makes it impossible: experiments there can write only to their copy of the study and to
  $TRIO_OUT, see nothing else of the home folder, have no internet unless they asked for it, and nobody
  else uses this computer's account). A result that was made with that code still stands on it, so code
  of a finished experiment that the study cites is in use.
-- "person": only the person can decide it, because every repair would change the question, the design or
- the test situations, or needs something only they have.
-In doubt it is "matters". Open the place that the fault names, and run something small where that settles it.
-Change nothing in this folder. End with only this JSON, with one entry for each fault:
+- "decide": a question of method, statistics, wording, or design choice that the AIs decide themselves.
+ Questions of method or statistics NEVER go to the person: limits or thresholds, how to count, which cases
+ stay in, wording, which answers are valid. Propose your decision in "decision" (one plain sentence of at most
+ 25 everyday words, no fault marks or program words) and your reason in "why".
+- "person": ONLY when the decision is about one of these seven topics ("topic"):
+  "test" (starting a test), "question" (changing the study's question), "money" (money),
+  "limits" (usage limits of AI plans or hardware), "publish" (publishing),
+  "harm" (harm outside the study), or "study" (ending or resuming a study).
+  Never use "person" for method or statistics. Include "topic", "ask" (one plain question), and
+  "recommend" (your recommendation in plain words, at most 25 everyday words).
+In doubt between "matters" and "gone", it is "matters". Open the place that the fault names, and run something small
+where that settles it. Change nothing in this folder. End with only this JSON, with one entry for each fault:
 {"plain": "one plain sentence: what you found in all",
- "faults": [{"id": "...", "is": "matters" or "gone" or "person",
+ "faults": [{"id": "...", "is": "matters" or "gone" or "decide" or "person",
  "weight": "conclusion" or "harm" or "detail", "kind": "unused" or "fixed" or "cannot" or "",
+ "topic": "test" or "question" or "money" or "limits" or "publish" or "harm" or "study" or "",
  "why": "the reason in one sentence of at most 25 everyday words, for a reader who does not program",
- "check": "how to check it: file, line, command", "ask": "for person: the decision, as one plain question"}]}"""
+ "check": "how to check it: file, line, command",
+ "decision": "for decide: your proposed decision in plain words",
+ "ask": "for person: the decision, as one plain question",
+ "recommend": "for person: your recommendation in plain words"}]}"""
 
 SORTCHECK = """\
 Another AI sorted the known faults of this study, in _trio/sorted.json. The faults are in
-_trio/faults.json. A fault that it calls "gone" will be closed and not repaired, so try to show that it can
-still happen: open the place, follow what uses the code, and run it where that settles it. Look at each
-"person" too: is there a repair that leaves the question, the design and the test situations alone? Then
-it is not for the person. Check the weights last. Change nothing in this folder.
+_trio/faults.json.
+- For "gone": it will be closed and not repaired, so try to show that it can still happen. Open the place,
+  follow what uses the code, and run it where that settles it.
+- For "decide": check the proposed decision. If you agree, set "right": true. If you prefer a different
+  decision, set "right": false, give your "decision" and "why" in plain words, and set "stricter" to
+  "first" if the first AI's decision asks more of the evidence or "second" if yours asks more of the evidence.
+  If it is simply a bug to repair without a method choice, set "right": false and leave "decision" empty.
+- For "person": it may ask the person ONLY about starting a test ("test"), changing the study's question
+  ("question"), money ("money"), usage limits ("limits"), publishing ("publish"), harm outside the study
+  ("harm"), or ending or resuming a study ("study"). Method or statistics (limits/thresholds, how to count,
+  which cases stay in, wording, which answers are valid) NEVER go to the person. If it does not belong to
+  the person, set "right": false — and if it is a method choice for the AIs to decide, give "decision", "why",
+  and "stricter" ("first" or "second"). If it truly is for the person, check that "recommend" is plain and sound.
+Check the weights last. Change nothing in this folder.
 End with only this JSON, with one entry for each fault:
 {"faults": [{"id": "...", "right": true or false, "weight": "conclusion" or "harm" or "detail",
- "why": "what you checked, at most 25 words"}]}"""
+ "why": "what you checked or your reason, at most 25 words",
+ "decision": "if you give your own decision: one plain sentence",
+ "stricter": "first" or "second" or "",
+ "recommend": "optional cleaner plain-words recommendation for person"}]}"""
 
 REPAIR = """\
 _trio/repair.json lists known faults of this study. Repair these faults here, in the files, the ones that
@@ -111,7 +140,13 @@ def read(meta, *, strict=False):
             raise
         d = {}
     d = d if isinstance(d, dict) else {}
-    return {"sorted": {}, "gone": {}, "person": {}, "fixed": {}, "tries": {}, "new": [], "runs": []} | d
+    return {"sorted": {}, "gone": {}, "person": {}, "decided": {}, "fixed": {}, "tries": {}, "new": [], "runs": []} | d
+
+
+def old_question(q):
+    """An unanswered question saved before the strict person-only topics and recommendation rule."""
+    return isinstance(q, dict) and bool(q.get("ask")) and not q.get("answer") and (
+        q.get("topic") not in TOPICS or not q.get("recommend"))
 
 
 def changed_counts(meta):
@@ -130,8 +165,10 @@ def save(T, s, data):
     """The cleaner can be midway through a pass when the person saves a decision."""
     with T.workspace_lock(s.meta / "decisions.lock"):
         for key, x in read(s.meta, strict=True)["person"].items():
-            if x.get("answer") or x.get("later"):
+            if x.get("answer"):
                 data["person"][key] = x
+            elif x.get("later") and key in data["person"]:
+                data["person"][key]["later"] = True
         T.write_json(s.meta / "clean.json", data)
 
 
@@ -153,11 +190,44 @@ def decide(T, s, key, text, *, later=False, seen=None):
         T.write_json(s.meta / "clean.json", data)
 
 
+def override(T, s, key, text, *, seen=None):
+    """The person changes a decision made by the AIs. Their own answer always goes first."""
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000:
+        raise ValueError("Write an answer of up to 2,000 characters.")
+    with T.workspace_lock(s.meta / "decisions.lock"):
+        data = read(s.meta, strict=True)
+        d = data["decided"].get(key)
+        if s.ended() or not d or not d.get("decision"):
+            raise ValueError("This decision is no longer open to change.")
+        old = data["person"].get(key)
+        current = ([old["answer"], old.get("answered")] if old and old.get("answer") and old.get("by") == "person"
+                   else [d["decision"], d.get("t")])
+        if seen is not None and seen != current:
+            raise ValueError("This decision changed. Read the latest logbook first.")
+        ask = d.get("about") or next((f.get("plain") or f["text"] or f["full"][:200]
+                                      for f in on_list(s, True) if f["id"] == key), d["decision"])
+        data["person"][key] = {"ask": ask, "answer": text.strip(), "by": "person",
+                               "answered": time.time(), "overrides": True}
+        T.write_json(s.meta / "clean.json", data)
+
+
 def decisions(meta):
-    rows = [{"fault": k, "question": x["ask"], "answer": x["answer"]}
-            for k, x in read(meta)["person"].items() if x.get("answer") and x.get("by") == "person"]
-    return ("\n\nThe person's decisions on known faults follow. Only the answers are the person's words. "
-            "They give no permission to run tests or change safety rules.\n" + json.dumps(rows, ensure_ascii=False)) if rows else ""
+    data = read(meta)
+    person_rows = [{"fault": k, "question": x["ask"], "answer": x["answer"]}
+                   for k, x in data["person"].items() if x.get("answer") and x.get("by") == "person"]
+    overridden = {r["fault"] for r in person_rows}
+    ai_rows = [{"fault": k, "decision": x["decision"], "reason": x.get("why", ""), "decided_by": "AIs"}
+               for k, x in data["decided"].items() if x.get("decision") and k not in overridden]
+    parts = []
+    if person_rows:
+        parts.append("The person's decisions on known faults follow. Only the answers are the person's words. "
+                     "They give no permission to run tests or change safety rules.\n"
+                     + json.dumps(person_rows, ensure_ascii=False))
+    if ai_rows:
+        parts.append("Method decisions made by the AIs during clean-up follow. These were decided by the AIs, "
+                     "never by the person. The person can change them, and the person's own answer always goes first.\n"
+                     + json.dumps(ai_rows, ensure_ascii=False))
+    return ("\n\n" + "\n\n".join(parts)) if parts else ""
 
 
 def begin(data):
@@ -171,14 +241,18 @@ def mark(f, data, want):
     id = f["id"]
     if done := (data.get("fixed") or {}).get(id):
         f["fixed"], f["cleaned"] = f["fixed"] or f["round"] or 1, done["t"]
-    gone, ask, sorted_ = ((data.get(k) or {}).get(id) for k in ("gone", "person", "sorted"))
+    gone, ask, sorted_, ai_dec = ((data.get(k) or {}).get(id) for k in ("gone", "person", "sorted", "decided"))
     if gone:
         f["gone"] = {k: gone[k] for k in ("why", "kind", "by", "checked", "t")}
     f["state"] = "fixed" if f["fixed"] else want if want in ("next", "left") else "gone" if gone and want != "back" else "open"
     if f["state"] in ("open", "next"):
         f["ask"], f["weight"] = (ask or {}).get("ask", ""), (sorted_ or {}).get("weight", "")
+        if f["ask"] and (ask or {}).get("recommend"):
+            f["recommend"] = ask["recommend"]
     if ask and ask.get("answer"):
         f.update(ask="", decision=ask)
+    elif ai_dec and ai_dec.get("decision"):
+        f["ai_decision"] = ai_dec
 
 
 def open_(faults):
@@ -242,10 +316,15 @@ def todo(faults, data, run=None, chosen=()):
     """(nobody has sorted them yet, still to repair). What this run found itself waits for the next one."""
     new, fix, mine = [], [], set((run or {}).get("added", ()))
     for f in open_(faults):
-        if f["id"] in mine or f["id"] in data["person"] or f["id"] in data.get("pending", {}):
+        i = f["id"]
+        if i in mine or i in data.get("pending", {}) or i in data.get("decided", {}):
             continue
-        if f["id"] in data["sorted"] or f["id"] in data["gone"]:  # one that was closed and that the person opened again
-            if data["tries"].get(f["id"], 0) < TRIES:
+        if i in data["person"]:
+            if old_question(data["person"][i]):
+                new.append(f)
+            continue
+        if i in data["sorted"] or i in data["gone"]:  # one that was closed and that the person opened again
+            if data["tries"].get(i, 0) < TRIES:
                 fix.append(f)
         else:
             new.append(f)
@@ -253,24 +332,58 @@ def todo(faults, data, run=None, chosen=()):
     return new, sorted(fix, key=rank)
 
 
-def verdicts(rows, sorted_, checked, by, checker, now):
-    """What two AIs together say about each fault. One is closed, or put to the person, only if both agree."""
+def resolve(rows, sorted_, checked, by, checker, now):
+    """What two AIs together say about each fault.
+    A fault is closed or put to the person only if both agree (and for person only on TOPICS, with a plain
+    recommendation). Method and statistics questions are decided by the AIs: if they differ, the stricter
+    decision (asking more of the evidence) counts."""
     a = {x["id"]: x for x in sorted_ if isinstance(x, dict) and isinstance(x.get("id"), str)}
     b = {x["id"]: x for x in checked if isinstance(x, dict) and isinstance(x.get("id"), str)}
-    gone, person, matters = {}, {}, {}
+    gone, person, decided, matters = {}, {}, {}, {}
     text = lambda x, k, n=400: " ".join(str(x.get(k) or "").split())[:n]
     for r in rows:
-        x, y = a.get(r["id"]), b.get(r["id"])
+        i = r["id"]
+        x, y = a.get(i), b.get(i)
         if not x or not y:
             continue  # it stays unsorted, for the next pass
         says = [w for w in (x.get("weight"), y.get("weight")) if w in WEIGHTS]
         weight, agree = min(says, key=WEIGHTS.index) if says else "conclusion", y.get("right") is True
         if x.get("is") == "gone" and agree and x.get("kind") in KINDS and text(x, "why") and text(x, "check"):
-            gone[r["id"]] = {"why": text(x, "why"), "kind": x["kind"], "check": text(x, "check"), "by": by, "checked": checker, "t": now, "weight": weight}
-        elif x.get("is") == "person" and agree and text(x, "ask"):
-            person[r["id"]] = {"ask": text(x, "ask"), "why": text(x, "why"), "t": now, "weight": weight}
+            gone[i] = {"why": text(x, "why"), "kind": x["kind"], "check": text(x, "check"), "by": by, "checked": checker, "t": now, "weight": weight}
+        elif x.get("is") == "person" and agree and x.get("topic") in TOPICS and text(x, "ask") and (rec := text(y, "recommend") or text(x, "recommend")):
+            person[i] = {"ask": text(x, "ask"), "recommend": rec, "topic": x["topic"], "why": text(x, "why"), "t": now, "weight": weight}
+        elif x.get("is") == "decide" and text(x, "decision") and text(x, "why"):
+            if agree:
+                decided[i] = {"decision": text(x, "decision"), "why": text(x, "why"), "by": by, "checked": checker,
+                              "agreed": True, "t": now, "weight": weight}
+            elif text(y, "decision") and text(y, "why"):
+                first_stricter = y.get("stricter") == "first"
+                chosen_d, chosen_w, winner = (text(x, "decision"), text(x, "why"), by) if first_stricter else (text(y, "decision"), text(y, "why"), checker)
+                other_d, other_w, other_ai = (text(y, "decision"), text(y, "why"), checker) if first_stricter else (text(x, "decision"), text(x, "why"), by)
+                decided[i] = {"decision": chosen_d, "why": chosen_w, "by": winner, "checked": other_ai,
+                              "agreed": False, "stricter": True, "other": other_d, "other_why": other_w,
+                              "t": now, "weight": weight}
+            else:
+                matters[i] = {"weight": weight, "why": text(y, "why") or text(x, "why"), "t": now}
+        elif x.get("is") == "person" and not agree and text(y, "decision") and text(y, "why"):
+            first_d = text(x, "decision") or text(x, "recommend")
+            if first_d and y.get("stricter") == "first":
+                decided[i] = {"decision": first_d, "why": text(x, "why") or text(y, "why"), "by": by, "checked": checker,
+                              "agreed": False, "stricter": True, "other": text(y, "decision"), "other_why": text(y, "why"),
+                              "t": now, "weight": weight}
+            else:
+                decided[i] = {"decision": text(y, "decision"), "why": text(y, "why"), "by": checker, "checked": by,
+                              "agreed": False, "stricter": bool(first_d),
+                              **({"other": first_d, "other_why": text(x, "why")} if first_d else {}),
+                              "t": now, "weight": weight}
         else:
-            matters[r["id"]] = {"weight": weight, "why": text(x, "why"), "t": now}
+            matters[i] = {"weight": weight, "why": text(x, "why"), "t": now}
+    return gone, person, decided, matters
+
+
+def verdicts(rows, sorted_, checked, by, checker, now):
+    """What two AIs together say about each fault. One is closed, or put to the person, only if both agree."""
+    gone, person, _, matters = resolve(rows, sorted_, checked, by, checker, now)
     return gone, person, matters
 
 
@@ -280,7 +393,7 @@ def ending(run, left):
     whole = [p for p in run["passes"] if not p.get("cut")]
     if not left:
         return "empty"
-    if whole and len(whole[-1]["gone"]) + len(whole[-1]["fixed"]) < max(1, len(whole[-1]["added"])):
+    if whole and len(whole[-1]["gone"]) + len(whole[-1]["fixed"]) + len(whole[-1].get("decided", [])) < max(1, len(whole[-1]["added"])):
         return "worse"
     return "most" if len(whole) >= most else "cut" if len(run["passes"]) - len(whole) >= 2 else ""
 
@@ -306,15 +419,18 @@ def current_report(s, run, data):
 
 def report(run, faults, tried=None, *, pending=None, ended=False):
     """One line about a run, and the reasons for below the fold."""
-    got = lambda k: [i for p in run["passes"] for i in p[k]]
+    got = lambda k: [i for p in run["passes"] for i in p.get(k, [])]
     by, start = {f["id"]: f for f in faults}, run["start"]
-    fixed, gone, added = got("fixed"), got("gone"), got("added")
+    fixed, gone, decided, added = got("fixed"), got("gone"), got("decided"), got("added")
     person = [] if ended else questions(faults)
     # A previous run's list can include repairs since checked, refused or dropped.
     waiting = prepared(faults, run.get("waiting", {}) if pending is None else pending)
-    left = max(0, start - len(fixed) - len(gone))
+    left = max(0, start - len(fixed) - len(gone) - len(decided))
     n = lambda k, one, many: f"{k} {one if k == 1 else many}"
-    says = f"{n(start, 'fault', 'faults') if not run.get('small') else n(start, 'fault or remark', 'faults and remarks')}: {len(fixed)} fixed, {n(len(gone), 'no longer matters', 'no longer matter')}, {left} left"
+    says = f"{n(start, 'fault', 'faults') if not run.get('small') else n(start, 'fault or remark', 'faults and remarks')}: {len(fixed)} fixed, {n(len(gone), 'no longer matters', 'no longer matter')}"
+    if decided:
+        says += f", {len(decided)} decided by the AIs"
+    says += f", {left} left"
     if run.get("mode") == "alone":
         says = f"{n(start, 'fault', 'faults')} in this clean-up"
     if run.get("mode") in ("alone", "check"):
@@ -341,6 +457,8 @@ def report(run, faults, tried=None, *, pending=None, ended=False):
             return waits(waiting[i]) if pending is not None else waiting[i]
         if by[i].get("decision"):
             return "Your answer is saved."
+        if by[i].get("ai_decision"):
+            return f"Decided by the AIs: {by[i]['ai_decision']['decision']}"
         if by[i].get("ask"):
             return "The study ended with this question open." if ended else f"Only you can decide this: {by[i]['ask']}"
         return (tried or {}).get(i) or "It was not its turn before the clean-up ended."
@@ -350,7 +468,9 @@ def report(run, faults, tried=None, *, pending=None, ended=False):
             "same": sum(x["counted"] and not x["changes"] for x in counts),
             "fixed": [word(i) for i in fixed], "added": [word(i) for i in added],
             "gone": [{"text": word(i), "why": by[i]["gone"]["why"] if i in by and by[i].get("gone") else ""} for i in gone],
-            "person": [{"text": word(i), "ask": by[i]["ask"]} for i in person],
+            "decided": [{"text": word(i), "decision": by[i]["ai_decision"]["decision"], "why": by[i]["ai_decision"]["why"]}
+                        for i in decided if i in by and by[i].get("ai_decision")],
+            "person": [{"text": word(i), "ask": by[i]["ask"], "recommend": by[i].get("recommend", "")} for i in person],
             "left": [{"text": word(i), "why": why_left(i)} for i in run.get("ids") or []
                      if i in by and by[i]["state"] in ("open", "next")] if run.get("ended") else [],
             "back": [p["back"] for p in run["passes"] if p["back"]]}
@@ -524,7 +644,7 @@ def note(T, s, step="", **more):
         return f.unlink(missing_ok=True)
     run = getattr(s, "cleaning", None) or {"start": 0, "passes": []}
     more = {"run": {k: run.get(k) for k in ("id", "ids", "small", "t", "mode")}} | more
-    done = len({i for p in run["passes"] for k in ("fixed", "gone") for i in p[k]})
+    done = len({i for p in run["passes"] for k in ("fixed", "gone", "decided") for i in p.get(k, [])})
     T.write_json(f, {"step": step, "t": time.time(), "done": min(done, run["start"]), "of": run["start"]} | more)
 
 
@@ -532,8 +652,10 @@ def words(rows, text):
     return [f"{r.get('id')}: {text(r)}" for r in rows if isinstance(r, dict)]
 
 
-def sort_rows(rows):
+def sort_rows(rows, person=None):
+    person = person or {}
     return [{"id": f["id"], "fault": f["text"] or f["full"], "place": f["place"], "when": f["when"], "round": f["round"],
+             **({"old_question": person[f["id"]]["ask"]} if old_question(person.get(f["id"])) else {}),
              **({"note": "from a round that was set aside, so see first if it holds in the study as it is"} if f["aside"] else {})} for f in rows]
 
 
@@ -542,25 +664,35 @@ def sort(T, s, data, p, rows, ais):
     s.step("sort")
     T.say(f"clean-up: {a} leads the sorting of {len(rows)} known faults")
     note(T, s, "sort", ids=[f["id"] for f in rows], lead=a)
-    shown = sort_rows(rows)
+    shown = sort_rows(rows, data["person"])
     one, _ = ask(T, s, a, "sort", SORT, "faults", faults__json=shown)
     one["faults"] = one["faults"] if isinstance(one["faults"], list) else []
     s.talk("sort", a, [b], one | {"lines": words(one["faults"], lambda r: f"{r.get('is')}, {r.get('weight')}. {r.get('why')}")})
     s.check_stop()
     s.step("sortcheck")
     note(T, s, "sortcheck", ids=[f["id"] for f in rows], lead=a, check=[b])
-    clean = [{k: x.get(k) for k in ("id", "is", "weight", "kind", "why", "check", "ask")} for x in one["faults"] if isinstance(x, dict)]
+    clean = [{k: x.get(k) for k in ("id", "is", "weight", "kind", "topic", "why", "check", "decision", "ask", "recommend")} for x in one["faults"] if isinstance(x, dict)]
     two, _ = ask(T, s, b, "sortcheck", SORTCHECK, "faults", faults__json=shown, sorted__json=clean)
     two["faults"] = two["faults"] if isinstance(two["faults"], list) else []
     s.talk("sortcheck", b, [a], {"lines": words(two["faults"], lambda r: f"{'right' if r.get('right') is True else 'not right'}. {r.get('why')}")})
-    gone, person, matters = verdicts(rows, clean, two["faults"], a, b, time.time())
+    gone, person, decided, matters = resolve(rows, clean, two["faults"], a, b, time.time())
+    about = {f["id"]: (f.get("plain") or f["text"] or f["full"][:200]) for f in rows}
     for f in rows:  # one that the person wants fixed is not closed over their head
         if f["state"] == "next" and (x := gone.pop(f["id"], None)):
             matters[f["id"]] = {k: x[k] for k in ("weight", "why", "t")}
+    for i, x in decided.items():
+        x["about"] = about.get(i, "")
+    for i in gone.keys() | decided.keys() | matters.keys():
+        if not (data["person"].get(i) or {}).get("answer"):
+            data["person"].pop(i, None)
+    for i, q in person.items():
+        if (data["person"].get(i) or {}).get("later"):
+            q["later"] = True
     data["gone"] |= gone
     data["person"] |= person
-    data["sorted"] |= matters | {k: {"weight": v["weight"], "why": v["why"], "t": v["t"]} for k, v in person.items()}
-    p["gone"], p["person"] = list(gone), list(person)
+    data["decided"] |= decided
+    data["sorted"] |= matters | {k: {"weight": v["weight"], "why": v["why"], "t": v["t"]} for k, v in (person | decided).items()}
+    p["gone"], p["person"], p["decided"] = list(gone), list(person), list(decided)
     for x in (a, b):
         data["did"][x] = data["did"].get(x, 0) + 1
 
@@ -736,9 +868,16 @@ def add_known(s, data, run, p, audits):
                 p["added"].append(id)
 
 
-def log_text(T, p, names, out):
+def log_text(T, p, names, out, decided=None):
+    decided = decided or {}
     lines = [f"## Clean-up of known faults ({T.now()})", "This was no research round. The question, the design and the finished results are as they were.", ""]
     lines += [f"- Fixed: {names[i]}" for i in p["fixed"]] + [f"- Closed, because it no longer matters: {names[i]}" for i in p["gone"]]
+    for i in p.get("decided", []):
+        d = decided.get(i) or {}
+        if d.get("decision"):
+            lines.append(f"- Decided by the AIs (not the person): {names[i]}. Decision: {d['decision']} Reason: {d.get('why', '')}".strip())
+        else:
+            lines.append(f"- Decided by the AIs (not the person): {names[i]}")
     lines += [f"- Left for the person to decide: {names[i]}" for i in p["person"]]
     lines += [f"- Counted again: {x['plain']}" if x["counted"] else f"- Not counted again, {x['experiment']}: {x['plain']}" for x in p["recounts"]]
     lines += [f"- {p['back']}"] if p["back"] else []
@@ -747,14 +886,14 @@ def log_text(T, p, names, out):
     return "\n".join(lines)
 
 
-def write_log(T, s, p, names, out):
-    s.log(log_text(T, p, names, out))
+def write_log(T, s, p, names, out, decided=None):
+    s.log(log_text(T, p, names, out, decided))
     s.commit("clean-up: log")
 
 
 def one_pass(T, s, run):
     """One pass. It goes on from what is saved, and saves after each half."""
-    data, p = read(s.meta), {"t": time.time(), "gone": [], "person": [], "fixed": [], "added": [], "recounts": [], "back": ""}
+    data, p = read(s.meta), {"t": time.time(), "gone": [], "person": [], "decided": [], "fixed": [], "added": [], "recounts": [], "back": ""}
     data.setdefault("did", {})
     data["runs"] = [r for r in data["runs"] if r["id"] != run["id"]][-19:] + [run]
     run["passes"].append(p)
@@ -793,8 +932,10 @@ def one_pass(T, s, run):
     finally:
         p["end"] = time.time()
         store()
-    if p["gone"] or p["fixed"] or p["person"] or p["back"]:
-        write_log(T, s, p, names, out)
+    if p["gone"] or p["fixed"] or p["person"] or p.get("decided") or p["back"]:
+        write_log(T, s, p, names, out, data["decided"])
+    if p.get("decided"):
+        s.logbook()
     s.save()
     new, fix = next_ones(s, data, run)
     run["why"] = ending(run, bool(new or fix))
@@ -910,6 +1051,8 @@ def cost(T, s, story, faults, ais, small=False):
 def waits(x):
     if "retry" in x:
         return "The check found a problem. GPT gets one more try"
+    if "decide" in x:
+        return "GPT proposed a decision, waits for the check"
     return "GPT says it is gone, waits for the check" if "gone" in x else "Repaired by GPT, waits for the check"
 
 
@@ -948,6 +1091,8 @@ def progress(T, s, data, now, faults):
             state, says = repair_state(data["pending"][i])
         elif f.get("decision"):
             state, says = "decided", "Your answer is saved."
+        elif f.get("ai_decision"):
+            state, says = "decided", f"Decided by the AIs: {f['ai_decision']['decision']}"
         elif tries >= TRIES:
             state, says = "left", tried or "Two repairs did not pass the check."
         else:
@@ -1019,6 +1164,8 @@ def board(T, s, alive):
             group, says = "closed", "You left it as it is."
         elif f.get("ask"):
             group, says = ("open", "The study ended with this question open.") if ended else ("person", "Only you can decide this.")
+        elif f.get("ai_decision") and not f.get("decision"):
+            group, says = "open", "Decided by the AIs. You can change it in the logbook."
         elif must and rec:
             group = "doing"
             says = f"Being fixed in round {n}: " + ("the last check calls it fixed. It counts once the round passes" if (fresh.get(i) or {}).get("fixed") else step) + ("" if alive else ". The round is stopped, and goes on when this study works again")

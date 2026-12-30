@@ -480,7 +480,7 @@ class Films(FilmService):
 
 
 class Join(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is unavailable")
+    @unittest.skipUnless(media.ffmpeg(), "FFmpeg is unavailable")
     def test_silent_title_card(self):
         film = test_loop.film() | {"loop": True}
         film["cut"]["shots"] = [dict(id="f"*16, seconds=1, shot="Sky", fx="", voice="")]

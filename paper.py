@@ -610,6 +610,25 @@ def lines(meta):
     return [x for x in jsonl.records(meta / "logbook.jsonl") if x.get("id")]
 
 
+def of_decision(key, d, override=None, fault_text=""):
+    """The logbook line for a method decision made by the AIs, or changed by the person."""
+    about = fault_text or d.get("about") or ""
+    why = d.get("why") or ""
+    if d.get("stricter"):
+        why = (why + " " if why else "") + "The two AIs differed, so the stricter decision counted."
+    if override:
+        return {"id": f"decision {key}", "kind": "Decision", "fault": key, "by": "person",
+                "seen": [override["answer"], override.get("answered")], "asks": about,
+                "did": "You changed a decision made by the AIs.", "state": "Changed by you",
+                "result": override["answer"], "number": "",
+                "means": f"Your answer goes first. Earlier, the AIs decided: {d['decision']}" + (f" Reason: {why}" if why else ""),
+                "next": "", "first": "", "chart": ""}
+    return {"id": f"decision {key}", "kind": "Decision", "fault": key, "by": "ai",
+            "seen": [d["decision"], d.get("t")], "asks": about,
+            "did": "Decided by the AIs during clean-up, not by you.", "state": "Decided by the AIs",
+            "result": d["decision"], "number": "", "means": why, "next": "", "first": "", "chart": ""}
+
+
 def due(T, s, final=False, verified=None):
     """What belongs into the logbook and is not in it, oldest first: rounds and tests that have ended, and new facts about old lines."""
     verified = s.verified() if verified is None else verified
@@ -632,12 +651,25 @@ def due(T, s, final=False, verified=None):
             run = s.dir / "results" / j["id"] / "run.json"
             out.append((run.stat().st_mtime if run.exists() and j["id"] not in have else time.time(), of_test(T, s, j, verified) | {
                 "waits": ended and not final and j["status"] == "finished" and not inwords.show(s, T, j["id"], verified)}))
+    data = clean.read(s.meta)
+    decided = data.get("decided") or {}
+    if decided:
+        need_text = any(isinstance(d, dict) and d.get("decision") and not d.get("about") for d in decided.values())
+        texts = {f["id"]: f.get("plain") or f["text"] or f["full"][:200] for f in clean.on_list(s, True)} if need_text else {}
+        for key, d in decided.items():
+            if not isinstance(d, dict) or not d.get("decision"):
+                continue
+            ov = (data.get("person") or {}).get(key)
+            override = ov if isinstance(ov, dict) and ov.get("answer") and ov.get("by") == "person" else None
+            got = of_decision(key, d, override, texts.get(key, ""))
+            at = (override.get("answered") if override else d.get("t")) or time.time()
+            out.append((at, got))
     new = []
     for at, x in sorted(out, key=lambda r: r[0]):
         old, waits = have.get(x["id"]), x.pop("waits", False)
         if old and x["state"] == T.UNCLEAR and old["state"] in ("Failed", "No answer yet", "Finished: can't tell yet"):
             continue  # the old entry is read as complete, without adding a correction
-        if old is None or old["state"] != x["state"] or not old["result"] and x["result"]:
+        if old is None or old["state"] != x["state"] or (x["kind"] == "Decision" and old.get("result") != x["result"]) or not old["result"] and x["result"]:
             new.append(x | {"at": at, "waits": waits, **({"corrects": True} if old else {})})
     return new
 
@@ -691,4 +723,4 @@ def book(T, s, verified=None):
             if not any(x.get("attempt") == row["attempt"] and x["id"] == row["id"] for x in rows):
                 rows.append(row)
     return [*reversed(rows + [x | {"open": x["waits"]} for x in due(T, s, verified=verified)
-                              if x["waits"] or x["kind"] == "Test" and x["id"] not in have])]
+                              if x["waits"] or x["kind"] == "Decision" or x["kind"] == "Test" and x["id"] not in have])]
