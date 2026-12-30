@@ -93,7 +93,7 @@ def copy_filter(T, s):
         line = named.sub("[removed]", " ".join(text.split()))
         line = re.sub(r"""(?ix)\b(?:[\w-]+_|api|access|auth|refresh)?
                        (?:(?:user|name|author|owner|authorization|cookie)["']?\s*[:=]|
-                       (?:key|token|password|secret|username)["']?\s*[:=]|(?:password|secret)\s+is\b|bearer\s)
+                       (?:key|token|password|secret|username)["']?\s*[:=]|(?:password|secret|token|[_ ]key)["']?\s+is\b|bearer\s)
                        \s*(?:(?:bearer|basic|token)\s+)?\S+""", "[removed]", line)
         line = clean(line)
         line = re.sub(r"(?i)\b(?:claude|gpt|gemini|chatgpt)(?:[-.][\w.-]+)?\b", "AI", line)

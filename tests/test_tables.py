@@ -1158,6 +1158,8 @@ class Tables(unittest.TestCase):
             self.assertEqual(safe(text), text)
         self.assertNotIn("dXNlcjpwYXNz", safe("Authorization: Basic dXNlcjpwYXNz"))
         self.assertNotIn("hunter2", safe("password is hunter2, db_password=hunter2"))
+        for text in ("my_token is hunter2", "the api key is hunter2", "api_key is hunter2", "token: hunter2"):
+            self.assertNotIn("hunter2", safe(text))
 
     def test_study_copy_keeps_the_rest_of_a_line_with_a_key(self):
         copy = self.ended_copy(["One tray. apiKey = hiddenvalue", "Two trays. my_token = othersecret"])
