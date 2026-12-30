@@ -153,7 +153,8 @@ const trioTables = (() => {
       if (week && a.keep > 0 && week.left <= a.keep && !a.exceptions?.some(e => e.row === "Week"))
         saved[a.ai] = "Saves its week" + (week.resets ? " until " + (typeof week.resets === "string" ? week.resets : time(week.resets)) : "") + ", " + week.left + "% left";
     }
-    render(box, [data.queue, low, saved, new Date().toDateString()], () => {
+    const ends = data.queue.flatMap(w => w.now.map(x => x.round_end || x.clean_end).filter(Boolean).map(e => endText(e)));
+    render(box, [data.queue, low, saved, ends, new Date().toDateString()], () => {
       const names = new Map();
       for (const w of data.queue) for (const x of [...w.now,...w.then,...w.ask,...w.other]) names.set(x.id, x.what);
       function task(x) {
@@ -252,5 +253,46 @@ const trioTables = (() => {
     }
     box.hidden = !rows.length;
   }
-  return {studies, queue, questions, time, endText};
+  // Keep the tag only once the page has used the answer. A save during a read
+  // makes that read obsolete, even if its response arrives after the save.
+  function updates(path, key) {
+    let tag = "", revision = 0, pending, controller;
+    async function read(draw, signal) {
+      for (;;) {
+        const before = revision, headers = {"X-Trio-Key": key};
+        if (tag) headers["If-None-Match"] = tag;
+        try {
+          const r = await fetch(path + "?poll=1", {headers, signal});
+          if (signal.aborted) return false;
+          if (before !== revision) continue;
+          if (r.status === 304) return false;
+          const data = await r.json();
+          if (signal.aborted) return false;
+          if (before !== revision) continue;
+          if (!r.ok) throw Object.assign(Error(data.error), {code: r.status});
+          const next = r.headers.get("ETag");
+          draw(data, next);
+          tag = next;
+          return true;
+        } catch (e) {
+          if (signal.aborted) return false;
+          if (before !== revision) continue;
+          tag = "";
+          throw e;
+        }
+      }
+    }
+    return {
+      reset() { tag = ""; revision++; },
+      cancel() { if (pending) { controller.abort(); return true; } },
+      read(draw) {
+        if (!pending) {
+          controller = new AbortController();
+          pending = read(draw, controller.signal).finally(() => pending = null);
+        }
+        return pending;
+      }
+    };
+  }
+  return {studies, queue, questions, time, endText, updates};
 })();

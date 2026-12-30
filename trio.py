@@ -33,6 +33,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["ui"] and "--handed" in sys.argv
 import argparse, concurrent.futures as cf, contextlib, copy, datetime as dt, difflib, fcntl, hashlib, hmac
 import getpass, http.server, json, math, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys
 import stat, tempfile, threading, time, tomllib, urllib.parse, zoneinfo
+from functools import lru_cache
 from pathlib import Path
 import app as trio_app
 import sidework
@@ -1923,8 +1924,19 @@ def missing_use():
     return jsonl.damaged(home() / "usage.jsonl")
 
 
+@lru_cache(maxsize=1)
+def usage_records(path, inode, size, modified, changed):
+    """Share read-only rows until the next append, repair or replacement."""
+    return tuple(jsonl.stream(path))
+
+
 def usage():
-    return list(usage_lines())
+    path = home() / "usage.jsonl"
+    try:
+        s = path.stat()
+    except FileNotFoundError:
+        return []
+    return list(usage_records(path, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns))
 
 
 def usage_table(day, path=None, ai=None):
@@ -1962,7 +1974,7 @@ def usage_table(day, path=None, ai=None):
 def used_by():
     """Seconds that the AIs worked for each study in the last seven days."""
     out = {}
-    for x in usage_lines():
+    for x in usage():
         if "path" in x and x["t"] > time.time() - 7 * 86400:
             out[x["path"]] = out.get(x["path"], 0) + x["s"]
     return out
@@ -2163,7 +2175,8 @@ def took(ai, kind, used):
         return []
     all_ = [x for x in used if ai in x.get(kind, {})]
     rows = [(x["t"], x[kind][ai]) for x in [x for x in all_ if not x.get("fix") and not x.get("clean")] or [x for x in all_ if not x.get("clean")]]
-    new = [r for r in rows if r[0] > read_json(home() / "renewed.json", {}).get(ai, 0)]
+    renewed = read_json(home() / "renewed.json", {}).get(ai, 0) if rows else 0
+    new = [r for r in rows if r[0] > renewed]
     return sorted(v for _, v in (new or rows)[-5:])
 
 
@@ -3650,7 +3663,7 @@ class Study:
     def save(self):
         write_json(self.state_file, self.state)
 
-    def git(self, *args, tree=None, index=None):
+    def git(self, *args, tree=None, index=None, batch=None):
         """Runs git on the study's own repository only, never on one an AI could edit."""
         env = dict(os.environ)
         if index:
@@ -3658,7 +3671,8 @@ class Study:
         return subprocess.run(
             ["git", f"--git-dir={self.dir / '.git'}", f"--work-tree={tree or self.dir}",
              "-c", "core.hooksPath=/dev/null", *args],
-            cwd=tree or self.dir, env=env, text=True, errors="replace" if args[0] == "diff" else "strict", capture_output=True, check=True).stdout
+            cwd=tree or self.dir, env=env, input=batch, text=batch is None,
+            errors="replace" if args[0] == "diff" else None, capture_output=True, check=True).stdout
 
     def commit(self, msg):
         self.git("add", "-A")
@@ -7623,7 +7637,7 @@ class Home:
                 return self.for_path(x["path"])
         raise ValueError("That study is not in the list.")
 
-    def look(self):
+    def look(self, *, with_library=True):
         for a in AIS:
             self.limits.refresh(a, 300)
         snapshots = {}
@@ -7651,7 +7665,7 @@ class Home:
         extra["unknown"] = sidework.unaccounted(extra["unknown"], extra["live"], data["studies"])
         return {"tables": data, "renewed": read_json(home() / "renewed.json", {}), "studies": cards, "endings": endings, "beside": extra, "idle": front.idle(here, w), "needs": front.needs(here),
                 "limits": {a: {"now": self.limits.last.get(a), "reading": a in self.limits.going} for a in AIS},
-                "plan": self.plan(), "work": w, "night": night_, "library": self.library(), "scout": self.scout(),
+                "plan": self.plan(), "work": w, "night": night_, "library": self.library() if with_library else [], "scout": self.scout(),
                 "cost": {"time": step_times(self.times()[0], True, 2)["round"], "takes": takes(AIS)},
                 "update": version() != self.version}
 
@@ -7668,7 +7682,7 @@ class Home:
 
     def front(self, apps):
         """The first page. Each mode gives its own card, in the same shape, so a new mode is one more entry."""
-        look = self.look()
+        look = self.look(with_library=False)
         cards = [{"key": m.key, "name": m.label, "path": m.path} | (
             front.research(look, NAMES) if m.key == "research" else apps["/api/" + m.key].front()) for m in workspaces.MODES if m.key != "home"]
         needs = [x | {"mode": c["name"], "path": c["path"]} for c in cards for x in c.pop("needs")]
@@ -8549,6 +8563,82 @@ def no_answer(folder):
     return type(code) is int and code == 3 and bool(view.answer(said)) and bool(p) and all(x["done"] >= x["total"] for x in p["parts"])
 
 
+def page_tag(body):
+    return '"' + hashlib.sha256(body).hexdigest() + '"'
+
+
+class PageAnswers:
+    """Share one calculation per view. Only the polling pages accept a recent answer."""
+
+    def __init__(self):
+        self.guard = threading.Lock()
+        self.views = {}
+
+    def clear(self):
+        with self.guard:
+            self.views.clear()  # a calculation still running can only finish its own future
+
+    def get(self, name, make, poll):
+        with self.guard:
+            key = name, poll
+            answer = self.views.get(key)
+            start = not answer or answer.done() and (not poll or time.monotonic() >= answer.result()[0])
+            if start:
+                self.views[key] = answer = cf.Future()
+        if start:
+            try:
+                data = make()
+                if poll and name == "/home" and "library" in data:
+                    entries = data["library"]
+                    data = data | {"library": {"length": len(entries), "tag": page_tag(json.dumps(entries).encode())}}
+                body = json.dumps(data).encode()
+                # Preserve the exact numbers on the wire. A weak tag can match while
+                # estimates move within the same five minutes shown on the page.
+                view = json.loads(body) if poll and name != "/library" else None
+                if view and display_times(view):
+                    tag = "W/" + page_tag(json.dumps(view).encode())
+                else:
+                    tag = page_tag(body)
+                answer.set_result((time.monotonic() + 1, body, tag))
+            except BaseException as e:
+                with self.guard:
+                    if self.views.get(key) is answer:
+                        del self.views[key]
+                answer.set_exception(e)
+                raise
+        return answer.result()[1:]
+
+
+def display_times(data):
+    """After encoding a fresh answer, reduce moving estimates to what endText displays."""
+    moving = False
+
+    def times(record, key):
+        nonlocal moving
+        if record and (ends := record.get(key)):
+            moving = True
+            if key != "late" and ends[1] < time.time() + 90:
+                record[key] = "over"
+            elif key == "end":
+                # The clean-up card rounds to the nearest five, the queue rounds up.
+                record[key] = [(math.floor(t / 300 + .5), math.ceil(t / 300)) for t in ends]
+            else:
+                record[key] = [math.ceil(t / 300) * 300 for t in ends]
+            return True
+
+    for s in data.get("studies", []):
+        times(s.get("ends"), "late")
+        times((s.get("story") or {}).get("ends"), "late")
+        board = s.get("board") or {}
+        times(board.get("now"), "end")
+        times(board.get("run"), "end")
+    for worker in data.get("tables", {}).get("queue", []):
+        for task in worker["now"]:
+            if times(task.get("round_end"), "late") or times(task, "clean_end"):
+                task["until"] = None  # the same estimate, repeated for the queue
+    return moving
+
+
 def make_server(path, handed=None, ports=PORTS, options=()):
     """The page's server, on this computer only. Returns it and a function that makes a
     link. A link works once. It gives the browser a cookie that scripts cannot read, so the
@@ -8556,7 +8646,7 @@ def make_server(path, handed=None, ports=PORTS, options=()):
     Both are only ever in memory: the AIs can read files here. `handed` is what an earlier
     version of this program passed on when it loaded this one."""
     temporary.sweep(say)
-    house, links = Home(path), set()
+    house, links, answers = Home(path), set(), PageAnswers()
     page = house.page() if path else None
     key, ticket = handed["secrets"] if handed else (secrets.token_urlsafe(32),
                                                     secrets.token_urlsafe(32))
@@ -8579,6 +8669,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
             pass
 
         def send(self, code, body, kind="application/json", nonce="", headers=()):
+            if self.command == "POST":
+                answers.clear()  # before the browser can ask again, even after a partial edit
             data = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()
             self.send_response(code)
             for k, v in (("Content-Type", kind + ("" if isinstance(body, bytes) else "; charset=utf-8")),
@@ -8588,7 +8680,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                           f"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; manifest-src 'self'; "
                           + ("media-src blob:; img-src 'self' blob:; " if self.path.split("?")[0] in ("/", "/studio") else "img-src 'self'; ") +
                           "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"), *headers):
-                self.send_header(k, v)
+                if code != 304 or k != "Content-Length":
+                    self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
 
@@ -8621,6 +8714,11 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                                                       "Enter in the Trio window. Your studies are not affected.").replace("{{NONCE}}", nonce), "text/html", nonce)
                 nonce = secrets.token_urlsafe(16)
                 html = pages.get(url.path, pages["/"])
+                if url.path == "/studies":
+                    # Only generated hex ids. Opening a study needs no cards from the other studies.
+                    listed = house.listed()
+                    first = listed[0]["id"] if len(listed) == 1 and not study_ended(listed[0]["path"]) else "all"
+                    html = html.replace("{{STUDIES}}", " ".join([first, *(x["id"] for x in listed)]))
                 return self.send(200, html.replace("{{NONCE}}", nonce).replace("{{KEY}}", key),
                                  "text/html", nonce)
             if not self.allowed():
@@ -8629,12 +8727,15 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                 if url.path in apps:
                     got = apps[url.path].get(q)
                     return self.send(200, *got) if isinstance(got, tuple) else self.send(200, got)
-                if url.path == "/home":
-                    return self.send(200, house.look())
+                if url.path == "/front" and "settings" in q:
+                    return self.send(200, house.choices())
+                if url.path in ("/home", "/front", "/library"):
+                    make = {"/home": house.look, "/front": lambda: house.front(apps), "/library": house.library}[url.path]
+                    body, tag = answers.get(url.path, make, "poll" in q)
+                    same_view = self.headers.get("If-None-Match") == tag
+                    return self.send(304 if same_view else 200, b"" if same_view else body, headers=(("ETag", tag),))
                 if url.path == "/tables":
                     return self.send(200, house.tables())
-                if url.path == "/front":
-                    return self.send(200, house.choices() if "settings" in q else house.front(apps))
                 if url.path == "/credit":
                     return self.send(200, house.credit_state())
                 if url.path == "/beside":

@@ -8,9 +8,12 @@ This is no research round. It has no number, changes nothing in the question, th
 finished results, and touches no file of an experiment that runs or waits for the person. The rounds
 go first: a pass only takes a place that no round can use. Everything it knows is in
 .trio/clean.json, shared with the person answering questions. `T` is trio.py."""
+from collections import OrderedDict
+import io
 import json
 import re
 import shutil
+import threading
 import time
 
 MOST, BATCH, TRIES = 3, 8, 2  # passes in one go, faults repaired in a pass, tries for one fault
@@ -183,20 +186,44 @@ def next_ones(s, data, run=None, small=None):
     return (new, fix) if new or fix or not small else free(*todo(s.small(), data, run))
 
 
-KEPT = {}
+KEPT = OrderedDict()
+KEPT_LIMIT = 32
+kept_lock = threading.Lock()
+
+
+def protected(s):
+    """Freeze the script names too. The list can change while Git is reading the files."""
+    job = lambda j: (j["id"], j.get("script"))
+    return tuple(sorted(map(job, s.waiting()))), tuple(sorted(job(j) for j, _ in s.running()))
 
 
 def locked(s, f):
     """Whether a fault is in a file that a running or waiting experiment uses, so that nobody may repair it now."""
-    ids = tuple(sorted([j["id"] for j in s.waiting()] + [j["id"] for j, _ in s.running()]))
-    if not ids:
-        return False
-    key = (str(s.dir), s.head(), ids)
-    if key not in KEPT:
-        KEPT.clear()
-        KEPT[key] = kept_files(s, code_of(s))
+    path = str(s.dir)
+    try:
+        with kept_lock:
+            jobs = protected(s)
+            if not any(jobs):
+                KEPT.pop(path, None)
+                return False
+            ref = s.head()
+            old, files = KEPT.get(path, (None, None))
+            changed = old != (ref, jobs)
+            if changed:
+                files = kept_files(s, code_of(s, ref), jobs)
+                if s.head() != ref:
+                    return True
+            if protected(s) != jobs:
+                return True  # the jobs changed while reading Git, even on a hit
+            if changed:
+                KEPT[path] = (ref, jobs), files
+            KEPT.move_to_end(path)
+            if len(KEPT) > KEPT_LIMIT:
+                KEPT.popitem(last=False)
+    except Exception:
+        return True  # a failed check must never give permission to repair
     where = f["place"] or f["full"]
-    return any(re.search(r"(?<![\w./-])" + re.escape(k) + r"(?!\w)", where) for k in KEPT[key])
+    return any(re.search(r"(?<![\w./-])" + re.escape(k) + r"(?!\w)", where) for k in files)
 
 
 def todo(faults, data, run=None, chosen=()):
@@ -290,10 +317,13 @@ def uses(start, files):
         at = new.pop()
         text = files.get(at, "") if at.endswith((".py", ".sh", ".js")) else ""  # a note that names a file does not use it
         for f in files:
-            stem = re.escape(f.rsplit("/", 1)[-1])
-            mod = re.escape(f.rsplit("/", 1)[-1][:-3]) if f.endswith(".py") else ""
-            if f not in seen and f != start and (re.search(rf"(?<![\w.-]){stem}(?![\w-])", text) or mod and re.search(
-                    rf"(?m)^\s*(?:from|import)\s+[\w., ]*\b{mod}\b", text)):
+            name = f.rsplit("/", 1)[-1]
+            if f in seen or f == start or name.removesuffix(".py") not in text:
+                continue  # both forms below require this literal substring
+            stem = re.escape(name)
+            mod = re.escape(name[:-3]) if f.endswith(".py") else ""
+            if re.search(rf"(?<![\w.-]){stem}(?![\w-])", text) or mod and re.search(
+                    rf"(?m)^\s*(?:from|import)\s+[\w., ]*\b{mod}\b", text):
                 seen.add(f)
                 new.append(f)
     return seen | {start}
@@ -304,16 +334,29 @@ CODE = (".py", ".sh", ".js", ".json", ".jsonl", ".csv", ".toml", ".yaml", ".yml"
 
 def code_of(s, ref="HEAD"):
     """The text files of the study at a commit, without results and notes that no script reads."""
-    out = {}
+    blobs, out = [], {}
     for line in s.git("ls-tree", "-r", "-l", ref).splitlines():
         info, path = line.split("\t", 1)
-        size = info.split()[-1]
+        oid, size = info.split()[-2:]
         if path.endswith(CODE) and size.isdigit() and int(size) < 400_000 and path.split("/")[0] not in (
                 "results", "recounts", "BRIEF.md", "LOG.md", "LOG.archive.md", "CLAIMS.md", "PITCHES.md", "stages.json"):
-            try:
-                out[path] = s.git("show", f"{ref}:{path}")
-            except UnicodeDecodeError:
-                pass  # no text
+            blobs.append((oid, int(size), path))
+    if not blobs:
+        return out
+    # One process for the exact objects listed above. Check every boundary, even for binary files.
+    ids = "".join(oid + "\n" for oid, _, _ in blobs).encode()
+    stream = io.BytesIO(s.git("cat-file", "--batch", batch=ids))
+    for oid, size, path in blobs:
+        if stream.readline() != f"{oid} blob {size}\n".encode():
+            raise ValueError("Could not read the study files.")
+        raw = stream.read(size)
+        if stream.read(1) != b"\n":
+            raise ValueError("Could not read the whole study file.")
+        try:
+            with io.TextIOWrapper(io.BytesIO(raw)) as text:
+                out[path] = text.read()
+        except UnicodeDecodeError:
+            pass  # no text
     return out
 
 
@@ -323,13 +366,12 @@ def finished(s, files):
             for j in s.state["jobs"] if s.completed(j) and j.get("files")]
 
 
-def kept_files(s, files):
+def kept_files(s, files, jobs=None):
     """The files of every experiment that runs or waits for the person, at the commit that was audited."""
-    ids = {j["id"] for j in s.waiting()} | {j["id"] for j, _ in s.running()}
+    waiting, running = protected(s) if jobs is None else jobs
     out = set()
-    for j in s.state["jobs"]:
-        if j["id"] in ids:
-            out |= uses(j["script"], files)
+    for _, script in waiting + running:
+        out |= uses(script, files)
     return sorted(out)
 
 

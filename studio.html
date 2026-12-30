@@ -583,7 +583,7 @@ async function sendOrder(p,q){
   try{await request({id:p.id,version:p.version,...q});message();await refresh();}finally{busy=false;controls();drawMedia();}
 }
 // What the person makes by hand on another website. Studio waits for the new file and asks before it takes it.
-let hand={sites:{},open:null,folder:"",usual:""},handShown="",handFile=new Map(),handTimer=0;
+let hand={sites:{},open:null,folder:"",usual:""},handShown="",handFile=new Map();
 const handHome=shot=>shot===""?$("handfilm"):$("hand"+shots.findIndex(s=>s.id===shot));
 const handHere=()=>hand.open&&hand.open.id===saved?.id;
 const handText=(site,i)=>direction(collect(),Math.max(0,i),{flow:"film",genie:"world",music:"music"}[site]);
@@ -613,7 +613,7 @@ async function startHand(site,i){
   const text=handText(site,i);
   hand=await request({do:"hand",id:saved.id,shot:i<0?"":shots[i].id,site});handShown="";
   let copied=true;try{await navigator.clipboard.writeText(text);}catch{copied=false;}
-  handBox(hand.open.shot,site,copied);pollHand();
+  handBox(hand.open.shot,site,copied);
 }
 function handFolder(site,i){
   const box=handShell(i<0?"":shots[i].id,site),field=make("input"),label=make("label","Where does Chrome save your downloads?");
@@ -652,7 +652,6 @@ function handBox(shot,site,copied){
   }));
 }
 async function pollOnce(){hand=await request(null,{waits:1});if(!hand.open)delete $("handfilm").dataset.busy;drawHand();}
-function pollHand(){clearTimeout(handTimer);handTimer=setTimeout(async()=>{if(!hand.open)return;try{await pollOnce();}catch(e){fail(e);}pollHand();},2500);}
 // A file from the PC that is dropped on a shot or on the music.
 for(const on of ["dragover","dragleave","drop"])$("edit").addEventListener(on,e=>{
   if(!e.dataTransfer?.types.includes("Files"))return;e.preventDefault();
@@ -1127,20 +1126,21 @@ $("mark").onclick=()=>{
 addEventListener("beforeunload",e=>{if(dirty||sameDirty()){e.preventDefault();e.returnValue="";}});
 addEventListener("pagehide",()=>{player.pause();bed.pause();});
 // what is left of each plan, small. The first page has all of it
+let ringTag="";
 async function rings(){
   try{
-    const r=await fetch("/front",{headers:{"X-Trio-Key":KEY}});if(!r.ok)return;const d=await r.json(),NS="http://www.w3.org/2000/svg",round=2*Math.PI*9;
+    const headers={"X-Trio-Key":KEY};
+    if(ringTag)headers["If-None-Match"]=ringTag;
+    const r=await fetch("/front?poll=1",{headers});if(!r.ok)return;const d=await r.json(),NS="http://www.w3.org/2000/svg",round=2*Math.PI*9;
     const all=d.left.map(x=>{
       const row=x.rows.filter(y=>!y.name.includes("only")).sort((p,q)=>p.left-q.left)[0],s=make("span"),g=document.createElementNS(NS,"svg");g.setAttribute("viewBox","0 0 22 22");g.setAttribute("aria-hidden","true");
       for(const [color,dash] of [["color-mix(in srgb,var(--dim) 25%,var(--card))",""],[{claude:"#f47230",gpt:"#00b894",gemini:"#257de0"}[x.ai],`${round*(row?row.left:0)/100} ${round}`]]){
         const c=document.createElementNS(NS,"circle");for(const [k,v] of [["cx",11],["cy",11],["r",9],["stroke",color],["stroke-dasharray",dash]])if(v)c.setAttribute(k,v);g.append(c);}
       s.append(g,x.name+" "+(row?row.left+"%":"not read"));return s;});
-    $("rings").replaceChildren(...all);$("rings").hidden=false;
+    $("rings").replaceChildren(...all);$("rings").hidden=false;ringTag=r.headers.get("ETag");
   }catch{}
 }
 async function start(){
-  request(null,{waits:1}).then(d=>{hand=d;drawHand();if(d.open)pollHand();}).catch(fail);
-  rings();setInterval(()=>{if(!document.hidden)rings();},60000);
   const hash=location.hash.slice(1);
   await refresh();
   for(const [k,name] of Object.entries(names)){
@@ -1152,11 +1152,15 @@ async function start(){
   if(id)await openFilm(id);else if(hash==="new")setFilm(empty());
   else if(to==="other"&&inProject("").length)await openProject("");else if(to&&project(to))await openProject(to);else await openShelf();
   if(state.active?.id===saved?.id && saved&&!state.active.loop)tab(state.active.make?"edit":"pitches");
-  async function poll(){
-    try{await refresh();}catch(e){fail(e);}
-    setTimeout(poll,state.active?1500:5000);
-  }
-  setTimeout(poll,1500);
+  try{await pollOnce();}catch(e){fail(e);}
+  let nextRings=0;
+  trioPoll(async wake=>{
+    try{
+      await refresh();
+      if(hand.open)await pollOnce();
+      if(!document.hidden&&(wake||Date.now()>=nextRings)){await rings();nextRings=Date.now()+60000;}
+    }catch(e){fail(e);}
+  },()=>state.active?1500:hand.open?2500:4000,1500);
 }
 let planner;
 {{PROJECT_JS}}
