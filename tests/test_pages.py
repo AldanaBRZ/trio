@@ -313,6 +313,15 @@ for (const [j,label,action] of [[closed,"Run it anyway","review-job"],[opened,"C
 }
 """)
 
+    def test_held_test_shows_both_unfixed_remarks_first(self):
+        p, s, j = self.held_test()
+        reasons = ["Include both trays.", "Count the empty trays."]
+        self.record(s, 1, rules=2, summary={"experiments": [{"script": j["script"]}]},
+                    audits=[{"claude": dict(verdict="pass", way="fix", way_why="Shorten the title."),
+                             "gpt": dict(verdict="pass", way="run", earlier=[dict(fixed=False, why=t) for t in reasons])}])
+        self.assertEqual(p.look(-1)["jobs"][0]["hold"], " ".join(reasons))
+        self.assertFalse(s.ready_jobs())
+
     def test_correction_advice_when_checkers_disagree(self):
         p, s, j = self.held_test()
         p.do(dict(do="review-job", id=j["id"], request=s.preview(j)["request"]))
@@ -911,6 +920,7 @@ if(row.kids.length!==1 || !row.kids[0].endsWith("Replaced"))throw Error("Invalid
 """)
 
     def test_copy_review_before_local_download(self):
+        self.assertIn("Read it before you share it. It can still hold names from the study's texts.", PAGE)
         js("""
 const all=[], stored=[], URL={createObjectURL:b=>stored.push(b),revokeObjectURL(){}},
  Blob=class {constructor(parts){this.text=parts.join("")}}, setTimeout=()=>{},
@@ -931,14 +941,14 @@ const file=stored[0].text;
 if(/\\[item\\]|<script|https?:/i.test(file) || !file.includes("Read by AIs") || !file.includes("Early") ||
  !file.includes("1 of 2") || !file.includes("default-src 'none'")) throw Error(file);
 all.length=0;
-reviewCopy({question:"Does it help?",status:"Answered",answer:"Yes.",limits:["One season."],
- tests:[{method:"Compare two groups.",status:"Finished",kind:"Main run",question:"Which [item]?",answer:"Three grew.",
- count:{done:8,bad:1,unit:"cases"},limits:[],bars:[],charts:[]}]});
+reviewCopy({question:"Does it help?",answer:"Yes.",open:["One season."],
+ tests:[{name:"Main test",date:"2026-01-02",checked_by:"Gemini",question:"Which [item]?",answer:"Three grew.",
+ limits:[],numbers:{count:{done:8,bad:1,unit:"cases"},bars:[],charts:[]}}]});
 const [hide2,ok2]=all.filter(e=>e.tag==="input");
 hide2.value="[item]";hide2.oninput();ok2.checked=true;ok2.onchange();
 all.find(e=>e.textContent==="Save on this PC").onclick();
 const copy=stored[1].text;
-for(const required of ["Yes.","How it was tested","Compare two groups.","8 cases","One season.","default-src 'none'"])
+for(const required of ["Yes.","Main test","2026-01-02","Gemini","8 cases","One season.","default-src 'none'"])
  if(!copy.includes(required)) throw Error(required);
 if(/\\[item\\]|<script|https?:/i.test(copy) || stored.length!==2)throw Error(copy);
 """)

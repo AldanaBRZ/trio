@@ -111,6 +111,18 @@ def read(meta, *, strict=False):
     return {"sorted": {}, "gone": {}, "person": {}, "fixed": {}, "tries": {}, "new": [], "runs": []} | d
 
 
+def changed_counts(meta):
+    """Newest first. A count in a clean-up still under way is not final."""
+    for run in reversed(read(meta)["runs"]):
+        end = run.get("ended")
+        if type(end) not in (int, float) or not 0 < end < 1e11:
+            continue
+        for step in reversed(run["passes"]):
+            for count in reversed(step.get("recounts", [])):
+                if isinstance(count, dict) and count.get("changes") is True and count.get("counted") is not False:
+                    yield end, count
+
+
 def save(T, s, data):
     """The cleaner can be midway through a pass when the person saves a decision."""
     with T.workspace_lock(s.meta / "decisions.lock"):

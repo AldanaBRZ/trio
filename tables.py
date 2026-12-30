@@ -84,15 +84,9 @@ def main_result(T, page, s, row, changed, rounds):
         check = saved.get("checked", "")
         if job and not check:
             words = T.inwords.show(s, T, job, verified)
-            if words and words["by"] and words["check"] and words["check"] != words["by"]:
-                check = f'{words["check"]} checked the explanation'
-            else:
-                ended = s.result_time(next(j for j in s.state["jobs"] if j["id"] == job), verified)
-                for r in rounds:
-                    if r["passed"] and r["answer_test"] == job and r["checked_by"] and 0 < ended < (r["began"] or 0):
-                        check = r["checked_by"] + " checked the round that reported this result"
-                        break
-        row.update(answer=saved["answer"], sentence=saved["sentence"], source=name, open=saved.get("open", ""),
+            ended = s.result_time(next(j for j in s.state["jobs"] if j["id"] == job), verified)
+            check = " ".join(view.result_check(words, rounds, job, ended)).strip()
+        row.update(answer=saved["answer"], sentence=saved["sentence"], source=name, answer_test=job, open=saved.get("open", ""),
                    check=" · ".join(filter(None, (check, saved.get("open") and "Still open: " + saved["open"]))))
     except (ValueError, KeyError, TypeError, OSError, RuntimeError):
         row.update(answer="none", sentence="This result has changed.", check="", invalid=True,
@@ -127,6 +121,9 @@ def knowledge(T, page, s, roles, changed, rounds, row):
         return UNKNOWN
     kept = next((r for r in rounds if r["passed"] and r["rule"] not in ("small", "first")
                  and (r["answer"] or r["findings"])), None)
+    # The study can still show a previous round's answer above newer findings.
+    # Only identify a test for links when both views agree on the source.
+    reported = next((r for r in rounds if (r["passed"] or r["accepted"]) and r["answer"]), None)
     since = (kept or {}).get("began") or 0
     verified = s.verified(changed=changed)
     ended = []
@@ -141,15 +138,14 @@ def knowledge(T, page, s, roles, changed, rounds, row):
             ended.append((s.result_time(j, verified), j))
     ended.sort(key=lambda pair: pair[0])
     at = ended[-1][0] if ended else 0
-    for run in reversed(clean.read(s.meta)["runs"]):
-        if (run.get("ended") or 0) > max(since, at):
-            for step in run["passes"]:
-                for count in step.get("recounts", []):
-                    if count.get("changes"):
-                        return "can't tell", whole(count.get("plain")) or "A check changed the result.", "test"
+    for end, count in clean.changed_counts(s.meta):
+        if end > max(since, at):
+            return "can't tell", whole(count.get("plain")) or "A check changed the result.", "test"
     if kept:
         known = page.known_result(s, roles, verified, [kept])
         if known["answer"]:
+            if kept is reported and kept["rules"] >= 2 and kept["rule"] == "full":
+                row["answer_test"] = kept["answer_test"]
             return (*answer(known["answer"]), "round")
         # A passed finding about a result already taken in outranks a test's own words.
         files = {f for end, job in ended if end < since for f in verified.get(job["id"], {})}
@@ -184,6 +180,8 @@ def knowledge(T, page, s, roles, changed, rounds, row):
         if roles[key]["role"] == "main" and (current["label"] == "Can't tell" or
                 current["label"] == "Finished" and (result or why or current["reading"])):
             row["source"] = key
+            if not reported:
+                row["answer_test"] = key
         if current["reading"] and not words:
             return "none", current["answer"], "test"
         if current["label"] == "Can't tell":
@@ -397,8 +395,7 @@ def study(T, house, about, row, plan, pool, snapshot=None):
     s = snapshot or T.CardStudy(path)
     page = house.for_path(path)
     brief = (s.dir / "BRIEF.md").read_text()
-    question = view.section(brief, "In plain words") or view.section(brief, "In short") or view.question(brief)
-    row.update(question=about.get("ask") or re.split(r"(?<=[.!?])\s+", question, maxsplit=1)[0] or "No question yet.",
+    row.update(question=view.short_question(brief, about.get("ask")) or "No question yet.",
                ended=s.ended(), paused=s.paused(), auto_tests=s.auto_tests())
     if row["paused"]:
         row["pause_label"] = s.pause_label()

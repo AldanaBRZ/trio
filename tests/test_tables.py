@@ -126,6 +126,17 @@ class Tables(unittest.TestCase):
         s.pause()
         self.assertEqual(self.row()["pause_label"], "Paused")
 
+    def test_saved_fix_is_not_a_pause_on_either_page(self):
+        s = self.s
+        self.record(s, 1, passed=False)
+        s.go_on("fix")
+        page = self.house.for_path(str(s.dir))
+        page.limits.refresh = lambda *a: None
+        with mock.patch.object(trio, "readings", return_value={}):
+            for data in (self.row(), page.look(-1)):
+                self.assertFalse(data["paused"])
+                self.assertFalse(data.get("pause_label"))
+
     def test_only_open_decisions_and_manual_starts_wait_for_you(self):
         self.s.pause()
         upnext.step(trio, self.s, "Read the notes.")
@@ -226,6 +237,23 @@ class Tables(unittest.TestCase):
         self.assertIsNone(wait["path"])
         self.assertIn("GPT has 20% of its week left and needs at least 30%", wait["why"])
         self.assertIn("Gemini has 20% of its week left", trio.idle.repair_wait(trio, s, True))
+
+    def test_automatic_retry_waits_for_gpt(self):
+        s = self.s
+        s.pause()
+        path = str(s.dir)
+        fault = dict(id="c1-K1", by="gpt", text="Missing count", place="", when="", round=1, **{"pass": 1})
+        trio.write_json(self.home / "plan.json", {"work": {"on": True, "tidy": True, "order": [path]}})
+        for retry, left, ready in [(True, 5, False), (False, 5, True), (True, 80, True)]:
+            with self.subTest(retry=retry, left=left):
+                pending = {fault["id"]: {"retry": {}} if retry else {}}
+                trio.write_json(s.meta / "clean.json", {"new": [fault], "pending": pending})
+                trio.save_limits({a: dict(tried=time.time(), failed=False, rows=[
+                    dict(name="Week", left=left if a == "gpt" else 80, resets=None)]) for a in trio.AIS})
+                with mock.patch.object(trio, "readings", return_value=self.house.limits.rows()):
+                    preview = trio.idle.preview(trio, s, self.house.limits, self.house.for_path(path).digest)
+                    self.assertEqual(bool(preview.get("ready")), ready)
+                    self.assertEqual(trio.idle.next_(trio, [path], None, {})["path"], path if ready else None)
 
     def test_round_shows_action_finished_steps_and_measured_end(self):
         s, now = self.s, time.time()
@@ -684,21 +712,128 @@ class Tables(unittest.TestCase):
         self.assertNotIn("update", page.research()["results"][1])
 
     def test_only_passed_answers_link_tests_with_different_wording(self):
+        page, old, new = self.two_results(same=False)
+        for passed in (False, True):
+            self.record(self.s, 3, passed=passed, answer="All grew.", answer_test=new["id"])
+            earlier = page.research()["results"][1]
+            self.assertEqual(earlier.get("update", {}).get("test"), new["id"] if passed else None)
+
+    def two_results(self, same=True):
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
         s = self.s
-        old = self.job(s)
+        old = self.job(s, role="pilot" if same else "main")
         self.finish(s, old)
         new = dict(id="r2-more", script="jobs/more.sh", commit="abc", status="waiting")
         s.state["jobs"].append(new)
-        self.record(s, 2, [dict(script=new["script"], asks="Did they grow faster?", role="main")],
-                    answer="Some grew.", answer_test=old["id"])
+        asks = "Does water help?" if same else "Did they grow faster?"
+        self.record(s, 2, [dict(script=new["script"], asks=asks, role="main")],
+                    **({} if same else dict(answer="Yes. They grew.", answer_test=old["id"])))
         self.finish(s, new)
         new["ended"] = 250
-        page = self.house.for_path(str(s.dir))
-        for passed in (False, True):
-            self.record(s, 3, passed=passed, answer="All grew.", answer_test=new["id"])
-            earlier = page.research()["results"][1]
-            self.assertEqual(earlier.get("update", {}).get("test"), new["id"] if passed else None)
+        s.save()
+        return self.house.for_path(str(s.dir)), old, new
+
+    def recount(self, job, ended):
+        count = dict(experiment=job["id"], counted=True, changes=True, plain="The new count leaves a tie.")
+        step = dict(fixed=[], gone=[], added=[], recounts=[count], back="")
+        trio.write_json(self.s.meta / "clean.json", {"runs": [dict(t=180, ended=ended, start=0, passes=[step])]})
+        return count["plain"]
+
+    def test_recounted_main_cannot_overturn_a_pilot(self):
+        page, old, new = self.two_results()
+        (self.s.meta / "words").mkdir()
+        for job, answer in ((old, "yes"), (new, "no")):
+            words = dict(question="Did water help?", answer=answer, why="We counted sprouts.", next="Repeat it.",
+                         bars=[dict(label="trays", count=1, of=2)])
+            trio.write_json(self.s.meta / "words" / (job["id"] + ".json"), dict(words=words, by="gpt", check="gemini"))
+        self.record(self.s, 3, answer="No. It did not.", answer_test=new["id"])
+        self.assertIn("opposite", page.research()["results"][1]["update"]["text"])
+        self.recount(new, 350)
+        current, pilot = page.research()["results"]
+        self.assertTrue(current["update"]["recount"])
+        self.assertNotIn("update", pilot)
+
+    def test_links_follow_only_the_current_answer(self):
+        page, old, new = self.two_results(same=False)
+        for n, (answer, test, link) in enumerate([
+                ("Can't tell yet.", new, False), ("No. They grew slower.", new, True),
+                ("Yes. They grew.", old, False)], 3):
+            with self.subTest(answer=answer):
+                self.record(self.s, n, answer=answer, answer_test=test["id"])
+                self.assertEqual(page.research()["results"][1].get("update", {}).get("test"), new["id"] if link else None)
+
+    def test_same_question_alone_does_not_replace_a_result(self):
+        page, old, new = self.two_results()
+        self.record(self.s, 3, answer="Cannot tell yet.", answer_test=new["id"])
+        self.assertNotIn("update", page.research()["results"][1])
+        self.record(self.s, 4, answer="Yes. They grew.", answer_test=new["id"])
+        self.command("main-result", self.s.name, "No", "They grew slowly.", "--from", "BRIEF.md")
+        self.assertNotIn("update", page.research()["results"][1])
+        self.command("main-result", self.s.name, "Yes", "They grew quickly.", "--from", "results/r2-more/answer.json")
+        self.assertEqual(page.research()["results"][1]["update"]["test"], new["id"])
+
+    def test_no_link_when_study_still_shows_earlier_round_answer(self):
+        page, old, new = self.two_results(same=False)
+        self.record(self.s, 2, [dict(script=new["script"], asks="Does water help?", role="main")],
+                    answer="Yes. They grew.", answer_test=old["id"])
+        self.record(self.s, 3, findings=[dict(text="The rain stopped.", basis="Other observations.")])
+        self.assertEqual(page.current(self.s, page.story, [])["known"]["answer"], "Yes. They grew.")
+        self.assertNotIn("update", page.research()["results"][1])
+
+    def test_current_main_follows_an_older_recount(self):
+        page, old, new = self.two_results()
+        correction = self.recount(old, 200)
+        pilot = page.research()["results"][1]
+        self.assertEqual(pilot["recount"], correction)
+        self.assertEqual(pilot["update"]["test"], new["id"])
+        self.assertNotIn("opposite", pilot["update"]["text"])
+
+    def test_count_before_test_finished_cannot_replace_it(self):
+        page, old, new = self.two_results()
+        self.recount(new, 200)
+        main, pilot = page.research()["results"]
+        self.assertNotIn("recount", main)
+        self.assertNotIn("update", main)
+        self.assertEqual(pilot["update"]["test"], new["id"])
+
+    def test_unfinished_recount_does_not_change_the_copy(self):
+        page, old, new = self.two_results()
+        self.result_file(new, "answer.json", {"answer": "The sprouts grew faster."})
+        self.record(self.s, 3, answer="Yes. Water helped.", answer_test=new["id"])
+        self.recount(new, 0)
+        self.s.end("Finished.")
+        copy = page.study_copy()
+        self.assertEqual(copy["answer"], "Yes. Water helped.")
+        self.assertEqual(copy["tests"][0]["answer"], "The sprouts grew faster.")
+        self.assertNotIn("recount", page.research()["results"][0])
+
+    def test_replaced_test_has_no_link_to_an_absent_card(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        page = self.house.for_path(str(self.s.dir))
+        old = self.job(self.s)
+        new = dict(id="r2-more", script="jobs/more.sh", commit="abc", status="waiting")
+        self.s.state["jobs"].append(new)
+        self.record(self.s, 2, [dict(script=new["script"], asks="Does water help?", role="main")])
+        old.update(status="replaced", replaced_by=new["id"])
+        for status in ("waiting", "declined"):
+            with self.subTest(status=status):
+                new.update(status=status)
+                self.s.save()
+                path = self.s.meta / "jobs" / (new["id"] + ".json")
+                if status == "waiting":
+                    trio.write_json(path, {"status": "finished"})
+                else:
+                    path.unlink()
+                replaced, = page.research()["replaced"]
+                self.assertEqual(replaced["by"], new["id"])
+                self.assertNotIn("update", replaced)
+
+    def test_reading_chart_links_to_the_current_main(self):
+        page, old, new = self.two_results()
+        rel = self.result_file(old, "chart.json", {"series": [{"points": [{"x": 1, "y": 2}]}]}, trio.BY_AIS)
+        trio.write_json(self.s.dir / trio.paper.PAPER, {"charts": [{"file": rel}]})
+        chart, = page.research()["paper"]["page"]["charts"]
+        self.assertEqual(chart.get("update", {}).get("test"), new["id"])
 
     def test_checked_recount_links_to_the_corrected_count(self):
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
@@ -706,19 +841,17 @@ class Tables(unittest.TestCase):
         job = self.job(s)
         self.finish(s, job)
         page = self.house.for_path(str(s.dir))
-        count = dict(experiment=job["id"], counted=True, changes=True, plain="The new count leaves a tie.")
-        step = dict(fixed=[], gone=[], added=[], recounts=[count], back="")
-        trio.write_json(s.meta / "clean.json", {"runs": [dict(t=200, ended=250, start=0, passes=[step])]})
+        correction = self.recount(job, 250)
         (s.dir / "CLAIMS.md").write_text("### First count\n- **Evidence:** results/r1-water/answer.json")
         data = page.research()
         old = data["results"][0]
         self.assertEqual(old["answer"], "The seeds grew faster.")
-        self.assertEqual(old["recount"], count["plain"])
+        self.assertEqual(old["recount"], correction)
         self.assertEqual(data["claims"][0]["update"], old["update"])
         self.assertTrue(old["update"]["recount"])
         s.end("Keep it.")
         copy = page.study_copy()
-        self.assertIn(count["plain"], copy["answer"])
+        self.assertIn(correction, copy["answer"])
         self.assertNotIn(old["answer"], json.dumps(copy))
 
     def test_paper_only_shows_real_gaps_sources_and_unverified_numbers(self):
@@ -1000,19 +1133,116 @@ class Tables(unittest.TestCase):
         self.assertEqual([(x["name"], x["resets"]) for x in row["rows"]], [("Week", text), ("5 hours", None)])
         self.assertTrue(row["rows"][1]["low"])
 
-    def test_ended_study_copy_keeps_methods_and_numbers_private_details_out(self):
+    def ended_copy(self, limits=(), answer="Yes. No other factor changed it."):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        s = self.s
+        job = self.job(s)
+        self.finish(s, job)
+        self.result_file(job, "answer.json", {"answer": "Yes, water helped another group."})
+        self.record(s, 2, answer=answer, answer_test=job["id"])
+        trio.write_json(s.dir / trio.paper.PAPER, {"limits": list(limits)})
+        s.end("Keep it.")
+        return self.house.for_path(str(s.dir)).study_copy()
+
+    def test_study_copy_hides_short_keys_and_assignments(self):
+        private = ("my_api_key=abc123456 openai_token=tok_987654 db_password=guess123",
+                   "client_secret=xyz98765 hf_token=hf_short12345 sk-1234567890abcdef ghp_1234567890abcdef")
+        text = json.dumps(self.ended_copy(private))
+        for field in " ".join(private).split():
+            with self.subTest(field=field):
+                self.assertNotIn(field.split("=")[-1], text)
+
+    def test_study_copy_keeps_the_rest_of_a_line_with_a_key(self):
+        copy = self.ended_copy(["One tray. apiKey = hiddenvalue", "Two trays. my_token = othersecret"])
+        self.assertIn("One tray.", json.dumps(copy))
+        self.assertIn("Two trays.", json.dumps(copy))
+        self.assertNotIn("hiddenvalue", json.dumps(copy))
+        self.assertNotIn("othersecret", json.dumps(copy))
+
+    def test_study_copy_hides_addresses_and_whole_paths(self):
+        addresses = "2001:db8::1 fe80::1 localhost:8765 labhost:8080 abc_lab sample@invalid.test"
+        with mock.patch.object(Path, "home", return_value=self.root / "abc"):
+            text = json.dumps(self.ended_copy([addresses, r"C:\Users\First Last", "Keep 3/7."]))
+        for field in addresses.split() + ["First", "Last", "notes"]:
+            with self.subTest(field=field):
+                self.assertNotIn(field, text)
+        self.assertIn("Keep 3/7.", text)
+
+    def test_study_copy_excludes_quoted_messages_and_decisions(self):
+        quote, decision = "The blue tray needs water.", "My private choice was tray seven."
+        self.s.tell("A separate sentence. " + quote)
+        trio.write_json(self.s.meta / "clean.json", {"person": {"r1-K1": dict(ask="Which?", by="person", answer=decision)}})
+        text = json.dumps(self.ended_copy(["One tray. " + quote, decision]))
+        for secret in ("blue tray", "private choice"):
+            with self.subTest(secret=secret):
+                self.assertNotIn(secret, text)
+        self.assertIn("One tray.", text)
+
+    def test_study_copy_preserves_answers_after_short_chat(self):
+        for message in ("no", "yes", "water helped another group", "No other factor changed"):
+            self.s.tell(message)
+        copy = self.ended_copy()
+        self.assertEqual(copy["answer"], "Yes. No other factor changed it.")
+        self.assertEqual(copy["tests"][0]["answer"], "Yes, water helped another group.")
+
+    def test_study_copy_uses_the_only_recorded_takeaway(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        self.s.end("Private reason.", learned="Water made no difference.", note="Private note.")
+        copy = self.house.for_path(str(self.s.dir)).study_copy()
+        self.assertEqual(copy["answer"], "Water made no difference.")
+        self.assertNotIn("Private", json.dumps(copy))
+
+    def test_study_copy_does_not_quote_fallback_notes(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        s = self.s
+        job = self.job(s)
+        self.record(s, 1, [dict(script=job["script"], role="main", why="Private explanation.")])
+        self.finish(s, job)
+        self.result_file(job, "answer.json", {})
+        rel = f"results/{job['id']}/summary.md"
+        (s.dir / rel).write_text("Verdict: Private summary.")
+        page = self.house.for_path(str(s.dir))
+        job["files"][rel] = page.digest(s.dir / rel)
+        s.save()
+        s.end("Finished.")
+        self.assertNotIn("Private", json.dumps(page.study_copy()))
+
+    def test_study_copy_keeps_completed_reading_counts_without_replies(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        s = self.s
+        job = self.job(s)
+        self.finish(s, job)
+        self.result_file(job, "answer.json", {"answer": "The replies still need reading."})
+        job["reading"] = "done"
+        reading = trio.readers.compare({"question": "Did water help?", "answers": ["yes", "no"]},
+                                       {"gpt": {"private-id": "yes"}, "gemini": {"private-id": "yes"}},
+                                       [], 0, trio.NAMES, {}, 2)
+        self.result_file(job, "reading.json", reading, trio.BY_AIS)
+        s.end("Keep it.")
+        copy = self.house.for_path(str(s.dir)).study_copy()
+        self.assertNotIn("private-id", json.dumps(copy))
+        self.assertNotIn("still need reading", json.dumps(copy))
+        self.assertIn('1 "yes"', copy["tests"][0]["answer"])
+        self.assertEqual(copy["answer"], copy["tests"][0]["answer"])
+
+    def test_ended_study_copy_only_named_fields(self):
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
         s = self.s
         page = self.house.for_path(str(s.dir))
-        (s.dir / "BRIEF.md").write_text("## Question\nDoes water help?")
+        (s.dir / "BRIEF.md").write_text("## Question\nDoes water help? Private background.")
+        self.command("ask", s.name, "Does water help?")
         j = self.job(s)
         self.record(s, 1, [dict(script=j["script"], asks="Did they grow?", role="main",
                                 what="Compare growth in two trays.", why="Do not copy this note.")])
         self.finish(s, j)
         self.result_file(j, "answer.json", {"answer": "Three grew."})
         self.result_file(j, "progress.json", dict(unit="cases", failed=1, parts=[dict(done=8, total=8)]))
-        self.result_file(j, "chart.json", dict(title="Counts", x_label="token=hidden", y_label="api_token is hidden", note="Remember the message",
+        self.result_file(j, "chart.json", dict(title="Private title", x_label="token=hidden", y_label="api_token is hidden", note="Private note",
                          series=[dict(name="folder/private", points=[dict(x="unlisted", y=3, n=8)])]))
+        (s.meta / "words").mkdir()
+        words = dict(question="Did water help?", answer="yes", why="Three grew.", next="Private next step.",
+                     bars=[dict(label="trays", count=3, of=8)])
+        trio.write_json(s.meta / "words/r1-water.json", dict(words=words, by="gpt", check="gemini"))
         self.record(s, 2, answer="Yes. Three grew.", answer_test=j["id"])
         self.command("main-result", s.name, "Yes", "Three grew.", "--from", j["id"], "--open", "Only one season.")
         s.tell("Remember the message")
@@ -1024,13 +1254,17 @@ class Tables(unittest.TestCase):
         with mock.patch.object(subprocess, "Popen", side_effect=AssertionError), mock.patch.object(trio, "write_json", side_effect=AssertionError):
             out = page.study_copy()
         self.assertEqual((out["answer"], out["question"]), ("Yes. Three grew.", "Does water help?"))
-        self.assertEqual(out["limits"][:2], ["Only one season.", "One crop only."])
+        self.assertEqual(set(out), {"question", "answer", "open", "tests"})
+        self.assertEqual(out["open"][:2], ["Only one season.", "One crop only."])
         test, = out["tests"]
-        self.assertEqual(test["method"], "Compare growth in two trays.")
-        self.assertEqual(test["count"], dict(done=8, bad=1, unit="cases"))
-        self.assertEqual(test["charts"][0]["series"][0]["points"][0]["y"], 3)
+        self.assertEqual(set(test), {"name", "question", "answer", "numbers", "limits", "date", "checked_by"})
+        self.assertEqual((test["name"], test["question"], test["checked_by"]), ("Did they grow?", "Did water help?", "Gemini"))
+        self.assertEqual(test["date"], time.strftime("%Y-%m-%d", time.localtime(j["ended"])))
+        self.assertEqual(test["numbers"]["count"], dict(done=8, bad=1, unit="cases"))
+        self.assertEqual(test["numbers"]["bars"][0]["count"], 3)
+        self.assertEqual(test["numbers"]["charts"][0]["series"][0]["points"][0]["y"], 3)
         for secret in (s.name, "GPT", j["id"], "hidden", "unlisted", "folder/", "Remember", "private write-up",
-                       "Do not copy", ".json", "jobs/", "review", "token="):
+                       "Private", "Compare growth", "Do not copy", ".json", "jobs/", "review", "token="):
             self.assertNotIn(secret, json.dumps(out))
         (s.dir / "results" / j["id"] / "answer.json").write_text("{}")
         with self.assertRaises(ValueError):

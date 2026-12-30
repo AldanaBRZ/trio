@@ -111,14 +111,16 @@ the parts it finished and those still missing. A partial run cannot prove a clai
 still need reading. **Not finished** means the run ended early. **Stopped by an error** means the
 test or the reading reported an error. When a reading finishes, its count replaces the request for readers.
 
-When a later main test answers the same question, the paper, map and earlier test can link
-to it. The original words stay in place. A corrected count appears above the original result.
+The paper, map, logbook and earlier tests can link to the later main test behind the study’s
+current answer. When a completed clean-up changes a count, the checked count appears above
+the original result.
 
-On an ended study, **Save study result on this PC** previews the answer, methods, numbers
-and limits. **Save a clean copy of this result** previews one checked test. Trio leaves out the
-study files and messages and removes common private details. Check the text and chart labels
-for names or other clues. Enter extra words to remove before you confirm. The copy is a
-single HTML file on your PC. You can open it offline. Trio sends nothing.
+On an ended study, **Save study result on this PC** previews the short question, the answer
+and what is still open. For each finished test it includes the name, question, answer, numbers,
+limits, date and who checked it, where recorded. **Save a clean copy of this result** previews
+one checked test. Trio leaves out study files, notes and messages. Read the text and chart
+labels before you share the copy. They can still hold names. Enter extra words to remove before
+you confirm. The copy is a single HTML file on your PC. You can open it offline. Trio sends nothing.
 
 ### Memory on Windows with WSL
 

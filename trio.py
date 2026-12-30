@@ -7485,6 +7485,7 @@ class Page:
         board = clean.board(ME, s, s.busy())
         sheet = self.part("paper", lambda: self.paper(s), None)
         book = self.part("logbook", lambda: self.logbook(s, kinds), [])
+        s.summary = tables.summary(ME, self, s, kinds, s.changed_results(self.digest), rounds)
         paper.later_results(s, results, kinds, rounds, verified, replaced, (sheet or {}).get("page"), found, book)
 
         def model_counts(cheaper):

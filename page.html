@@ -1221,23 +1221,30 @@ function copyArticle(data, hide) {
   const words = hide.split(",").map(x => x.trim()).filter(Boolean).sort((a,b) => b.length-a.length);
   const remove = words.length && new RegExp(words.map(x => x.replace(/[.*+?^\x24{}()|[\]\\]/g, "\\$&")).join("|"), "gi");
   const d = remove ? JSON.parse(JSON.stringify(data, (_, v) => typeof v === "string" ? v.replace(remove, "[removed]") : v)) : data;
-  const box = el("article", null, "", el("h2", d.question || (d.tests ? "Study result" : "Test result")), el("b", d.status),
-    el("p", d.answer || "No short answer was recorded."));
-  if (d.tests) box.append(el("h3", "How it was tested"));
-  if (d.tests && !d.tests.length) box.append(el("p", "No finished test with verified numbers is available."));
+  const box = el("article", null, "", el("h2", d.question || (d.tests ? "Study result" : "Test result")));
+  if (!d.tests) box.append(el("b", d.status));
+  box.append(el("p", d.answer || "No short answer was recorded."));
+  if (d.tests?.length) box.append(el("h3", "Finished tests"));
   for (const t of d.tests || [d]) {
     if (d.tests) {
-      box.append(el("h4", t.kind + " · " + t.question), el("p", t.method || "No short description was recorded."),
-        el("b", t.status), el("p", t.answer || "No short answer was recorded."));
+      box.append(el("h4", t.name));
+      if (t.question && t.question !== t.name) box.append(el("p", t.question));
+      box.append(el("small", [t.date, t.checked_by && "Checked by " + t.checked_by].filter(Boolean).join(" · ")),
+        el("p", t.answer || "No short answer was recorded."));
       for (const line of t.limits) box.append(el("p", line));
     }
     if (t.read) box.append(el("p", "Read by AIs. Trio records no human check of the replies."));
-    if (t.count?.done) box.append(el("p", t.count.done + " " + t.count.unit + " · Unusable " + t.count.bad));
-    for (const b of t.bars) box.append(el("p", b.label + " · " + b.count + " of " + b.of));
-    for (const c of t.charts) box.append(chart(c));
+    const {count, bars = [], charts = []} = t.numbers || t;
+    if (count?.done) box.append(el("p", count.done + " " + count.unit + " · Unusable " + count.bad));
+    for (const b of bars) box.append(el("p", b.label + " · " + b.count + " of " + b.of));
+    for (const c of charts) box.append(chart({title:"Measurements", ...c}));
   }
-  box.append(el("h3", "Limits"), ...d.limits.map(t => el("p", t)));
-  if (!d.limits.length) box.append(el("p", "No further limits are listed. The result covers only what was tested."));
+  if (d.tests) {
+    if (d.open.length) box.append(el("h3", "Still open"), ...d.open.map(t => el("p", t)));
+  } else {
+    box.append(el("h3", "Limits"), ...d.limits.map(t => el("p", t)));
+    if (!d.limits.length) box.append(el("p", "No further limits are listed. The result covers only what was tested."));
+  }
   return box;
 }
 function reviewCopy(data) {
@@ -1246,7 +1253,8 @@ function reviewCopy(data) {
   checked.type = "checkbox"; hide.maxLength = 500; hide.autocomplete = "off";
   try { hide.value = localStorage.getItem("trio-greeting") || ""; } catch {}
   d.id = "copyresult"; d.append(el("h2", "Check the copy before saving"),
-    el("p", "Only the result below goes into the file. Nothing is sent. Trio removes common private details but can miss names and other clues."),
+    el("p", "Only the result below goes into the file on this PC. Nothing is sent."),
+    el("p", "Read it before you share it. It can still hold names from the study's texts."),
     el("label", "Words to remove, separated by commas ", "", hide), preview,
     el("label", null, "row", checked, "I checked the words and numbers for names, folders, addresses, keys and private messages."),
     el("div", null, "row", cancel, save));

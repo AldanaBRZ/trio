@@ -201,15 +201,18 @@ def next_(T, order, last, done, skip=(), only=False, beside=0):
             do, data = "clean", T.clean.read(s.meta)
             if not ready_again(T, s, data, done.get(path)):
                 continue
-            if T.later.enabled(s) or T.later.waiting(s, data):
+            pending = T.later.waiting(s, data)
+            if T.later.enabled(s) or pending:
                 if T.locked(T.home() / "repairs.lock"):
                     some, low = True, "Another repair is still running."
                     continue
                 some = True
-                if T.later.enabled(s) and T.later.todo(s, data, small) and T.later.gpt(T, s, beside) or (
-                        T.later.waiting(s, data) and T.later.checker(T, s, beside, True, quiet=True)):
+                retry = pending and "retry" in data["pending"][pending[0]["id"]]
+                prepare = T.later.enabled(s) and T.later.todo(s, data, small)
+                gpt = (prepare or retry) and T.later.gpt(T, s, beside)
+                if (prepare and gpt) or (pending and (not retry or gpt) and T.later.checker(T, s, beside, True, quiet=True)):
                     return {"path": path, "do": do, "asks": asks, "why": "", "later": True, "small": small}
-                low = low or repair_wait(T, s, T.later.waiting(s, data))
+                low = low or repair_wait(T, s, pending)
                 continue
         some = True
         ais, why = pair(T, s)

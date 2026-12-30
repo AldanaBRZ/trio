@@ -80,9 +80,9 @@ class Records(unittest.TestCase):
 
     def test_copy_only_checked_result_fields(self):
         T.write_json(self.root / "private.json", ["privateword"])
-        self.s.tell("please skip this")
+        self.s.tell("please skip this private line")
         chart = view.chart({"title": "privateword", "note": "sample@invalid.test", "x_label": "token=abc",
-                            "series": [{"name": "folder/hidden", "points": [{"x": "please skip this", "y": 2}]}]})
+                            "series": [{"name": "folder/hidden", "points": [{"x": "please skip this private line", "y": 2}]}]})
         chart["file"] = "hidden"
         r = dict(id="hidden", name="How many?", answer="Two.", label="Finished", status="finished",
                  count={"unit": "replies", "done": 3, "bad": 1}, charts=[chart], ok=True,

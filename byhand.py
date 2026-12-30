@@ -57,31 +57,40 @@ def clean(text, home="", private=()):
     if private:
         named = re.compile("|".join(rf"(?<!\w){re.escape(w)}(?!\w)" for w in private), re.I)
         text = "\n".join("[a private line was left out]" if named.search(x) else x for x in text.split("\n"))
-    text = re.sub(r"(?i)/mnt/[a-z]/Users/[^/\s\"'\\]+|[a-z]:[\\/]+Users[\\/]+[^\\/\s\"']+", "~", text)
+    text = re.sub(r"""(?i)(?:/mnt/[a-z]/|[a-z]:[\\/]+)Users[\\/]+[^\\/"'\r\n,;]+""", "~", text)
     text = re.sub(r"/home/[^/\s\"'`:;,)]+", "~", text.replace(str(home or Path.home()), "~"))
     text = re.sub(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "[address]", text)
-    text = re.sub(r"\b(?:AIza[\w-]{20,}|sk-[\w-]{20,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|hf_\w{20,}|xox[a-z]-[\w-]{10,}|AKIA[A-Z0-9]{12,})", "[key]", text)
+    text = re.sub(r"\b(?:AIza|sk-|gh[pousr]_|github_pat_|hf_|xox[a-z]-|AKIA)[\w-]{8,}", "[key]", text)
     text = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", "[key]", text, flags=re.S)
     # the account's name, also at the start of a longer one, and a repository that belongs to it
     return re.sub(rf"(?i)\b{re.escape(user)}[\w-]*(/[\w.-]+)?", lambda m: "person/[project]" if m[1] else "the person", text) if len(user) > 3 else text
 
 
 def copy_filter(T, s):
-    """Keep local names and messages out of every field, including chart labels."""
+    """Last pass over short result fields. Personal text is only used to remove quotes."""
     private = words(T) + [s.name, s.dir.name, Path.home().name]
-    notes = [" ".join(line.lower().split()) for m in s.messages() for line in m["text"].splitlines() if line.strip()]
+    messages = [m.get("text") for m in s.messages()]
+    messages.extend(x.get("answer") for x in T.clean.read(s.meta)["person"].values())
+    messages.extend([T.read_json(s.meta / "next.json", {}).get("text"), s.step_note().get("text")])
+    messages.extend(s.declined(j["id"]) for j in s.state["jobs"])
+    for text in messages:
+        if isinstance(text, str):
+            for line in text.splitlines():
+                for part in [line, *re.split(r"(?<=[.!?])\s+", line)]:
+                    if len(part.split()) >= 5:
+                        private.append(" ".join(part.split()).rstrip(".!?"))
+    phrases = sorted(set(filter(None, private)), key=len, reverse=True)
+    named = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, phrases)) + r")(?!\w)", re.I)
+    suspect = re.compile(r"(?i)[/\\@~_=]|:\S|[\w-]{24,}|\b(?:\d+\.){3}\d+\b|\w\.[a-z]{2,}\b")
 
     def safe(text):
-        line = " ".join(text.split())
-        lower = line.lower()
-        if (any(note in lower for note in notes)
-                or re.search(r"""(?i)\b(?:user|name|author|owner|authorization|cookie)["']?\s*[:=]""", line)):
-            return "[private line removed]"
-        line = clean(line, private=private)
+        line = named.sub("[removed]", " ".join(text.split()))
+        line = re.sub(r"""(?ix)\b(?:[\w-]+_|api|access|auth|refresh)?
+                       (?:(?:user|name|author|owner|authorization|cookie)["']?\s*[:=]|
+                       (?:key|token|password|secret|bearer|username)["']?\s*(?:[:=]|\bis\b|\s))
+                       \s*(?:bearer\s+)?\S+""", "[removed]", line)
+        line = clean(line)
         line = re.sub(r"(?i)\b(?:claude|gpt|gemini|chatgpt)(?:[-.][\w.-]+)?\b", "AI", line)
-        line = re.sub(r"""(?ix)\b(?:(?:api|access|auth|refresh)[\s_-]?)?(?:key|token|password|secret|bearer|username)
-                       ["']?\s*(?:[:=]|\bis\b|\s)\s*\S+""", "[removed]", line)
-        suspect = re.compile(r"(?i)[/\\@~]|https?:|[\w-]{24,}|\b(?:\d+\.){3}\d+\b|\w\.[a-z]{2,}\b")
         return " ".join("[removed]" if suspect.search(t) and not re.fullmatch(r"\d+/\d+[.,]?", t) else t
                         for t in line.split())
 
@@ -97,56 +106,84 @@ def result_copy(T, s, research, key):
     return copy_test(r, copy_filter(T, s), research.get("question", ""), list(limits))
 
 
-def copy_test(r, safe, fallback, limits):
+def copy_numbers(r, safe, *, single=False):
     w, n = r["words"] or {}, r["count"]
+    charts = []
+    for c in r["charts"]:  # view.chart already checked the numbers and the point fields
+        series = [{"name": safe(row["name"]), "points": [
+            {k: safe(p[k]) if isinstance(p[k], str) else p[k] for k in ("x", "y", "low", "high", "n") if k in p}
+            for p in row["points"]]}
+                  for row in c["series"]]
+        labels = ("title", "x", "y", "note") if single else ("x", "y")
+        charts.append({k: safe(c[k]) for k in labels} | {"series": series, "more": c["more"]})
+    return {"charts": charts, "count": n and {"unit": safe(n["unit"]), "done": n["done"], "bad": n["bad"]},
+            "bars": [{"label": safe(b["label"]), "count": b["count"], "of": b["of"]} for b in w.get("bars", [])]}
+
+
+def copy_test(r, safe, fallback, limits):
+    w = r["words"] or {}
     question = w.get("question") or (r["name"] if r["name"] != "This test" else fallback)
     if r["first"] or r["small"]:
         limits.insert(0, "This was an early check. It needs a fuller test.")
     if r["explanation"]:
         limits.insert(0, r["explanation"])
-    charts = []
-    for c in r["charts"]:  # view.chart already checked the numbers and the point fields
-        series = [{"name": safe(row["name"]), "points": [
-            p | {"x": safe(p["x"])} if isinstance(p["x"], str) else p for p in row["points"]]}
-                  for row in c["series"]]
-        charts.append({k: safe(c[k]) for k in ("title", "x", "y", "note")} | {"series": series, "more": c["more"]})
     answer = r["answer"] or w.get("why", "")
     if r["reading"].startswith("Read by AIs"):
         answer = answer.replace(r["reading"], r["reading"].partition("No person has checked it.")[2]).strip()
     return {"question": safe(question), "answer": safe(answer),
             "status": r["label"], "read": r["reading"].startswith("Read by AIs"),
-            "limits": [safe(t) for t in limits], "charts": charts,
-            "count": n and {"unit": safe(n["unit"]), "done": n["done"], "bad": n["bad"]},
-            "bars": [{"label": safe(b["label"]), "count": b["count"], "of": b["of"]} for b in w.get("bars", [])]}
+            "limits": [safe(t) for t in limits], **copy_numbers(r, safe, single=True)}
 
 
 def study_copy(T, s, research, known):
-    """Only the result, the handed-in methods, verified measurements and limits. No study records."""
+    """Build the offline article from named fields. Page fallbacks can include notes and file contents."""
     safe = copy_filter(T, s)
     paper = (research.get("paper") or {}).get("page") or {}
-    jobs = {j["id"]: j for j in s.state["jobs"]}
-    tests = []
-    for r in research["results"]:
-        key = r["id"]
-        if not r["ok"] or r["label"] not in ("Finished", "Can't tell") or not jobs[key].get("files"):
-            continue
-        method = view.few(s.handed_in(jobs[key]).get("what"), 35) if jobs[key].get("script") else ""
-        test = copy_test(r, safe, r["kind"] or "Test", [])
-        test.update(method=safe(method), kind=safe(r["kind"] or "Test"))
-        if r.get("recount"):
-            test.update(answer=safe(r["recount"]), status="Counted again", charts=[], bars=[], count=None)
-        elif r.get("update"):
-            test["limits"].append(r["update"]["text"])
-        tests.append(test)
-    limits = [safe(t) for t in paper.get("limits", [])]
-    if s.summary.get("open"):
-        limits.insert(0, safe(s.summary["open"]))
+    ask = next((x.get("ask") for x in T.studies() if x["path"] == str(s.dir)), "")
+    question = view.few(view.short_question((s.dir / "BRIEF.md").read_text(), ask), 50) or paper.get("question", "")
+    left = [s.summary.get("open"), *paper.get("limits", []), *(g["text"] for g in paper.get("gaps", []))]
     answer = " ".join(filter(None, (known["answer"], known.get("more"))))
     if s.summary["basis"] == "test" and s.summary["answer"] == "can't tell":
         answer = "Can't tell. " + s.summary["sentence"]
-    return {"question": safe(research["question"] or paper.get("question", "")),
-            "answer": safe(answer), "status": T.read_ending(s.meta / "ended.json")["status"],
-            "tests": tests, "limits": limits}
+    jobs = {j["id"]: j for j in s.state["jobs"]}
+    verified = s.verified()
+    tests = []
+    for r in research["results"]:
+        key = r["id"]
+        if not verified.get(key) or r["label"] not in ("Finished", "Can't tell"):
+            continue
+        job, w = jobs[key], r["words"] or {}
+        ended = s.result_time(job, verified)
+        name = view.asks(s.handed_in(job)) if job.get("script") else ""
+        path = f"results/{key}/answer.json"
+        saved = T.read_json(s.dir / path) if path in verified[key] else None
+        said = view.answer(saved)
+        if view.reading_wait(said):
+            said = ""
+        said = view.result_answer(r["label"], said) or w.get("why", "")
+        limits = []
+        if r["first"] or r["small"]:
+            limits.append("This was an early check. It needs a fuller test.")
+        if r["label"] == "Can't tell":
+            limits.append("This test did not settle the question.")
+        if r["reading"].startswith("Read by AIs"):
+            totals = r["reading"].partition("No person has checked it.")[2].strip()
+            said = " ".join(filter(None, (said, totals)))
+            limits.append("AIs read the replies. Trio records no human check of them.")
+        checked, _ = view.result_check(w, s.card_rounds, key, ended)
+        if r.get("recount"):
+            said, checked = r["recount"], ""
+            limits.append("A new count changed this result.")
+        if s.summary["basis"] == "test" and known.get("source") == key:
+            answer = said if r.get("recount") else T.tables.whole(w.get("why")) or said
+            if r["label"] == "Can't tell" and not answer.startswith("Can't tell"):
+                answer = ("Can't tell. " + answer).strip()
+        tests.append({"name": safe(name or r["kind"] or "Test"), "question": safe(w.get("question") or name),
+                      "answer": safe(said), "numbers": {} if r.get("recount") else copy_numbers(r, safe),
+                      "limits": limits, "date": time.strftime("%Y-%m-%d", time.localtime(ended)) if ended else "",
+                      "checked_by": checked})
+    return {"question": safe(question), "answer": safe(answer or T.read_ending(s.meta / "ended.json")["learned"]),
+            "open": [safe(t) for t in left if t], "tests": tests}
 
 
 def pack(folder, task, private=()):

@@ -708,12 +708,15 @@ def correction(record):
         left = [x for x in earlier if isinstance(x, dict) and x.get("fixed") is False] if isinstance(earlier, list) else []
         if v["way"] != "fix" and not left:
             continue
+        reasons = [round_line(t) for x in left if (t := few(x.get("why"), 40))]
+        if reasons:
+            unfixed.extend(reasons)
+            continue
         why = few(v.get("way_why"), 40) if v["way"] == "fix" else ""
         plain = weak({by: v})
-        reason = next((t for x in left if (t := few(x.get("why"), 40))), "")
-        note = (reason or why or (plain and plain[0]["text"])
+        note = (why or (plain and plain[0]["text"])
                 or "A checker asked for a correction but gave no short explanation.")
-        (unfixed if reason else notes).extend(re.split(r"(?<=[.!?])\s+", round_line(note)))
+        notes.extend(re.split(r"(?<=[.!?])\s+", round_line(note)))
     return " ".join(list(dict.fromkeys(unfixed + notes))[:2])
 
 
@@ -1005,6 +1008,16 @@ def result_line(result):
     return " ".join(x for x in (result["answer"], result["explanation"]) if x) or result["label"] + "."
 
 
+def result_check(words, rounds, key, ended):
+    """Who checked the explanation or the round reporting this exact result."""
+    if words and words["by"] and words["check"] and words["check"] != words["by"]:
+        return words["check"], "checked the explanation"
+    for r in rounds:
+        if r["passed"] and r["answer_test"] == key and r["checked_by"] and 0 < ended < (r["began"] or 0):
+            return r["checked_by"], "checked the round that reported this result"
+    return "", ""
+
+
 def result_answer(label, text):
     text = plain_answer(unmark(text))
     if label != "Can't tell" and text.startswith("Can't tell"):
@@ -1182,6 +1195,11 @@ def section(brief, name):
 def question(brief):
     text = section(brief, "Question")
     return "" if text.startswith("(what we want") else text
+
+
+def short_question(brief, ask=""):
+    text = section(brief, "In plain words") or section(brief, "In short") or question(brief)
+    return ask or re.split(r"(?<=[.!?])\s+", text, maxsplit=1)[0]
 
 
 def ready(brief):
