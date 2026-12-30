@@ -201,7 +201,8 @@ body.loading>:not(#loading):not(#alert){display:none!important}.lost #hneeds{dis
 <p id="fixedline" class="dim" hidden></p></details>
 <div id="exceptions"></div>
 <details id="hpast" class="card" hidden><summary></summary><div class="pasts"></div></details>
-<section class="card" id="others2"><h2>Studies</h2><div id="studies" class="studyRows"></div></section>
+<section class="card" id="others2"><h2 tabindex="-1">Studies</h2><div id="studies" class="studyRows"></div></section>
+<section class="card" id="queueSection" aria-labelledby="queueTitle"><h2 id="queueTitle" tabindex="-1">The queue</h2><div id="queue"></div></section>
 <div id="tiles"><div id="tscout"><div class="thead"><div><h3>Scout</h3><label><input id="tileWeekly" type="checkbox"> Weekly AI search</label><small>Saves immediately. Uses AI plans. No study or graphics card test starts.</small><p id="tscoutsays"></p></div><span class="row"><button id="looknow" class="go">Ask AIs for ideas</button><button id="tscoutopen" class="go" data-part="scout" aria-controls="scout">Open</button></span></div><section id="scout" hidden aria-label="Scout"><p>Once a week the cheaper models look for new topics. You get a list of ideas. It never starts a study.</p><div class="row"><label class="row"><input type="checkbox" id="scouton">Look every</label><select id="scoutday" aria-label="Day of the week"></select><button id="scoutstop" class="stop" hidden>Cancel</button></div><p><span id="scoutmark" class="pill mid" role="status"></span> <span id="scoutsays"></span></p><ol id="scoutsteps" aria-label="Steps of the scout"></ol><div id="scoutais"></div><div id="scoutask"></div><div id="ideas"></div></section></div><div id="tlibrary"><div class="thead"><div><h3>Library</h3><p id="tlibrarysays"></p></div><span class="row"><button id="tlibraryopen" class="go" data-part="library" aria-controls="library">Open</button></span></div><section id="library" hidden aria-label="Library"><p>What each study leaves for the others. They get it as information, not as evidence: a finding needs a new check in the study that uses it.</p><div id="shelf"></div></section></div></div>
 </div>
 <section id="answer" class="card st" aria-label="The answer so far"><div id="knows"><div id="standing" hidden></div><p id="ask"></p><h2 id="ans"></h2><p id="ansmore" hidden></p><p id="answhy" class="dim"></p>
@@ -1827,9 +1828,22 @@ function requestLine(n) {
   return el("li", null, "", el("span", null, "", el("b", n.name), " · " + n.text, files(n)),
     ...(n.decision ? [lowInfo(n)] : []), n.retry ? retry(n, n.id) : n.ask ? asks(n, {study: n.id}) : b);
 }
+function queueLimits(d) {
+  const now = Date.now() / 1000;
+  return Object.keys(NAMES).map(ai => {
+    const cur = d.limits[ai]?.now;
+    const rows = cur && !cur.failed ? (cur.rows || []).filter(r => r.left != null).map(r => {
+      const reset = r.resets || r.renewal;
+      return {name: r.name === "5-hour" ? "5 hours" : r.name, left: Math.round(r.left), low: r.left <= 1,
+              resets: typeof reset === "number" && reset <= now ? null : reset};
+    }) : [];
+    return {ai, rows, keep: d.plan.keep[ai], exceptions: d.plan.exceptions.filter(e => e.ai === ai)};
+  });
+}
 function homeTime(d) {
   if (!same.home || waits && !still()) return homeView(d);
   sinceCard(d); liveHome(d); limitsPill(d); quickCard(d); nightCard(d);
+  trioTables.queue($("queue"), d.tables, queueLimits(d));
   if (changed("ends", d.studies.filter(x => x.story).map(endSays))) nowCard(d);
   if (d.scout.busy) scoutCard(d.scout);
   fixedLine(d);
@@ -1838,6 +1852,7 @@ function homeView(d) {
   homeWork = d.work; sinceCard(d);
   const endsChanged = changed("ends", d.studies.filter(x => x.story).map(endSays));
   trioTables.studies($("studies"), d.tables, r => go(r.id), act);
+  trioTables.queue($("queue"), d.tables, queueLimits(d));
   trioTables.questions($("decisions"), d.needs.filter(n => n.fault), act);
   queueMicrotask(() => liveHome(d)); for (const s of d.studies) if (s.ended) hasEnded(s.id, s.name, s.ended, !document.hidden); d.studies.forEach(s => { s.live = s.live || []; });
   limitsPill(d); quickCard(d); nightCard(d); if (!changed("home", {...d, limits: null, tables: null, studies: d.studies.map(s => ({...s, live: s.live.map(p => [p.id, p.attempt]), story: s.story && {...s.story, since: 0, ais: Object.entries(s.story.ais).map(([a, x]) => [a, !!x.since, x.does])}}))}) && !endsChanged && !(waits && !still())) { if (d.scout.busy) scoutCard(d.scout); return; } if ($("needs").nextElementSibling !== $("home")) $("home").before($("needs")); $("update").hidden = !d.update;
@@ -2059,17 +2074,25 @@ function hundred(v, fixed = -1) {
 }
 function choose() {
   const [fallback, ...ids] = "{{STUDIES}}".split(" ");
-  if (study !== "all" && !ids.includes(study)) { study = fallback; history.replaceState(null, "", "#" + study); }
+  const jumped = study === "queue" || study === "studies" ? study : "";
+  if (jumped) { study = "all"; history.replaceState(null, "", "#all"); }
+  else if (study !== "all" && !ids.includes(study)) { study = fallback; history.replaceState(null, "", "#" + study); }
   house = study === "all"; document.body.classList.toggle("home", house); $("home").hidden = !house;
   try {
-    goTo = sessionStorage.getItem("go") || "";
-    if (!house || PARTS.includes(goTo) || INPLACE.includes(goTo) || goTo === "main") sessionStorage.removeItem("go");
+    goTo = jumped || sessionStorage.getItem("go") || "";
+    if (!house || PARTS.includes(goTo) || INPLACE.includes(goTo) || ["main", "queue", "studies"].includes(goTo)) sessionStorage.removeItem("go");
   } catch {}
 }
 function openHome(d) {
   if (goTo === "main") {
     changing = true; howCard(d);
     ($("howmore").querySelector("select") || $("hnew")).focus();
+  } else if (goTo === "queue") {
+    $("queueSection").scrollIntoView({block: "start"});
+    $("queueTitle").focus({preventScroll: true});
+  } else if (goTo === "studies") {
+    $("others2").scrollIntoView({block: "start"});
+    $("others2").querySelector("h2")?.focus({preventScroll: true});
   } else if (PARTS.includes(goTo) || INPLACE.includes(goTo)) openPart(goTo, true, goTo === "new" ? "newname" : undefined);
   goTo = "";
 }

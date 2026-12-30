@@ -1,29 +1,29 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Trio</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script nonce="{{NONCE}}">/^#[a-zA-Z0-9_-]+$/.test(location.hash) && location.replace("/studies" + location.hash);  // addresses from before there was a first page</script>
+<script nonce="{{NONCE}}">/^#[a-zA-Z0-9_-]+$/.test(location.hash) && location.hash !== "#needs" && location.replace("/studies" + location.hash);  // addresses from before there was a first page</script>
 <style nonce="{{NONCE}}">
-:root{color-scheme:light dark;--bg:#f1f3f9;--card:#fff;--ink:#1f2138;--dim:#5b5e78;--line:#e1e4ee;--soft:#f3f4fa;--claude:#f47230;--gpt:#00b894;--gemini:#257de0;--accent:#7a3b78;--fill:#7a3b78;--warn:#f8ebf7;--bad:#b3261e;--good:#17652b;--low:#8a5a00;--i0:#6a4ce2;--i1:#c23a77;--i2:#946300;--i3:#0f7c95;--i4:#5b7a10;--i5:#c4482f;--i6:#7a3b78}
-@media(prefers-color-scheme:dark){:root{--bg:#181b28;--card:#222636;--ink:#eceef8;--dim:#a9adc6;--line:#343a50;--soft:#2b3043;--claude:#e76624;--gpt:#00a888;--gemini:#338ced;--accent:#dba6d7;--fill:#8f4a8b;--warn:#3a2b41;--bad:#ff8a80;--good:#6cc784;--low:#e9bd4a;--i0:#9887ef;--i1:#e2719f;--i2:#d9a520;--i3:#4fbfd6;--i4:#a9c455;--i5:#ff9b8f;--i6:#dba6d7}}
+:root{color-scheme:light dark;--bg:#f1f3f9;--card:#fff;--ink:#1f2138;--dim:#5b5e78;--line:#e1e4ee;--soft:#f3f4fa;--claude:#f47230;--gpt:#00b894;--gemini:#257de0;--accent:#7a3b78;--fill:#7a3b78;--warn:#f8ebf7;--bad:#b3261e;--good:#17652b;--low:#8a5a00;--pc:#0a667c;--signal:#315cc4;--i0:#6a4ce2;--i1:#c23a77;--i2:#946300;--i3:#0f7c95;--i4:#5b7a10;--i5:#c4482f;--i6:#7a3b78}
+@media(prefers-color-scheme:dark){:root{--bg:#181b28;--card:#222636;--ink:#eceef8;--dim:#a9adc6;--line:#343a50;--soft:#2b3043;--claude:#e76624;--gpt:#00a888;--gemini:#338ced;--accent:#dba6d7;--fill:#8f4a8b;--warn:#3a2b41;--bad:#ff8a80;--good:#6cc784;--low:#e9bd4a;--pc:#7ad5e2;--signal:#86acff;--i0:#9887ef;--i1:#e2719f;--i2:#d9a520;--i3:#4fbfd6;--i4:#a9c455;--i5:#ff9b8f;--i6:#dba6d7}}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0 auto;max-width:1440px;padding:14px 20px 28px;color:var(--ink);background:var(--bg);font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
 header,.row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}h1,h2,h3,p{margin:0;overflow-wrap:anywhere}h2{font-size:17px;letter-spacing:-.01em}h3{font-size:15px}
 button,a.b,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 13px}
 button,a.b{cursor:pointer;font-weight:550;text-decoration:none;white-space:nowrap}button:hover:enabled,a.b:hover{background:var(--soft);border-color:var(--dim)}button:disabled{opacity:.5;cursor:default}
 .main,a.b.main{background:var(--fill);border-color:var(--fill);color:#fff}.main:hover:enabled,a.b.main:hover{background:var(--fill);filter:brightness(1.12)}
-.go,a.b.go{border-color:var(--accent);color:var(--accent)}.stop{border-color:var(--bad);color:var(--bad)}.stop::before{content:"";display:inline-block;width:.6em;height:.6em;border-radius:2px;background:currentColor;margin-right:7px}
-button.quiet{background:none;border-color:transparent;padding:2px 7px;font-weight:500;color:var(--accent);text-decoration:underline;text-underline-offset:3px}#faults button.quiet{min-height:0;padding:0;border:0;font-size:inherit;align-self:baseline}
+.go,a.b.go{border-color:var(--accent);color:var(--accent)}.stop{border-color:var(--bad);color:var(--bad)}.stop::before{content:"";display:inline-block;width:.55em;height:.55em;border-radius:2px;background:currentColor;margin-right:6px}
+button.quiet{background:none;border-color:transparent;padding:2px 7px;font-weight:500;color:var(--accent);text-decoration:underline;text-underline-offset:3px}#footPanel button.quiet{min-height:0;padding:0;border:0;font-size:inherit;align-self:baseline}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}small,.dim{color:var(--dim)}small{font-size:13px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 18px;min-width:0}
 #needs{background:var(--warn);border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}.need{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:5px 0}.need+.need{border-top:1px solid var(--line)}
-.head{display:flex;gap:10px;align-items:center;margin-bottom:8px}.head>div{flex:1;min-width:0}.head small{display:block}.ico{width:36px;height:36px;border-radius:11px;padding:7px;background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent);fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
-#set>.row{justify-content:space-between;margin-bottom:12px}#pc h2{margin-bottom:8px}#lefthead{margin-bottom:6px}
-.film{display:flex;gap:12px;align-items:center;border-top:1px solid var(--line);padding-top:10px;min-height:74px}.film>div{flex:1;min-width:0}.film img{height:62px;width:auto;max-width:112px;border-radius:9px;object-fit:cover;background:var(--soft)}
-.bar{position:relative;display:block;height:8px;border-radius:99px;background:color-mix(in srgb,var(--dim) 20%,var(--card));overflow:hidden}.bar i{display:block;height:100%;border-radius:99px;background:var(--me,var(--accent));transition:width .6s}.bar u{position:absolute;top:0;bottom:0;width:2px;background:var(--ink)}
-.claude{--me:var(--claude)}.gpt{--me:var(--gpt)}.gemini{--me:var(--gemini)}.name{display:flex;align-items:center;gap:7px;margin-bottom:6px;min-height:33px}.name::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--me);align-self:center}.name>:last-child{margin-left:auto}.name label{display:flex;gap:5px;align-items:center;font-size:13px}.name input{width:66px;padding:3px 6px}
-#pc dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 14px;margin:0}#pc dt{color:var(--dim)}#pc dd{margin:0;overflow-wrap:anywhere}
-#alert,.saveError{color:var(--bad)}.saveError{display:block;overflow-wrap:anywhere;grid-column:1/-1}.saveError:empty{display:none}.saveError button{margin-left:5px}.reserve{min-width:0}dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px 24px;width:min(640px,94vw)}dialog::backdrop{background:#12142480}#set section{padding:12px 0;border-top:1px solid var(--line);display:grid;gap:8px}.pick{display:grid;grid-template-columns:78px minmax(0,1fr) auto;gap:8px;align-items:center}.pick select,.pick input{width:100%;min-width:0}ul{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 12px}.yes::before{content:"✓ ";color:var(--good);font-weight:700}.no::before{content:"– ";color:var(--low);font-weight:700}
-@media(max-width:820px){body{padding:12px}.need{grid-template-columns:minmax(0,1fr)}.need>*{justify-self:start}.head{flex-wrap:wrap}.head>div{min-width:150px}}
+#set>.row{justify-content:space-between;margin-bottom:12px}
+.bar{position:relative;display:block;height:7px;border-radius:99px;background:color-mix(in srgb,var(--dim) 20%,var(--card));overflow:hidden}.bar i{display:block;height:100%;border-radius:99px;background:var(--me,var(--accent));transition:width .6s}.bar u{position:absolute;top:0;bottom:0;width:2px;background:var(--ink)}
+.claude{--me:var(--claude)}.gpt{--me:var(--gpt)}.gemini{--me:var(--gemini)}.cardDot{--me:var(--pc)}
+#footPanel dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 14px;margin:0}#footPanel dt{color:var(--dim)}#footPanel dd{margin:0;overflow-wrap:anywhere}
+#alert,#warnings,.saveError{color:var(--bad)}#warnings{color:var(--low);background:var(--warn);border-color:color-mix(in srgb,var(--low) 35%,var(--line))}
+.saveError{display:block;overflow-wrap:anywhere;grid-column:1/-1}.saveError:empty{display:none}.saveError button{margin-left:5px}
+dialog{color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px 24px;width:min(640px,94vw)}dialog::backdrop{background:#12142480}#set section{padding:12px 0;border-top:1px solid var(--line);display:grid;gap:8px}.pick{display:grid;grid-template-columns:78px minmax(0,1fr) auto;gap:8px;align-items:center}.pick select,.pick input{width:100%;min-width:0}ul{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 12px}.yes::before{content:"✓ ";color:var(--good);font-weight:700}.no::before{content:"– ";color:var(--low);font-weight:700}
+@media(max-width:820px){body{padding:12px}.need{grid-template-columns:minmax(0,1fr)}.need>*{justify-self:start}}
 body.loading>:not(#loading):not(#alert){display:none!important}
 @media(max-width:560px){
   #set{padding:14px}#set section,#set .pick{grid-template-columns:minmax(0,1fr)}
@@ -38,35 +38,48 @@ body.loading>:not(#loading):not(#alert){display:none!important}
     <p id="today"></p>
     <h1 id="greeting"></h1>
     <p id="overview"></p>
-    <div id="shortcuts" class="row"><a id="begin" class="b main" href="/studies#all">New study</a><a class="b" href="/studies">View studies</a></div>
+    <div id="shortcuts" class="row"><a class="b main" href="/studies">View studies</a><a class="b go" href="/studio">Open Studio</a></div>
   </div>
 </section>
 <div id="update" class="card row" hidden><span>A new version of Trio is installed. Loading it does not stop a running round.</span><button id="loadnew" class="main">Load it</button></div>
 <div id="alert" class="card" role="alert" hidden></div>
-<section id="needs" class="card" aria-label="Needs you">
-  <h2 id="needsTitle"></h2>
+<div id="warnings" class="card" role="status" hidden></div>
+<section id="needs" class="card" aria-labelledby="needsTitle" hidden>
+  <h2 id="needsTitle" tabindex="-1">Needs you</h2>
   <div id="requests"></div>
   <div id="decisions" class="decisions"></div>
 </section>
 <main id="dashboard">
-  <section class="card" aria-labelledby="queueTitle"><h2 id="queueTitle">The queue</h2><div id="queue"></div></section>
-  <section class="card" aria-labelledby="studyTitle">
-    <div class="row"><h2 id="studyTitle">Studies</h2><a id="create" class="b go" href="/studies#all">New study</a></div>
-    <div id="studies" class="studyRows"></div>
-  </section>
-  <section id="allowances" class="card" aria-labelledby="lefthead">
-    <h2 id="lefthead">AI limits</h2>
-    <div id="left"></div>
-  </section>
-  <section class="card"><h2>Known faults across all studies</h2><div id="faults"></div></section>
-  <details class="card" id="nightLog"><summary>Last night</summary><div id="nightItems"></div></details>
-  <div id="modes"></div>
-  <section id="pc" class="card" aria-label="Your PC"></section>
-  <details class="card"><summary>What's new · <span id="release"></span></summary>
-    <p>Home shows the queue and free memory. You can answer questions about faults here. Trio checks that waiting repairs still fit after each round.</p>
-    <p>Studies warn when clean-up can start while paused. The queue shows which tests need you and which will start by themselves.</p>
-  </details>
+  <div class="colMain">
+    <section id="studiesCard" class="card" aria-labelledby="studyTitle">
+      <div class="cardHead"><h2 id="studyTitle">Studies</h2><a class="moreLink" href="/studies#studies">All details →</a></div>
+      <div id="studies"></div>
+    </section>
+    <section id="studioCard" class="card" aria-labelledby="studioTitle">
+      <div class="cardHead"><h2 id="studioTitle">Studio</h2><a class="moreLink" href="/studio">Open Studio →</a></div>
+      <div id="studio"></div>
+    </section>
+  </div>
+  <div class="colSide">
+    <section id="allowances" class="card" aria-labelledby="lefthead">
+      <div class="cardHead"><h2 id="lefthead">AI limits</h2><small class="dim">left this week</small></div>
+      <div id="left"></div>
+    </section>
+    <section id="rightNowCard" class="card" aria-labelledby="nowTitle">
+      <div class="cardHead"><h2 id="nowTitle">Right now</h2><a class="moreLink" href="/studies#queue">Whole queue →</a></div>
+      <div id="now"></div>
+    </section>
+  </div>
 </main>
+<section id="foot" aria-label="More details">
+  <div id="footRow">
+    <button type="button" class="footWord" data-part="night" aria-expanded="false" aria-controls="footPanel">Last night</button>
+    <button type="button" class="footWord" data-part="faults" aria-expanded="false" aria-controls="footPanel">Known faults</button>
+    <button type="button" class="footWord" data-part="pc" aria-expanded="false" aria-controls="footPanel">Your PC</button>
+    <button type="button" class="footWord" data-part="new" aria-expanded="false" aria-controls="footPanel">What's new</button>
+  </div>
+  <div id="footPanel" class="card" hidden></div>
+</section>
 <p id="heard" role="status" class="dim" hidden></p>
 <dialog id="set" aria-labelledby="sethead"><div class="row"><h2 id="sethead">Settings</h2><button id="setshut">Close</button></div><div id="setbody"></div></dialog>
 <dialog id="sure" aria-labelledby="sureq"><form method="dialog"><h2 id="sureq"></h2><p id="suretext"></p><div class="row"><button value="" autofocus>Cancel</button><button id="sureyes" class="main" value="yes"></button></div></form></dialog>
@@ -74,13 +87,13 @@ body.loading>:not(#loading):not(#alert){display:none!important}
 <script nonce="{{NONCE}}">
 (() => { "use strict";
 const KEY = "{{KEY}}", $ = id => document.getElementById(id), NAMES = {claude: "Claude", gpt: "GPT", gemini: "Gemini"};
+const WORKERS = {card: "Graphics card", gpt: "GPT", gemini: "Gemini", claude: "Claude"};
 const el = (tag, text, cls, ...kids) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; e.append(...kids.filter(Boolean)); return e; };
-const svg = (tag, at) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in at) e.setAttribute(k, at[k]); return e; };
-const ICON = {research: "M9 3h6M10 3v6L5 19a1 1 0 0 0 1 2h12a1 1 0 0 0 1-2L14 9V3M8 15h8", studio: "M3 6h18v13H3zM3 10h18M7 6l2 4M12 6l2 4M17 6l2 4"};
 const same = {}, changed = (id, v) => { const s = JSON.stringify(v); if (same[id] === s) return false; same[id] = s; return true; };
 const day = t => new Date(t * 1000).toDateString(), clock = t => new Date(t * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
 const when = t => (day(t) === day(Date.now() / 1000) ? "" : new Date(t * 1000).toLocaleDateString("en-GB", Math.abs(t * 1000 - Date.now()) < 6 * 864e5 ? {weekday: "short"} : {day: "numeric", month: "short"}) + " ") + clock(t);
 const five = t => clock(Math.ceil(t / 300) * 300);  // an estimate, so no exact minute
+const capital = text => String(text || "").replace(/(^|\.\s+)(\p{Ll})/gu, (_, gap, letter) => gap + letter.toUpperCase());
 const frontUpdates = trioTables.updates("/front", KEY);
 async function api(path, body) {
   const r = await fetch(path, {method: body ? "POST" : "GET", headers: {"X-Trio-Key": KEY}, body: body && JSON.stringify(body)});
@@ -94,34 +107,57 @@ function to(e, path, x) { e.href = path + (x.at ? "#" + x.at : ""); e.onclick = 
 const link = (text, cls, path, x) => to(el("a", text, cls), path, x);
 function ask(title, text, yes) { $("sureq").textContent = title; $("suretext").textContent = text; $("sureyes").textContent = yes; const d = $("sure"); d.returnValue = ""; return new Promise(done => { d.onclose = () => done(d.returnValue === "yes"); d.showModal(); }); }
 
-let last = null, editing = "", pictures = {};
-// what has the focus keeps it when its card is drawn anew
+let last = null, openPart = "", partData = {}, partToken = 0;
 function draw(id, seen, make) { if (!changed(id, seen)) return; const box = $(id), at = box.contains(document.activeElement) && document.activeElement.dataset.k; box.replaceChildren(...make().filter(Boolean)); if (at) { const e = [...box.querySelectorAll("[data-k]")].find(x => x.dataset.k === at); if (e) e.focus({preventScroll: true}); } }
 const named = (e, k) => { e.dataset.k = k; return e; };
-function picture(film, id) {
-  const img = el("img"), k = film + "/" + id; img.alt = "";
-  if (!pictures[k]) pictures[k] = fetch(`/api/studio?id=${film}&media=${id}`, {headers: {"X-Trio-Key": KEY}}).then(r => r.ok ? r.blob() : Promise.reject()).then(b => URL.createObjectURL(b));
-  pictures[k].then(u => { img.src = u; }, () => { delete pictures[k]; img.remove(); }); return img;
+
+function cutWords(text, max = 6) {
+  const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+  if (words.length <= max) return {text: words.join(" "), full: ""};
+  const head = words.slice(0, max);
+  const tail = head[head.length - 1].replace(/[,;:.–—-]+$/, "");
+  head[head.length - 1] = (tail || head[head.length - 1]) + "…";
+  return {text: head.join(" "), full: words.join(" ")};
 }
-function emblem(color) {
-  const shape = svg("svg", {viewBox:"0 0 44 44", "aria-hidden":"true"});
-  const curves = [
-    [3, "ellipse", {cx:22, cy:22, rx:17.5, ry:7.5}, 60],
-    [8, "ellipse", {cx:22, cy:15, rx:6, ry:10}, 45],
-    [4, "rect", {x:10, y:10, width:24, height:24, rx:3}, 22.5],
-    [3, "circle", {cx:22, cy:15, r:10}, 120]
-  ];
-  const [n, tag, attrs, angle] = curves[color % curves.length] || curves[0];
-  for (let i=0; i<n; i++) shape.append(svg(tag, {...attrs, transform:"rotate(" + (i*angle-15) + " 22 22)"}));
-  return el("span", null, "emblem", shape);
+function firstSentence(text) {
+  const s = String(text || "").trim(), first = s.match(/^.*?[.!?](?=\s)/);
+  return first ? first[0] : s;
 }
-function rowLink(c, r) {
-  const a = link(null, "studyLine", c.path, r);
-  a.style.setProperty("--tone", "var(--i" + Number(r.color) + ",var(--signal))");
-  a.append(emblem(r.color), el("span", null, "studyText", el("b", r.name), el("small", r.now)));
-  if (r.until) a.append(el("small", "Until about " + when(r.until)));
-  a.dataset.k = r.at;
-  return a;
+function shortNode(tag, text, cls, max = 6) {
+  const cut = cutWords(text, max), e = el(tag, cut.text, cls);
+  if (cut.full) e.title = cut.full;
+  return e;
+}
+function studyState(r) {
+  if (r.next === "test running") return ["Test running", "working", 1];
+  if (r.beside || ["round running", "clean-up running", "clean-up stopping"].includes(r.next)) return ["Working now", "working", 2];
+  if (r.next === "starts by itself") return ["Starts by itself", "auto", 3];
+  if (r.next === "waits for the person") return ["Waits for you", "waiting", 4];
+  if (r.next === "planned") return ["Planned", "idle", 5];
+  return ["Nothing planned", "idle", 5];
+}
+const isMoving = r => studyState(r)[1] === "working";
+function studyAnswer(r) {
+  if (r.answer && r.answer !== "none") {
+    const a = capital(r.answer), s = capital(r.sentence);
+    return a + (/[.!?]$/.test(a) ? " " : ". ") + s;
+  }
+  return capital(r.sentence || "No answer yet.");
+}
+function studyNext(r) {
+  return r.beside || r.detail || studyState(r)[0];
+}
+function overviewParts(d) {
+  const moving = (d.studies || []).filter(isMoving).length;
+  const film = Boolean(d.studio && d.studio.bar);
+  const active = [];
+  if (moving) active.push(moving === 1 ? "1 study is moving" : moving + " studies are moving");
+  if (film) active.push("1 film is being made");
+  const lead = active.length ? active.join(", ") + "." : "Nothing is running.";
+  const n = (d.needs || []).length;
+  if (n) return {lead, needsText: n + (n === 1 ? " thing needs you." : " things need you."), hasNeeds: true};
+  if ((d.warnings || []).length) return {lead, needsText: "Some requests could not be checked.", hasNeeds: false};
+  return {lead, needsText: "Nothing needs you.", hasNeeds: false};
 }
 let nickname = "";
 try { nickname = (localStorage.getItem("trio-greeting") || "").slice(0, 24); } catch {}
@@ -129,105 +165,208 @@ function greet() {
   const date = new Date(), hour = date.getHours();
   const part = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
   if (changed("greeting", [date.toDateString(), part, nickname])) {
-    $("today").textContent = date.toLocaleDateString("en-GB", {weekday:"long", day:"numeric", month:"long"});
+    $("today").textContent = date.toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"});
     $("greeting").replaceChildren(nickname ? "Good " + part + ", " : "Good ", el("em", (nickname || part) + "."));
   }
 }
-for (const id of ["create", "begin"]) to($(id), "/studies", {at:"all", go:"new"});
-function mode(c) {
-  const icon = svg("svg", {class: "ico", viewBox: "0 0 24 24", "aria-hidden": "true"}); icon.append(svg("path", {d: ICON[c.key] || "M4 4h16v16H4z"}));
-  const open = named(link("Open " + c.name + " →", "moreLink", c.path, c), c.key + "open");
-  const create = named(link(c.new.text, "b go", c.path, c.new), c.key + "new");
-  const box = el("section", null, "card mode", el("div", null, "head", icon,
-    el("div", null, "", el("h2", c.name), el("small", c.says)), open));
-  box.dataset.mode = c.key;
-  box.setAttribute("aria-label", c.name);
-  for (const r of c.rows) box.append(rowLink(c, r));
-  const f = c.film; if (f) box.append(el("div", null, "film", ...f.pictures.map(p => picture(f.at, p)), el("div", null, "", el("b", f.name), el("br"), el("small", `${f.seconds} seconds` + (f.shots ? `, ${f.shots} shots` : "") + (c.bar ? "" : `. Last changed ${when(f.when)}`)))));
-  if (c.bar) { const b = c.bar, i = el("i"), stop = named(el("button", "Stop film work", "stop"), "stop"), says = el("p"); i.id = "filmbar"; says.id = "filmsays"; stop.onclick = async () => { if (await ask(`Stop work on “${b.title}”?`, b.paid ? "Google may still charge for a request already sent. No more requests will be sent for this order." : "The unfinished step can be lost. Saved pieces stay and research continues.", "Stop film work")) act("/api/" + c.key, {do: "stop", id: b.at, round: b.round}); }; const track = el("span", null, "bar", i);
-    track.setAttribute("role", "progressbar"); track.setAttribute("aria-label", "Studio progress");
-    box.append(track, el("div", null, "row", says, stop)); }
-  if (c.idle) box.append(el("p", c.idle, "dim"));
-  if (create) box.append(c.key === "studio" ? el("div", null, "row", create, el("small", "Opens a blank film under Other films. No AI or graphics card starts.")) : create);
-  return box;
+function renderOverview(d) {
+  const info = overviewParts(d);
+  if (!changed("overview", info)) return;
+  if (info.hasNeeds) {
+    const a = el("a", info.needsText, "needsLink");
+    a.href = "#needs";
+    a.onclick = e => { e.preventDefault(); $("needs").scrollIntoView({behavior: "smooth"}); $("needsTitle").focus({preventScroll: true}); };
+    $("overview").replaceChildren(info.lead + " ", a);
+  } else {
+    $("overview").textContent = info.lead + " " + info.needsText;
+  }
 }
-function progress(d) { const b = d.modes.map(c => c.bar).find(Boolean); if (!b || !$("filmbar")) return;
-  $("filmbar").parentNode.hidden = !Number.isFinite(b.done);
-  const value = Math.max(0, Math.min(100, Math.round(100 * (b.done || 0))));
-  $("filmbar").style.width = value + "%"; $("filmbar").parentNode.setAttribute("aria-valuenow", value); const t = (b.of ? `Step ${b.number} of ${b.of}: ${b.step[0].toLowerCase()}${b.step.slice(1)}.` : b.step + ".") + (b.end ? ` Ready at about ${five(b.end)}.` : ""); if ($("filmsays").textContent !== t) $("filmsays").textContent = t; }
+function stepBars(row) {
+  const far = row.how_far;
+  if (!far || row.missing) return el("span", "Steps unavailable.", "dim studyFar");
+  const lines = far.steps.map((s, i) => `Step ${i + 1}, ${s.name}: ${s.state === "done" ? "Done" : s.label}`);
+  const bars = el("span", null, "farBars");
+  bars.setAttribute("role", "img");
+  bars.setAttribute("aria-label", lines.join(". "));
+  far.steps.forEach((s, i) => {
+    const bar = el("i", null, "far-" + s.state);
+    bar.title = [lines[i], s.set].filter(Boolean).join(" · ");
+    bars.append(bar);
+  });
+  return el("span", null, "studyFar", bars, el("small", far.done + " of 6 done", "farCount"));
+}
+function answerNode(r) {
+  const whole = studyAnswer(r), e = shortNode("small", firstSentence(whole), "studyAns", 9);
+  if (e.textContent !== whole) e.title = whole;
+  return e;
+}
+function studyRow(r) {
+  const [, tone] = studyState(r);
+  const a = el("a", null, "studyRow");
+  a.href = "/studies#" + r.id;
+  a.dataset.k = "study/" + r.id;
+  const info = el("span", null, "studyInfo",
+    el("span", null, "studyNameLine", el("b", r.name), r.main && el("span", "main", "mainBadge")),
+    answerNode(r));
+  const dot = el("span", null, "stateDot " + tone);
+  dot.setAttribute("aria-hidden", "true");
+  const next = el("span", null, "studyNext", dot, shortNode("span", studyNext(r), "nextText", 14));
+  a.append(info, stepBars(r), next);
+  return a;
+}
+function renderStudies(d) {
+  const rows = [...(d.studies || [])], rank = r => r.main ? 0 : studyState(r)[2];
+  rows.sort((a, b) => rank(a) - rank(b));
+  draw("studies", [rows, d.resting], () => {
+    const out = rows.length ? rows.map(studyRow) : [el("p", "No active studies.", "dim")];
+    if (d.resting > 0) {
+      const rest = el("a", d.resting + " resting", "restingLine");
+      rest.href = "/studies#studies";
+      out.push(rest);
+    }
+    return out;
+  });
+}
+function renderStudio(s) {
+  const b = s && s.bar, f = s && s.film;
+  draw("studio", [b ? [b.at, b.round, b.title, b.paid] : null, f, s && s.idle], () => {
+    if (b) {
+      const name = el("a", b.title || "New film", "filmName");
+      name.href = "/studio#" + b.at;
+      const says = el("small", "", "dim filmSays"); says.id = "filmsays";
+      const stop = named(el("button", "Stop", "stop slim"), "stopfilm");
+      stop.type = "button";
+      stop.setAttribute("aria-label", "Stop film work on " + (b.title || "New film"));
+      stop.onclick = async () => {
+        if (await ask(`Stop work on “${b.title}”?`, b.paid ? "Google may still charge for a request already sent. No more requests will be sent for this order." : "The unfinished step can be lost. Saved pieces stay and research continues.", "Stop film work"))
+          act("/api/studio", {do: "stop", id: b.at, round: b.round});
+      };
+      const fill = el("i"); fill.id = "filmbar";
+      const track = el("span", null, "bar", fill);
+      track.setAttribute("role", "progressbar"); track.setAttribute("aria-label", "Studio progress");
+      return [el("div", null, "filmRun", name, says, stop), track];
+    }
+    if (f) {
+      const a = el("a", null, "filmRow");
+      a.href = "/studio#" + f.at;
+      a.append(el("b", f.name), el("small", `${f.seconds} seconds` + (f.shots ? `, ${f.shots} shots` : "") + ` · Last changed ${when(f.when)}`, "dim"));
+      return [a];
+    }
+    return [el("p", (s && s.idle) || "No film yet.", "dim")];
+  });
+  if (b && $("filmbar")) {
+    $("filmbar").parentNode.hidden = !Number.isFinite(b.done);
+    const value = Math.max(0, Math.min(100, Math.round(100 * (b.done || 0))));
+    $("filmbar").style.width = value + "%";
+    $("filmbar").parentNode.setAttribute("aria-valuenow", value);
+    const text = (b.of ? `Step ${b.number} of ${b.of}: ${b.step[0].toLowerCase()}${b.step.slice(1)}.` : b.step + ".") + (b.end ? ` Ready at about ${five(b.end)}.` : "");
+    if ($("filmsays").textContent !== text) $("filmsays").textContent = text;
+  }
+}
 const unsaved = {};  // an edit that could not be saved comes back when Settings opens again
-function reserve(x, inline = false) {
+function reserve(x) {
   const i = named(el("input"), "keep" + x.ai), mark = el("span", "%"), note = el("small", null, "saveError");
   i.type = "number"; i.min = 0; i.max = 100; i.required = true; i.value = x.usual;
   i.setAttribute("aria-label", `Keep for yourself, ${x.name}, percent`); note.setAttribute("role", "alert");
-  const close = () => { editing = ""; same.left = ""; draw1(); };
   const failed = why => {
     const retry = el("button", "Try again", "quiet"); retry.onclick = save;
     mark.textContent = "%"; note.replaceChildren(why, retry);
   };
   const save = async () => {
-    if (i.readOnly || inline && editing !== x.ai || !i.reportValidity()) return;
-    if (inline && +i.value === last.left.find(y => y.ai === x.ai).usual) return close();
+    if (i.readOnly || !i.reportValidity()) return;
     i.readOnly = true; note.replaceChildren(); mark.textContent = "% …";
     try {
       await api("/do", {do: "plan", ai: x.ai, keep: {[x.ai]: +i.value}});
-      i.defaultValue = i.value; mark.textContent = "% ✓"; if (!inline) delete unsaved[x.ai];
-      { const y = last.left.find(y => y.ai === x.ai); y.usual = +i.value; if (!y.until) y.keep = y.usual; }
-      if (inline) close();
+      i.defaultValue = i.value; mark.textContent = "% ✓"; delete unsaved[x.ai];
+      const y = last.left.find(z => z.ai === x.ai);
+      if (y) { y.usual = +i.value; if (!y.until) y.keep = y.usual; }
       look().catch(() => {});
     } catch (e) {
-      if (!inline) unsaved[x.ai] = {value: i.value, why: e.message};
+      unsaved[x.ai] = {value: i.value, why: e.message};
       failed(e.message);
     } finally { i.readOnly = false; }
   };
-  i.oninput = () => { mark.textContent = "%"; note.replaceChildren(); if (!inline && unsaved[x.ai]) unsaved[x.ai].value = i.value; };
-  i.onblur = () => { if (!note.childElementCount && (inline || i.value !== i.defaultValue)) save(); };
+  i.oninput = () => { mark.textContent = "%"; note.replaceChildren(); if (unsaved[x.ai]) unsaved[x.ai].value = i.value; };
+  i.onblur = () => { if (!note.childElementCount && i.value !== i.defaultValue) save(); };
   i.defaultValue = x.usual;
-  if (!inline && unsaved[x.ai]) { i.value = unsaved[x.ai].value; failed(unsaved[x.ai].why); }
-  i.onkeydown = e => {
-    if (e.key === "Enter") { e.preventDefault(); save(); }
-    if (inline && e.key === "Escape" && !i.readOnly) { e.preventDefault(); close(); }
-  };
-  return inline ? el("div", null, "reserve", el("label", null, "", x.until ? "Usually keep" : "Keep", i, mark), note)
-    : el("div", null, "pick", el("span", x.name), i, mark, note);
+  if (unsaved[x.ai]) { i.value = unsaved[x.ai].value; failed(unsaved[x.ai].why); }
+  i.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); save(); } };
+  return el("div", null, "pick", el("span", x.name), i, mark, note);
+}
+function resetLabel(r) {
+  if (!r || !r.resets) return "";
+  return typeof r.resets === "string" ? r.resets :
+    new Date(r.resets * 1000).toLocaleDateString("en-GB", {weekday: "short", day: "numeric", month: "short"}) + " " + clock(r.resets);
 }
 function plan(x) {
-  let mine;
-  if (editing === x.ai) mine = reserve(x, true);
-  else {
-    mine = named(el("button", `${x.until ? "Usually keep" : "You keep"} ${x.usual}%`, "quiet"), "keep" + x.ai);
-    mine.setAttribute("aria-label", `${x.until ? "You usually keep" : "You keep"} ${x.usual}% of ${x.name}. Change it`);
-    mine.onclick = () => {
-      if (!editing) { editing = x.ai; draw1(); }
-      const i = $("left").querySelector("input"); i.focus(); i.select();
-    };
-  }
-  const away = x.until && el("p", `While away you keep ${x.keep}% until ${when(x.until)}. Editing changes your usual share.`);
-  const exceptions = x.exceptions.map(e => {
-    const b = el("button", "Take it back");
-    b.onclick = () => act("/do", {do: "revoke", ai: e.ai, row: e.row});
-    return el("p", null, "", e.text, " ", b);
-  });
-  const rows = x.rows.concat(x.previous || []);
-  const week = rows.find(r => r.name === "Week"), five = rows.find(r => r.name === "5 hours" && r.left < 30);
-  const amount = r => {
-    const reset = typeof r.resets === "string" ? r.resets : r.resets ?
-      new Date(r.resets*1000).toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"}) + " " + clock(r.resets) : "";
-    const read = r.read || x.read;
-    return r.left + (r === week ? "% of the week left" : r === five ? "% of 5 hours left" : "% left · " + r.name) +
-      (reset ? ", renews " + reset : "") + (read ? ", read at " + when(read) : "");
-  };
-  let line = el("small", "No weekly reading yet.");
+  const rows = (x.rows || []).concat(x.previous || []);
+  const week = rows.find(r => r.name === "Week"), shortWin = rows.find(r => r.name === "5 hours" && r.left < 30);
+  const old = week && !(x.rows || []).includes(week);
+  const main = el("div", null, "limitMain", el("span", x.name, "aiName"));
+  const meta = [];
   if (week) {
-    const i = el("i"), u = x.keep > 0 && el("u"), bar = el("span", null, "bar", i, u);
-    i.style.width = week.left + "%"; bar.setAttribute("aria-hidden", "true");
-    if (u) { u.style.left = `min(${x.keep}%, 100% - 2px)`; u.title = "What you keep"; }
-    line = el("div", null, "week", bar, el("span", amount(week)));
+    const fill = el("i"), keep = x.keep > 0 && el("u"), bar = el("span", null, "bar", fill, keep);
+    fill.style.width = week.left + "%"; bar.setAttribute("aria-hidden", "true");
+    if (keep) { keep.style.left = `min(${x.keep}%, 100% - 2px)`; keep.title = "What you keep"; }
+    const renew = resetLabel(week), read = week.read || x.read;
+    const sub = [renew && "renews " + renew, old && read && "read at " + when(read)].filter(Boolean).join(", ");
+    main.append(bar, el("b", week.left + "%", "pct"));
+    if (sub) meta.push(el("small", sub, "limitRenew"));
+  } else {
+    main.append(el("small", "No weekly reading yet.", "dim noRead"));
   }
-  return el("section", null, "card " + x.ai, el("div", null, "name", el("h3", x.name), el("small", x.plan), mine),
-    line, five && el("small", amount(five)), ...rows.filter(r => r.name.startsWith("Week, ")).map(r => el("small", amount(r))),
-    away, ...exceptions, x.warning && el("p", x.warning, "dim"),
-    x.credit && el("p", x.credit, "dim"));
+  if (shortWin) {
+    const renew = resetLabel(shortWin), read = shortWin.read || x.read;
+    meta.push(el("small", shortWin.left + "% of 5 hours left" + (renew ? ", renews " + renew : "") + (read && !(x.rows || []).includes(shortWin) ? ", read at " + when(read) : ""), "limitSub"));
+  }
+  for (const r of rows.filter(r => r.name.startsWith("Week, "))) {
+    const renew = resetLabel(r);
+    meta.push(el("small", r.left + "% left · " + r.name + (renew ? ", renews " + renew : ""), "limitSub"));
+  }
+  if (x.until) meta.push(el("small", `While away you keep ${x.keep}% until ${when(x.until)}.`, "limitSub"));
+  for (const e of x.exceptions || []) {
+    const b = el("button", "Take it back", "quiet");
+    b.onclick = () => act("/do", {do: "revoke", ai: e.ai, row: e.row});
+    meta.push(el("small", null, "limitSub", e.text, " ", b));
+  }
+  if (x.warning) meta.push(el("small", x.warning, "limitSub"));
+  if (x.credit) meta.push(el("p", x.credit, "dim limitSub"));
+  return el("div", null, "limitRow " + x.ai, main, ...meta);
+}
+function endUntil(x) {
+  const now = Date.now() / 1000;
+  let t = x.until;
+  if (!t && x.round_end) t = x.round_end.about || (x.round_end.late && x.round_end.late[0]);
+  if (!t && Array.isArray(x.clean_end)) t = x.clean_end[0];
+  return t && t > now ? "until " + five(t) : "";
+}
+function renderNow(d) {
+  const limits = d.left || [];
+  const low = Object.fromEntries(limits.map(a => [a.ai, (a.rows || []).filter(r => r.low).map(r => r.name)]));
+  const saved = {};
+  for (const a of limits) {
+    const week = (a.rows || []).find(r => r.name === "Week");
+    if (week && a.keep > 0 && week.left <= a.keep && !(a.exceptions || []).some(e => e.row === "Week"))
+      saved[a.ai] = "Saves its week" + (week.resets ? " until " + resetLabel(week) : "") + ", " + week.left + "% left";
+  }
+  const byWho = Object.fromEntries((d.now || []).map(w => [w.who, w]));
+  const rows = ["card", "gpt", "gemini", "claude"].map(who => byWho[who] || {who, now: []});
+  draw("now", [rows, low, saved, Math.floor(Date.now() / 60000)], () => rows.map(w => {
+    const label = el("span", WORKERS[w.who], "nowWho " + (w.who === "card" ? "cardDot" : w.who));
+    if (w.now.length) {
+      const first = w.now[0], desc = first.name + " · " + first.what, until = endUntil(first);
+      const task = shortNode("span", capital(first.what), "nowTask", 12);
+      task.title = desc;
+      const more = w.now.length > 1 && el("span", "+" + (w.now.length - 1) + " more", "nowMore");
+      if (more) more.title = w.now.map(x => x.name + " · " + x.what).join("\n");
+      return el("div", null, "nowRow active", label, el("span", null, "nowBody", task, el("small", [first.name, until].filter(Boolean).join(" · "), "nowEnd"), more));
+    }
+    const idle = w.use || saved[w.who] || (low[w.who]?.length ? "At its limit · " + low[w.who].join(", ") : "") ||
+      (w.rests?.length ? w.rests[0].name + " waits until " + when(w.rests[0].until) : "") ||
+      (w.who === "card" ? "Can't be read now" : "Nothing right now.");
+    const text = el("span", idle, "dim nowIdle"); text.title = idle;
+    return el("div", null, "nowRow", label, text);
+  }));
 }
 function needButton(x) {
   if (!x.retry) return link(x.button, "b main", x.path, x);
@@ -235,80 +374,108 @@ function needButton(x) {
   b.onclick = async () => { b.disabled = true; if (await act("/do", {do: "retry", id: x.retry, study: x.at})) link("", "", x.path, x).click(); b.disabled = false; };
   return b;
 }
-function headline(d) {
-  if (d.needs.length) return "Needs you";
-  if (d.tables.warnings.length) return "Some requests could not be checked.";
-  const plans = d.tables.queue.flatMap(w => w.ask).filter(x => !x.after && !x.follows);
-  const next = plans.filter(x => x.from > Date.now()/1000).sort((a,b) => a.from - b.from)[0] ||
-    plans.filter(x => !x.from && x.order != null).sort((a,b) => a.order - b.order)[0];
-  const time = next?.from ? ", expected about " + when(next.from) : next?.when ? ", " + next.when : "";
-  const n = d.tables.studies?.reduce((sum, s) => sum + (s.resting ? 0 : s.questions || 0), 0) ?? d.tables.faults?.person;
-  const now = n ? `Nothing urgent. ${n} ${n === 1 ? "question" : "questions"} can wait.` : "Nothing needs you right now.";
-  return now + (next ? " Next: a yes for “" + next.what + "” in " + next.name + time + "." : "");
-}
-function frontTime() {
-  greet();
-  trioTables.queue($("queue"), last.tables, last.left);
-  const title = headline(last);
-  const n = last.needs.length, line = n ? n + (n === 1 ? " thing needs you." : " things need you.") : title;
-  for (const [id, text] of [["needsTitle", title], ["overview", line]]) if ($(id).textContent !== text) $(id).textContent = text;
-}
-function draw1() {
-  const d = last, data = d.tables, needs = d.needs.filter(x => !x.fault);
-  frontTime();
-  trioTitle("", d.needs.length);
-  $("needs").hidden = !d.needs.length;
-  draw("requests", needs, () => needs.map((x, i) => {
-    const b = named(needButton(x), [x.at, x.text, i].join("/"));
-    b.setAttribute("aria-label", b.textContent + " · " + x.who + " · " + x.text);
-    return el("div", null, "need", el("span", null, "", el("b", x.who), " · " + x.text), b);
-  }));
-  trioTables.questions($("decisions"), d.needs.filter(x => x.fault), q => act("/do", q));
-  trioTables.studies($("studies"), data, r => { location.href = "/studies#" + r.id; }, q => act("/do", q));
-  const modes = d.modes.filter(c => c.key !== "research");
-  draw("modes", modes.map(c => ({...c, bar: c.bar && [c.bar.at, c.bar.round]})), () => modes.map(mode)); progress(d);
-  if (!editing || !$("left").querySelector("input")) draw("left", [d.left, editing], () => d.left.map(plan));
-  const counts = data.faults, history = data.history;
-  draw("faults", [counts, data.warnings], () => [
-    data.warnings.length && el("small", "Some records may be missing."),
-    ...Object.entries({checked:"checked and fixed", pending:"waiting for a check", ...(counts.redo ? {redo:"to do again"} : {}), open:"open", person:"for you", closed:"closed otherwise"})
+function renderPart(name, data) {
+  if (openPart !== name) return;
+  const panel = $("footPanel");
+  if (name === "night") {
+    const h = data.history || {since: Date.now() / 1000, items: []};
+    panel.replaceChildren(el("h3", "Last night"), el("p", "Since " + trioTables.time(h.since), "dim"),
+      ...(h.items.length ? h.items.map(x => el("p", null, "nightLine", el("small", when(x.when)), " · ", el("b", x.who), " · ", x.text))
+        : [el("p", "No finished work recorded.")]));
+  } else if (name === "faults") {
+    const counts = data.faults || {}, warnings = data.warnings || [];
+    const items = Object.entries({checked: "checked and fixed", pending: "waiting for a check", ...(counts.redo ? {redo: "to do again"} : {}), open: "open", person: "for you", closed: "closed otherwise"})
       .map(([k, text]) => {
-        const link = k === "person" && counts[k];
-        const item = el(link ? "button" : "span", null, link ? "quiet" : "", el("strong", counts[k]), " " + text);
-        if (link) item.onclick = () => {
-          const questions = document.querySelectorAll(".decisions details");
-          for (const q of questions) {
-            const group = q.parentElement.closest("details");
-            if (group) group.open = true;
-          }
+        const clickable = k === "person" && counts[k];
+        const item = el(clickable ? "button" : "span", null, clickable ? "quiet" : "", el("strong", counts[k] || 0), " " + text);
+        if (clickable) item.onclick = () => {
+          const questions = document.querySelectorAll("#decisions details");
           if (questions.length) {
             questions[0].open = true;
             questions[0].querySelector("textarea").focus();
-          }
+          } else location.href = "/studies#studies";
         };
         return item;
-      })]);
-  draw("nightItems", history, () => [el("p", "Since " + trioTables.time(history.since), "dim"),
-    ...history.items.map(x => el("p", null, "", el("small", when(x.when)), " · ", el("b", x.who), " · ", x.text)),
-    !history.items.length && el("p", "No finished work recorded.")]);
-  const p = d.pc, local = p.tools.filter(x => !x.plan), gone = local.filter(x => !x.ready), plans = p.tools.filter(x => x.plan).map(x => x.name);
-  if (d.release) $("release").textContent = "Trio " + new Date(d.release.date * 1000).toLocaleDateString("en-GB", {day:"numeric", month:"short", year:"numeric"}) + " · " + d.release.number;
-  draw("pc", [p.tools, p.memory], () => { const dl = el("dl"), row = (a, b) => dl.append(el("dt", a), el("dd", b));
+      });
+    panel.replaceChildren(el("h3", "Known faults across all studies"),
+      warnings.length && el("small", "Some records may be missing."),
+      el("div", null, "faultList", ...items));
+  } else if (name === "pc") {
+    const p = data.pc || {tools: [], memory: {}};
+    const local = p.tools.filter(x => !x.plan), gone = local.filter(x => !x.ready), plans = p.tools.filter(x => x.plan).map(x => x.name);
+    const dl = el("dl"), row = (a, b) => dl.append(el("dt", a), el("dd", b));
     const free = (n, total) => Number.isFinite(n) ? n.toFixed(1) + (Number.isFinite(total) ? " of " + total.toFixed(1) : "") + " GB free" : n === null ? "Could not read" : "Reading…";
     row("PC memory", free(p.memory?.pc, p.memory?.pc_total));
     row("Graphics card memory", free(p.memory?.card, p.memory?.card_total));
     if (local.length) row("Film tools", gone.length ? `${local.length - gone.length} of ${local.length} ready` : `All ${local.length} ready`);
     for (const x of gone) row(x.name + " missing", x.help);
-    if (plans.length) row("On your plans", plans.join(", ")); return [el("h2", "Your PC"), dl]; });
+    if (plans.length) row("On your plans", plans.join(", "));
+    panel.replaceChildren(el("h3", "Your PC"), dl);
+  } else if (name === "new") {
+    const rel = data.release ? "Trio " + new Date(data.release.date * 1000).toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"}) + " · " + data.release.number : "Latest release";
+    panel.replaceChildren(
+      el("h3", rel),
+      el("p", "Home opens with one calm overview: active studies, Studio, weekly AI limits and what is running right now."),
+      el("p", "The full queue and the complete studies table live together on Research. Last night, Known faults and Your PC open below when you want them.")
+    );
+  }
+}
+async function loadPart(name, quiet = false) {
+  const token = ++partToken;
+  if (!quiet && !partData[name]) $("footPanel").replaceChildren(el("p", "Reading…", "dim"));
+  try {
+    const d = await api("/front?part=" + encodeURIComponent(name));
+    partData[name] = d;
+    if (token === partToken && openPart === name) renderPart(name, d);
+  } catch (e) {
+    if (token === partToken && openPart === name && !partData[name]) $("footPanel").replaceChildren(el("p", e.message, "dim"));
+  }
+}
+for (const btn of document.querySelectorAll("#footRow .footWord")) {
+  btn.onclick = () => {
+    const name = btn.dataset.part;
+    openPart = openPart === name ? "" : name;
+    for (const b of document.querySelectorAll("#footRow .footWord")) b.setAttribute("aria-expanded", String(b.dataset.part === openPart));
+    $("footPanel").hidden = !openPart;
+    if (openPart) {
+      if (partData[openPart]) renderPart(openPart, partData[openPart]);
+      loadPart(openPart);
+    }
+  };
+}
+function frontTime() {
+  greet();
+  if (!last) return;
+  renderOverview(last);
+  renderNow(last);
+}
+function draw1() {
+  const d = last, needs = (d.needs || []).filter(x => !x.fault), warnings = d.warnings || [];
+  frontTime();
+  trioTitle("", (d.needs || []).length);
+  $("warnings").hidden = !warnings.length;
+  draw("warnings", warnings, () => warnings.map(w => el("p", w)));
+  $("needs").hidden = !(d.needs || []).length;
+  draw("requests", needs, () => needs.map((x, i) => {
+    const b = named(needButton(x), [x.at, x.text, i].join("/"));
+    b.setAttribute("aria-label", b.textContent + " · " + x.who + " · " + x.text);
+    return el("div", null, "need", el("span", null, "", el("b", x.who), " · " + x.text), b);
+  }));
+  trioTables.questions($("decisions"), (d.needs || []).filter(x => x.fault), q => act("/do", q));
+  renderStudies(d);
+  renderStudio(d.studio);
+  draw("left", d.left || [], () => (d.left && d.left.length) ? d.left.map(plan) : [el("p", "No AI limits available yet.", "dim")]);
   $("update").hidden = !d.update;
+  if (openPart) loadPart(openPart, true);
 }
 async function look() {
   try {
     if (!await frontUpdates.read(data => { last = data; draw1(); })) {
       frontTime();
+      if (openPart && openPart !== "new") loadPart(openPart, true);
       return;
     }
-    $("needs").hidden = !last?.needs.length; $("loading").hidden = true; document.body.classList.remove("loading");
+    $("needs").hidden = !last?.needs?.length; $("loading").hidden = true; document.body.classList.remove("loading");
     if (lost) problem(""); lost = false;
   } catch (e) {
     $("needs").hidden = true; lost ||= Date.now(); $("loading").hidden = true;
@@ -398,9 +565,9 @@ async function settings() {
     models.append(el("label", null, "pick", el("span", NAMES[a]), s), report);
   }
   const mine = el("section", null, "", el("h3", "What you keep for yourself"), el("small", "Each number saves when you leave its box or press Enter. This counts for the week. Below it, Trio asks you before it goes on. While away, your temporary shares apply. The 5-hour limit is used down to 1%, because it is soon full again."));
-  for (const x of last.left) mine.append(reserve(x));
-  for (const a in NAMES) if (c[a].asks) { const i = el("input"), s = el("span"); i.maxLength = 30; i.value = last.left.find(x => x.ai === a).plan; i.placeholder = "for example Pro"; i.onchange = async () => { if (await act("/do", {do: "plan-name", ai: a, name: i.value})) s.textContent = "✓"; }; mine.append(el("small", `${NAMES[a]}'s tool does not say the name of your plan. You can write it here. It saves when you leave the box.`), el("label", null, "pick", el("span", NAMES[a]), i, s)); }
-  const tools = el("section", null, "", el("h3", "Connected"), el("ul", null, "", ...last.pc.tools.map(x => el("li", x.name + (x.plan ? ", on your plan" : x.ready ? ", on this PC" : ", not found"), x.ready ? "yes" : "no"))));
+  for (const x of last?.left || []) mine.append(reserve(x));
+  for (const a in NAMES) if (c[a].asks) { const i = el("input"), s = el("span"); i.maxLength = 30; i.value = (last?.left || []).find(x => x.ai === a)?.plan || ""; i.placeholder = "for example Pro"; i.onchange = async () => { if (await act("/do", {do: "plan-name", ai: a, name: i.value})) s.textContent = "✓"; }; mine.append(el("small", `${NAMES[a]}'s tool does not say the name of your plan. You can write it here. It saves when you leave the box.`), el("label", null, "pick", el("span", NAMES[a]), i, s)); }
+  const tools = el("section", null, "", el("h3", "Connected"), el("ul", null, "", ...(c.tools || []).map(x => el("li", x.name + (x.plan ? ", on your plan" : x.ready ? ", on this PC" : ", not found"), x.ready ? "yes" : "no"))));
   const name = el("input");
   name.maxLength = 24; name.value = nickname; name.placeholder = "Optional"; name.autocomplete = "off";
   const saved = el("small", "Saves automatically on this browser.");

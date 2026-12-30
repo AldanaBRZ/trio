@@ -467,6 +467,82 @@ class Studio:
                                for m in MAKERS.values() if self.offers(m)],
                     "drafts": any(self.has(t) for t in pc.TOOLS if t not in scenes.TOOLS), "choices": self.choices()}
 
+    def front_tools(self):
+        return [{"name": name, "ready": self.has(t), "help": pc.PURPOSE[t] + " See the Studio setup guide to install it or check its folder."}
+                for t, name in pc.TOOLS.items()] + [{"name": "FFmpeg", "ready": bool(media.ffmpeg(self.places().get("remotion"))),
+                "help": "Joins the film and adjusts the sound. Install FFmpeg for Linux or Windows, or check the Remotion installation."}] \
+            + [{"name": f"{m.NAME} {m.MAKES}s", "ready": True, "plan": m.AI} for m in MAKERS.values() if m.AI and m.MAKES != "scene"]
+
+    def front_history(self, since):
+        """Finished Studio work since the given timestamp, for Last night."""
+        now, latest = self.get({}), []
+        with self.guard:
+            for f in now["films"]:
+                try:
+                    folder = self.folder(f["id"])
+                    takes = self.media(folder, include_loop=True)
+                    plans = [r for r in folder.glob("round-*.json") if not r.is_symlink()]
+                except (KeyError, OSError, TypeError, ValueError):
+                    continue
+                here = {"who": f["title"] or "New film", "at": f["id"], "go": "", "path": "/studio"}
+                for x in takes:
+                    if x.get("state") not in ("done", "stopped", "failed", "unknown"):
+                        continue
+                    when = x.get("ended") or x["time"]
+                    if when < since:
+                        continue
+                    text = ("The draft film is ready." if x["makes"] == "film" else x["makes"].capitalize() + " ready.") if x["state"] == "done" else (
+                        x["makes"].capitalize() + " · " + x["state"])
+                    latest.append(here | {"when": when, "text": text})
+                for r in plans:
+                    try:
+                        when = r.stat().st_mtime
+                        if when < since:
+                            continue
+                        status = read(r).get("status")
+                        text = {"reviewed": "The AIs reviewed the plan.", "partial": "Part of the plan is ready.",
+                                "stopped": "Planning stopped."}.get(status, "Planning ended.")
+                        latest.append(here | {"when": when, "text": text})
+                    except (OSError, ValueError, AttributeError):
+                        continue
+        return latest
+
+    def front_light(self):
+        """Only what Home shows for Studio: the running film or the newest one, and any active error."""
+        with self.guard:
+            busy = ({k: v for k, v in self.active.items() if k != "source"} | self.bar()) if self.active else None
+            problem = self.problem
+            film = None
+            if busy:
+                shots, seconds, updated = 0, 0, 0
+                try:
+                    whole = read(self.folder(busy["id"]) / "film.json")
+                    shots = len((whole.get("cut") or {}).get("shots") or [])
+                    seconds, updated = whole.get("seconds", 0), whole.get("updated", 0)
+                except (KeyError, OSError, TypeError, ValueError):
+                    pass
+                film = {"at": busy["id"], "name": busy["title"] or "New film", "seconds": seconds, "shots": shots, "when": updated}
+            else:
+                best = None
+                for f in self.root.glob("*/film.json"):
+                    try:
+                        path = self.folder(f.parent.name)
+                        whole = read(path / "film.json")
+                        item = (whole["updated"], path.name, whole["title"], whole["seconds"],
+                                len((whole.get("cut") or {}).get("shots") or []))
+                        if best is None or item[0] > best[0]:
+                            best = item
+                    except (KeyError, OSError, TypeError, ValueError):
+                        continue
+                if best:
+                    updated, fid, title, seconds, shots = best
+                    film = {"at": fid, "name": title or "New film", "seconds": seconds, "shots": shots, "when": updated}
+        bar = busy and {"at": busy["id"], "title": busy["title"] or "New film", "paid": bool(busy.get("paid")),
+                        "round": busy["round"], "step": busy["step"]} | {k: v for k, v in busy.get("bar", {}).items() if k != "step"} | (
+            {"number": busy["bar"]["step"]} if "bar" in busy else {})
+        return {"film": film, "bar": bar, "idle": "" if film else "Start with an idea for a short film.",
+                "needs": [{"who": "Studio", "text": problem, "at": "", "go": "", "button": "Open"}] if problem else []}
+
     def front(self):
         """Studio's card on Trio's first page: the newest film, what is made now, and what happened last."""
         now, latest, films = self.get({}), [], []
@@ -519,10 +595,7 @@ class Studio:
                     {"number": busy["bar"]["step"]} if "bar" in busy else {}),
                 "idle": "" if film or rows else "Start with an idea for a short film.", "at": film["at"] if film and not rows else "", "new": {"text": "New film", "at": "new", "go": ""},
                 "needs": [{"who": "Studio", "text": now["problem"], "at": "", "go": "", "button": "Open"}] if now["problem"] else [], "latest": latest,
-                "tools": [{"name": name, "ready": self.has(t), "help": pc.PURPOSE[t] + " See the Studio setup guide to install it or check its folder."}
-                          for t, name in pc.TOOLS.items()] + [{"name": "FFmpeg", "ready": bool(media.ffmpeg(self.places().get("remotion"))),
-                          "help": "Joins the film and adjusts the sound. Install FFmpeg for Linux or Windows, or check the Remotion installation."}]
-                + [{"name": f"{m.NAME} {m.MAKES}s", "ready": True, "plan": m.AI} for m in MAKERS.values() if m.AI and m.MAKES != "scene"]}
+                "tools": self.front_tools()}
 
     def media(self, folder, *, include_loop=False):
         f = folder / "media.json"

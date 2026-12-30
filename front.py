@@ -103,6 +103,13 @@ def extra_row(xs, at, name, color, now):
             "signal": {"done": x["done"], "total": x["total"]} if x["total"] else None, "active": True}
 
 
+def format_needs(rows):
+    return [{"who": x["name"], "text": x["short"], "at": x["id"], "go": x["go"],
+             "approval": bool(x.get("approval")), "retry": x.get("retry"),
+             **{k: x[k] for k in ("fault", "seen", "later", "files") if k in x},
+             "button": {"say": "Answer", "": "Open"}.get(x["go"], "Read and decide")} for x in rows]
+
+
 def research(look, names, now=None):
     """The studies: what each one that works does now, what needs the person, and what is new."""
     now, w = now or time.time(), look["work"]
@@ -163,14 +170,14 @@ def research(look, names, now=None):
     return {"says": f"{n} {'study' if n == 1 else 'studies'} working" if n else f"{len(here)} {'study' if len(here) == 1 else 'studies'}",
             "no_main": w["how"] == "one" and not main,
             "rows": rows, "quiet": quiet, "idle": "" if rows else "Nothing is running. " + (look.get("idle") or idle(here, w)), "at": "all", "new": {"text": "New study", "at": "all", "go": "new"},
-            "needs": [{"who": x["name"], "text": x["short"], "at": x["id"], "go": x["go"], "approval": bool(x.get("approval")), "retry": x.get("retry"), **{k: x[k] for k in ("fault", "seen", "later", "files") if k in x},
-                       "button": {"say": "Answer", "": "Open"}.get(x["go"], "Read and decide")} for x in needs(here)],
+            "needs": format_needs(needs(here)),
             "latest": [{"when": e["at"], "who": s["name"], "text": e["text"], "at": s["id"], "go": ""} for s in here for e in s["events"]]}
 
 
 def left(look, plans, names, credit=None, saved=None):
     """What is left of each plan. Only the one that runs out first says for how many rounds it is enough."""
-    fable, cost = any(s.get("fable") for s in look["studies"]), look["work"]["cost"]
+    fable = any(s.get("fable") for s in look.get("studies", ()))
+    cost = (look.get("work") or {}).get("cost") or []
     out = []
     for a in names:
         x = look["limits"][a]["now"] or {}

@@ -7931,7 +7931,7 @@ class Home:
                 return self.for_path(x["path"])
         raise ValueError("That study is not in the list.")
 
-    def look(self, *, with_library=True):
+    def look(self, *, with_library=True, with_card=False):
         for a in AIS:
             self.limits.refresh(a, 300)
         snapshots = {}
@@ -7957,6 +7957,8 @@ class Home:
             if card.get("unread") or card.get("missing"):
                 data["warnings"].append(f"The questions for {card['name']} could not be checked.")
         extra["unknown"] = sidework.unaccounted(extra["unknown"], extra["live"], data["studies"])
+        if with_card:
+            self._card_use(data["queue"][0])
         return {"tables": data, "renewed": read_json(home() / "renewed.json", {}), "studies": cards, "endings": endings, "beside": extra, "idle": front.idle(here, w), "needs": front.needs(here),
                 "limits": {a: {"now": self.limits.last.get(a), "reading": a in self.limits.going} for a in AIS},
                 "plan": self.plan(), "work": w, "night": night_, "library": self.library() if with_library else [], "scout": self.scout(),
@@ -7974,36 +7976,82 @@ class Home:
         """A read-only look, without refreshing plans or starting any work."""
         return tables.read(ME, self)
 
-    def front(self, apps):
-        """The first page. Each mode gives its own card, in the same shape, so a new mode is one more entry."""
-        look = self.look(with_library=False)
-        cards = [{"key": m.key, "name": m.label, "path": m.path} | (
-            front.research(look, NAMES) if m.key == "research" else apps["/api/" + m.key].front()) for m in workspaces.MODES if m.key != "home"]
-        needs = [x | {"mode": c["name"], "path": c["path"]} for c in cards for x in c.pop("needs")]
-        needs.sort(key=lambda x: not x.get("approval"))
-        latest = [x | {"path": c["path"]} for c in cards for x in c.pop("latest")]
-        data = look["tables"]
+    def _card_use(self, card, waiting=None):
         memory = self.read_memory()
-        card = data["queue"][0]
-        waiting = any(x.get("approved") for x in card["then"])
+        if waiting is None:
+            waiting = any(x.get("approved") for x in card.get("then", ()))
         if not card["now"] and (waiting or not card.get("use")):
             use = memory.get("use", "Can't be read now")
-            if card.get("use") and (use == "Can't be read now" or not any(x.get("other") for x in card["then"])):
+            if card.get("use") and (use == "Can't be read now" or not any(x.get("other") for x in card.get("then", ()))):
                 use = card["use"]
             if waiting:
                 use = use.rstrip(".") + ". Trio's test waits until it is quiet."
             card["use"] = use
-        history = data["history"]
-        history["items"].extend(x for x in latest if x["path"] != "/studies" and history["since"] <= x["when"] <= time.time())
-        history["items"].sort(key=lambda x: -x["when"])
-        if look["work"]["ended"] and not look["work"]["on"]:
+        return memory
+
+    def _tools(self, apps):
+        tools = []
+        for m in workspaces.MODES:
+            if m.key in ("home", "research"):
+                continue
+            app = apps.get("/api/" + m.key)
+            if not app:
+                continue
+            raw = app.front_tools() if isinstance(app, workspaces.studio.Studio) else app.front().get("tools", [])
+            tools.extend(x | {"mode": m.label} for x in raw)
+        return tools
+
+    def _light_plan(self):
+        p, away = plan(own=True), night()
+        return {"keep": p["keep"] | (away.get("keep", {}) if away else {}), "usual": p["keep"],
+                "until": away and away["until"], "exceptions": exceptions()}
+
+    def front(self, apps):
+        """Only what Home shows: active study lines, Studio summary, AI limits, running workers and urgent needs."""
+        for a in AIS:
+            self.limits.refresh(a, 300)
+        data = tables.home(ME, self)
+        self._card_use(data["now"][0], data["card_waiting"])
+        studio_app = apps.get("/api/studio")
+        studio_card = (studio_app.front_light() if isinstance(studio_app, workspaces.studio.Studio)
+                       else studio_app.front()) if studio_app else {}
+        needs = [x | {"mode": "Research", "path": "/studies"} for x in front.format_needs(data["needs"])]
+        needs.extend(x | {"mode": "Studio", "path": "/studio"} for x in studio_card.get("needs", ()))
+        needs.sort(key=lambda x: not x.get("approval"))
+        w = self.work()
+        if w["how"] == "one" and w["ended"] and not w["on"] and data["main_close"]:
             needs.append({"path": "/studies", "at": "all", "go": "main", "who": "Research",
                           "text": "The last stage is done. Which study comes next?", "button": "Choose"})
+        limits_view = {"limits": {a: {"now": self.limits.last.get(a), "reading": a in self.limits.going} for a in AIS},
+                       "renewed": read_json(home() / "renewed.json", {}), "plan": self._light_plan()}
         account = self.credit.state() if self.credit and self.credit.book.path.exists() else None
-        return {"tables": data, "modes": cards, "needs": needs, "latest": history["items"], "release": self.release,
-                "left": front.left(look, self.plan_names(), NAMES, account, read_json(home() / "limits.json", {})),
-                "pc": self.this_card(look["studies"]) | {"memory": {k: memory[k] for k in ("pc", "pc_total", "card", "card_total") if k in memory}, "tools": [
-                    x | {"mode": c["name"]} for c in cards for x in c.pop("tools", [])]}, "update": look["update"]}
+        return {"studies": data["studies"], "resting": data["resting"], "now": data["now"],
+                "warnings": data["warnings"], "needs": needs,
+                "studio": {"film": studio_card.get("film"), "bar": studio_card.get("bar"), "idle": studio_card.get("idle", "")},
+                "left": front.left(limits_view, self.plan_names(), NAMES, account, read_json(home() / "limits.json", {})),
+                "update": version() != self.version}
+
+    def front_part(self, apps, part):
+        """Closed bottom drawers on Home, read only when the person opens one."""
+        if part == "night":
+            history = tables.night(ME, self)
+            studio_app = apps.get("/api/studio")
+            if studio_app:
+                extra = (studio_app.front_history(history["since"]) if isinstance(studio_app, workspaces.studio.Studio)
+                         else [x | {"path": "/studio"} for x in studio_app.front().get("latest", ())])
+                now = time.time()
+                history["items"].extend(x for x in extra if history["since"] <= x["when"] <= now)
+                history["items"].sort(key=lambda x: -x["when"])
+            return {"history": history}
+        if part == "faults":
+            return tables.faults(ME, self)
+        if part == "pc":
+            memory = self.read_memory()
+            return {"pc": {"memory": {k: memory[k] for k in ("pc", "pc_total", "card", "card_total") if k in memory},
+                           "tools": self._tools(apps)}}
+        if part == "new":
+            return {"release": self.release}
+        raise ValueError("Unknown section.")
 
     def read_memory(self):
         """Keep the last sample while the next one is read off the page thread."""
@@ -8012,6 +8060,8 @@ class Home:
                 reading = memory_report()
                 with self.guard:
                     self.memory = reading
+            except Exception:
+                pass
             finally:
                 with self.guard:
                     self.reading_memory = False
@@ -8043,7 +8093,7 @@ class Home:
                     far = f"{p['done']} of {p['total']} {p.get('unit') or ''}".strip() if p.get("total") else ""
         return {"who": who, "far": far, "end": max(ends, default=0) or None, "waits": waits, "other": None if who else self.memory.get("used")}
 
-    def choices(self):
+    def choices(self, apps=None):
         """For the settings on the first page: the models of each AI, and what each study has chosen."""
         out = {a: {"list": self.limits.models.get(a, []), "reading": a in self.limits.going, "studies": {}, "asks": not self.limits.plans.get(a)} for a in AIS}
         out["names"] = {}
@@ -8056,6 +8106,8 @@ class Home:
                 s = p.study()
                 for a in AIS:
                     out[a]["studies"][x["id"]] = p.models(s, a)["choice"]
+        if apps is not None:
+            out["tools"] = self._tools(apps)
         return out
 
     def change_models(self, q):
@@ -9028,9 +9080,13 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     got = apps[url.path].get(q)
                     return self.send(200, *got) if isinstance(got, tuple) else self.send(200, got)
                 if url.path == "/front" and "settings" in q:
-                    return self.send(200, house.choices())
+                    return self.send(200, house.choices(apps))
+                if url.path == "/front" and "part" in q:
+                    if q["part"] not in ("night", "faults", "pc", "new"):
+                        return self.send(400, {"error": "Unknown section."})
+                    return self.send(200, house.front_part(apps, q["part"]))
                 if url.path in ("/home", "/front", "/library"):
-                    make = {"/home": house.look, "/front": lambda: house.front(apps), "/library": house.library}[url.path]
+                    make = {"/home": lambda: house.look(with_card=True), "/front": lambda: house.front(apps), "/library": house.library}[url.path]
                     body, tag = answers.get(url.path, make, "poll" in q)
                     same_view = self.headers.get("If-None-Match") == tag
                     return self.send(304 if same_view else 200, b"" if same_view else body, headers=(("ETag", tag),))

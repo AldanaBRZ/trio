@@ -402,37 +402,57 @@ def written_step(T, s, roles, note=None):
     return note
 
 
-def study(T, house, about, row, plan, pool, snapshot=None):
+def study(T, house, about, row, plan, pool, snapshot=None, *, home=False):
     """Recompute both rows together, including decisions made without another round."""
     path, sid = about["path"], row["id"]
     s = snapshot or T.CardStudy(path)
     page = house.for_path(path)
-    brief = (s.dir / "BRIEF.md").read_text()
-    row.update(question=view.short_question(brief, about.get("ask")) or "No question yet.",
-               ended=s.ended(), paused=s.paused(), auto_tests=s.auto_tests())
+    ended = s.ended()
+    row.update(ended=ended, paused=s.paused(), auto_tests=s.auto_tests())
     if row["paused"]:
         row["pause_label"] = s.pause_label()
     if s.warning:
         raise ValueError(s.warning)
-    rounds = page.rounds(s)
-    roles, changed = s.roles(rounds), s.changed_results(page.digest)
     row["resting"] = upnext.note(T, s).get("rests") is True
     row["off"] = [a for a in T.AIS if s.is_off(a)]
     row["limits"] = {a: wake for a, wake in s.state["rest"].items()
                      if wake > plan["now"] and not (s.meta / f"wake-{a}").exists()}
-    row["faults"] = clean.board(T, s, False)["counts"]
-    row["questions"] = sum(group.get("person", 0) for group in row["faults"].values())
-    row["events"] = recent(T, page, s, roles, rounds, plan["since"], changed)
     now, busy = plan["now"], s.busy()
     on = [a for a in T.AIS if a not in row["off"]]
-    if not row["ended"] and not hasattr(s, "home_needs"):
+    if not ended and not hasattr(s, "home_needs"):
         story = page.recalled(s, page.follow(s.meta / "feed.jsonl"), busy)
         asked = s.ready_jobs()
         approved = page.row(s, asked)
         free = [j for j in asked if j["id"] not in approved]
-        requests = page.part("needs", lambda: page.needs(s, busy, on, free, story), [])
+        requests = page.part("needs", lambda: page.needs(s, busy, on, free, story), None)
+        if requests is None:
+            row["unread"] = True
+            requests = []
         s.home_needs = [n for n in requests if front.action(n) and not n.get("local")]
         s.local_questions = [n for n in requests if n.get("local")]
+    if home:
+        row["home_needs"] = [n | {"id": sid, "name": about["name"]} for n in getattr(s, "home_needs", ())]
+        if ended:
+            return []
+        if row["resting"]:
+            if busy and (note := clean_now(T, s)):
+                tests = list(experiments(s, sid, s.roles(page.rounds(s)), plan, False))
+                return tests + cleaning(T, page, s, row, note, now)
+            out = []
+            if any(True for _ in s.active_jobs()):
+                out.extend(experiments(s, sid, s.roles(page.rounds(s)), plan, False))
+            limit = page.limit(s, busy)
+            if busy and not limit and about["name"] in plan["working"]:
+                out.extend(((0,), a, x) for a, x in round_now(page, s, sid, on, pool, now))
+            return out
+    brief = (s.dir / "BRIEF.md").read_text()
+    row["question"] = view.short_question(brief, about.get("ask")) or "No question yet."
+    rounds = page.rounds(s)
+    roles, changed = s.roles(rounds), s.changed_results(page.digest)
+    if not home:
+        row["faults"] = clean.board(T, s, False)["counts"]
+        row["questions"] = sum(group.get("person", 0) for group in row["faults"].values())
+        row["events"] = recent(T, page, s, roles, rounds, plan["since"], changed)
     row.update(getattr(snapshot, "summary", None) or summary(T, page, s, roles, changed, rounds, brief))
     if row["ended"]:
         # Its unresolved faults remain on file, but there is no form to answer them.
@@ -540,14 +560,14 @@ def study(T, house, about, row, plan, pool, snapshot=None):
     return tests
 
 
-def schedule(T, now):
+def schedule(T, now, *, home=False):
     """Same priority as the live line and Night.pick. An away plan selects its own subset."""
     w, n = T.work(), T.in_force() or {}
     main = w["main"] if w["how"] == "one" else None
     order = n.get("studies", [])
     if main in order and not w["others"]:
         order = [main]
-    auto = sorted(order, key=lambda p: (p != main, not T.chosen(p), T.turn_rank(p)))
+    auto = list(order) if home else sorted(order, key=lambda p: (p != main, not T.chosen(p), T.turn_rank(p)))
     status = T.read_json(T.home() / "night-now.json", {}) if T.locked(T.home() / "night.lock") else {}
     why = {}
     if now - 60 < status.get("at", 0) <= now:
@@ -598,14 +618,14 @@ def other_result(T, path):
                 if x["where"] == path and (text := result(x))), default=(0, ""))[1]
 
 
-def beside(T, now, studies, warnings, history):
+def beside(T, now, studies, warnings, history, *, home=False):
     """Include side work once, even if it fulfils a note, and never resurrect a lost runner."""
     # A study's only result may predate the home page's recent history.
     need = {k for k, row in studies.items() if not row["missing"] and row["basis"] in ("", "reading")
             and row["sentence"] != UNKNOWN[1] and (not row["ended"] or row["sentence"] == NONE[1])}
     # The writer binds first, then publishes the run. Read in reverse order so a
     # concurrent start cannot appear both here and under the old pending note.
-    runs = {x["id"]: x for x in sidework.entries(T, history="all")}
+    runs = {x["id"]: x for x in sidework.entries(T, history="all" if (not home or need) else False)}
     try:
         notes = lineup.read(T)
     except ValueError as e:
@@ -623,7 +643,7 @@ def beside(T, now, studies, warnings, history):
         link = links.get(key, {})
         sid = lineup.study_key(T, x["where"])
         row = studies.get(sid)
-        if x["state"] != "running" and (end := x.get("ended")) and history["since"] <= end <= now:
+        if history is not None and x["state"] != "running" and (end := x.get("ended")) and history["since"] <= end <= now:
             history["items"].append({"when": end, "who": (row or {}).get("name") or sidework.WHERE.get(sid, "Other work"),
                                      "text": " · ".join(filter(None, [x["what"], x["state"], x.get("result")]))})
         if sid in need and (text := result(x)):
@@ -768,3 +788,153 @@ def read(T, house, snapshots=None):
     return {"queue": [r for w, r in workers.items() if w not in ("trio", "studio") or any(r[k] for k in ("now", "then", "ask", "other"))],
             "history": history, "faults": totals,
             "studies": [studies[x["id"]] for x in listed], "warnings": warnings}
+
+
+def _since(now):
+    yesterday = dt.datetime.fromtimestamp(now).date() - dt.timedelta(days=1)
+    return dt.datetime.combine(yesterday, dt.time(20)).timestamp()
+
+
+def _compact_far(far):
+    if not far:
+        return None
+    return {"done": far["done"],
+            "steps": [{"name": st["name"], "state": st["state"], "label": st["label"],
+                       **({"set": st["set"]} if st.get("set") else {})} for st in far["steps"]]}
+
+
+def home(T, house):
+    """Only what the home page shows: active study lines, resting count, running workers and urgent needs."""
+    now, warnings, studies, entries, listed = time.time(), [], {}, [], []
+    try:
+        listed = house.listed()
+        plan = schedule(T, now, home=True)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        warnings.append("The order of studies could not be read.")
+        plan = dict(now=now, main=None, auto=[], why={}, tickets=[], working=[], yes={})
+    plan["since"] = _since(now)
+    pool = functools.cache(house.times)
+    resting, raw_needs, main_close = 0, [], False
+    active_ids = []
+    for x in sorted(listed, key=lambda x: x["path"] != plan["main"]):
+        if T.study_ended(x["path"]):
+            continue
+        sid = x["id"]
+        row = studies[sid] = {"id": sid, "name": x["name"], "main": x["path"] == plan["main"],
+                              "missing": False, "ended": False, "paused": False, "resting": False,
+                              "answer": UNKNOWN[0], "sentence": UNKNOWN[1], "basis": "", "next": IDLE, "detail": ""}
+        try:
+            s = T.CardStudy(x["path"])
+            entries.extend(study(T, house, x, row, plan, pool, snapshot=s, home=True))
+            if row["main"] and not row["missing"]:
+                main_close = s.all_done()
+        except (SystemExit, Exception):
+            row.update(missing=True, next=IDLE, detail="This study could not be read.")
+            warnings.append(f"{row['name']} could not be read.")
+            warnings.append(f"The questions for {row['name']} could not be checked.")
+        raw_needs.extend(row.pop("home_needs", ()))
+        if row.pop("unread", False):
+            warnings.append(f"The questions for {row['name']} could not be checked.")
+        if row["resting"]:
+            resting += 1
+        elif not row["ended"]:
+            active_ids.append(sid)
+    try:
+        entries.extend(beside(T, now, studies, warnings, None, home=True))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        warnings.append("Some work beside the rounds could not be read.")
+    workers = {w: {"who": w, "now": [], "then": []} for w in ("card", "gpt", "gemini", "claude")}
+    for _, who, x in sorted(entries, key=lambda e: e[0]):
+        if who not in workers:
+            continue
+        x["name"] = studies.get(x["study"], {}).get("name") or sidework.WHERE.get(x["study"], "Unknown study")
+        if x["state"] == "running":
+            workers[who]["now"].append({
+                "name": x["name"], "what": x["what"],
+                **({k: x[k] for k in ("until", "round_end", "clean_end") if x.get(k)})
+            })
+        elif who == "card" and (x.get("approved") or x.get("other")):
+            workers[who]["then"].append(x)
+    card = workers["card"]
+    card_waiting = any(x.get("approved") for x in card["then"])
+    if not card["now"]:
+        if other := next((x for x in card["then"] if x.get("other")), None):
+            card["use"] = other["wait"] or "Another program is using the graphics card."
+        elif holder := T.Line.holder("card"):
+            card["use"] = holder + " has the card. End not known."
+    now_rows = []
+    for w in ("card", "gpt", "gemini", "claude"):
+        row = {"who": w, "now": workers[w]["now"]}
+        if w == "card" and workers[w].get("use"):
+            row["use"] = workers[w]["use"]
+        if w in T.AIS:
+            rests = [{"name": r["name"], "until": r["limits"][w]}
+                     for r in studies.values() if not r["missing"] and not r["ended"] and w in r.get("limits", {})]
+            if rests:
+                row["rests"] = rests
+        now_rows.append(row)
+    shared = [n for n in raw_needs if n.get("shared")]
+    if shared:
+        raw_needs = [n for n in raw_needs if not n.get("shared")] + [shared[0] | {"name": "All studies"}]
+    raw_needs.sort(key=lambda n: not n.get("approval"))
+    study_rows = [
+        {"id": r["id"], "name": r["name"], "main": r["main"], "missing": r["missing"],
+         "answer": r["answer"], "sentence": r["sentence"],
+         "how_far": _compact_far(r.get("how_far")), "next": r["next"], "detail": r["detail"],
+         **({"beside": r["beside"]} if r.get("beside") else {})}
+        for sid in active_ids for r in (studies[sid],)
+    ]
+    return {"studies": study_rows, "resting": resting, "now": now_rows, "needs": raw_needs,
+            "warnings": warnings, "card_waiting": card_waiting, "main_close": main_close}
+
+
+def night(T, house):
+    """Finished work since yesterday evening, loaded only when Last night is opened."""
+    now = time.time()
+    since = _since(now)
+    items = []
+    studies = {}
+    for x in house.listed():
+        sid, path = x["id"], x["path"]
+        studies[sid] = x["name"]
+        try:
+            s = T.CardStudy(path)
+            if s.warning:
+                continue
+            page = house.for_path(path)
+            rounds = page.rounds(s)
+            roles, changed = s.roles(rounds), s.changed_results(page.digest)
+            for t, text in recent(T, page, s, roles, rounds, since, changed):
+                if t <= now:
+                    items.append({"when": t, "who": x["name"], "text": text})
+        except (SystemExit, Exception):
+            continue
+    for x in sidework.entries(T, history="all"):
+        if x["state"] != "running" and (end := x.get("ended")) and since <= end <= now:
+            sid = lineup.study_key(T, x["where"])
+            items.append({"when": end, "who": studies.get(sid) or sidework.WHERE.get(sid, "Other work"),
+                          "text": " · ".join(filter(None, [x["what"], x["state"], x.get("result")]))})
+    items.sort(key=lambda x: -x["when"])
+    return {"since": since, "items": items}
+
+
+def faults(T, house):
+    """Known fault totals across all studies, loaded only when Known faults is opened."""
+    totals = dict(checked=0, pending=0, open=0, person=0, closed=0)
+    warnings = []
+    for x in house.listed():
+        try:
+            s = T.CardStudy(x["path"])
+            if s.warning:
+                raise ValueError(s.warning)
+            counts = clean.board(T, s, False)["counts"]
+            ended = s.ended()
+            for group in counts.values():
+                if ended:
+                    group["open"] += group.pop("person", 0)
+                for k, count in group.items():
+                    key = {"fixed": "checked", "doing": "open"}.get(k, k)
+                    totals[key] = totals.get(key, 0) + count
+        except (SystemExit, Exception):
+            warnings.append(f"{x['name']} could not be read.")
+    return {"faults": totals, "warnings": warnings}

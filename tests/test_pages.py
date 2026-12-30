@@ -44,6 +44,7 @@ class Pages(unittest.TestCase):
         self.enterContext(mock.patch.object(trio, "windows", return_value=None))  # it would ask Windows for its hours
         self.h = trio.Home(None)
         self.h.limits.refresh = lambda *a: None
+        self.enterContext(mock.patch.object(self.h, "read_memory", return_value={}))
         self.enterContext(mock.patch.object(trio.sidework, "unknown", return_value=[]))  # other programs of this PC
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
         self.start = self.enterContext(mock.patch.object(self.h, "begin_night"))
@@ -71,23 +72,38 @@ class Pages(unittest.TestCase):
         with mock.patch.object(self.h, "read_memory", return_value={"pc": 8, "pc_total": 16, "card": 3, "card_total": 6, "use": "Quiet, 7% busy."}):
             return self.h.front({"/api/studio": studio})
 
+    def test_home_opens_with_one_main_study(self):
+        s = self.study("Rain")
+        trio.write_json(self.root / "plan.json", {"work": {"how": "one", "main": str(s.path), "on": True}})
+        self.assertEqual([(x["name"], x["main"]) for x in self.home()["studies"]], [("Rain", True)])
+
+    def front_part(self, part):
+        studio = mock.Mock()
+        studio.front.return_value = dict(needs=[], latest=[], tools=[dict(name="FFmpeg", ready=False, help="Check the folder.")])
+        with mock.patch.object(self.h, "read_memory", return_value={"pc": 8, "pc_total": 16, "card": 3, "card_total": 6, "use": "Quiet, 7% busy."}):
+            return self.h.front_part({"/api/studio": studio}, part)
+
     def test_home_combines_queue_limits_and_pc(self):
         now = trio.time.time()
         trio.save_limits({"gpt": dict(tried=now, failed=False, rows=[dict(name="Week", left=48, resets=now+3600)])})
         trio.write_json(self.root / "renewed.json", {"gpt": now})
         data = self.home()
-        self.assertEqual(data["pc"]["memory"], {"pc": 8, "pc_total": 16, "card": 3, "card_total": 6})
-        js("const p=" + json.dumps(data["pc"]) + """, seen=[], row=(name,text)=>seen.push(text);
+        # Home asks the server only for what it shows; closed bottom drawers load on demand.
+        for hidden in ("pc", "history", "faults", "release", "tables", "modes"):
+            self.assertNotIn(hidden, data)
+        self.assertEqual(data["now"][0]["use"], "Quiet, 7% busy.")
+        pc = self.front_part("pc")["pc"]
+        self.assertEqual(pc["memory"], {"pc": 8, "pc_total": 16, "card": 3, "card_total": 6})
+        js("const p=" + json.dumps(pc) + """, seen=[], row=(name,text)=>seen.push(text);
 """ + part(HOME, "const free = (n, total)", "if (local.length)") + """
 if(seen.join()!=="8.0 of 16.0 GB free,3.0 of 6.0 GB free" || free(0)!=="0.0 GB free" ||
    free(null)!=="Could not read" || free(undefined)!=="Reading…")throw Error(seen);
 """)
-        self.assertEqual(data["tables"]["queue"][0]["use"], "Quiet, 7% busy.")
-        self.assertTrue(any(x.get("help") == "Check the folder." for x in data["pc"]["tools"]))
+        self.assertTrue(any(x.get("help") == "Check the folder." for x in pc["tools"]))
         gpt = next(x for x in data["left"] if x["ai"] == "gpt")
         self.assertEqual(gpt["previous"][0]["resets"], now+3600)  # no fresh reading from the page yet
         self.assertEqual(gpt["renewed"], now)
-        self.assertEqual(data["release"], self.h.release)
+        self.assertEqual(self.front_part("new")["release"], self.h.release)
         self.assertEqual(HOME.count("What's new"), 1)
         self.assertEqual(PAGE.count('id="hold"'), 1)
 
@@ -140,13 +156,16 @@ studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Err
         s.save()
 
         def check(state, label, who="card"):
-            home, study = self.home(), p.look(-1)
-            row, = home["tables"]["studies"]
-            queue = next(x for x in home["tables"]["queue"] if x["who"] == who)
+            with mock.patch.object(self.h, "read_memory", return_value={"pc": 8, "pc_total": 16, "card": 3, "card_total": 6, "use": "Quiet, 7% busy."}):
+                home, research, study = self.home(), self.h.look(with_card=True), p.look(-1)
+            row, = research["tables"]["studies"]
+            hrow, = home["studies"]
+            queue = next(x for x in research["tables"]["queue"] if x["who"] == who)
             task, = queue["then"] + queue["ask"]
             self.assertEqual(task["state"], state)
             if state == "needs yes":
                 self.assertEqual((row["next"], row["detail"]), ("waits for the person", "Is it wet?"))
+                self.assertEqual((hrow["next"], hrow["detail"]), ("waits for the person", "Is it wet?"))
             elif state == "approved":
                 self.assertEqual((row["next"], row["start"]["id"]), ("waits for the person", j["id"]))
             else:
@@ -154,6 +173,7 @@ studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Err
                 self.assertFalse(row.get("tests") or row.get("start"))
                 if who == "card":
                     self.assertEqual(queue["use"], "Quiet, 7% busy. Trio's test waits until it is quiet.")
+                    self.assertEqual(home["now"][0]["use"], "Quiet, 7% busy. Trio's test waits until it is quiet.")
             self.assertIn(label, study["story"]["now"])
             self.assertEqual(any(n.get("approval") for n in home["needs"]), state == "needs yes")
             job, = study["jobs"]
@@ -217,8 +237,8 @@ studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Err
         self.assertFalse(self.h.look()["needs"])
         home = self.home()
         self.assertFalse(home["needs"])
-        self.assertFalse(any(w["ask"] for w in home["tables"]["queue"]))
-        self.assertNotEqual(home["tables"]["studies"][0]["next"], "waits for the person")
+        self.assertFalse(any(w["ask"] for w in self.h.look()["tables"]["queue"]))
+        self.assertNotEqual(home["studies"][0]["next"], "waits for the person")
         held, = p.look(-1)["jobs"]
         self.assertEqual((held["hold"], held["decision"]), (note, None))
         review = dict(do="review-job", id=j["id"], request=held["request"])
@@ -387,7 +407,7 @@ for (const [j,label,action] of [[closed,"Run it anyway","review-job"],[opened,"C
         s.state.update(round=1, jobs=[a, b])
         s.save()
         trio.upnext.add(trio, s, a["id"], s.approval(a)["request"])
-        data = self.home()
+        data = self.h.look()
         row, = data["tables"]["studies"]
         self.assertEqual((row["next"], row["start"]["id"]), ("waits for the person", a["id"]))
         line, = row["tests"]
@@ -565,7 +585,7 @@ if(missing("picture").length!==0)throw Error("New text");
         self.assertIn("#sayopen,#sayopen.tiny{position:static", PAGE)
 
     def test_last_reading_beside_warning(self):
-        js(RESERVE + part(HOME, "function plan(x)", "function needButton(") + """
+        js(RESERVE + part(HOME, "function resetLabel(", "function endUntil(") + """
 const clock=t=>"time"+t, when=clock, trioTables={time:clock};
 const card=JSON.stringify(plan({...x,warning:"Try again",previous:[{name:"Week",left:13,read:41}]}));
 for(const word of ["Try again","13%","time41"])if(!card.includes(word))throw Error(word);
@@ -574,7 +594,7 @@ if(card.includes("Low:")||card.includes("Runs out"))throw Error("Treated as curr
 if(card.includes("not known"))throw Error("Lost old reading");
 const limits=left=>JSON.stringify(plan({...x,rows:[{name:"Week",left:25,read:12,resets:999},{name:"5 hours",left}]}));
 if(limits(30).includes("5 hours")||!limits(29).includes("29% of 5 hours left"))throw Error("Short window");
-if(!limits(29).includes("25% of the week left, renews")||!limits(29).includes("read at time12"))throw Error("Week");
+if(!limits(29).includes("25%")||!limits(29).includes("renews"))throw Error("Week");
 if(JSON.stringify(plan({...x,renewed:42})).includes("rose early"))throw Error("Home explains an early renewal");
 """)
         js(RESERVE + part(PAGE, "const usableLimits =", "function limits(") + """
@@ -622,24 +642,20 @@ if($("nightend").value!=="5000"||$("nightendnote").text)throw Error("Replaced a 
 """)
 
     def test_open_reserve(self):  # 43
-        draw = part(HOME, "function draw1()", "async function look()")
-        js(RESERVE + part(HOME, "function reserve(" if "function reserve(" in HOME else "async function keep(", "function needButton(")
-           + "function draw1(){const d=last;" + next(line for line in draw.splitlines() if 'draw("left"' in line) + "}"
-           + """draw1(); const b=find("button"); b.focus(); b.onclick();
-const input=find("input");
-if(!input||document.activeElement!==input) throw Error("No focused field");
-input.value=42; input.onkeydown({key:"Escape",preventDefault(){}});
-if(find("input")||!find("button").textContent.includes("20%")) throw Error("Did not cancel");""")
-        self.assertNotIn('editing && $("left").contains(document.activeElement)', draw)
-        self.assertIn('querySelector("input")', draw)
-        edit = part(HOME, "function plan(x)", "const rows = x.rows")
-        self.assertLess(edit.index("draw1()"), edit.index("i.focus()"))
-        self.assertIn('"Escape"', HOME)
-        self.assertIn('"Enter"', HOME)
+        field = part(HOME, "function reserve(", "function resetLabel(")
+        js(RESERVE + field + """
+let saved; const api=async(p,b)=>{saved=b;};
+reserve(x); const input=find("input");
+if(!input || input.value!==20) throw Error("No reserve field in Settings");
+input.value=35; input.onkeydown({key:"Enter",preventDefault(){}});
+await Promise.resolve();
+if(!saved || saved.keep.gpt!==35) throw Error("Enter did not save");""")
+        self.assertIn('"Enter"', field)
+        self.assertIn("What you keep for yourself", HOME)
 
     def test_reserve_reply(self):  # 28
         self.assertNotIn('await keep(x.ai, +i.value); s.textContent = "% ✓"', HOME)
-        field = part(HOME, "function reserve(", "function plan(x)")
+        field = part(HOME, "function reserve(", "function resetLabel(")
         js(RESERVE + field + """
 let refuse, attempts=0;
 const api=(path,body)=>{
@@ -658,7 +674,7 @@ if(!mark.textContent.includes("✓") || note.kids.length || x.keep!==41 || attem
         self.assertLess(field.index("await "), field.index("✓"))
         self.assertIn("Try again", field)
         self.assertIn("e.message", field)
-        self.assertGreaterEqual(HOME.count("reserve(x"), 3)
+        self.assertGreaterEqual(HOME.count("reserve(x"), 2)
         # Saving another field before a refresh must not put the first one back.
         old = dict.fromkeys(trio.AIS, 20)
         for ai, value in (("gpt", 41), ("claude", 12)):
@@ -1537,15 +1553,15 @@ if(calls.length!==1 || calls[0].on || calls[0].portions.a!==70) throw Error("Sav
         self.assertTrue(q.study().can_work(True, False))
 
     def test_greeting_leaves_out_resting_questions(self):
-        js(part(HOME, "function headline(", "function draw1(") + """
-const tables={queue:[],warnings:[],faults:{person:3},studies:[{resting:true,questions:2},{questions:1}]};
-const greeting=()=>headline({tables,needs:[]});
-if(greeting()!=="Nothing urgent. 1 question can wait.")throw Error(greeting());
-tables.studies[1].resting=true;
-if(greeting()!=="Nothing needs you right now.")throw Error(greeting());
-tables.studies[0].resting=false;
-if(greeting()!=="Nothing urgent. 2 questions can wait.")throw Error(greeting());
-""")
+        p = self.study("Amber")
+        s = p.study()
+        trio.upnext.step(trio, s, "Waiting for autumn", rests=True)
+        fault = dict(id="c1-K1", by="gpt", text="Check count", place="", when="", round=1, **{"pass": 1})
+        trio.write_json(s.meta / "clean.json", {"new": [fault], "person": {fault["id"]: {"t": trio.time.time()}}})
+        data = self.home()
+        self.assertEqual(data["studies"], [])
+        self.assertEqual(data["resting"], 1)
+        self.assertEqual(data["needs"], [])
 
     def test_end_and_home_counts(self):
         p = self.study()
@@ -1577,24 +1593,25 @@ if(greeting()!=="Nothing urgent. 2 questions can wait.")throw Error(greeting());
         self.assertFalse(first["quiet"] or first["rows"])
         self.assertNotIn("Rain", json.dumps(first))
         self.assertEqual(a["ending"]["status"], "Ended early")
-        js(part(HOME, "function headline(", "function draw1(") + """
-const tables={queue:[],warnings:[]}, needs=""" + json.dumps(first["needs"]) + """;
-if(headline({tables,needs})!=="Needs you")throw Error("Lost a request");
-if(headline({tables,needs:[]})!=="Nothing needs you right now.")throw Error("False request");
-tables.faults={person:3};
-if(headline({tables,needs:[]})!=="Nothing urgent. 3 questions can wait.")throw Error("Resting questions");
-tables.queue.push({ask:[{from:Date.now()/1000+3600,name:"Seeds",what:"Count"}]});
-const when=t=>"later";
-if(!headline({tables,needs:[]}).includes("Next: a yes for “Count” in Seeds, expected about later"))throw Error("Lost planned question");
-tables.queue[0].ask=[{order:0,when:"tomorrow",name:"Seeds",what:"Count"}];
-if(!headline({tables,needs:[]}).includes("in Seeds, tomorrow."))throw Error("Lost day");
-let items,focused;
-const group={}, question={parentElement:{closest:()=>group},querySelector:()=>({focus:()=>focused=true})};
-const document={querySelectorAll:()=>[question]},draw=(k,d,f)=>items=f(),el=tag=>({tag});
-const data=tables, counts=tables.faults;
-""" + part(HOME, 'draw("faults"', 'draw("nightItems"') + """
-items.find(x=>x.tag==="button").onclick();
-if(!focused||!group.open||!question.open)throw Error("Hidden answer field");
+        js("""
+let focused=false, opened=false, went="", panelKids=[];
+const question={open:false,querySelector:()=>({focus:()=>{focused=true;}})};
+const document={querySelectorAll:()=>opened?[question]:[]};
+const location={href:""};
+const panel={replaceChildren(...xs){panelKids=xs;}};
+const $=()=>panel, el=(tag,text,cls,...kids)=>({tag,text,cls,kids:kids.filter(Boolean)});
+const trioTables={time:String}, when=String;
+let openPart="faults";
+""" + part(HOME, "function renderPart(", "async function loadPart(") + """
+opened=true;
+renderPart("faults", {faults:{checked:1,pending:0,open:2,person:3,closed:0},warnings:[]});
+const list=panelKids.find(x=>x.cls==="faultList");
+list.kids.find(x=>x.tag==="button").onclick();
+if(!focused||!question.open)throw Error("Hidden answer field");
+opened=false;
+renderPart("faults", {faults:{checked:1,pending:0,open:2,person:3,closed:0},warnings:[]});
+panelKids.find(x=>x.cls==="faultList").kids.find(x=>x.tag==="button").onclick();
+if(location.href!=="/studies#studies")throw Error("Did not navigate to Research");
 """)
         q.study().end("Done")
         d = self.h.look()
@@ -2049,8 +2066,9 @@ for(const detail of ["Count the drops.", "No next step is recorded."]){
 """)
 
     def test_tables_and_drafts_on_refresh(self):
+        self.assertIn("trioTables.studies(", PAGE)
+        self.assertIn("trioTables.queue(", PAGE)
         for page in (HOME, PAGE):
-            self.assertIn("trioTables.studies(", page)
             self.assertIn("trioTables.questions(", page)
             self.assertNotIn("Review request", page)
         js("""let looking, finish, calls=0;
@@ -2221,6 +2239,231 @@ if (brought({result:long})!==long || brought({state:"Set aside",means:long,resul
         self.assertNotIn("90", brought)
         self.assertRegex(PAGE, r"#logbody summary \.one\{[^}]*text-overflow:ellipsis")
         self.assertIn('el("details")', part(PAGE, "function logBook(", "// where the faults"))
+
+    def test_home_top_line_zero_one_several(self):
+        js("""
+const assert = require("node:assert/strict");
+let scrolled = false, focused = false, boxes = {};
+const el = (tag, text, cls, ...kids) => ({tag, textContent: text ?? "", className: cls || "", kids: kids.filter(Boolean)});
+const same = {}, changed = (id, v) => { const s = JSON.stringify(v); if (same[id] === s) return false; same[id] = s; return true; };
+const $=id => boxes[id] ??= {textContent: "", kids: [], replaceChildren(...xs){ this.kids = xs; }, scrollIntoView(){ scrolled = true; }, focus(){ focused = true; }};
+const capital = text => String(text || "").replace(/(^|\\.\\s+)(\\p{Ll})/gu, (_, g, l) => g + l.toUpperCase());
+""" + part(HOME, "function cutWords(", "function stepBars(") + """
+const mk = (next = "round running") => ({next});
+assert.deepEqual(overviewParts({studies: [], studio: {}, needs: [], warnings: []}),
+  {lead: "Nothing is running.", needsText: "Nothing needs you.", hasNeeds: false});
+assert.deepEqual(overviewParts({studies: [mk()], studio: {}, needs: [{}], warnings: []}),
+  {lead: "1 study is moving.", needsText: "1 thing needs you.", hasNeeds: true});
+assert.deepEqual(overviewParts({studies: [mk(), mk("test running"), mk("clean-up running"), {beside: "Check"}],
+  studio: {bar: {at: "f1"}}, needs: [], warnings: []}),
+  {lead: "4 studies are moving, 1 film is being made.", needsText: "Nothing needs you.", hasNeeds: false});
+assert.deepEqual(overviewParts({studies: [mk(), mk()], studio: {bar: {at: "f1"}}, needs: [{}, {}], warnings: []}),
+  {lead: "2 studies are moving, 1 film is being made.", needsText: "2 things need you.", hasNeeds: true});
+assert.deepEqual(overviewParts({studies: [], studio: {bar: {at: "f1"}}, needs: [{}, {}, {}], warnings: []}),
+  {lead: "1 film is being made.", needsText: "3 things need you.", hasNeeds: true});
+assert.deepEqual(overviewParts({studies: [], studio: {}, needs: [], warnings: ["Missing"]}),
+  {lead: "Nothing is running.", needsText: "Some requests could not be checked.", hasNeeds: false});
+renderOverview({studies: [mk()], studio: {}, needs: [{}, {}], warnings: []});
+const link = $("overview").kids[1];
+assert.equal(link.tag, "a");
+assert.equal(link.href, "#needs");
+assert.equal(link.textContent, "2 things need you.");
+link.onclick({preventDefault(){}});
+assert.ok(scrolled && focused);
+""")
+
+    def test_home_resting_studies(self):
+        self.study("Amber")
+        for name in ("Breeze", "Clover", "Drift"):
+            p = self.study(name)
+            trio.upnext.step(trio, p.study(), "Waiting for autumn", rests=True)
+        ended = self.study("Ember")
+        ended.study().pause()
+        ended.study().end("Done")
+        data = self.home()
+        self.assertEqual([s["name"] for s in data["studies"]], ["Amber"])
+        self.assertEqual(data["resting"], 3)
+        js("""
+const assert = require("node:assert/strict");
+let rendered = [];
+const el = (tag, text, cls, ...kids) => ({tag, textContent: text ?? "", className: cls || "", kids: kids.filter(Boolean),
+  dataset: {}, append(...xs){ this.kids.push(...xs); }, setAttribute(){}});
+const draw = (id, seen, make) => { rendered = make().filter(Boolean); };
+const capital = text => String(text || "").replace(/(^|\\.\\s+)(\\p{Ll})/gu, (_, g, l) => g + l.toUpperCase());
+""" + part(HOME, "function cutWords(", "function renderStudio(") + """
+renderStudies({studies: [{id: "a", name: "Amber", answer: "none", sentence: "No answer yet.", next: "nothing planned", detail: "", how_far: {done: 2, steps: []}}], resting: 3});
+const rest = rendered.find(x => x.className === "restingLine");
+assert.equal(rest.textContent, "3 resting");
+assert.equal(rest.href, "/studies#studies");
+renderStudies({studies: [], resting: 0});
+assert.equal(rendered[0].textContent, "No active studies.");
+assert.ok(!rendered.some(x => x.className === "restingLine"));
+""")
+
+    def test_home_cut_texts(self):
+        js("""
+const assert = require("node:assert/strict");
+const el = (tag, text, cls, ...kids) => ({tag, textContent: text ?? "", className: cls || "", kids: kids.filter(Boolean),
+  dataset: {}, append(...xs){ this.kids.push(...xs); }, setAttribute(){}});
+const capital = text => String(text || "").replace(/(^|\\.\\s+)(\\p{Ll})/gu, (_, g, l) => g + l.toUpperCase());
+""" + part(HOME, "function cutWords(", "function overviewParts(") + part(HOME, "function stepBars(", "function renderStudies(") + """
+assert.deepEqual(cutWords("One two three four five six", 6), {text: "One two three four five six", full: ""});
+assert.deepEqual(cutWords("One two three four five six, seven eight", 6),
+  {text: "One two three four five six…", full: "One two three four five six, seven eight"});
+const evil = "<b>Yes</b> every single trial passed across all nine fields today";
+const row = studyRow({id: "x", name: "Amber", answer: "none", sentence: evil,
+  next: "waits for the person", detail: "Approve the long seasonal field test script now please, because the frost comes early this year",
+  how_far: {done: 4, steps: Array.from({length: 6}, (_, i) => ({name: "S" + i, state: i < 4 ? "done" : "later", label: i < 4 ? "Done" : "Later"}))}});
+const ans = row.kids[0].kids[1];
+assert.equal(ans.textContent, "<b>Yes</b> every single trial passed across all nine fields…");
+assert.equal(ans.title, evil);
+const nxt = row.kids[2].kids[1];
+assert.equal(nxt.textContent, "Approve the long seasonal field test script now please, because the frost comes…");
+assert.equal(nxt.title, "Approve the long seasonal field test script now please, because the frost comes early this year");
+const short = answerNode({answer: "yes", sentence: "it rains more in winter."});
+assert.deepEqual([short.textContent, short.title], ["Yes.", "Yes. It rains more in winter."]);
+assert.equal(row.kids[1].kids[1].textContent, "4 of 6 done");
+""")
+
+    def test_home_moved_parts_on_research(self):
+        # New study stays only in Research; full queue and full studies table are on Research.
+        self.assertNotIn("New study", HOME)
+        self.assertIn('id="hnew"', PAGE)
+        self.assertIn('id="queueSection"', PAGE)
+        self.assertIn('id="queue"', PAGE)
+        self.assertIn('trioTables.queue($("queue")', PAGE)
+        self.assertIn('trioTables.studies($("studies")', PAGE)
+        self.assertIn('href="/studies#queue"', HOME)
+        self.assertIn('href="/studies#studies"', HOME)
+        self.assertIn('location.hash !== "#needs"', HOME)
+        # Research receives live graphics card status in its queue.
+        with mock.patch.object(self.h, "read_memory", return_value={"use": "Quiet, 4% busy."}):
+            self.assertEqual(self.h.look(with_card=True)["tables"]["queue"][0]["use"], "Quiet, 4% busy.")
+        # Hash links to moved sections arrive on Research.
+        js("""
+const assert = require("node:assert/strict");
+const capital = text => String(text || "");
+let study = "queue", house = false, goTo = "", scrolled = "", focused = "";
+const history = {replaceState(_, __, h){ this.last = h; }};
+const sessionStorage = {getItem(){ return ""; }, removeItem(){}};
+const document = {body: {classList: {toggle(){}}}};
+const make = id => ({hidden: false, scrollIntoView(){ scrolled = id; }, focus(){ focused = id; }, querySelector(){ return make(id + "/h2"); }});
+const boxes = {}, $=id => boxes[id] ??= make(id);
+const PARTS = ["new", "night"], INPLACE = ["scout", "library"];
+""" + part(PAGE, "function choose()", "const currentStudy") + """
+choose();
+assert.equal(study, "all");
+assert.equal(goTo, "queue");
+openHome({});
+assert.equal(scrolled, "queueSection");
+assert.equal(focused, "queueTitle");
+study = "studies"; choose(); openHome({});
+assert.equal(scrolled, "others2");
+assert.equal(focused, "others2/h2");
+""")
+        # Right now shows +2 more when three tasks run on one worker.
+        js("""
+const assert = require("node:assert/strict");
+const WORKERS = {card: "Graphics card", gpt: "GPT", gemini: "Gemini", claude: "Claude"};
+let rows = [];
+const el = (tag, text, cls, ...kids) => ({tag, textContent: text ?? "", className: cls || "", kids: kids.filter(Boolean)});
+const draw = (id, seen, make) => { rows = make(); };
+const clock = () => "17:00", five = () => "17:15", when = () => "17:00";
+""" + part(HOME, "function cutWords(", "function studyState(") + part(HOME, "function resetLabel(", "function needButton(") + """
+renderNow({left: [], now: [
+  {who: "card", now: [], use: "Quiet, 2% busy."},
+  {who: "gpt", now: [
+    {name: "Amber", what: "Checking work", until: Date.now()/1000 + 600},
+    {name: "Breeze", what: "Drafting"},
+    {name: "Clover", what: "Auditing"}
+  ]}
+]});
+const gpt = rows[1];
+const text = JSON.stringify(gpt);
+assert.ok(text.includes("Amber · Checking work"));
+assert.ok(text.includes("until 17:15"));
+assert.ok(text.includes("+2 more"));
+""")
+
+    def test_home_no_ai_answers(self):
+        data = self.home()
+        self.assertTrue(all(not x["rows"] and not x["previous"] for x in data["left"]))
+        js("""
+const assert = require("node:assert/strict");
+const WORKERS = {card: "Graphics card", gpt: "GPT", gemini: "Gemini", claude: "Claude"};
+let nowRows = [];
+const el = (tag, text, cls, ...kids) => ({tag, textContent: text ?? "", className: cls || "", kids: kids.filter(Boolean),
+  style: {}, append(...xs){ this.kids.push(...xs); }, setAttribute(){}});
+const draw = (id, seen, make) => { nowRows = make(); };
+const clock = () => "12:00", five = () => "12:00", when = () => "12:00";
+""" + part(HOME, "function resetLabel(", "function needButton(") + """
+const empty = """ + json.dumps(data) + """;
+for (const x of empty.left) {
+  const s = JSON.stringify(plan(x));
+  assert.ok(s.includes("No weekly reading yet."));
+  assert.ok(!s.includes("NaN") && !s.includes("undefined"));
+}
+renderNow(empty);
+assert.equal(nowRows.length, 4);
+assert.ok(JSON.stringify(nowRows).includes("Nothing right now."));
+assert.ok(!JSON.stringify(nowRows).includes("undefined"));
+""")
+
+    def test_home_running_film_and_none(self):
+        sdir = self.root / "studio_test"
+        sdir.mkdir()
+        st = trio.workspaces.studio.Studio(
+            sdir, lambda *a: None,
+            lambda *a: {"claude": {"model": "m"}, "gpt": {"model": "m"}, "gemini": {"model": "m"}},
+            None, None, None, None, None, None, lambda: {}, None
+        )
+        # No film yet
+        empty = st.front_light()
+        self.assertIsNone(empty["film"])
+        self.assertIsNone(empty["bar"])
+        self.assertTrue(empty["idle"])
+        # One film inside a project, nothing running -> still returns the last film
+        fdir = sdir / "a1b2c3d400000001"
+        fdir.mkdir()
+        trio.write_json(fdir / "film.json", {
+            "id": "a1b2c3d400000001", "title": "Lantern", "format": "landscape", "seconds": 18, "project": "p1", "updated": trio.time.time() - 600,
+            "cut": {"shots": [{"id": "s1", "shot": "Opening", "seconds": 8}, {"id": "s2", "shot": "Ending", "seconds": 10}]}
+        })
+        trio.write_json(sdir / "projects.json", [{"id": "p1", "name": "Harbor"}])
+        idle = st.front_light()
+        self.assertEqual(idle["film"]["name"], "Lantern")
+        self.assertEqual(idle["film"]["shots"], 2)
+        self.assertIsNone(idle["bar"])
+        # Render both running and non-running Studio states in Home JS
+        js("""
+const assert = require("node:assert/strict");
+let rendered = [], nodes = {};
+const el = (tag, text, cls, ...kids) => {
+  const e = {tag, textContent: text ?? "", className: cls || "", kids: kids.filter(Boolean),
+    dataset: {}, style: {}, parentNode: {hidden: false, setAttribute(k, v){ this[k] = v; }},
+    append(...xs){ this.kids.push(...xs); }, setAttribute(k, v){ this[k] = v; }};
+  return e;
+};
+const named = e => e, draw = (id, seen, make) => {
+  rendered = make();
+  const walk = n => { if (!n || typeof n !== "object") return; if (n.id) nodes[n.id] = n; (n.kids || []).forEach(walk); };
+  rendered.forEach(walk);
+};
+const $=id => nodes[id], when = () => "14:00", five = () => "17:15";
+""" + part(HOME, "function renderStudio(", "const unsaved") + """
+renderStudio({film: null, bar: null, idle: "Start with an idea for a short film."});
+assert.equal(rendered.length, 1);
+assert.equal(rendered[0].textContent, "Start with an idea for a short film.");
+assert.ok(!nodes.filmbar);
+renderStudio({film: {at: "film01", name: "Lantern", seconds: 18, shots: 2, when: 100}, bar: null, idle: ""});
+assert.equal(rendered.length, 1);
+assert.ok(JSON.stringify(rendered).includes("Lantern") && JSON.stringify(rendered).includes("18 seconds, 2 shots"));
+assert.ok(!nodes.filmbar);
+renderStudio({film: {at: "film01", name: "Lantern", seconds: 18, shots: 2, when: 100},
+  bar: {at: "film01", title: "Lantern", round: 1, step: "Making pictures", number: 2, of: 5, done: 0.4, end: 9999999999}});
+assert.equal(nodes.filmbar.style.width, "40%");
+assert.equal(nodes.filmsays.textContent, "Step 2 of 5: making pictures. Ready at about 17:15.");
+""")
 
 
 if __name__ == "__main__":
