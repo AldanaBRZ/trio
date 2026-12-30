@@ -4,9 +4,11 @@
     <li>4 Make</li><li>5 Watch and criticise</li><li>6 Your turn</li>
   </ol>
   <section id="loopFilm" class="stack" hidden>
+    <h2 id="loopHeading">Draft</h2>
     <div id="loopPlayer"></div>
     <div id="loopReport"></div>
   </section>
+  <section id="loopSummary" class="stack" hidden></section>
   <div id="loopNow" class="panel" hidden>
     <div class="spread"><strong role="status" id="loopSays"></strong><small id="loopUntil"></small></div>
     <progress id="loopBar" max="1" aria-label="Plan progress"></progress>
@@ -42,7 +44,7 @@
       <label>Each AI’s week (%)<input type="number" id="loopWeek" required min="1" max="100" step="1" value="3"></label>
       <label>Time in minutes<input type="number" id="loopMinutes" required min="1" max="1440" step="1" value="30"></label>
     </div>
-    <p class="small">Your reserves still apply. Studio waits for Research. It checks limits between requests, so the last one may go over.</p></div>
+    <p class="small">Your reserves still apply. Waiting for Research counts. Requests in progress can go over.</p></div>
     <div class="row"><button class="primary" id="startPlan">Let the three make it</button><button id="loopKeep" hidden>It is done</button><small id="loopCount"></small></div>
   </div>
   <section id="loopChoice" class="stack" hidden></section>

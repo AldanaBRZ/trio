@@ -776,6 +776,7 @@ class Projects(unittest.TestCase):
 
     def test_stop_as_film_reaches_limit(self):
         self.stop_as_film_ends("limit")
+        self.assertTrue(self.s.cancel.is_set())
 
     def test_stop_during_team_check_keeps_film_stopped(self):
         m, release = self.blocked_start()

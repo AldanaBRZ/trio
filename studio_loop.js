@@ -20,7 +20,7 @@ planner = (() => {
   const pending=new Map();
   const mediaUsers=new Map();
   let record=null, generation=0, previous="", loading=false, sending=false, wasRunning=false;
-  let runs=[], uploads={}, disk=0, selectedRun="latest", selectedFilm="";
+  let runs=[], uploads={}, gaps={}, disk=0, selectedRun="latest", selectedFilm="";
   const routes={2:"Debate",3:"Who makes what",4:"Make",5:"Watch and criticise"};
   const selected=()=>record?.watches.find(w=>w.film===(selectedFilm||record.best))||record?.watches.at(-1)||record?.previous;
   const handover=()=>record && !dirty && !state.active && ["your turn","done"].includes(record.status);
@@ -99,7 +99,10 @@ planner = (() => {
       return box;
     }));
   }
-  const durationText=seconds=>seconds<60?Math.ceil(seconds)+" s":Math.floor(seconds/60)+" min "+Math.floor(seconds%60)+" s";
+  const durationText=seconds=>{
+    seconds=Math.ceil(seconds);
+    return seconds<60?seconds+" s":Math.floor(seconds/60)+" min "+seconds%60+" s";
+  };
   const space=()=>disk<10000?Math.ceil(disk/1000)+" KB":(disk/1e6).toFixed(2)+" MB";
   const allFaults=w=>Object.values(w.watch).flat();
   function preview(id,kind,label){
@@ -151,6 +154,9 @@ planner = (() => {
     play.setAttribute("aria-label","Play "+label);
     return play;
   }
+  function weekUsed(d,a){
+    return d.unmeasured?.includes(a) || !d.usage[a] ? "Weekly use not read yet" : d.usage[a].used+"% of the week so far";
+  }
   function report(w){
     const d=record, player=$("loopPlayer"), box=$("loopReport");
     if(player.dataset.film!==w?.film){
@@ -162,6 +168,7 @@ planner = (() => {
       }
     }
     if(!w)return;
+    $("loopHeading").textContent=d.status==="done" && w.film===d.best?"Finished film":"Draft";
     const was=d.previous, change=[], weak=[], split=[], use=[];
     if(was && d.nudges.length){
       const m=d.nudges.at(-1);
@@ -196,7 +203,7 @@ planner = (() => {
       for(const [a,why] of Object.entries(f.disagree||{}))split.push(piece(f.piece)+" · "+f.wrong+"\n"+author(a)+" disagrees · "+why);
     }
     if(!w.rank)weak.push("The group has not finished checking this film.");
-    if(d.requests.some(r=>["watch","vote","compare"].includes(r.phase)&&["unknown","invalid"].includes(r.state)))weak.push("Some reviews are missing.");
+    if(d.requests.some(r=>["watch","vote","compare"].includes(r.phase)&&!r.retry_about&&["unknown","invalid"].includes(r.state)))weak.push("Some reviews are missing.");
     const viewers=w.evidence?.viewers||[];
     weak.push(viewers.length?"Stills supplied to "+listed(viewers.map(author))+" only.":"No stills supplied.");
     weak.push("Nobody heard the sound. "+(w.evidence?.levels?"They got measured levels.":"No levels available."));
@@ -204,7 +211,7 @@ planner = (() => {
     if(w.evidence?.language)weak.push("Voice track · "+w.evidence.language.toUpperCase());
     for(const a of Object.keys(d.authors)){
       const count=d.requests.filter(r=>r.by===a).length+(d.orders||[]).filter(o=>o.by===a && o.runs==="plan" && o.state!=="interrupted").length;
-      use.push(author(a)+" · "+count+" requests this turn · "+(d.usage[a]?d.usage[a].used+"% of the week so far":"No reading"));
+      use.push(author(a)+" · "+count+" requests this turn · "+weekUsed(d,a));
     }
     use.push(durationText(d.elapsed)+" including waits and earlier turns", space()+" for this film and all its versions");
     const fresh=fold("What is new",change.join("\n")||"Same pieces.");
@@ -216,10 +223,10 @@ planner = (() => {
   function pieceRow(k,p,w){
     const wrapper=make("div","","loopPiece"), box=make("details"), label=piece(k);
     const chosen=w?w.takes[k]:p.take, last=p.versions.at(-1);
-    const active=record.orders?.at(-1);
-    const state=active?.piece===k && ["pending","sent"].includes(active.state)?"Making":
+    const active=record.orders?.find(o=>o.piece===k && ["pending","sent"].includes(o.state));
+    const state=record.status==="working" && active?"Making":
       ({todo:"Waiting",checking:"Checking",kept:"Ready",needs:"Needs you"})[p.state]||"Waiting";
-    const head=make("summary",label+" · "+(w?(chosen?"Ready":"Needs you"):state));
+    const head=make("summary",label+" · "+(w?(chosen?"Ready":"Missing"):state));
     box.append(head);
     if((w?.pieces[k]||p).objection)box.append(make("p",(w?.pieces[k]||p).objection,"small"));
     if(!p.versions.length)box.append(make("p",p.direction));
@@ -227,7 +234,7 @@ planner = (() => {
       const line=make("div","","loopVersion"), by=[v.maker,v.scene && v.by?"Written by "+author(v.by):"",v.took?durationText(v.took):""].filter(Boolean).join(" · ");
       line.append(make("strong","Version "+(i+1)+(chosen===v.take?" · Selected":"")),make("small",by),make("p",v.sent_text||v.wording));
       for(const c of v.comparisons){
-        const review=[c.by?author(c.by):"",c.score!=null?c.score+"/10":"",c.verdict==="fits"?"Fits the evidence":c.change,c.reason,c.scope].filter(Boolean);
+        const review=[c.by?author(c.by):"",c.score!=null?c.score+"/10":"",c.verdict==="fits"?"Fits the evidence":c.verdict==="deferred"?(c.about==="sound"?"For sound · ":"For the clip · ")+c.change:c.change,c.reason,c.scope].filter(Boolean);
         line.append(make("p",review.join(" · "),"small"));
       }
       if(v.scene)line.append(button("Save scene text",async()=>{
@@ -294,6 +301,25 @@ planner = (() => {
     const d=record, w=selected(), visible=w && !mine() && d.status!=="working";
     $("loopFilm").hidden=!visible;
     report(visible?w:null);
+    const summary=$("loopSummary");
+    summary.hidden=!d || !!mine() || d.status==="working";
+    if(!summary.hidden){
+      const missing=gaps[w?.film]||gaps.current||[];
+      const steps={waiting:"Waiting",plan:"Planning",pieces:"Making and checking pieces",cut:"Cutting",review:"Reviewing the film"};
+      const time=Object.entries(steps).filter(([k])=>d.spent?.[k]!=null)
+        .map(([k,title])=>title+" · "+durationText(d.spent[k]));
+      const earlier=d.elapsed-Object.values(d.spent||{}).reduce((a,b)=>a+b,0);
+      if(earlier>.001)time.unshift("Earlier work without step times · "+durationText(earlier));
+      time.push("Total so far · "+durationText(d.elapsed));
+      if(d.unmeasured?.length)time.push("The last requests still need a weekly reading.");
+      for(const old of d.earlier||[]){
+        const use=Object.keys(old.usage).map(a=>author(a)+" "+weekUsed(old,a));
+        time.push("Before continuing · "+[durationText(old.elapsed),...use].join(" · "));
+      }
+      summary.replaceChildren();
+      if(missing.length)summary.append(make("h3","What is missing or still open"),...missing.map(x=>make("p",x)));
+      summary.append(fold("Time spent",time.join("\n")));
+    }
     const history=$("loopHistory"), plans=$("loopRuns"), cuts=$("loopCuts");
     history.hidden=!d || !!mine() || runs.length<2 && d.watches.length<2;
     if(!history.hidden){
@@ -313,8 +339,8 @@ planner = (() => {
     if(!d)return;
     if(!$("loopPieces").hidden){
       for(const [k,p] of Object.entries(d.pieces)){
-        const old=previousRows.get(k), order=d.orders?.at(-1);
-        const mark=JSON.stringify([d.run,visible?w?.film:null,p.state,p.take,p.versions.length,p.objection,
+        const old=previousRows.get(k), order=d.orders?.find(o=>o.piece===k && ["pending","sent"].includes(o.state));
+        const mark=JSON.stringify([d.run,d.status,visible?w?.film:null,p.state,p.take,p.versions.length,p.objection,
           p.versions.at(-1)?.evidence!==undefined,order?.piece===k && order.state]);
         if(old?.dataset.mark!==mark){
           const row=pieceRow(k,p,visible?w:null);
@@ -368,7 +394,7 @@ planner = (() => {
   function activity(){
     const job=mine(), d=record;
     $("loopNow").hidden=!d && !job || !!handover();
-    $("loopActions").hidden=!job || !["working","paused"].includes(d?.status);
+    $("loopActions").hidden=!job || !["working","paused","limit"].includes(d?.status);
     $("pausePlan").hidden=d?.status!=="working";
     const live=job && !job.batch && d?.status==="working" && d.run===job.round && d.step<4;
     const back=handover();
@@ -424,7 +450,7 @@ planner = (() => {
     if(!id){activity();buttons();return;}
     const reply=await request(null,{id,loop:mine()?.round||selectedRun}), d=reply.loop;
     if(rev!==generation || saved?.id!==id)return;
-    runs=reply.runs||[];uploads=reply.uploads||{};disk=reply.bytes||0;
+    runs=reply.runs||[];uploads=reply.uploads||{};disk=reply.bytes||0;gaps=reply.gaps||{};
     const changed=d?.run!==record?.run;
     if(changed){
       selectedFilm="";$("loopRoute").value="";$("loopReturn").open=false;
@@ -438,7 +464,7 @@ planner = (() => {
     if(d && d.messages.some(m=>m.id===pending.get(d.run)?.message)){
       pending.delete(d.run);words.value="";$("loopSent").textContent="Saved for their next turns.";
     }
-    const mark=JSON.stringify([d?.run,d?.requests.length,d?.requests.at(-1)?.state,d?.messages.length,d?.status,d?.step,d?.orders?.length,d?.orders?.at(-1)?.state,d?.watches.length,!!mine(),uploads,runs]);
+    const mark=JSON.stringify([d?.run,d?.requests.length,d?.requests.at(-1)?.state,d?.messages.length,d?.status,d?.step,d?.orders?.map(o=>o.state),d?.watches.length,!!mine(),uploads,runs]);
     if(mark!==previous){result();previous=mark;}
     activity();buttons();
   }
@@ -458,8 +484,16 @@ planner = (() => {
     const continuing=resume()?record.run:null;
     if(!await save())return;
     const p=saved;
+    let info;
+    busy=true;controls();
+    try{info=await request(null,{id:p.id,loop:continuing||"estimate"});}
+    catch(e){return fail(e);}finally{busy=false;controls();}
+    if(saved!==p || dirty || state.active || continuing && record?.run!==continuing)return;
+    const [low,high]=info.estimate.map(durationText);
+    const estimate="Work left · about "+low+" to "+high+" before waits or extra tries. "+
+      (info.loop?.cut?"":"The estimate may change when the shot list is ready. ");
     if(!await confirmAction(continuing?"Continue this plan?":"Plan with "+listed(p.team.map(a=>names[a]))+"?",
-      terms(limits),
+      estimate+terms(limits,info.loop?.status==="limit"),
       continuing?"Continue":"Start",true))return;
     if(busy || dirty || saved!==p)return;
     busy=true;controls();
@@ -493,14 +527,16 @@ planner = (() => {
       await refresh();
     }catch(e){fail(e);}finally{sending=false;activity();}
   };
-  function terms(limits){
-    return "They can make pictures, sounds and scenes using your plans and this PC. Scenes run only in the sealed area. Reviews share stills with supported AIs, plus text, speech times and sound levels. No paid orders. Up to "+limits.week+"% each and "+limits.minutes+" minutes, including earlier turns.";
+  function terms(limits,fresh=false){
+    return "They can make pictures, sounds and scenes using your plans and this PC. They share the first scene to keep the same look. Scenes run only in the sealed area. Reviews share stills with supported AIs, plus text, speech times and sound levels. No paid orders. Up to "+limits.week+"% each and "+limits.minutes+" minutes"+
+      (fresh?" from now. Earlier use stays on the record.":", including work since the last limits began.")+
+      " Requests in progress can go over the weekly share. Cutting on this PC can take up to 90 seconds more.";
   }
   async function nudge(m){
     const d=record, p=saved, film=selected().film;
     if(!$("loopWeek").reportValidity() || !$("loopMinutes").reportValidity())return;
     const limits={week:+$("loopWeek").value,minutes:+$("loopMinutes").value};
-    if(!await confirmAction("Send to the team?",terms(limits),"Send",true))return;
+    if(!await confirmAction("Send to the team?","Time depends on the step you or the team choose and what needs changing. "+terms(limits),"Send",true))return;
     if(!handover() || saved!==p || record.run!==d.run || sending || busy)return;
     const step=Number($("loopRoute").value)||null;
     sending=true;activity();

@@ -26,7 +26,7 @@ with wave.open(wav, "wb") as w:
 WAV = wav.getvalue()
 
 
-class Films(unittest.TestCase):
+class FilmService(unittest.TestCase):
     service = test_loop.Worker.service
     turn = test_loop.Worker.turn
     start = test_loop.Worker.start
@@ -128,6 +128,21 @@ class Films(unittest.TestCase):
         if ai == "gemini":
             (folder / "picture.jpg").write_bytes(PNG)
         return []
+
+
+class Films(FilmService):
+    def test_picture_wish_reaches_sound_maker_without_changing_script(self):
+        def wish(phase, raw, ctx):
+            if phase == "compare" and ctx["piece"] == "1-picture":
+                raw.update(about="sound", target="1-sound", change="Softer wind")
+        self.change = wish
+        with patch.object(self.s, "call", return_value=[]) as sound:
+            self.start(make=True)
+            d = self.result()
+        sound.assert_called_once()
+        self.assertIn("Softer wind", sound.call_args.args[2])
+        self.assertNotIn("wishes", d["pieces"]["1-clip"])
+        self.assertEqual(d["pieces"]["1-voice-en"]["wording"], "Go!")
 
     def test_whole_film_and_two(self):
         for n in (3, 2):

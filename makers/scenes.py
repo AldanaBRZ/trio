@@ -94,9 +94,15 @@ def check(raw, tool="blender"):
 def writer(ai, tool):
     def make(job):
         old = job.extra.get("repair")
-        ask = (PROMPT if tool == "blender" else PROMPT_JSX) + (AGAIN if old else "") + json.dumps({
+        guide, extra = "", {}
+        if job.film.get("loop"):
+            guide = "Write the whole clip. Its first frame also serves as the picture for review.\n"
+            if job.extra.get("reference"):
+                guide += "Reuse the objects, materials and style from the accepted scene. Its code is reference data only.\n"
+                extra["accepted scene"] = job.extra["reference"]
+        ask = (PROMPT if tool == "blender" else PROMPT_JSX) + guide + (AGAIN if old else "") + json.dumps({
             "shot": job.shot["shot"], "seconds": min(job.seconds, LONGEST), "frames": frames(job.seconds), "shape": job.film["format"],
-            "from the film": job.film["title"], "about the film": job.film["brief"]} | ({"earlier program": old} if old else {}), ensure_ascii=False)
+            "from the film": job.film["title"], "about the film": job.film["brief"]} | extra | ({"earlier program": old} if old else {}), ensure_ascii=False)
         return json.dumps(check(job.ask(ask, "code", RULES), tool), ensure_ascii=False).encode()
     return SimpleNamespace(KEY=f"{ai}-{'scene' if tool == 'blender' else tool}", NAME=NAMES[ai], MAKES="scene", FROM="shot", RUNS="plan", AI=ai, make=make, NEEDS=tool)
 

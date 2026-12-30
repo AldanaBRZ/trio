@@ -607,6 +607,10 @@ class ProjectDesk:
             raise ValueError("This plan is no longer running.")
         m.update(state="stopping")
         self.store(pid, m)
-        if self.s.loop.data["status"] in ("stopped", "your turn", "limit"):
+        if self.s.loop.data["status"] == "limit":
+            # A local draft may still be joining after the last piece.
+            self.s.cancel.set()
+            return {}
+        if self.s.loop.data["status"] in ("stopped", "your turn"):
             return {}
         return self.s.loop.control(dict(do="stop", id=active["id"], round=active["round"]))

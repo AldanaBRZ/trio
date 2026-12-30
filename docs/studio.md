@@ -16,11 +16,20 @@ views of Studio work as before.
    the table. A paid suggestion shows its price. The loop uses a free alternative or
    asks for a file. It never places a paid order. Open an older “ready to make” plan
    and press **Continue** to use its saved choices.
-4. **Make.** Studio makes one piece at a time. Research tests go first on the graphics
-   card. Scene writing uses a plan. Drawing runs only in the existing sealed area.
-   One AI that neither chose nor made the piece checks it. With two writers, the
-   chooser can use its own plan so the other can check. If an old table leaves no
-   independent checker, Studio records that gap. A piece can be remade twice in a
+4. **Make.** When Blender or Remotion makes both the picture and clip, Studio asks for
+   one scene. It checks the opening frame, then draws the clip from the same scene.
+   A picture check has two minutes. Only a change to the way it looks can send it
+   back. If a review leaves the kind of change unclear, Studio asks once more.
+   Movement and timing wishes go to the clip writer along with the accepted scene.
+   A sound wish goes to the voice, sound or music when available. Voice tools
+   speak only the script, so a wish about how to say it may stay open.
+   After the first shot, up to three AIs write different scenes together, each using
+   one request on its plan. They get the first accepted scene for the same tool.
+   Drawing runs one at a time in the sealed area. Research tests go first on the graphics card.
+   A different AI checks each piece. Studio prefers someone who did not choose
+   the tool. The chooser can check another writer’s work. A visual check needs
+   someone who received the pictures. Studio records any missing check.
+   A piece can be remade twice in a
    turn, including changes requested during watching. If objections remain, Studio
    keeps the highest-scored attempt and shows the weakness.
 
@@ -53,11 +62,22 @@ Studio checks the words against the script. Missing evidence is reported. The
 providers receive the review material, which can include parts of files you bring.
 Use invented material for testing.
 
-**Limits and restarts.** Studio waits for Research, checks reserves and counts drops
-in the weekly readings before each request and piece. Waiting counts. Other use can
-count too. One request can go over. A new turn, even from an older cut, carries the
-use forward. At a limit Studio stops and offers the best available film, if one has
-been joined. Allow more to continue. Pause or stop to keep the work so far. After a
+**Limits and restarts.** Before you confirm, Studio estimates the time left for one
+pass using earlier requests and drawing times. For an empty shot list it assumes
+about five seconds per shot, up to 40 shots. The estimate leaves out waits and
+extra tries. Studio keeps time for cutting and review. If the pieces will take too
+long, it first allows fewer remakes, then moves slowly over stills, then leaves
+shots for later. The full list stays saved. The draft lists gaps, open wishes and
+the time spent on each step.
+
+Studio waits for Research, checks reserves and counts drops in the weekly readings
+before each piece or group of requests. Waiting counts. Other use can count too.
+Requests in progress can go over. A new turn from a saved film carries use forward.
+At the time limit only the cut can go on, for up to 90 more seconds on this PC.
+**Continue** asks you to confirm fresh limits. Earlier use stays visible.
+If the last requests still need a weekly reading, Studio counts the drop when
+you continue, before the new allowance starts. Other use during the gap can count.
+Pause or stop to keep the work so far. After a
 restart Studio can repeat interrupted local work. A lost request or subscription
 order is marked unknown and never automatically sent again.
 
@@ -67,8 +87,8 @@ AI gets five. Add two per AI for each screening. Add one for each comparison ass
 to that AI, plus one per picture, sound or scene it makes on its plan. A local render,
 recognition or join uses no AI request.
 
-For example, take three shots with one local picture and one local clip each, no
-other pieces, and stills available to all independent checkers. Six to eighteen
+For example, take three shots with one local picture and one local clip each,
+no scene writing, no other pieces, and stills available to all independent checkers. Six to eighteen
 versions are checked. The ranges include one to three screenings.
 
 | Team | Winner and tool chooser | Each other AI | Whole team |
@@ -81,11 +101,11 @@ With three AIs and only one eligible checker with pictures, that checker gets
 arrives. Three shots can have up to 19 rows with two voice languages, sound and
 moving text on each and one music track. That allows up to 57 comparisons and
 36 plan orders shared across the team. For either team size, a conservative
-budget is 9–49 requests for the chooser and 7–68 for each other AI. The chooser
-never compares its own choices. For any one version another AI can make it or
-check it, never both. Those individual ceilings cannot all occur together with
+budget is 9–70 requests for the chooser and 7–68 for each other AI. For any
+one version an AI can make it or check it, never both. Those individual ceilings cannot all occur together with
 three AIs. A malformed planning reply can add one retry for that request, up to
 seven extra for the winner and five for each other AI with the same team.
+An unclear picture change can add one retry of the comparison or film review.
 Each nudge adds a routing request per AI and starts a new turn. There is no
 fixed request count across all turns.
 
@@ -166,7 +186,8 @@ when they are folded away.
 The jobs on the plan tell each writer what to focus on during planning and review.
 The loop chooses tools for individual pieces. Before sending a wish, open **Film
 limits** to set working time and a share of each AI’s week per film. The plan shows the
-total for all films. Waiting counts and a step in progress may go over. Research tests
+total for all films. Waiting counts. A step in progress may go slightly over the weekly share.
+Cutting can take up to 90 more seconds per film. Research tests
 go first on the graphics card. Project plans cannot place paid orders.
 
 Studio checks the plan, team, shared details, films and prices again before starting.

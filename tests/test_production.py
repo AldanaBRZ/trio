@@ -7,7 +7,7 @@ import loop
 
 
 def fault(**over):
-    return dict(shot=1, piece="1-picture", wrong=HOSTILE, action="remake",
+    return dict(shot=1, piece="1-picture", wrong=HOSTILE, action="remake", about="appearance",
                 weight=4, basis="plan", change="Blue sky") | over
 
 
@@ -79,11 +79,30 @@ class Process(unittest.TestCase):
         def change(d, phase, who, reply):
             if phase == "compare":
                 i = d["pieces"][d["checking"]]["attempts"]
-                reply.update(verdict="remake", change="Try "+str(i), score=[2, 7, 5][i-1])
+                reply.update(verdict="remake", about="appearance", change="Try "+str(i), score=[2, 7, 5][i-1])
         d = self.play(change=change)
         for p in d["pieces"].values():
             a, b, c = p["versions"]
             self.assertEqual((p["take"], p["objection"][-5:], c["wording"]), (b["take"], "Try 2", "Try 2"))
+
+    def test_only_appearance_can_send_a_picture_back(self):
+        for reason in ("movement", "timing", "sound"):
+            def change(d, phase, who, reply):
+                if phase == "compare" and d["checking"] == "1-picture":
+                    reply.update(verdict="fits" if reason == "sound" else "remake", change="Wait until later")
+                    if reason:
+                        reply["about"] = reason
+            d = self.play(change=change)
+            self.assertEqual(d["pieces"]["1-picture"]["attempts"], 1)
+            picture, clip = [ctx for phase, _, ctx in self.prompts if phase == "compare"][:2]
+            self.assertIn("moment", picture)
+            if reason == "sound":
+                self.assertNotIn("wishes for the finished clip", clip)
+                self.assertEqual(d["pieces"]["1-sound"]["wishes"][0]["change"], "Wait until later")
+                self.assertNotIn("wishes", d["pieces"]["1-voice-en"])
+                self.assertEqual(d["pieces"]["1-voice-en"]["wording"], "Go!")
+            else:
+                self.assertEqual(clip["wishes for the finished clip"][0]["change"], "Wait until later")
 
     def test_independent_watch_then_votes(self):
         def change(d, phase, who, reply):
@@ -103,6 +122,114 @@ class Process(unittest.TestCase):
                     self.assertNotIn("faults", data)
                     self.assertEqual(a == "A", "frames" in data["evidence"])
             self.assertEqual(len(d["pieces"]["1-picture"]["versions"]), 3)
+
+    def test_picture_change_retries_once_on_compare_and_watch(self):
+        for phase in ("compare", "watch"):
+            for correction in ("appearance", "appearence", None):
+                d = self.play()
+                d.update(status="working", step=4)
+                if phase == "compare":
+                    loop.made(d, "1-picture", "a"*16, "Local", evidence=dict(viewers=["B", "C"]))
+                    bad = dict(verdict="remake", change="Blue sky", score=3)
+                else:
+                    loop.joined(d, "a"*16, evidence=dict(viewers=["A"]))
+                    bad = fault()
+                    del bad["about"]
+                turn = loop.next_turn(d)
+                self.assertEqual(turn[0], phase)
+                for attempt in range(2):
+                    prompt, _ = loop.begin(d, turn)
+                    self.assertIn('"about":"appearance"', prompt)
+                    if attempt:
+                        self.assertIn("Try once more", prompt)
+                        bad["about"] = correction
+                    loop.finish(d, bad if phase == "compare" else dict(faults=[bad]), unknown=attempt and correction is None)
+                    if not attempt:
+                        self.assertEqual(loop.next_turn(d), turn)
+                self.assertNotEqual(loop.next_turn(d), turn)
+                self.assertNotIn("wishes", d["pieces"]["1-clip"])
+                if phase == "compare":
+                    p = d["pieces"]["1-picture"]
+                    self.assertTrue(p["objection"])
+                    self.assertEqual(p["state"], "todo" if correction == "appearance" else "kept")
+                else:
+                    faults = d["watches"][-1]["watch"]["A"]
+                    self.assertEqual([x["piece"] for x in faults], ["1-picture"] if correction == "appearance" else [])
+
+    def test_watch_retry_directs_sound_to_audio(self):
+        d = self.play()
+        d.update(status="working")
+        loop.joined(d, "a"*16, evidence={})
+        turn = loop.next_turn(d)
+        loop.begin(d, turn)
+        loop.finish(d, dict(faults=[fault(about="sound")]))
+        self.assertEqual(loop.next_turn(d), turn)
+        prompt, _ = loop.begin(d, turn)
+        retry = prompt.split("Try once more", 1)[1].split("Everything below")[0]
+        self.assertNotIn('"sound"', retry)
+        for word in ("appearance", "clip", "audio"):
+            self.assertIn(word, retry)
+        loop.finish(d, dict(faults=[fault(piece="1-sound", about="sound")]))
+        self.assertEqual(d["watches"][-1]["watch"]["A"][0]["piece"], "1-sound")
+
+    def test_chooser_can_see_another_writers_picture(self):
+        for n in (2, 3):
+            d = self.play(n)
+            d.update(status="working", step=4)
+            loop.made(d, "1-picture", "a"*16, "Local", by="B", evidence=dict(viewers=["A", "B"]))
+            self.assertEqual(loop.next_turn(d), ("compare", "A"))
+            loop.begin(d, ("compare", "A"))
+            loop.finish(d, unknown=True)
+            self.assertEqual(loop.next_turn(d)[0], "join")
+
+    def test_remake_waits_with_original_objection(self):
+        d = self.play()
+        d.update(status="working", step=4, pace=dict(remakes=0, skip={}))
+        p = d["pieces"]["1-clip"]
+        p.update(state="todo", objection="Move more smoothly")
+        self.assertEqual(loop.next_turn(d)[0], "join")
+        self.assertIn("1-clip", d["pace"]["skip"])
+        self.assertEqual((p["state"], p["objection"]), ("todo", "Move more smoothly"))
+        d["pace"].update(remakes=1, skip={})
+        self.assertEqual(loop.next_turn(d), ("make", "1-clip"))
+
+    def test_fuller_cut_before_votes(self):
+        d = self.play()
+        old = loop.best(d)
+        old["takes"]["1-clip"] = None
+        loop.joined(d, "a"*16)
+        self.assertEqual(loop.best(d)["film"], "a"*16)
+        self.assertIs(loop.best(d), d["watches"][-1])
+
+    def test_gaps_for_missing_left_out_and_moving_text(self):
+        d = self.play()
+        for p in d["pieces"].values():
+            p.pop("take", None)
+        loop.missing(d, "1-picture", "The draw failed.")
+        lines = loop.gaps(d)
+        self.assertIn("Shot 1 has no picture.", lines)
+        self.assertIn("Shot 1 · picture · The draw failed.", lines)
+        loop.joined(d, "b"*16, included=[])
+        w = d["watches"][-1]
+        self.assertIn("Shot 1 was left out.", loop.gaps(d, w))
+        self.assertNotIn("has no", str(loop.gaps(d, w)))
+        w["included"] = [1]
+        w["takes"]["1-moving"] = "c"*16
+        self.assertNotIn("no clip", str(loop.gaps(d, w)))
+
+    def test_branch_drops_early_planning_notice(self):
+        old = self.play()
+        old["shortened"] = True
+        d = self.play(start=loop.branch(old, dict(message="e"*16, text="New idea", step=2)))
+        self.assertNotIn("Planning ended early.", loop.gaps(d, loop.best(d)))
+
+    def test_timing_at_screening_cannot_remake_the_picture(self):
+        def change(d, phase, who, reply):
+            if phase == "watch" and who == "A" and len(d["watches"]) == 1:
+                reply["faults"] = [fault(about="timing", change="Move later")]
+        d = self.play(change=change)
+        self.assertEqual(len(d["pieces"]["1-picture"]["versions"]), 1)
+        self.assertEqual(d["pieces"]["1-clip"]["versions"][-1]["wording"], "Move later")
 
     def test_weight_order_and_disagreement(self):
         def change(d, phase, who, reply):
@@ -175,13 +302,11 @@ class Process(unittest.TestCase):
         d = self.play()
         d.update(step=4, status="working")
         loop.made(d, "1-picture", "a"*16, "Local", evidence={})
-        prompt, _ = loop.begin(d, loop.next_turn(d))
-        self.assertIn("No pictures supplied", prompt)
-        loop.finish(d, dict(score=2, verdict="remake", change="I saw a fault"))
+        self.assertEqual(loop.next_turn(d)[0], "join")
         p = d["pieces"]["1-picture"]
         self.assertEqual(p["state"], "kept")
-        self.assertIn("No evidence", p["objection"])
-        self.assertNotIn("I saw", json.dumps(p))
+        self.assertIn("No independent reviewer had pictures", p["objection"])
+        self.assertIsNone(p["versions"][-1]["comparisons"][0]["by"])
 
     def test_scoped_debate_keeps_unrelated_directions_and_versions(self):
         old = self.play()

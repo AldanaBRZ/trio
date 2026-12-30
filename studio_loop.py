@@ -1,6 +1,7 @@
 """Studio's optional loop worker. Studio owns the edit lock, cancellation and queue.
 All generation goes through Studio. Only local analysis uses the draft FFmpeg helper.
 """
+import concurrent.futures as cf
 import fcntl
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ import threading
 import time
 
 import draft
+import film_time
 import hand
 import loop
 import media
@@ -40,17 +42,10 @@ def catalogue(s, d):
         kind, seconds = p["kind"], p["seconds"]
         tools = {}
         for m in allowed:
-            if d.get("through") and m.RUNS == "plan" and len(writers) == 2:
-                # The other letter must be free to compare the result.
-                a = d["decision"].get("proposer", d["decision"]["winner"])
-                if a not in loop.team(d):
-                    a = loop.team(d)[0]
-                if m.AI != d["authors"][a]:
-                    continue
             if kind == "moving":
                 if m.KEY != "remotion-clip":
                     continue
-            elif m.MAKES != kind or getattr(m, "TOOL", "") == "remotion":
+            elif m.MAKES != kind or getattr(m, "TOOL", "") == "remotion" and f'{p["shot"]}-moving' in d["pieces"]:
                 continue
             if kind == "voice" and getattr(m, "LANG", "") and p["lang"] != m.LANG:
                 continue
@@ -115,10 +110,12 @@ class FilmLoop:
         return p
 
     def get(self, ident, run):
+        if run == "estimate":
+            return {"estimate": self.estimate(ident)}
         runs = self.history(ident)
         if run == "latest":
             if not runs:
-                return {"loop": None}
+                return {"loop": None, "estimate": self.estimate(ident)}
             run = runs[0]
         d = self.load(ident, run)
         folder = self.s.folder(ident)
@@ -126,13 +123,24 @@ class FilmLoop:
         if not (folder / "media").is_symlink() and (folder / "media").is_dir():
             files.extend((folder / "media").iterdir())
         size = sum(p.stat().st_size for p in files if not p.is_symlink() and p.is_file())
-        return {"loop": d, "runs": runs, "bytes": size, "uploads": self.uploads(d)}
+        gaps = {w["film"]: loop.gaps(d, w) for w in d["watches"]}
+        return {"loop": d, "runs": runs, "bytes": size, "uploads": self.uploads(d),
+                "gaps": gaps or {"current": loop.gaps(d)},
+                "estimate": film_time.estimate(d, self.s.times())}
+
+    def estimate(self, ident):
+        film = read(self.s.folder(ident) / "film.json")
+        d = loop.new(film, {}, dict(minutes=1, week=1))
+        return film_time.estimate(d, self.s.times())
 
     def save(self):
         d = self.data
         now = time.time()
-        if d.get("since"):
-            d["elapsed"] += max(0, now - d["since"])
+        if d.get("since") is not None:
+            spent = max(0, now - d["since"])
+            d["elapsed"] += spent
+            times = d.setdefault("spent", {})
+            times[self.phase] = times.get(self.phase, 0) + spent
             d["since"] = now
             self.progress()  # so that the furthest point of the bar is on disk too
         write(self.path(d["id"], d["run"]), d)
@@ -141,7 +149,7 @@ class FilmLoop:
         s, d = self.s, self.data
         if not d or (key(q.get("id")), key(q.get("round"))) != (d["id"], d["run"]):
             raise ValueError("That film plan is no longer running.")
-        if d["status"] != "working" and not (d["status"] == "paused" and q["do"] == "stop"):
+        if d["status"] != "working" and not (d["status"] in ("paused", "limit") and q["do"] == "stop"):
             raise ValueError("That film plan is no longer running.")
         if q["do"] == "loop-tell":
             if d.get("batch") or d["step"] >= 4:
@@ -191,6 +199,7 @@ class FilmLoop:
                     d["focus"] = {a: jobs[ai] for a, ai in d["authors"].items()}
             else:
                 d = self.load(ident, q.get("round"))
+                fresh = q["do"] == "loop-resume" and d["status"] == "limit" and (d.get("through") or q.get("make") is True)
                 d.pop("batch", None)  # a later yes is for this film alone
                 if q["do"] == "loop-nudge":
                     if d["status"] not in ("your turn", "done", "limit"):
@@ -215,10 +224,21 @@ class FilmLoop:
                     d.setdefault("orders", [])
                 if d.get("through"):
                     self.carry_usage(d)
-                d.update(limits=loop.limits(q if "week" in q or "minutes" in q else d["limits"]), status="working", reason="")
-                if d["elapsed"] >= d["limits"]["minutes"] * 60:
+                limits = loop.limits(q if fresh or "week" in q or "minutes" in q else d["limits"])
+                if fresh:
+                    # Older files do not say whether the last request was counted.
+                    d.setdefault("unmeasured", list(d["usage"]))
+                    d.setdefault("earlier", []).append(dict(elapsed=d["elapsed"], limits=d["limits"],
+                                                            usage=d["usage"].copy(), unmeasured=d["unmeasured"].copy()))
+                    d.update(base_time=d["elapsed"], base_week={a: x["used"] for a, x in d["usage"].items()},
+                             new_reading=True, usage={a: x.copy() for a, x in d["usage"].items()})
+                    if d["step"] == 5 and loop.unfinished(d):
+                        d["step"] = 4
+                d.pop("pace", None)
+                d.update(limits=limits, status="working", reason="")
+                if d["elapsed"] >= film_time.end(d):
                     raise ValueError("Allow more time to continue this film.")
-                if any(x["used"] >= d["limits"]["week"] for x in d["usage"].values()):
+                if any(x["used"] - d.get("base_week", {}).get(a, 0) >= limits["week"] for a, x in d["usage"].items()):
                     raise ValueError("Allow more of the week to continue this film.")
         if (s.folder(ident) / "media").is_symlink():
             raise ValueError("Check the film’s media folder.")
@@ -245,12 +265,18 @@ class FilmLoop:
                 owner.close()
                 return
             self.data = d
+            self.phase = "waiting"
             if d["requests"] and d["requests"][-1]["state"] == "pending":
                 loop.finish(d, unknown=True)
-            if restart and d.get("since") and d["status"] == "working":
-                d["elapsed"] += max(0, time.time() - d["since"])
+            if restart and d.get("since") is not None and d["status"] == "working":
+                wait = max(0, time.time() - d["since"])
+                d["elapsed"] += wait
+                spent = d.setdefault("spent", {})
+                spent["waiting"] = spent.get("waiting", 0) + wait
             if d.get("through"):
                 self.recover()
+                if "pace" not in d:
+                    d["pace"] = film_time.budget(d, s.times())
             if restart and d.get("batch"):
                 s.desk.restarting(d)
             d["since"] = time.time()
@@ -276,46 +302,90 @@ class FilmLoop:
             raise
         return {"round": d["run"]}
 
+    def left(self):
+        d = self.data
+        deadline = film_time.end(d)
+        if self.phase in ("plan", "pieces") and d.get("pace"):
+            deadline = d["pace"][self.phase]
+        return deadline - d["elapsed"] - max(0, time.time() - d["since"])
+
+    def minutes(self, maximum):
+        self.check()
+        return min(maximum, max(.001, self.left() / 60))
+
+    def cancel_order(self):
+        # Stop the whole wave at its deadline without cancelling the local cut.
+        with self.s.guard:
+            return self.s.cancel.is_set() or self.data["status"] == "limit" or self.left() <= 0
+
+    def begin_cut(self):
+        self.phase = "cut"
+        self.cut_until = time.time() + 90
+
     def check(self):
         with self.s.guard:
             self.s.check()
             d = self.data
-            if d["status"] != "working":
+            if d["status"] != "working" and not (self.phase == "cut" and d["status"] == "limit"):
                 raise InterruptedError()
-            if d["elapsed"] + max(0, time.time() - d["since"]) >= d["limits"]["minutes"] * 60:
+            if self.phase == "cut":
+                if time.time() >= self.cut_until:
+                    d.update(status="limit", reason="Cutting reached 90 seconds. Everything so far is saved.")
+                    raise InterruptedError()
+                return
+            if d["elapsed"] + max(0, time.time() - d["since"]) >= film_time.end(d):
                 d.update(status="limit", reason="This film reached its time limit. Everything so far is saved.")
                 raise InterruptedError()
+            if self.phase == "pieces" and self.left() <= 0:
+                d["pace"]["ran_out"] = True
+                d.update(status="limit", reason="Time for making pieces ran out. Everything so far is saved.")
+                raise InterruptedError()
 
-    def measure(self):
+    def measure(self, final=False):
         """Fetch reserves and weekly percentages together, outside the UI lock.
         Count decreases only. A weekly reset cannot give a film its allowance back."""
         s, d, weeks = self.s, self.data, {}
-        letters = loop.team(d)
-        if d.get("batch") and not set(d["authors"].values()) <= set(s.desk.team()):
+        letters = [] if final else loop.team(d)
+        pending = d.get("unmeasured", [])
+        readings = list(dict.fromkeys([*letters, *pending]))
+        on = s.desk.team()
+        if not final and d.get("batch") and not set(d["authors"].values()) <= set(on):
             with s.guard:
                 self.check()
                 d.update(status="paused", reason="The team changed. Check who is on before continuing.")
                 raise InterruptedError
         s.stage("Checking what is left")
-        no = s.budget([d["authors"][a] for a in letters], weeks=weeks) or {}
+        no = s.budget([d["authors"][a] for a in readings if d["authors"][a] in on], weeks=weeks) or {}
         with s.guard:
-            self.check()
             stop = ""
-            for a in letters:
+            fresh = d.pop("new_reading", False)
+            for a in readings:
                 ai = d["authors"][a]
                 left = weeks.get(ai)
                 valid = type(left) in (int, float) and 0 <= left <= 100
                 if valid:
                     usage = d["usage"].setdefault(a, dict(left=left, used=0))
-                    usage.update(used=round(usage["used"] + max(0, usage["left"] - left), 6), left=left)
-                    if usage["used"] >= d["limits"]["week"]:
+                    drop = 0 if fresh and a not in pending else max(0, usage["left"] - left)
+                    usage.update(used=round(usage["used"] + drop, 6), left=left)
+                    if a in pending:
+                        pending.remove(a)
+                        if fresh:
+                            # The last request ended at the deadline. Account for it
+                            # before starting the allowance just confirmed on Continue.
+                            d["earlier"][-1]["usage"][a] = usage.copy()
+                            d["earlier"][-1]["unmeasured"] = pending.copy()
+                            d["base_week"][a] = usage["used"]
+                    if usage["used"] - d.get("base_week", {}).get(a, 0) >= d["limits"]["week"]:
                         stop = f"This film reached its limit for {scenes.NAMES[ai]}'s week. Everything so far is saved."
-                if ai in no or not valid:
-                    why = no.get(ai) or "The week's allowance could not be read."
+                if a in letters and (ai in no or not valid or ai not in on):
+                    why = "This AI is switched off." if ai not in on else no.get(ai) or "The week's allowance could not be read."
                     if d["requests"] or d.get("nudges") or d.get("batch"):
                         stop = stop or why
                     else:
                         loop.exclude(d, a, why)
+            if final:
+                return
+            self.check()
             if stop:
                 d.update(status="limit", reason=stop)
 
@@ -323,7 +393,9 @@ class FilmLoop:
         """Do not start a job that would run past the limit at its measured speed."""
         self.check()
         d = self.data
-        if seconds and d["elapsed"] + max(0, time.time() - d["since"]) + seconds > d["limits"]["minutes"] * 60:
+        if seconds and seconds > self.left():
+            if self.phase == "pieces":
+                d["pace"]["ran_out"] = True
             d.update(status="limit", reason="Too little time left at the last measured speed. Everything so far is saved.")
             raise InterruptedError()
 
@@ -338,8 +410,8 @@ class FilmLoop:
         if d["step"] >= 4:
             # No estimate for unknown remakes or review. Show the measured time
             # for this kind of piece only while it is being made.
-            order = d["orders"][-1] if d.get("orders") else None
-            if not order or order["state"] != "pending" or not order.get("estimate"):
+            order = next((o for o in reversed(d.get("orders", [])) if o["state"] in ("sent", "pending")), None)
+            if not order or not order.get("estimate"):
                 return {}
             n = sum(p["state"] in ("kept", "needs") for p in d["pieces"].values())
             total = len(d["pieces"]) + 1
@@ -370,7 +442,7 @@ class FilmLoop:
             later = self.load(d["id"], run)
             if (later["nudges"][0]["parent"] if later["nudges"] else run) == lineage:
                 if later["elapsed"] > d["elapsed"]:
-                    d.update(usage=later["usage"], elapsed=later["elapsed"])
+                    d.update(usage=later["usage"], elapsed=later["elapsed"], unmeasured=later.get("unmeasured", []))
                 # Even a fork from *before* a lost order must not resend it.
                 for o in later.get("orders", []):
                     if o["runs"] == "plan" and o["state"] in ("sent", "unknown"):
@@ -385,20 +457,33 @@ class FilmLoop:
     def dispatch(self, ident):
         """Under the Studio guard, immediately before Studio.one calls a plan."""
         self.check()
-        o = self.data["orders"][-1]
-        if (o["id"] != ident or o["state"] != "pending" or o["runs"] != "plan"
+        o = next((x for x in self.data["orders"] if x["id"] == ident), None)
+        if (not o or o["state"] != "pending" or o["runs"] != "plan"
                 or MAKERS[o["maker"]].RUNS != "plan"):
             raise ValueError("This order is no longer waiting.")
+        if MAKERS[o["maker"]].AI not in self.s.desk.team():
+            raise ValueError("This AI is switched off.")
+        self.check()
         o["state"] = "sent"
+        self.data.setdefault("unmeasured", []).append(o["by"])
         self.save()
+        try:
+            self.check()  # Saving the order can itself use up the remaining time.
+        except InterruptedError:
+            o["state"] = "interrupted"
+            self.data["unmeasured"].pop()
+            raise
 
     def recover(self):
         d = self.data
         if d.get("joining"):
             if x := self.entries().get(d["joining"]):
-                loop.joined(d, x["id"], notes=x["why"])
+                loop.joined(d, x["id"], notes=x["why"], **d.get("joining_details", {}))
+            d.pop("joining_details", None)
             del d["joining"]
-        if d.get("orders") and (o := d["orders"][-1])["state"] in ("pending", "sent"):
+        for o in d.get("orders", []):
+            if o["state"] not in ("pending", "sent"):
+                continue
             x = self.entries().get(o["id"])
             if x or o["state"] == "sent":
                 self.receive(o, x)
@@ -420,12 +505,20 @@ class FilmLoop:
             if state == "unknown" and o["runs"] == "plan":
                 d.setdefault("unknown_orders", []).append([o["maker"], o["shot"], o["text"]])
             loop.missing(d, k, why)
+            p.pop("scene", None)
+            if (o["makes"] == "scene" or o.get("scene")) and p["kind"] == "picture" and loop.paired(d, k) and not p.get("take"):
+                other = f'{p["shot"]}-clip'
+                if not d["pieces"][other].get("scene") and other not in d.get("provided", {}):
+                    d["pieces"][other]["blocked"] = True
+                    loop.missing(d, other, why)
         elif o["makes"] == "scene":
             p["scene"] = o["id"]
         else:
             p.pop("scene", None)
+            p.pop("new_picture", None)
             loop.made(d, k, o["id"], o["name"], o["by"], seconds=entry.get("seconds"),
-                      scene=o.get("scene"), of=o.get("of"), took=o["took"], tool=o["maker"], sent_text=o["text"])
+                      scene=o.get("scene"), of=o.get("of"), took=o["took"], tool=o["maker"], sent_text=o["text"],
+                      **{f: o[f] for f in ("moment", "paired") if f in o})
 
     def film(self):
         d = self.data
@@ -458,7 +551,46 @@ class FilmLoop:
         finally:
             s.line.leave()
 
+    def needs_scene(self, k):
+        d = self.data
+        return (d["table"][k]["tool"] in scenes.KEYS and k not in d.get("provided", {})
+                and not loop.scene_for(d, k))
+
     def make(self, k):
+        """Only writing can fan out. One saved order per shot and one per writer."""
+        d = self.data
+        if not self.needs_scene(k):
+            with self.s.guard:
+                job = self.order(k)
+            if job:
+                self.run_order(*job)
+            return
+        writers = loop.team(d)
+        old = loop.earlier_scene(d, k)
+        chooser = old["by"] if old else d["table"][k]["chooser"]
+        writers.sort(key=lambda a: a != chooser)
+        jobs, shots = [], set()
+        with self.s.guard:
+            for other in dict.fromkeys([k, *d["pieces"]]):
+                p = d["pieces"][other]
+                if (p["shot"] in shots or p["state"] != "todo" or other in d["pace"]["skip"]
+                        or not loop.can_remake(d, other) or not self.needs_scene(other)):
+                    continue
+                # Never write for an unseen opening, nor for both halves of a shot.
+                if other != k and (1 in shots or p["shot"] == 1 or p.get("take") or p["kind"] == "clip" and loop.paired(d, other)):
+                    continue
+                if job := self.order(other, writers[len(jobs)], optional=bool(jobs)):
+                    jobs.append(job)
+                    shots.add(p["shot"])
+                if p["shot"] == 1 or len(jobs) == len(writers):
+                    break
+        if jobs:
+            with cf.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+                tasks = [pool.submit(self.run_order, *job) for job in jobs]
+                for task in tasks:
+                    task.result()
+
+    def order(self, k, writer=None, optional=False):
         d, s = self.data, self.s
         p, row = d["pieces"][k], d["table"][k]
         if take := d.get("provided", {}).get(k):
@@ -475,20 +607,43 @@ class FilmLoop:
                 or m.MAKES != kind or m.RUNS == "pc" and not local_available(s, m)
                 or kind == "voice" and m.LANG != p["lang"]):
             return loop.missing(d, k, "The planned tool is unavailable.")
-        scene = p.get("scene")
-        by = row["chooser"] if m.KEY in scenes.KEYS else None
-        if m.KEY in scenes.KEYS and not scene:
-            # The chooser writes, so another letter can review. The drawing
-            # itself is a distinct, restartable, sealed local order.
-            m = next(w for w in scenes.WRITERS if w.NEEDS == m.TOOL and w.AI == d["authors"][by])
+        scene, by = loop.scene_for(d, k), None
+        if writer:
+            m = next(w for w in scenes.WRITERS if w.NEEDS == m.TOOL and w.AI == d["authors"][writer])
+        elif m.KEY in scenes.KEYS:
+            by = next((o["by"] for o in d["orders"] if o["id"] == scene), None)
+            if not by:
+                by = next((v["by"] for piece in d["pieces"].values() for v in piece["versions"]
+                           if v.get("scene") == scene), row["chooser"])
         if m.AI:
             by = next((a for a in loop.team(d) if d["authors"][a] == m.AI), None)
             if not by or (m.MAKES != "scene" and not s.call) or not s.offers(m):
                 return loop.missing(d, k, "That subscription is unavailable.")
+        wording = p["wording"]
+        if writer and p["kind"] == "picture" and loop.paired(d, k):
+            clip = d["pieces"][f'{p["shot"]}-clip']
+            if clip["wording"] != wording:
+                wording = clip["wording"] + "\nOpening frame: " + wording
+        if p.get("wishes") and p["kind"] in ("clip", "sound", "music"):
+            wording += "\nWishes: " + " ".join(x["change"] for x in p["wishes"])
         o = dict(id=secrets.token_hex(8), piece=k, maker=m.KEY, shot=p["shot_id"], makes=m.MAKES,
-                 by=by, runs=m.RUNS, name=m.NAME, text=p["wording"], loop=d["run"], time=time.time())
+                 by=by, runs=m.RUNS, name=m.NAME, text=wording, loop=d["run"], time=time.time())
+        if writer and (old := loop.earlier_scene(d, k)):
+            o.update(was=old["scene"], wish=loop.anonymous(d, wording))
+        elif writer and p["shot"] > 1:
+            for source in ("clip", "picture", "moving"):
+                first = d["pieces"].get("1-" + source)
+                if first and first.get("take"):
+                    v = loop.version(first, first["take"])
+                    if v.get("scene") and d["table"]["1-" + source]["tool"].startswith(m.NEEDS + "-"):
+                        o["reference"] = v["scene"]
+                        break
         if scene and m.KEY in scenes.KEYS:
-            o["scene"] = scene
+            o.update(scene=scene, paired=loop.paired(d, k))
+            if kind == "clip" and o["paired"]:
+                o["of"] = d["pieces"][f'{p["shot"]}-picture'].get("take")
+            if kind == "picture":
+                o["moment"] = "First frame, 0 seconds"
         elif m.MAKES == "clip" and m.RUNS == "pc":
             o["of"] = d["pieces"].get(f'{p["shot"]}-picture', {}).get("take")
             if not o["of"]:
@@ -497,16 +652,18 @@ class FilmLoop:
         plan = dict(d["cut"], shots=[dict(x) for x in d["cut"]["shots"]])
         film["cut"] = plan
         if p["shot"]:
-            plan["shots"][p["shot"] - 1][m.FROM] = p["wording"]
+            plan["shots"][p["shot"] - 1][m.FROM] = wording
         else:
-            plan["music"] = p["wording"]
+            plan["music"] = wording
         # Keep maker prompts anonymous too. Local voices need the exact script.
         if m.RUNS == "plan":
             for shot in plan["shots"]:
                 for field in ("shot", "voice", "fx"):
                     shot[field] = loop.anonymous(d, shot[field])
             o["text"] = loop.anonymous(d, o["text"])
-            if [m.KEY, o["shot"], o["text"]] in d.get("unknown_orders", []):
+            same = {w.KEY for w in scenes.WRITERS if w.NEEDS == m.NEEDS} if writer else {m.KEY}
+            if any(tool in same and shot == o["shot"] and text == o["text"]
+                   for tool, shot, text in d.get("unknown_orders", [])):
                 p["blocked"] = True
                 return loop.missing(d, k, "An earlier order has an unknown outcome. Not sent again.")
         times = s.times()
@@ -515,21 +672,37 @@ class FilmLoop:
             if estimate:
                 estimate *= scenes.share(kind, p["seconds"]) if m.KEY in scenes.KEYS else draft.cost(kind, p["seconds"], {kind: 1})
         else:
-            estimate = next((x["took"] for x in reversed(d["orders"]) if x["maker"] == m.KEY and x["state"] == "done"), None)
-        with s.guard:
-            self.room(estimate)
-            order = dict(o, state="pending", estimate=estimate)
-            d["orders"].append(order)
-            self.save()
-        if m.RUNS == "pc":
-            self.local(film, (kind, o["shot"], m.KEY), o)
+            estimate = next((x["took"] for x in reversed(d["orders"])
+                             if x["maker"] == m.KEY and x["state"] == "done"), None)
+        # A first scene can try with the time left. Don't risk an extra
+        # writer on a short wave when we have no timing for that writer.
+        if optional and (estimate if estimate is not None else film_time.SCENE) > self.left():
+            return
+        self.room(estimate)
+        order = dict(o, state="pending", estimate=estimate)
+        d["orders"].append(order)
+        self.save()
+        return film, o, order
+
+    def run_order(self, film, o, order):
+        s = self.s
+        if o["runs"] == "pc":
+            self.local(film, (o["makes"], o["shot"], o["maker"]), o)
         else:
             s.one(film, o, "")
         with s.guard:
             self.receive(order, self.entries().get(o["id"]))
+            self.save()
 
-    def join(self):
+    def join(self, partial=False):
         d, s, have = self.data, self.s, self.entries()
+        if d["watches"] and d["pace"].get("skip"):
+            last = d["watches"][-1]
+            if last["takes"] == loop.selected(d) and last["cut"] == d["cut"]:
+                with s.guard:
+                    self.check()
+                    d.update(status="limit", reason="The draft is unchanged. Allow more time for the missing pieces.")
+                return
         film = self.film()
         lang = draft.languages(film)[0]
         chosen = []
@@ -544,22 +717,50 @@ class FilmLoop:
                 continue
             shot = d["cut"]["shots"][p["shot"] - 1]
             direction = d["cut"]["music"] if not p["shot"] else shot[{"voice": "voice", "sound": "fx"}.get(kind, "shot")]
-            chosen.append(dict(x, makes=kind, text=direction, words=v["evidence"].get("words"),
+            chosen.append(dict(x, makes=kind, text=direction, words=v.get("evidence", {}).get("words"),
                                of=d["pieces"].get(f'{p["shot"]}-picture', {}).get("take")))
-        s.stage("Joining the film")
-        with s.guard:
-            self.room(s.times().get("join", 0) * len(d["cut"]["shots"]))
-            d["joining"] = ident = secrets.token_hex(8)
-            self.save()
-        try:
-            s.finish(film, ident, dict(lang=lang, move=True, selected=chosen), {})
-        except ValueError as exc:
-            with s.guard:
-                d.update(status="paused", reason=str(exc))
+        included = [i for i, shot in enumerate(d["cut"]["shots"], 1)
+                    if any(x.get("shot") == shot["id"] for x in chosen)
+                    or not partial and f"{i}-picture" not in d["pace"]["skip"]]
+        if not included:
             return
+        film["cut"] = dict(d["cut"], shots=[d["cut"]["shots"][i-1] for i in included])
+        for simple in (False, True):
+            omitted = []
+            if simple:
+                # Use one visual per shot, preferring stills. Keep every original on disk.
+                visuals = {}
+                for kind in loop.VISUAL:
+                    for x in chosen:
+                        if x["makes"] == kind:
+                            visuals.setdefault(x["shot"], x)
+                chosen = list(visuals.values())
+                included = [i for i in included if d["cut"]["shots"][i-1]["id"] in visuals]
+                omitted = [k for k, take in loop.selected(d).items() if take and not any(x["id"] == take for x in chosen)]
+                film.update(silent_draft=True, cut=dict(d["cut"], shots=[d["cut"]["shots"][i-1] for i in included]))
+            s.stage("Joining the draft")
+            with s.guard:
+                self.check()
+                d["joining_details"] = dict(included=included, partial=partial, draft=True, omitted=omitted)
+                d["joining"] = ident = secrets.token_hex(8)
+                self.save()
+            try:
+                s.finish(film, ident, dict(lang=lang, move=True, selected=chosen), {})
+                break
+            except ValueError as exc:
+                with s.guard:
+                    d.pop("joining", None)
+                    d.pop("joining_details", None)
+                if simple or not any(x["makes"] in loop.VISUAL for x in chosen):
+                    with s.guard:
+                        if d["status"] in ("working", "limit"):
+                            d.update(status="paused", reason=str(exc))
+                    return
         with s.guard:
-            loop.joined(d, ident, notes=self.entries()[ident]["why"])
+            loop.joined(d, ident, notes=self.entries()[ident]["why"], **d.pop("joining_details"))
             del d["joining"]
+            self.save()
+            self.phase = "review"
 
     def analyse(self, entry, visual, sound, whole=False):
         """One set of small stills and one-second RMS levels, never raw logs.
@@ -626,7 +827,8 @@ class FilmLoop:
             self.local(self.film(), ("words", p["shot_id"], ""), speech)
         visual = p["kind"] in loop.VISUAL
         info, stills = self.analyse(self.entries()[v["take"]], visual, not visual)
-        v.update(evidence=loop.evidence(p, info, speech.get("words")), stills=stills)
+        with s.guard:
+            v.update(evidence=loop.evidence(p, info, speech.get("words")), stills=stills)
 
     def sample(self):
         d, have = self.data, self.entries()
@@ -637,6 +839,8 @@ class FilmLoop:
         info.update(language=entry["lang"], words=[], word_checks={}, starts=[])
         at = 0
         for i, shot in enumerate(w["cut"]["shots"], 1):
+            if "included" in w and i not in w["included"]:
+                continue
             info["starts"].append(round(at, 3))
             k = f'{i}-voice-{entry["lang"]}'
             length = shot["seconds"]
@@ -645,9 +849,10 @@ class FilmLoop:
                 length = max(length, have[take]["seconds"] + .4)
                 info["words"].extend([word, round(at+.2+a, 3), round(at+.2+b, 3)]
                                      for word, a, b in v["evidence"].get("words", ()))
-                info["word_checks"][k] = v["evidence"]["word_check"]
+                info["word_checks"][k] = v["evidence"].get("word_check", "No transcript")
             at += round(length * draft.FPS) / draft.FPS
-        w.update(evidence=info, stills=stills)
+        with self.s.guard:
+            w.update(evidence=info, stills=stills)
 
     def frames(self, phase, a):
         d = self.data
@@ -666,6 +871,54 @@ class FilmLoop:
             frames.append(body)
         return frames
 
+    def shorten_plan(self):
+        d = self.data
+        if not loop.finish_planning(d):
+            d.update(status="limit", reason="Planning ran out of time before a shot list was ready.")
+            raise InterruptedError
+        if d["step"] >= 4:
+            return
+        if not d["table"]:
+            # Catalogue order prefers local tools. Never fall back to a paid order.
+            for k, tools in catalogue(self.s, d).items():
+                pick = next((x for x in tools.values() if x["runs"] in ("pc", "plan")), None)
+                if pick:
+                    d["table"][k] = dict(pick, tool=pick["key"], why="Planning ended early. This tool is available.")
+        d.update(settled=True, shortened=True)
+        loop.prepare(d)
+
+    def partial(self):
+        """A reserve permits only the local cut. A slow piece can still leave time for review."""
+        d = self.data
+        with self.s.guard:
+            if d["status"] != "limit" or d["step"] != 4 or self.phase == "cut":
+                return
+            self.recover()
+            slow = d["pace"].get("ran_out")
+            if d["checking"]:
+                v = loop.current(d)
+                p = d["pieces"][d["checking"]]
+                if slow:
+                    v.setdefault("evidence", loop.evidence(p, {}))
+                    loop.compare(d, dict(by=None, reason="Time ran out before this check."))
+                elif not p.get("take"):
+                    p.update(take=v["take"], objection="This piece still needs a check.")
+            if not any(loop.selected(d).values()):
+                return
+            if d["watches"] and d["watches"][-1]["takes"] == loop.selected(d):
+                return
+            if slow:
+                d["pace"].setdefault("skip", {}).update({k: "Left for later." for k, p in d["pieces"].items()
+                                                          if p["state"] == "todo"})
+            self.save()
+            self.begin_cut()
+        self.join(partial=True)
+        with self.s.guard:
+            if slow and d["status"] == "limit" and d["step"] == 5 and self.left() > 0 and not self.s.cancel.is_set():
+                d.update(status="working", reason="")
+                self.save()
+                return True
+
     def work(self):
         s, d = self.s, self.data
         s.chosen = s.models()
@@ -678,37 +931,69 @@ class FilmLoop:
                 self.check()
                 if (s.folder(d["id"]) / "media").is_symlink():
                     raise ValueError("Check the media folder.")
+                routing = d.get("routing")
+                if (d.get("pace") and self.phase == "plan" and
+                        (d.pop("shorten", False) or self.left() < film_time.plan_request(d))):
+                    if routing:
+                        loop.route(d)
+                    else:
+                        self.shorten_plan()
                 turn = loop.next_turn(d)
+                if routing and d["step"] in (2, 3):
+                    d["pace"]["plan"] = film_time.budget(d, s.times())["plan"]
+                if d["step"] == 4 and d.get("pace") and film_time.needs_fit(d):
+                    self.save()
+                    times = s.times()
+                    if "skip" not in d["pace"]:
+                        d["pace"].update({k: v for k, v in film_time.budget(d, times).items() if k != "plan"})
+                    film_time.fit(d, times)
+                    turn = loop.next_turn(d)
                 if not turn:
                     return
                 phase, a = turn
+                if phase == "join":
+                    self.begin_cut()
+                else:
+                    self.phase = ("pieces" if phase in ("compare", "inspect", "make")
+                                  else "review" if phase in ("sample", "watch", "vote") else "plan")
+                self.check()
                 if phase in actions:
                     self.save()
                 else:
                     options = catalogue(s, d) if phase in loop.TOOLS else None
                     ai = d["authors"][a]
                     frames = self.frames(phase, a)
-                    last = next((r for r in reversed(d["requests"]) if r["by"] == a and
-                                 r["phase"] == phase and r["state"] == "done"), None)
-                    self.room(last["finished"] - last["started"] if last else None)
+                    cap = 2 if phase == "compare" and d["pieces"][d["checking"]]["kind"] == "picture" else (
+                        3 if phase in loop.LATER or phase in loop.TOOLS else 5)
+                    minutes = self.minutes(cap)
                     prompt, field = loop.begin(d, turn, options)
+                    d.setdefault("unmeasured", []).append(a)
                     s.active["step"] = f"{scenes.NAMES[ai]} · {loop.STAGES[phase]}"
                     self.save()  # includes the sent message IDs, before the one external call
+                    try:
+                        self.check()
+                    except InterruptedError:
+                        d["requests"].pop()  # still under the guard, definitely unsent
+                        d["unmeasured"].pop()
+                        raise
             if phase in actions:
                 actions[phase](a)
                 with s.guard:
                     self.save()
+                    if phase == "join" and d["status"] != "working":
+                        return
                 continue
             raw, unknown = None, False
             try:
-                raw = s.generate(ai, prompt, field, frames) if frames else s.generate(ai, prompt, field)
+                raw = s.generate(ai, prompt, field, frames, minutes=minutes)
             except Exception as e:  # only an answer that did arrive may be asked for again
                 unknown = not getattr(e, "answered", False)
             with s.guard:
                 if options and not unknown:
                     now = catalogue(s, d)
                     options = {k: {i: x for i, x in tools.items() if i in options[k]} for k, tools in now.items()}
-                loop.finish(d, raw, options, unknown)
+                clipped = self.phase == "plan" and d.get("pace") and self.left() <= 1
+                loop.finish(d, raw, options, unknown, out_of_time=clipped)
                 d["requests"][-1]["elapsed"] = d["elapsed"] + max(0, time.time() - d["since"])
                 self.save()
 
@@ -720,7 +1005,20 @@ class FilmLoop:
                     self.check()
                     s.active.update(waiting=False)
                     self.save()
-                self.work()
+                    self.phase = "plan" if d["step"] < 4 or d.get("routing") else "review" if d["step"] == 5 else "pieces"
+                try:
+                    self.work()
+                except InterruptedError:
+                    if self.partial():
+                        self.work()
+                finally:
+                    if d["status"] == "limit" and d.get("unmeasured"):
+                        # Read only the outstanding balances, still inside our turn.
+                        # A failed reading stays pending and must not hide the draft.
+                        try:
+                            self.measure(final=True)
+                        except Exception:
+                            pass
         except (InterruptedError, Closing):
             pass
         except Exception:
@@ -729,6 +1027,8 @@ class FilmLoop:
         finally:
             with s.guard, s.lock(s.root / ".edit"):
                 try:
+                    if d["status"] != "working" and d.get("through"):
+                        self.recover()
                     self.save()
                     if d["status"] != "working":
                         s.kept.unlink(missing_ok=True)
