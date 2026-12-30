@@ -182,6 +182,7 @@ const trioTables = (() => {
   }
 
   const workers = {card:"Graphics card", gpt:"GPT", gemini:"Gemini", claude:"Claude", studio:"Studio", trio:"Trio itself"};
+  const keepStep = text => String(text || "").replace(/\b(step)[ \t\n\r]+(\d+)[ \t\n\r]+(of)[ \t\n\r]+(\d+)\b/gi, "$1\u00a0$2\u00a0$3\u00a0$4");
   function queue(box, data, limits) {
     const low = Object.fromEntries(limits.map(a => [a.ai, a.rows.filter(x => x.low).map(x => x.name)]));
     const saved = {};
@@ -196,7 +197,7 @@ const trioTables = (() => {
       for (const w of data.queue) for (const x of [...w.now,...w.then,...w.ask,...w.other]) names.set(x.id, x.what);
       function task(x) {
         const block = node("div", null, "taskLine"), lines = [];
-        block.append(node("b", x.name), " · ", x.what);
+        block.append(node("b", x.name), " · ", keepStep(x.what));
         if (x.state === "running") {
           const end = x.until ? (x.capped ? "time limit " : "until about ") + time(x.until) : "end not known";
           const since = x.from ? "Since " + time(x.from) : "Start not recorded";
@@ -234,7 +235,7 @@ const trioTables = (() => {
           .sort((a,b) => (a.order ?? -1) - (b.order ?? -1));
         if (low[w.who]?.length) who.push(note("At its limit · " + low[w.who].join(", ")));
         for (const x of w.rests || []) who.push(note(x.name + " waits until " + time(x.until)));
-        if (!now.length) now.push(note(w.use || saved[w.who] || (w.who === "card" ? "Can't be read now" : "Nothing right now.")));
+        if (!now.length) now.push(note(w.wait || w.use || saved[w.who] || (w.who === "card" ? "Can't be read now" : "Nothing right now.")));
         then.push(items.length ? task(items[0]) : note("Nothing planned"));
         if (items.length > 1) then.push(fold(w.who + "then", (items.length - 1) + " more after that", ...items.slice(1).map(task)));
         const past = w.other.filter(x => ["done","failed","stopped"].includes(x.state));

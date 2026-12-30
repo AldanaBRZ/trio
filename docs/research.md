@@ -392,6 +392,9 @@ python3 trio.py beside "Bread and humidity" "Try ten question lists" --who gpt -
 
 - The first word says where it belongs: a study, `trio` for Trio itself, or `studio`.
 - `--who` takes `claude`, `gpt`, `gemini`, `card`, `pc` and `download`, with commas between them.
+- `--now` names who from `--who` begins right now (default: all of `--who`). Inside the running command,
+  `python3 trio.py beside-step WHO "what it does now"` updates who is working right now; the others in `--who` show that they wait for them.
+- `--short` gives a shorter line for Home (at most 60 characters), while Research keeps the full text.
 - `--count` names a file with one line for each finished piece. `--result` names a file whose text becomes the result in
   one sentence. The command can also say it with `python3 trio.py beside-result "Nine of ten lists held."`
 - `--file` names a text that the page offers to read afterwards.

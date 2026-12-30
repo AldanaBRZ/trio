@@ -267,7 +267,7 @@ class Tables(unittest.TestCase):
             say("", part="Round 1", step="reply")
             say("gemini: working")
             reply, = self.worker("gemini")["now"]
-            self.assertEqual(reply["what"], "Gemini answers the critics · step 3 of 7")
+            self.assertEqual(reply["what"], "Gemini answers the critics · step\u00a03\u00a0of\u00a07")
             self.assertEqual(reply["progress"], dict(done=2, total=7, unit="steps"))
             say("gemini: done")
             title = "Count the sprouts, " * 8 + "then compare the trays"
@@ -275,7 +275,7 @@ class Tables(unittest.TestCase):
             self.assertNotIn("sprouts", self.row()["detail"])  # between calls
             say("gpt: working")
             run, = self.worker("gpt")["now"]
-            self.assertEqual(run["what"], "GPT builds the next step · step 4 of 7")
+            self.assertEqual(run["what"], "GPT builds the next step · step\u00a04\u00a0of\u00a07")
             self.assertEqual(self.row()["detail"], run["what"])
             self.assertEqual(run["from"], now)
             self.assertGreater(run["until"], now)
@@ -290,7 +290,7 @@ class Tables(unittest.TestCase):
             say("gpt: done")
             say("", part="Round 1", step="audit")
             say("gemini: working")
-            self.assertEqual(self.row()["detail"], "Gemini checks the work · step 5 of 7")
+            self.assertEqual(self.row()["detail"], "Gemini checks the work · step\u00a05\u00a0of\u00a07")
             page = self.house.for_path(str(s.dir))
             card = page.card(self.house.listed()[0])
             self.assertEqual(card["story"]["ais"]["gemini"]["does"], "checks the work")
@@ -2494,6 +2494,118 @@ class Tables(unittest.TestCase):
         changed = next(x for x in book2 if x.get("fault") == "r1-K5")
         self.assertEqual((changed["state"], changed["by"], changed["result"]), ("Changed by you", "person", "One run is enough for the pilot."))
         self.assertIn("Your answer goes first", changed["means"])
+
+    def test_set_aside_round_suppressed_while_followup_under_way(self):
+        s = self.s
+        self.house.limits.refresh = lambda *a: None
+        self.record(s, 1, passed=False, audits=[{"gpt": {"verdict": "block", "blocking": ["Count is off."]}}])
+        s.state["round"] = 1
+        s.save()
+        page = self.house.for_path(str(s.dir))
+
+        def has_goon():
+            with mock.patch.object(self.house, "read_memory", return_value={"use": "Quiet."}):
+                h_front = self.house.front({})
+                h_look = self.house.look()
+                p_look = page.look(-1)
+            return (any(n["go"] == "goon" for n in h_front["needs"]),
+                    any(n["go"] == "goon" for n in h_look["needs"]),
+                    any(n["go"] == "goon" for n in p_look["needs"]),
+                    bool(p_look["goon"] and p_look["goon"]["can"]))
+
+        # Without a follow-up, the request stays everywhere
+        self.assertEqual(has_goon(), (True, True, True, True))
+
+        # 1) Work beside the rounds running -> suppressed on Home, Research, counts, while study page keeps choice
+        d = sidework.folder(trio)
+        trio.write_json(d / "10-1.json", {"id": "10-1", "where": str(s.dir), "what": "Recount trays", "who": ["gpt"],
+                                          "now": ["gpt"], "doing": "", "began": time.time(), "until": time.time() + 600,
+                                          "state": "running", "pid": 1, "ended": None, "result": ""})
+        with self.hold(d / "10-1.lock"):
+            self.assertEqual(has_goon(), (False, False, False, True))
+        # Once that follow-up failed/stopped (lock released -> failed), the request comes back
+        self.assertEqual(has_goon(), (True, True, True, True))
+        trio.write_json(d / "10-1.json", {"id": "10-1", "where": str(s.dir), "what": "Recount trays", "who": ["gpt"],
+                                          "began": time.time() - 60, "until": time.time(), "state": "stopped",
+                                          "pid": 1, "ended": time.time() - 10, "result": "Stopped before the end."})
+        self.assertEqual(has_goon(), (True, True, True, True))
+
+        # 2) Next round begun (open.json for round 2) -> suppressed
+        trio.write_json(s.meta / "open.json", {"n": 2, "at": "work", "lead": "claude", "ref": "abc"})
+        self.assertEqual(has_goon()[:3], (False, False, False))
+        (s.meta / "open.json").unlink()
+        self.assertEqual(has_goon()[:3], (True, True, True))
+
+        # 3) Next round ordered (held ticket in turn/*.wait) -> suppressed
+        with self.hold(self.home / "turn" / "0.wait", str(s.dir)):
+            self.assertEqual(has_goon(), (False, False, False, True))
+        self.assertEqual(has_goon()[:3], (True, True, True))
+
+        # 4) Planned note that starts by itself -> suppressed; plain planned note -> stays
+        plain_id = self.command("planned", "add", "--who", "gpt", "--where", "Seeds", "Manual check")
+        self.assertEqual(has_goon()[:3], (True, True, True))
+        self.command("planned", "drop", plain_id)
+        auto_id = self.command("planned", "add", "--who", "gpt", "--where", "Seeds", "Auto check", "--by-itself")
+        self.assertEqual(has_goon(), (False, False, False, True))
+        # A planned note with --by-itself blocked by a failed predecessor does not count as under way
+        self.command("planned", "drop", auto_id)
+        trio.write_json(self.home / "queue.json", [
+            {"id": "aaaaaaaaaaaa", "by": "person", "run": "10-1"},
+            {"id": "bbbbbbbbbbbb", "who": "gpt", "what": "After failed", "by": "person",
+             "study": trio.study_id(str(s.dir)), "minutes": 10, "from": None, "needs": "no",
+             "after": "aaaaaaaaaaaa", "when": "", "follows": "", "by_itself": True, "added": time.time()}
+        ])
+        self.assertEqual(has_goon()[:3], (True, True, True))
+
+    def test_beside_per_worker_now_waiting_and_round_workers_only(self):
+        s = self.s
+        d = sidework.folder(trio)
+        trio.write_json(d / "20-1.json", {
+            "id": "20-1", "where": str(s.dir),
+            "what": "Gemini repairs 7 faults, then GPT checks them.",
+            "short": "Repair and check 7 faults",
+            "who": ["gemini", "gpt"], "now": ["gemini"], "doing": "Repairs 7 faults",
+            "began": time.time() - 30, "until": time.time() + 600,
+            "state": "running", "pid": 1, "ended": None, "result": ""
+        })
+        with self.hold(d / "20-1.lock"):
+            home = trio.tables.home(trio, self.house)
+            by_home = {w["who"]: w for w in home["now"]}
+            self.assertEqual([x["what"] for x in by_home["gemini"]["now"]], ["Repairs 7 faults"])
+            self.assertEqual(by_home["gpt"]["now"], [])
+            self.assertEqual(by_home["gpt"]["wait"], "Waits for Gemini in Seeds")
+            self.assertEqual(home["studies"][0]["beside"], "Gemini repairs 7 faults, then GPT checks them.")
+            self.assertEqual(home["studies"][0]["beside_short"], "Repair and check 7 faults")
+            # Same in the full queue on Research
+            full = self.house.tables()
+            by_q = {w["who"]: w for w in full["queue"]}
+            self.assertEqual([x["what"] for x in by_q["gemini"]["now"]], ["Repairs 7 faults"])
+            self.assertEqual(by_q["gpt"]["now"], [])
+            self.assertEqual(by_q["gpt"]["wait"], "Waits for Gemini in Seeds")
+            # Step switches to GPT -> Gemini waits for GPT
+            sidework.step(trio, "gpt", "Checks 7 repairs", id="20-1")
+            home2 = trio.tables.home(trio, self.house)
+            by_home2 = {w["who"]: w for w in home2["now"]}
+            self.assertEqual([x["what"] for x in by_home2["gpt"]["now"]], ["Checks 7 repairs"])
+            self.assertEqual(by_home2["gemini"]["now"], [])
+            self.assertEqual(by_home2["gemini"]["wait"], "Waits for GPT in Seeds")
+        # In a running round, only the AIs working right now have a line of work
+        now = time.time()
+        with self.hold(s.meta / "lock"), self.hold(self.home / "turn/lock", s.name):
+            trio.append(s.meta / "feed.jsonl", {"who": "trio", "t": now, "text": 'round 1: claude leads "Count trays"'})
+            trio.append(s.meta / "feed.jsonl", {"who": "trio", "t": now, "text": "claude: working"})
+            by_round = {w["who"]: w for w in trio.tables.home(trio, self.house)["now"]}
+            self.assertEqual(len(by_round["claude"]["now"]), 1)
+            self.assertEqual(by_round["gpt"]["now"], [])
+            self.assertEqual(by_round["gemini"]["now"], [])
+
+    def test_next_short_passed_to_home_and_full_kept_for_research(self):
+        upnext.step(trio, self.s, "Gemini checks the soil logs. Then GPT verifies counts.", short="Check soil logs")
+        home = trio.tables.home(trio, self.house)
+        self.assertEqual(home["studies"][0]["short"], "Check soil logs")
+        self.assertEqual(home["studies"][0]["detail"], "Gemini checks the soil logs. Then GPT verifies counts.")
+        research = self.house.tables()
+        self.assertEqual(research["studies"][0]["detail"], "Gemini checks the soil logs. Then GPT verifies counts.")
 
 
 if __name__ == "__main__":

@@ -6586,6 +6586,48 @@ def brief_version(path):
     return {"text": text, "version": hashlib.sha256(text.encode()).hexdigest()}
 
 
+def followup_under_way(s, n, *, live_beside=None, notes=None, tickets=None):
+    """Whether a set-aside round already has its follow-up running, ordered, or starting by itself."""
+    if (read_json(s.meta / "open.json", None) or {}).get("n") == n + 1:
+        return True
+    path = str(s.dir)
+    if path in (queue() if tickets is None else tickets):
+        return True
+    live = sidework.entries(ME, history=False) if live_beside is None else live_beside
+    if any(x["state"] == "running" and x["where"] == path for x in live):
+        return True
+    if notes is None:
+        try:
+            notes = lineup.read(ME)
+        except ValueError:
+            notes = []
+    if not notes:
+        return False
+    sid = study_id(path)
+    if not any("run" not in x and x["study"] == sid and x.get("by_itself") and x["needs"] != "yes" for x in notes):
+        return False
+    needed_after = {x["after"] for x in notes if "run" not in x and x.get("after")}
+    live_by_id = {x["id"]: x for x in live}
+    states, now_t = {}, time.time()
+    for x in notes:
+        if "run" in x:
+            if x["id"] in needed_after:
+                run = live_by_id.get(x["run"]) or sidework.one(ME, x["run"])
+                states[x["id"]] = run["state"] if run else "unknown"
+            continue
+        after, start = x["after"], x["from"]
+        if "when" not in x and start and now_t - start > 3600:
+            state = "overdue"
+        elif after and states.get(after) in ("failed", "stopped", "blocked", "unknown", "overdue"):
+            state = "blocked"
+        else:
+            state = "needs yes" if x["needs"] == "yes" else "automatic" if x.get("by_itself") else "planned"
+        states[x["id"]] = state
+        if x["study"] == sid and state == "automatic":
+            return True
+    return False
+
+
 class Page:
     """What the page can see and do. The program doing the research owns state.json, so
     everything asked for here goes through files of its own or a new trio.py process."""
@@ -6669,11 +6711,11 @@ class Page:
             story.answered = False
         return story
 
-    def standing(self, s, story, busy, on, asked, told):
+    def standing(self, s, story, busy, on, asked, told, *, followup=None):
         """One account of a study at rest, for its page and both lists."""
         ending = read_ending(s.meta / "ended.json") if s.ended() else None
         paused = s.paused()
-        rows = [] if ending else self.part("needs", lambda: self.needs(s, busy, on, asked, story))
+        rows = [] if ending else self.part("needs", lambda: self.needs(s, busy, on, asked, story, followup=followup))
         needs = [r for r in rows or [] if front.action(r) and not r.get("local")]
         notices = [r["text"] for r in rows or [] if not front.action(r)]
         if rows is None:
@@ -6875,7 +6917,7 @@ class Page:
         end = when(t) if isinstance(t, (int, float)) and t > time.time() else t if isinstance(t, str) else ""
         return f"Waits for {NAMES[x['ai']]}'s limit" + (f", until about {end}." if end else ".")
 
-    def card(self, about, snapshots=None):
+    def card(self, about, snapshots=None, *, followup=None):
         """This study on the home page: its question, its stage, what happens now, what it needs."""
         try:
             s = CardStudy(self.path)
@@ -6903,7 +6945,7 @@ class Page:
             notes.update({a: "off during this round" for a in AIS if a in s.state.get("out", [])})
         st = self.tell(story, busy, on, rest, len(free), s.cfg["loop"]["max_fixes"], ready, runs,
                        opened, s.paused(), s.option("discuss"), self.limit(s, busy), any(s.auto_tests(j) for j in free))
-        state = self.standing(s, story, busy, on, free, st)
+        state = self.standing(s, story, busy, on, free, st, followup=followup)
         s.home_needs, s.local_questions = state["needs"], state["local_questions"]
         s.round_story = st
         r = self.current(s, story, free, roles, active)
@@ -7312,14 +7354,13 @@ class Page:
                 "round": story.part, "title": story.title,
                 "proposal": story.proposals.get(story.lead) if story.title else None}
 
-    def needs(self, s, busy, on, asked, story):
+    def needs(self, s, busy, on, asked, story, *, followup=None):
         """What waits for the person. `go` is the tab that has it."""
         s.needs_yes = set()
         if s.ended():
             return []
         if getattr(s, "warning", ""):
             return [{"text": s.warning, "short": s.warning, "go": ""}]
-        said = {r["round"]: r for r in self.rounds(s)}
         out = []
         for f, record in ((s.inbox, "your notes"), (s.meta / "talk.jsonl", "the conversation"),
                           (home() / "usage.jsonl", "plan use")):
@@ -7408,10 +7449,11 @@ class Page:
                 out.append({"short": reason + ".", "text": reason + till + ".", "go": ""})
         # Check for a choice here. Only the open study needs to price the ways to go on.
         n, c = s.state["round"], s.choice_made()
-        last = said.get(n)
+        last = self.round_one(s, n) if n else None
         paused = (c and c["how"] == "pause") or (not c and s.paused())
         tidy = paused and str(s.dir) in ((read_json(home() / "night-now.json", {}) or {}).get("idle") or {}).get("asks", [])
-        if last and not last["passed"] and not last["accepted"] and not busy and story.part != f"Round {n + 1}" and (tidy or not c and not paused):
+        if (last and not last["passed"] and not last["accepted"] and not busy and story.part != f"Round {n + 1}"
+                and (tidy or not c and not paused) and not followup_under_way(s, n, **(followup or {}))):
             main = f" The main problem: {last['weak'][0]['text']}" if last["weak"] else ""
             out.append({"short": f"round {n} was set aside. Choose how to go on.", "text": f"Rounds {f[-2]} and {f[-1]} did not pass the audit, so this study has "
                                 "stopped. How do you want to go on?" if len(f := s.failures()) > 1
@@ -7436,51 +7478,68 @@ class Page:
             out.append({"short": "an earlier start failed.", "text": "An earlier start failed.", "go": "", "detail": self.why})
         return out
 
+    def _round_summary(self, s, p, get_asked):
+        mark = p.stat().st_mtime_ns
+        if self.records.get(p, (None,))[0] != mark:
+            rec = read_round(p)
+            if not rec or not isinstance(rec.get("summary"), dict) or not rec["audits"] or not rec.get("proposals") or "lead" not in rec:
+                return None
+            did, last = rec["summary"], rec["audits"][-1]
+            checkers = paper.checker_names(rec)
+            one = rec.get("rules", 1) >= 2 and sum(paper.checked(v) and not v.get("by_hand") for v in last.values()) == 1
+            checks = rec.get("precheck")
+            check = checks[-1] if isinstance(checks, list) and checks and isinstance(checks[-1], dict) else {}
+            from_round = rec.get("fix_of") or rec.get("from") or (get_asked().get(rec["round"]) if "problems" not in rec else None)
+            self.records[p] = (mark, {
+                "proof": check.get("proof") if check.get("ref") and check["ref"] == rec.get("commit") else None,
+                "rules": rec.get("rules", 1), "answer_test": did.get("answer_test"), "checkers": len(checkers),
+                "checked_by": self.view.names(checkers) if checkers else "",
+                "stopped": rec.get("stopped"), "audit_note": rec.get("stopped") or ("Only one auditor with tools checked this round." if one else ""),
+                "round": rec["round"], "rule": rec.get("rule") or "full", "why_lead": rec.get("why_lead") or "", "fix_of": rec.get("fix_of"), "lead": rec["lead"], "passed": rec["passed"], "accepted": rec.get("accepted"),
+                "acceptable": " and ".join(NAMES[a] for a, v in last.items() if v.get("verdict") != "pass" or v.get("blocking")) if acceptable(rec) else "",
+                "harm_said": all(isinstance(v.get("harm"), bool) for v in last.values() if v.get("verdict") != "pass" or v.get("blocking")),
+                "title": str(rec["proposals"][0]["proposal"]["title"]),
+                "plain": str(did.get("plain_summary") or ""), "from": from_round,
+                "at": mark / 1e9, "began": rec.get("began"), **self.view.told(did),
+                **self.view.short(did), "experiments": did.get("experiments"), "problems": rec.get("problems"), "cut": bool(rec.get("cut")),
+                "left": [self.view.sentence(t) for t in (
+                    [p["text"] for p in rec["problems"] if not p["fixed"]] + [k["text"] for k in stuck_on(rec.get("known"))] if "problems" in rec else
+                    [str(b) for v in last.values() for b in v.get("blocking") or []])],
+                "summary": str(did.get("summary") or ""),
+                "next": did.get("open_problems") if isinstance(did.get("open_problems"), str)
+                else json.dumps(did.get("open_problems") or ""),
+                "worded": w["changes"] if (w := rec.get("wording") or {}).get("ok") else [],
+                "fixes": len(rec["audits"]) - 1, "routine": rec.get("routine"),
+                "steps": rec.get("steps", []),
+                "blocked": any(v.get("verdict") != "pass" or v.get("blocking")
+                               for v in rec["audits"][0].values()),
+                **self.checks(last)})
+        return self.records[p][1]
+
+    def _asked_rounds(self, s):
+        asked = {}
+        for m in s.messages():  # before records named the round they go on from, only these did
+            if got := re.search(r"(?:^|\. )Start from branch round-(\d+)\.", m["text"]):
+                asked[int(got[1]) + 1] = int(got[1])
+        return asked
+
+    def round_one(self, s, n):
+        """Read only round n when full round history is not already cached."""
+        if hasattr(s, "card_rounds"):
+            return next((r for r in s.card_rounds if r["round"] == n), None)
+        p = s.meta / "rounds" / f"{n:03}.json"
+        if not p.is_file():
+            return None
+        return self._round_summary(s, p, functools.cache(lambda: self._asked_rounds(s)))
+
     def rounds(self, s):
         """A summary of each finished round, newest first."""
         if hasattr(s, "card_rounds"):
             return s.card_rounds
-        out, asked = [], {}
-        for m in s.messages():  # before records named the round they go on from, only these did
-            if got := re.search(r"(?:^|\. )Start from branch round-(\d+)\.", m["text"]):
-                asked[int(got[1]) + 1] = int(got[1])
+        out, get_asked = [], functools.cache(lambda: self._asked_rounds(s))
         for p in reversed(round_files(s.meta)):
-            mark = p.stat().st_mtime_ns
-            if self.records.get(p, (None,))[0] != mark:
-                rec = read_round(p)
-                if not rec or not isinstance(rec.get("summary"), dict) or not rec["audits"] or not rec.get("proposals") or "lead" not in rec:
-                    continue
-                did, last = rec["summary"], rec["audits"][-1]
-                checkers = paper.checker_names(rec)
-                one = rec.get("rules", 1) >= 2 and sum(paper.checked(v) and not v.get("by_hand") for v in last.values()) == 1
-                checks = rec.get("precheck")
-                check = checks[-1] if isinstance(checks, list) and checks and isinstance(checks[-1], dict) else {}
-                self.records[p] = (mark, {
-                    "proof": check.get("proof") if check.get("ref") and check["ref"] == rec.get("commit") else None,
-                    "rules": rec.get("rules", 1), "answer_test": did.get("answer_test"), "checkers": len(checkers),
-                    "checked_by": self.view.names(checkers) if checkers else "",
-                    "stopped": rec.get("stopped"), "audit_note": rec.get("stopped") or ("Only one auditor with tools checked this round." if one else ""),
-                    "round": rec["round"], "rule": rec.get("rule") or "full", "why_lead": rec.get("why_lead") or "", "fix_of": rec.get("fix_of"), "lead": rec["lead"], "passed": rec["passed"], "accepted": rec.get("accepted"),
-                    "acceptable": " and ".join(NAMES[a] for a, v in last.items() if v.get("verdict") != "pass" or v.get("blocking")) if acceptable(rec) else "",
-                    "harm_said": all(isinstance(v.get("harm"), bool) for v in last.values() if v.get("verdict") != "pass" or v.get("blocking")),
-                    "title": str(rec["proposals"][0]["proposal"]["title"]),
-                    "plain": str(did.get("plain_summary") or ""), "from": rec.get("fix_of") or rec.get("from")
-                    or (asked.get(rec["round"]) if "problems" not in rec else None),
-                    "at": mark / 1e9, "began": rec.get("began"), **self.view.told(did),
-                    **self.view.short(did), "experiments": did.get("experiments"), "problems": rec.get("problems"), "cut": bool(rec.get("cut")),
-                    "left": [self.view.sentence(t) for t in (
-                        [p["text"] for p in rec["problems"] if not p["fixed"]] + [k["text"] for k in stuck_on(rec.get("known"))] if "problems" in rec else
-                        [str(b) for v in last.values() for b in v.get("blocking") or []])],
-                    "summary": str(did.get("summary") or ""),
-                    "next": did.get("open_problems") if isinstance(did.get("open_problems"), str)
-                    else json.dumps(did.get("open_problems") or ""),
-                    "worded": w["changes"] if (w := rec.get("wording") or {}).get("ok") else [],
-                    "fixes": len(rec["audits"]) - 1, "routine": rec.get("routine"),
-                    "steps": rec.get("steps", []),
-                    "blocked": any(v.get("verdict") != "pass" or v.get("blocking")
-                                   for v in rec["audits"][0].values()),
-                    **self.checks(last)})
-            out.append(self.records[p][1])
+            if item := self._round_summary(s, p, get_asked):
+                out.append(item)
         # A round can repeat a script's request. Retire only requests tied to
         # a reading for that very test. Keep the saved round and cache intact.
         read = {j["id"] for j in s.state["jobs"] if j.get("reading") in ("done", "none")}
@@ -7963,12 +8022,17 @@ class Home:
     def look(self, *, with_library=True, with_card=False):
         for a in AIS:
             self.limits.refresh(a, 300)
+        try:
+            notes = lineup.read(ME)
+        except ValueError:
+            notes = []
+        followup = {"live_beside": sidework.entries(ME, history=False), "notes": notes, "tickets": queue()}
         snapshots = {}
         def card(x):
             missing = {"id": x["id"], "name": x["name"], "path": x["path"], "missing": True, "needs": []}
             p = self.for_path(x["path"])
             p.pool = self.times
-            return p.part("card", lambda: p.card(x, snapshots), missing)
+            return p.part("card", lambda: p.card(x, snapshots, followup=followup), missing)
         listed, w, night_ = self.listed(), self.work(), self.night()
         endings = ended_studies(listed)
         ended = {s["id"] for s in endings}
@@ -8039,16 +8103,23 @@ class Home:
         """Only what Home shows: active study lines, Studio summary, AI limits, running workers and urgent needs."""
         for a in AIS:
             self.limits.refresh(a, 300)
-        data = tables.home(ME, self)
-        self._card_use(data["now"][0], data["card_waiting"])
+        self.read_memory()
         studio_app = apps.get("/api/studio")
-        studio_card = (studio_app.front_light() if isinstance(studio_app, workspaces.studio.Studio)
-                       else studio_app.front()) if studio_app else {}
+        read_studio = (lambda: studio_app.front_light() if isinstance(studio_app, workspaces.studio.Studio)
+                       else studio_app.front()) if studio_app else None
+        if read_studio:
+            with cf.ThreadPoolExecutor(max_workers=2) as ex:
+                studio_fut = ex.submit(read_studio)
+                data = tables.home(ME, self)
+                studio_card = studio_fut.result()
+        else:
+            data, studio_card = tables.home(ME, self), {}
+        self._card_use(data["now"][0], data["card_waiting"])
         needs = [x | {"mode": "Research", "path": "/studies"} for x in front.format_needs(data["needs"])]
         needs.extend(x | {"mode": "Studio", "path": "/studio"} for x in studio_card.get("needs", ()))
         needs.sort(key=lambda x: not x.get("approval"))
-        w = self.work()
-        if w["how"] == "one" and w["ended"] and not w["on"] and data["main_close"]:
+        w = work()
+        if w["how"] == "one" and w.get("ended") and not w["on"] and data["main_close"]:
             needs.append({"path": "/studies", "at": "all", "go": "main", "who": "Research",
                           "text": "The last stage is done. Which study comes next?", "button": "Choose"})
         limits_view = {"limits": {a: {"now": self.limits.last.get(a), "reading": a in self.limits.going} for a in AIS},
@@ -9480,6 +9551,8 @@ def main():
     extra.add_argument("where", help="a study, or trio, or studio")
     extra.add_argument("what", help="what it is, in plain words")
     extra.add_argument("--who", required=True, help="with commas between them: " + ", ".join(sidework.WHO))
+    extra.add_argument("--now", default="", help="who begins right now (default: all of --who)")
+    extra.add_argument("--short", default="", help="short form for Home, at most 60 characters")
     extra.add_argument("--minutes", type=float, required=True, help="how long it takes")
     extra.add_argument("--total", type=int, default=0)
     extra.add_argument("--unit", default="", help="what is counted, such as questions")
@@ -9488,6 +9561,10 @@ def main():
     extra.add_argument("--file", help="the file to read afterwards")
     extra.add_argument("--whole", action="store_true", help="the page cannot stop it, such as an install")
     extra.add_argument("command", nargs="+", help="after --")
+    step = sub.add_parser("beside-step", help="say who works right now and what they do")
+    step.add_argument("who", help="with commas between them, from this entry's --who")
+    step.add_argument("text", help="what it does now")
+    step.add_argument("--id", default="", help="not needed inside the command itself")
     result = sub.add_parser("beside-result", help="say the result of such work in one sentence")
     result.add_argument("text")
     result.add_argument("--id", default="", help="not needed inside the command itself")
@@ -9519,6 +9596,7 @@ def main():
     after.add_argument("dir")
     after.add_argument("--rests", action="store_true", help="show this study under Resting studies")
     after.add_argument("--nothing-planned", action="store_true", help="show the note under Nothing planned")
+    after.add_argument("--short", default="", help="short form for Home, at most 60 characters")
     after.add_argument("text", help='at most 200 characters, "" removes it')
     for c in ("name", "init", "pitch", "run", "pause", "clean", "jobs", "approve", "accept", "decline", "say", "end", "reopen", "status", "ui",
               "on", "off"):
@@ -9581,13 +9659,15 @@ def main():
             return tables.save_main(ME, CardStudy(path), a)
         except (ValueError, OSError, RuntimeError) as e:
             sys.exit(str(e))
-    if a.cmd in ("beside", "beside-result", "queue", "planned"):
+    if a.cmd in ("beside", "beside-step", "beside-result", "queue", "planned"):
         try:
             if a.cmd in ("queue", "planned"):
                 return lineup.command(ME, a)
+            if a.cmd == "beside-step":
+                return sidework.step(ME, a.who, a.text, a.id)
             if a.cmd == "beside-result":
                 return sidework.note(ME, a.id, a.text, a.file)
-            return sidework.run(ME, a.where, a.what, a.who, a.minutes, a.command, a.total, a.unit, a.count, a.result, a.file, a.whole, a.entry)
+            return sidework.run(ME, a.where, a.what, a.who, a.minutes, a.command, a.total, a.unit, a.count, a.result, a.file, a.whole, a.entry, a.now, a.short)
         except ValueError as e:
             sys.exit(str(e))
     if a.cmd == "usage":
@@ -9613,7 +9693,7 @@ def main():
                 s.replace_job(a.old, a.new)
                 print(f"{a.old} replaced by {a.new}")
             elif a.cmd == "next":
-                upnext.step(ME, s, a.text, a.rests, a.nothing_planned)
+                upnext.step(ME, s, a.text, a.rests, a.nothing_planned, a.short)
             elif a.cmd == "answer":
                 data = clean.read(s.meta)
                 if a.fault in data["decided"] and not (data["person"].get(a.fault) or {}).get("ask"):

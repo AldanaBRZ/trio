@@ -112,6 +112,15 @@ class Upnext(unittest.TestCase):
         with self.assertRaises(ValueError):
             upnext.step(trio, self.a, "x" * 201)
 
+    def test_next_short_form_and_60_char_limit(self):
+        upnext.step(trio, self.a, "First sentence about soil. Second sentence adds detail.", short="Check soil moisture")
+        self.assertEqual(upnext.note(trio, self.a)["short"], "Check soil moisture")
+        with self.assertRaisesRegex(ValueError, "60 characters"):
+            upnext.step(trio, self.a, "Valid text.", short="a" * 61)
+        # CLI also accepts --short and refuses > 60 chars with a clear message
+        trio.write_json(self.a.meta / "step.json", {"after": 3, "text": "Ok.", "short": "x" * 61})
+        self.assertNotIn("short", upnext.note(trio, self.a))
+
 
 class Shown(unittest.TestCase):
     """The real page on a real study."""
@@ -211,6 +220,14 @@ class Shown(unittest.TestCase):
             self.assertEqual(self.card()["now"], before["now"])  # the start used up the yes
         self.assertEqual((after["now"], after["needs"]), ("Approved for the graphics card. Start in Experiments", []))
         self.assertIn("Approved for the graphics card. Start in Experiments", after["tests"][0])
+
+    def test_cli_next_short_and_refusal(self):
+        self.trio("next", self.dir, "First sentence. Second sentence.", "--short", "Short next step")
+        self.assertEqual(upnext.note(trio, trio.Study(self.dir))["short"], "Short next step")
+        bad = subprocess.run([sys.executable, "-B", str(ROOT / "trio.py"), "next", str(self.dir), "First sentence.", "--short", "z" * 61],
+                             capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("60 characters", bad.stderr)
 
 
 if __name__ == "__main__":

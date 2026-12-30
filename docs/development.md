@@ -40,11 +40,13 @@ so you may have to change them, there or under Settings.
     python3 trio.py answer DIR FAULT "Use both groups."
     python3 trio.py next DIR "Wait for more examples." --rests
     python3 trio.py next DIR "Gemini checks the counts." --nothing-planned
+    python3 trio.py next DIR "Gemini repairs the faults, then GPT checks them." --short "Gemini repairs faults"
 
 Use the fault ID from the study. An answer closes just that question and records who answered and when.
 It reaches the next round and clean-up without sending a message, starting work or approving a test.
 A next step is a note. With `--rests` the study appears under **Resting studies** until a round begins.
 Use `--nothing-planned` to show a note under **Nothing planned**. You can use both flags together.
+Use `--short` (at most 60 characters) for a shorter line on Home while keeping the full note on Research.
 Replace the note without a flag to clear that mark, or give `""` as the text to remove the note entirely.
 
     python3 trio.py main-result NAME "Can't tell" "Too few seeds grew." --from JOB --checked "Counted again by GPT and Gemini" --open "Only one tray."
@@ -77,6 +79,8 @@ with `YYYY-MM-DDTHH:MM`. After an hour without a start the note says overdue. Mo
 
 When starting work [beside the rounds](research.md#work-beside-the-rounds), put `--entry ID` before `--` in the
 usual command. The worker and study must match. The note follows that run through success, failure or interruption.
+Use `--now WHO` to name who begins and `python3 trio.py beside-step WHO "what it does now"` inside the running command
+to update who works right now, and `--short` (at most 60 characters) for a shorter Home line.
 Use `row DIR JOB` to see the request. Record it only after the person approves that exact test.
 Without `--starts`, the approved test waits for the person to start it. Use `--starts` or `--by-itself`
 only when another program will start the work. Neither option starts or schedules anything.

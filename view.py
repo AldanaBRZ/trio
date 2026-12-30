@@ -229,6 +229,27 @@ class Story:
                 self.begin(ev["part"], at)
                 self.told = True
             self.go(ev["step"], at)
+        elif m := re.match(r"(claude|gpt|gemini): (working|done|stopped|unavailable)(.*)", text, re.S):
+            who, what, m3 = m[1], m[2], m[3]
+            a = self.ai[who]
+            self.waiting = ""
+            if what == "working":
+                self.read[who] = ev.get("read", self.sent)  # messages go with every step
+                if not self.told:  # an older trio.py: the order of the lines tells the step
+                    if self.phase == "propose" and who in self.waves:
+                        self.go("critique", at)
+                    elif self.phase in ("work", "fix") and who != self.lead:
+                        self.go("audit", at)
+                self.waves.add(who)
+                a.update(working=True, since=at, todo=None, doing=None, trouble="",
+                         model=m3.removeprefix(" with "))
+            else:
+                a.update(working=False, since=at)
+                if what == "done" and m3:
+                    a["model"] = m3.removeprefix(" with ")
+                if what != "done":
+                    self.odd = True
+                    a["trouble"] = (what + m[3]).strip()
         elif m := re.match(r"round (\d+): proposing", text):
             self.question = None
             self.begin(f"Round {m[1]}", at)
@@ -289,27 +310,6 @@ class Story:
             self.odd = True
         elif m := re.match(r"(claude|gpt|gemini): got your message", text):
             self.read[m[1]] = ev.get("read", self.sent)
-        elif m := re.match(r"(claude|gpt|gemini): (working|done|stopped|unavailable)(.*)", text, re.S):
-            who, what, m3 = m[1], m[2], m[3]
-            a = self.ai[who]
-            self.waiting = ""
-            if what == "working":
-                self.read[who] = ev.get("read", self.sent)  # messages go with every step
-                if not self.told:  # an older trio.py: the order of the lines tells the step
-                    if self.phase == "propose" and who in self.waves:
-                        self.go("critique", at)
-                    elif self.phase in ("work", "fix") and who != self.lead:
-                        self.go("audit", at)
-                self.waves.add(who)
-                a.update(working=True, since=at, todo=None, doing=None, trouble="",
-                         model=m3.removeprefix(" with "))
-            else:
-                a.update(working=False, since=at)
-                if what == "done" and m3:
-                    a["model"] = m3.removeprefix(" with ")
-                if what != "done":
-                    self.odd = True
-                    a["trouble"] = (what + m[3]).strip()
 
     def receipt(self, inbox, busy, on):
         """Who has been given the last message from the person."""

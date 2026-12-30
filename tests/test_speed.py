@@ -235,12 +235,15 @@ class PageReads(unittest.TestCase):
     def test_poll_headers_library_and_post(self):
         self.s = self.server()
         h = self.s.house
-        h.look = lambda: {"tables": {"queue": []}, "library": h.library()}
+        h.look = lambda **_: {"tables": {"queue": []}, "library": h.library()}
         h.front = lambda apps: {"tables": {"queue": []}, "question": bool(h.library())}
-        h.choices = lambda: {"settings": True}
+        seen_apps = []
+        h.choices = lambda apps=None: seen_apps.append(apps) or {"settings": True}
         trio.append(self.root / "library.jsonl", dict(id="one", path="plot", study="Plot", title="Grid", note="An entry"))
         self.assertEqual(self.request("/library?poll=1", key="wrong")[0], 403)
         self.assertEqual(json.loads(self.request("/front?settings=1")[2]), {"settings": True})
+        self.assertEqual(len(seen_apps), 1)
+        self.assertIsInstance(seen_apps[0], dict)
         tags = {}
         for path in ("/front", "/home", "/library"):
             status, tags[path], body = self.request(path + "?poll=1")
@@ -268,6 +271,32 @@ class PageReads(unittest.TestCase):
         self.assertIn(f'"{one} {one}".split', self.request("/studies")[2].decode())
         trio.write_json(self.root / "studies.json", [dict(name="Plot", path=path), dict(name="Lot", path=path+"2")])
         self.assertIn(f'"all {one} ', self.request("/studies")[2].decode())
+
+    def test_front_skips_unused_home_work_for_idle_studies(self):
+        sdir = self.root / "pebbles"
+        trio.init(sdir, None)
+        s = trio.Study(sdir)
+        (s.meta / "rounds").mkdir(exist_ok=True)
+        (sdir / "BRIEF.md").write_text("# Brief\n\n## Question\nDoes light speed sprouting?\n")
+        trio.write_json(s.meta / "rounds" / "001.json", {
+            "round": 1, "lead": "claude", "passed": True, "accepted": False, "rules": 2, "rule": "full",
+            "began": 100.0, "commit": s.head(), "proposals": [{"by": "claude", "proposal": {"title": "First", "plan": "x"}}],
+            "audits": [{"gpt": {"verdict": "pass", "blocking": [], "minor": [], "checked": ["code"]}}],
+            "summary": {"did": "Checked trays.", "plain_summary": "Checked trays.", "answer": "", "findings": [], "experiments": []},
+            "problems": [],
+        })
+        (s.meta / "feed.jsonl").write_text(json.dumps({"who": "trio", "t": 100, "at": "12:00", "text": "round 1: passed"}) + "\n")
+        s.state["round"] = 1
+        s.save()
+        trio.write_json(self.root / "studies.json", [{"name": "Pebbles", "path": str(sdir)}])
+        house = trio.Home(None)
+        with mock.patch.object(house, "read_memory", return_value={"use": "Quiet."}), \
+                mock.patch.object(house, "work", side_effect=AssertionError("Home.front should not call Home.work")), \
+                mock.patch.object(house, "times", side_effect=AssertionError("Home.front should not read all feeds")), \
+                mock.patch.object(trio.idle, "preview", side_effect=AssertionError("Home.front should not preview cleanups")), \
+                mock.patch.object(trio.Page, "follow", side_effect=AssertionError("Idle passed study should not parse cold feed")):
+            out = house.front({})
+        self.assertEqual([x["name"] for x in out["studies"]], ["Pebbles"])
 
 
 if __name__ == "__main__":

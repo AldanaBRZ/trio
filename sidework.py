@@ -184,12 +184,21 @@ def surroundings(who, id):
     return env | {k: os.environ[k] for k in ("TRIO_HOME",) if k in os.environ} | {ENTRY: id}
 
 
-def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=None, file=None, whole=False, entry=None):
+def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=None, file=None, whole=False, entry=None, now=None, short=""):
     """Write the entry, run the command, close the entry. Returns the command's exit code."""
     where, what = place(T, where), one_line(what)
     who = list(dict.fromkeys(w.strip() for w in who.split(",")))
     if not what or not cmd or not all(w in WHO for w in who) or not 0 < minutes <= 24 * 60:
         raise ValueError("Say what it is, who does it (" + ", ".join(WHO) + "), how many minutes it takes, and the command after --.")
+    if now:
+        active = list(dict.fromkeys(w.strip() for w in str(now).split(",") if w.strip()))
+        if not active or not all(w in who for w in active):
+            raise ValueError("Choose --now from --who (" + ", ".join(who) + ").")
+    else:
+        active = list(who)
+    short = " ".join(str(short or "").split())
+    if len(short) > 60:
+        raise ValueError("The short form may have at most 60 characters.")
     count, result, file = full(count), full(result), full(file)
     d, now = folder(T), time.time()
     id = f"{time.time_ns()}-{os.getpid()}"
@@ -209,7 +218,7 @@ def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=
             if entry is not None:
                 T.lineup.bind(T, entry, where, who, id)
             by = os.environ.get(MARK) or "person"
-            T.write_json(d / f"{id}.json", {"id": id, "where": where, "what": what, "who": who, "began": now, "until": now + minutes * 60,
+            T.write_json(d / f"{id}.json", {"id": id, "where": where, "what": what, "who": who, "now": active, "doing": "", "short": short, "began": now, "until": now + minutes * 60,
                                              "by": by if by in ("person", *WHO) else "unknown",
                                              "total": max(0, total), "done": 0, "unit": one_line(unit, 30), "state": "running", "pid": os.getpid(),
                                              "ended": None, "result": "", "whole": whole, "file": str(file or "")})
@@ -249,6 +258,25 @@ def run(T, where, what, who, minutes, cmd, total=0, unit="", count=None, result=
 def note(T, id, text, file=None):
     """The result in one sentence. The command can say it while it runs, or somebody can add it afterwards."""
     change(T, id or os.environ.get(ENTRY, ""), lambda _: {"result": one_line(text)} | ({"file": str(full(file))} if file else {}))
+
+
+def step(T, who, text, id=""):
+    """Say who works right now and what they do, for the running command's own entry."""
+    text = one_line(text)
+    if not text:
+        raise ValueError("Say what it does now.")
+    active = list(dict.fromkeys(w.strip() for w in str(who or "").split(",") if w.strip()))
+    if not active:
+        raise ValueError("Say who works now.")
+
+    def update(old):
+        if old["state"] != "running":
+            raise ValueError("That work is not running any more.")
+        if not all(w in old["who"] for w in active):
+            raise ValueError("Choose who works now from this entry's workers (" + ", ".join(old["who"]) + ").")
+        return {"now": active, "doing": text}
+
+    change(T, id or os.environ.get(ENTRY, ""), update)
 
 
 def stop(T, id):
@@ -295,7 +323,11 @@ def entries(T, *, history=True):
 def shown(x, now=None):
     """What a page gets. The place of the result stays here: the page asks for it by the entry's id."""
     now, total, done = now or time.time(), x.get("total") or 0, x.get("done") or 0
-    return {"id": x["id"], "what": x["what"], "who": [w for w in x["who"] if w in WHO], "names": " and ".join(WHO[w] for w in x["who"] if w in WHO),
+    who = [w for w in x["who"] if w in WHO]
+    active = [w for w in (x.get("now") if isinstance(x.get("now"), list) and x.get("now") else who) if w in who] or who
+    short = x.get("short") if isinstance(x.get("short"), str) and 0 < len(x["short"].strip()) <= 60 else ""
+    return {"id": x["id"], "what": x["what"], "short": " ".join(short.split()) if short else "", "who": who, "now": active,
+            "doing": x.get("doing") if isinstance(x.get("doing"), str) else "", "names": " and ".join(WHO[w] for w in who),
             "began": x["began"], "until": x.get("until"), "late": x["state"] == "running" and (x.get("until") or 0) < now,
             "total": total, "done": min(done, total) if total else done, "unit": x.get("unit") or "",
             "whole": x.get("whole") is True, "state": x["state"], "ended": x.get("ended"), "result": x.get("result") or "",

@@ -2321,7 +2321,31 @@ const nxt = row.kids[2].kids[1];
 assert.equal(nxt.textContent, "Approve the long seasonal field test script now please, because the frost comes early…");
 assert.equal(nxt.title, "Approve the long seasonal field test script now please, because the frost comes early this year");
 const short = answerNode({answer: "yes", sentence: "it rains more in winter."});
-assert.deepEqual([short.textContent, short.title], ["Yes.", "Yes. It rains more in winter."]);
+assert.deepEqual([short.textContent, short.title], ["Yes. It rains more in winter.", undefined]);
+const cant = answerNode({answer: "can't tell", sentence: "too few seeds sprouted."});
+assert.equal(cant.textContent, "Can't tell. Too few seeds sprouted.");
+const clearly = answerNode({answer: "yes, clearly", sentence: "warm days doubled growth."});
+assert.equal(clearly.textContent, "Yes, clearly. Warm days doubled growth.");
+const cantLong = answerNode({answer: "can't tell", sentence: "the sample was much too small to separate the two winter groups cleanly."});
+assert.equal(cantLong.textContent, "Can't tell. The sample was much too small to…");
+assert.equal(cantLong.title, "Can't tell. The sample was much too small to separate the two winter groups cleanly.");
+const threeWords = answerNode({answer: "none", sentence: "No difference appeared. Another test starts next month."});
+assert.deepEqual([threeWords.textContent, threeWords.title], ["No difference appeared.", "No difference appeared. Another test starts next month."]);
+// Point 3: --short shown on Home, full text in title; otherwise first sentence, cut only past 14 words
+const withShort = studyRow({id: "s1", name: "Amber", answer: "none", sentence: "No answer yet.",
+  next: "planned", detail: "First sentence explains everything in detail. Second sentence adds even more.",
+  short: "Check soil logs", how_far: {done: 1, steps: []}});
+assert.deepEqual([withShort.kids[2].kids[1].textContent, withShort.kids[2].kids[1].title],
+  ["Check soil logs", "First sentence explains everything in detail. Second sentence adds even more."]);
+const twoSent = studyRow({id: "s2", name: "Amber", answer: "none", sentence: "No answer yet.",
+  next: "planned", detail: "First sentence is short. Second sentence makes the whole text well over fourteen words long today.",
+  how_far: {done: 1, steps: []}});
+assert.deepEqual([twoSent.kids[2].kids[1].textContent, twoSent.kids[2].kids[1].title],
+  ["First sentence is short.", "First sentence is short. Second sentence makes the whole text well over fourteen words long today."]);
+// Point 6: step 4 of 7 uses non-breaking spaces and survives cutWords
+const stepRow = studyRow({id: "s3", name: "Amber", answer: "none", sentence: "No answer yet.",
+  next: "round running", detail: "GPT builds the next step · step 4 of 7", how_far: {done: 1, steps: []}});
+assert.equal(stepRow.kids[2].kids[1].textContent, "GPT builds the next step · step\u00a04\u00a0of\u00a07");
 assert.equal(row.kids[1].kids[1].textContent, "4 of 6 done");
 """)
 
@@ -2384,6 +2408,24 @@ const text = JSON.stringify(gpt);
 assert.ok(text.includes("Amber · Checking work"));
 assert.ok(text.includes("until 17:15"));
 assert.ok(text.includes("+2 more"));
+// Point 2 & 6 in Right now: waiting AI shows w.wait, active round keeps non-breaking spaces in step 4 of 7
+renderNow({left: [], now: [
+  {who: "card", now: [], use: "Quiet, 2% busy."},
+  {who: "gpt", now: [], wait: "Waits for Gemini in Moss"},
+  {who: "gemini", now: [{name: "Moss", what: "Gemini checks the work · step 4 of 7"}]}
+]});
+assert.equal(rows[1].kids[1].textContent, "Waits for Gemini in Moss");
+assert.equal(rows[2].kids[1].kids[0].textContent, "Gemini checks the work · step\u00a04\u00a0of\u00a07");
+""")
+        # Point 2 & 6 in Research queue (tables.js): waiting AI shows w.wait, step 4 of 7 uses non-breaking spaces
+        self.table_js("""
+trioTables.queue(box, {queue: [
+  {who: "gemini", now: [{id: "a", study: "s", name: "Moss", what: "Gemini checks · step 4 of 7", state: "running", from: 100, until: null, wait: ""}], then: [], ask: [], other: []},
+  {who: "gpt", now: [], wait: "Waits for Gemini in Moss", then: [], ask: [], other: []}
+]}, []);
+const allText = box.all().flatMap(e => [e.textContent, ...e.children.filter(c => typeof c === "string")]).join(" | ");
+check(allText.includes("step\u00a04\u00a0of\u00a07"), "queue step nbsp");
+check(allText.includes("Waits for Gemini in Moss"), "queue waiting worker");
 """)
 
     def test_home_no_ai_answers(self):
@@ -2434,7 +2476,25 @@ assert.ok(!JSON.stringify(nowRows).includes("undefined"));
         idle = st.front_light()
         self.assertEqual(idle["film"]["name"], "Lantern")
         self.assertEqual(idle["film"]["shots"], 2)
+        self.assertNotIn("finished", idle["film"])
         self.assertIsNone(idle["bar"])
+        # Second film updated earlier, but with a newer finished draft of kind "film" -> chosen over Lantern
+        f2 = sdir / "a1b2c3d400000002"
+        f2.mkdir()
+        done_at = trio.time.time() - 100
+        trio.write_json(f2 / "film.json", {
+            "id": "a1b2c3d400000002", "title": "04 EN · Harbor light · 15 seconds", "format": "landscape",
+            "seconds": 15, "updated": trio.time.time() - 3600,
+            "cut": {"shots": [{"id": f"s{i}", "shot": f"Shot {i}", "seconds": 5} for i in range(3)]}
+        })
+        trio.write_json(f2 / "media.json", [
+            {"id": "0000000000000001", "makes": "film", "state": "done", "time": done_at - 200, "ended": done_at - 200},
+            {"id": "0000000000000002", "makes": "film", "state": "done", "time": done_at - 50, "ended": done_at},
+            {"id": "0000000000000003", "makes": "film", "state": "failed", "time": done_at + 20, "ended": done_at + 20}
+        ])
+        picked = st.front_light()
+        self.assertEqual(picked["film"]["at"], "a1b2c3d400000002")
+        self.assertEqual(picked["film"]["finished"], done_at)
         # Render both running and non-running Studio states in Home JS
         js("""
 const assert = require("node:assert/strict");
@@ -2450,7 +2510,8 @@ const named = e => e, draw = (id, seen, make) => {
   const walk = n => { if (!n || typeof n !== "object") return; if (n.id) nodes[n.id] = n; (n.kids || []).forEach(walk); };
   rendered.forEach(walk);
 };
-const $=id => nodes[id], when = () => "14:00", five = () => "17:15";
+let whenVal = "14:00";
+const $=id => nodes[id], when = () => whenVal, five = () => "17:15";
 """ + part(HOME, "function renderStudio(", "const unsaved") + """
 renderStudio({film: null, bar: null, idle: "Start with an idea for a short film."});
 assert.equal(rendered.length, 1);
@@ -2458,12 +2519,19 @@ assert.equal(rendered[0].textContent, "Start with an idea for a short film.");
 assert.ok(!nodes.filmbar);
 renderStudio({film: {at: "film01", name: "Lantern", seconds: 18, shots: 2, when: 100}, bar: null, idle: ""});
 assert.equal(rendered.length, 1);
-assert.ok(JSON.stringify(rendered).includes("Lantern") && JSON.stringify(rendered).includes("18 seconds, 2 shots"));
+assert.equal(rendered[0].kids[1].textContent, "18 seconds, 2 shots · Last changed 14:00");
 assert.ok(!nodes.filmbar);
+// Point 5: title already contains length -> omitted from small line; finished draft shows "Finished today 16:49" (or day)
+whenVal = "16:49";
+renderStudio({film: {at: "film02", name: "04 EN · Harbor light · 15 seconds", seconds: 15, shots: 8, when: 100, finished: 200}, bar: null, idle: ""});
+assert.equal(rendered[0].kids[1].textContent, "8 shots · Finished today 16:49");
+whenVal = "Tue 16:49";
+renderStudio({film: {at: "film02", name: "04 EN · Harbor light · 15 seconds", seconds: 15, shots: 8, when: 100, finished: 200}, bar: null, idle: ""});
+assert.equal(rendered[0].kids[1].textContent, "8 shots · Finished Tue 16:49");
 renderStudio({film: {at: "film01", name: "Lantern", seconds: 18, shots: 2, when: 100},
   bar: {at: "film01", title: "Lantern", round: 1, step: "Making pictures", number: 2, of: 5, done: 0.4, end: 9999999999}});
 assert.equal(nodes.filmbar.style.width, "40%");
-assert.equal(nodes.filmsays.textContent, "Step 2 of 5: making pictures. Ready at about 17:15.");
+assert.equal(nodes.filmsays.textContent, "Step\u00a02\u00a0of\u00a05: making pictures. Ready at about 17:15.");
 """)
 
     def test_running_and_paused_round_status_from_open_json(self):

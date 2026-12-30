@@ -338,6 +338,42 @@ class Beside(unittest.TestCase):
         self.assertTrue(row["active"])
         self.assertIn("Also: Try ten lists · 9 of 12 lists, and 1 more", row["now"])
 
+    def test_now_and_beside_step_and_short_form(self):
+        gate = self.root / "gate"
+        done = self.root / "done"
+        trio_py = str(ROOT / "trio.py")
+        code = (
+            f"import pathlib, subprocess, sys, time\n"
+            f"subprocess.run([sys.executable, '-B', {trio_py!r}, 'beside-step', 'gemini', 'Repairs 7 faults'], check=True)\n"
+            f"pathlib.Path({str(gate)!r}).write_text('step1')\n"
+            f"while pathlib.Path({str(gate)!r}).read_text() == 'step1': time.sleep(.05)\n"
+            f"subprocess.run([sys.executable, '-B', {trio_py!r}, 'beside-step', 'gpt', 'Checks 7 repairs'], check=True)\n"
+            f"pathlib.Path({str(done)!r}).write_text('step2')\n"
+            f"while pathlib.Path({str(done)!r}).read_text() == 'step2': time.sleep(.05)\n"
+        )
+        p = self.begin("Rain", "Gemini repairs 7 faults, then GPT checks them.",
+                       "--who", "gemini,gpt", "--now", "gemini", "--short", "Repair and check 7 faults",
+                       "--minutes", "5", code=code)
+        self.wait(gate.exists)
+        x, = sidework.entries(trio)
+        self.assertEqual((x["now"], x["doing"], x["short"]), (["gemini"], "Repairs 7 faults", "Repair and check 7 faults"))
+        gate.write_text("next")
+        self.wait(done.exists)
+        x, = sidework.entries(trio)
+        self.assertEqual((x["now"], x["doing"]), (["gpt"], "Checks 7 repairs"))
+        with self.assertRaises(ValueError):
+            sidework.step(trio, "claude", "Not in --who", id=x["id"])
+        with self.assertRaises(ValueError):
+            sidework.step(trio, "gpt", "   ", id=x["id"])
+        done.write_text("finish")
+        self.assertEqual(p.wait(20), 0)
+        with self.assertRaises(ValueError):
+            sidework.step(trio, "gpt", "After finish", id=x["id"])
+        with self.assertRaises(ValueError):
+            sidework.run(trio, "Rain", "Work", "gemini,gpt", 5, ["true"], now="claude")
+        with self.assertRaisesRegex(ValueError, "60 characters"):
+            sidework.run(trio, "Rain", "Work", "gpt", 5, ["true"], short="x" * 61)
+
 
 if __name__ == "__main__":
     unittest.main()

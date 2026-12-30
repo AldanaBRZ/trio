@@ -112,16 +112,26 @@ function draw(id, seen, make) { if (!changed(id, seen)) return; const box = $(id
 const named = (e, k) => { e.dataset.k = k; return e; };
 
 function cutWords(text, max = 6) {
-  const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+  const words = String(text || "").replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "").split(/[ \t\n\r]+/).filter(Boolean);
   if (words.length <= max) return {text: words.join(" "), full: ""};
   const head = words.slice(0, max);
   const tail = head[head.length - 1].replace(/[,;:.–—-]+$/, "");
   head[head.length - 1] = (tail || head[head.length - 1]) + "…";
   return {text: head.join(" "), full: words.join(" ")};
 }
+function keepStep(text) {
+  return String(text || "").replace(/\b(step)[ \t\n\r]+(\d+)[ \t\n\r]+(of)[ \t\n\r]+(\d+)\b/gi, "$1\u00a0$2\u00a0$3\u00a0$4");
+}
 function firstSentence(text) {
-  const s = String(text || "").trim(), first = s.match(/^.*?[.!?](?=\s)/);
+  const s = String(text || "").replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, ""), first = s.match(/^.*?[.!?](?=[ \t\n\r])/);
   return first ? first[0] : s;
+}
+function shortAnswer(text) {
+  const sentences = String(text || "").replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "").split(/(?<=[.!?])[ \t\n\r]+/).filter(Boolean);
+  if (!sentences.length) return "";
+  let chosen = sentences[0];
+  if (chosen.split(/[ \t\n\r]+/).length < 3 && sentences.length > 1) chosen += " " + sentences[1];
+  return chosen;
 }
 function shortNode(tag, text, cls, max = 6) {
   const cut = cutWords(text, max), e = el(tag, cut.text, cls);
@@ -146,6 +156,9 @@ function studyAnswer(r) {
 }
 function studyNext(r) {
   return r.beside || r.detail || studyState(r)[0];
+}
+function studyNextShort(r) {
+  return r.beside ? (r.beside_short || "") : (r.short || "");
 }
 function overviewParts(d) {
   const moving = (d.studies || []).filter(isMoving).length;
@@ -196,8 +209,15 @@ function stepBars(row) {
   return el("span", null, "studyFar", bars, el("small", far.done + " of 6 done", "farCount"));
 }
 function answerNode(r) {
-  const whole = studyAnswer(r), e = shortNode("small", firstSentence(whole), "studyAns", 9);
+  const whole = studyAnswer(r), e = shortNode("small", shortAnswer(whole), "studyAns", 9);
   if (e.textContent !== whole) e.title = whole;
+  return e;
+}
+function nextNode(r) {
+  const full = keepStep(studyNext(r)), short = keepStep(studyNextShort(r));
+  const shown = short || firstSentence(full);
+  const e = shortNode("span", shown, "nextText", 14);
+  if (e.textContent !== full) e.title = full;
   return e;
 }
 function studyRow(r) {
@@ -210,7 +230,7 @@ function studyRow(r) {
     answerNode(r));
   const dot = el("span", null, "stateDot " + tone);
   dot.setAttribute("aria-hidden", "true");
-  const next = el("span", null, "studyNext", dot, shortNode("span", studyNext(r), "nextText", 14));
+  const next = el("span", null, "studyNext", dot, nextNode(r));
   a.append(info, stepBars(r), next);
   return a;
 }
@@ -247,9 +267,16 @@ function renderStudio(s) {
       return [el("div", null, "filmRun", name, says, stop), track];
     }
     if (f) {
+      const hasLength = (name, secs) => Boolean(secs) && new RegExp(`\\b${secs}\\s*(?:s|secs?|seconds?)\\b`, "i").test(String(name || ""));
+      const whenDay = t => { const s = when(t); return /^\d\d:\d\d$/.test(s) ? "today " + s : s; };
+      const parts = [
+        !hasLength(f.name, f.seconds) && f.seconds ? `${f.seconds} ${f.seconds === 1 ? "second" : "seconds"}` : "",
+        f.shots ? `${f.shots} ${f.shots === 1 ? "shot" : "shots"}` : ""
+      ].filter(Boolean);
+      const stamp = f.finished ? `Finished ${whenDay(f.finished)}` : `Last changed ${when(f.when)}`;
       const a = el("a", null, "filmRow");
       a.href = "/studio#" + f.at;
-      a.append(el("b", f.name), el("small", `${f.seconds} seconds` + (f.shots ? `, ${f.shots} shots` : "") + ` · Last changed ${when(f.when)}`, "dim"));
+      a.append(el("b", f.name), el("small", [parts.join(", "), stamp].filter(Boolean).join(" · "), "dim"));
       return [a];
     }
     return [el("p", (s && s.idle) || "No film yet.", "dim")];
@@ -259,7 +286,7 @@ function renderStudio(s) {
     const value = Math.max(0, Math.min(100, Math.round(100 * (b.done || 0))));
     $("filmbar").style.width = value + "%";
     $("filmbar").parentNode.setAttribute("aria-valuenow", value);
-    const text = (b.of ? `Step ${b.number} of ${b.of}: ${b.step[0].toLowerCase()}${b.step.slice(1)}.` : b.step + ".") + (b.end ? ` Ready at about ${five(b.end)}.` : "");
+    const text = (b.of ? `Step\u00a0${b.number}\u00a0of\u00a0${b.of}: ${b.step[0].toLowerCase()}${b.step.slice(1)}.` : b.step + ".") + (b.end ? ` Ready at about ${five(b.end)}.` : "");
     if ($("filmsays").textContent !== text) $("filmsays").textContent = text;
   }
 }
@@ -354,14 +381,15 @@ function renderNow(d) {
   draw("now", [rows, low, saved, Math.floor(Date.now() / 60000)], () => rows.map(w => {
     const label = el("span", WORKERS[w.who], "nowWho " + (w.who === "card" ? "cardDot" : w.who));
     if (w.now.length) {
-      const first = w.now[0], desc = first.name + " · " + first.what, until = endUntil(first);
-      const task = shortNode("span", capital(first.what), "nowTask", 12);
+      const first = w.now[0], what = keepStep(first.what), desc = first.name + " · " + what, until = endUntil(first);
+      const shown = first.short ? keepStep(first.short) : firstSentence(what);
+      const task = shortNode("span", capital(shown), "nowTask", 14);
       task.title = desc;
       const more = w.now.length > 1 && el("span", "+" + (w.now.length - 1) + " more", "nowMore");
-      if (more) more.title = w.now.map(x => x.name + " · " + x.what).join("\n");
+      if (more) more.title = w.now.map(x => x.name + " · " + keepStep(x.what)).join("\n");
       return el("div", null, "nowRow active", label, el("span", null, "nowBody", task, el("small", [first.name, until].filter(Boolean).join(" · "), "nowEnd"), more));
     }
-    const idle = w.use || saved[w.who] || (low[w.who]?.length ? "At its limit · " + low[w.who].join(", ") : "") ||
+    const idle = w.wait || w.use || saved[w.who] || (low[w.who]?.length ? "At its limit · " + low[w.who].join(", ") : "") ||
       (w.rests?.length ? w.rests[0].name + " waits until " + when(w.rests[0].until) : "") ||
       (w.who === "card" ? "Can't be read now" : "Nothing right now.");
     const text = el("span", idle, "dim nowIdle"); text.title = idle;
