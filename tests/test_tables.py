@@ -1152,6 +1152,13 @@ class Tables(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertNotIn(field.split("=")[-1], text)
 
+    def test_copy_keeps_ordinary_words_and_statistics(self):
+        safe = trio.byhand.copy_filter(trio, self.s)
+        for text in ("The key difference is larger when token count exceeds 100 (n=50, p=0.01).", "Odds of 3:1 with k=5, 7/10 right."):
+            self.assertEqual(safe(text), text)
+        self.assertNotIn("dXNlcjpwYXNz", safe("Authorization: Basic dXNlcjpwYXNz"))
+        self.assertNotIn("hunter2", safe("password is hunter2, db_password=hunter2"))
+
     def test_study_copy_keeps_the_rest_of_a_line_with_a_key(self):
         copy = self.ended_copy(["One tray. apiKey = hiddenvalue", "Two trays. my_token = othersecret"])
         self.assertIn("One tray.", json.dumps(copy))
@@ -1263,7 +1270,7 @@ class Tables(unittest.TestCase):
         self.assertEqual(test["numbers"]["count"], dict(done=8, bad=1, unit="cases"))
         self.assertEqual(test["numbers"]["bars"][0]["count"], 3)
         self.assertEqual(test["numbers"]["charts"][0]["series"][0]["points"][0]["y"], 3)
-        for secret in (s.name, "GPT", j["id"], "hidden", "unlisted", "folder/", "Remember", "private write-up",
+        for secret in ("GPT", j["id"], "hidden", "unlisted", "folder/", "Remember", "private write-up",
                        "Private", "Compare growth", "Do not copy", ".json", "jobs/", "review", "token="):
             self.assertNotIn(secret, json.dumps(out))
         (s.dir / "results" / j["id"] / "answer.json").write_text("{}")

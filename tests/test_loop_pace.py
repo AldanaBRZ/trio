@@ -636,6 +636,25 @@ class Pace(FilmService):
         for phrase in ("Shot 1 has no English voice", "Shot 1 has no sound", "Shot 3 was left out"):
             self.assertIn(phrase, report)
 
+    def test_going_on_after_a_late_first_proposal_plans_again(self):
+        self.p = self.s.do({"do": "create", "film": test_loop.film(2) | {"seconds": 20}})["film"]
+        self.ident = self.q["id"] = self.p["id"]
+        self.q["minutes"] = 5
+        ask, late = self.s.ask, [True]
+
+        def slow(ai, cfg, directory, prompt, field, *a, **extra):
+            if field == "cut" and late.pop() if late else False:
+                self.now += 310
+                raise TimeoutError("timed out")
+            return ask(ai, cfg, directory, prompt, field, *a, **extra)
+
+        with patch.object(self.s, "ask", side_effect=slow):
+            d = self.play()
+        self.assertEqual(d["status"], "limit")
+        self.s.do(dict(do="loop-resume", id=self.ident, version=self.p["version"], round=d["run"],
+                       included_only=True, make=True, minutes=60, week=50))
+        self.assertGreater(len(self.result()["requests"]), len(d["requests"]))
+
     def test_week_of_all_writers_and_resume(self):
         d = self.play("week")
         self.assertEqual(d["status"], "limit")

@@ -235,6 +235,7 @@ class FilmLoop:
                     if d["step"] == 5 and loop.unfinished(d):
                         d["step"] = 4
                 d.pop("pace", None)
+                d.pop("shorten", None)
                 d.update(limits=limits, status="working", reason="")
                 if d["elapsed"] >= film_time.end(d):
                     raise ValueError("Allow more time to continue this film.")

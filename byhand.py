@@ -66,9 +66,15 @@ def clean(text, home="", private=()):
     return re.sub(rf"(?i)\b{re.escape(user)}[\w-]*(/[\w.-]+)?", lambda m: "person/[project]" if m[1] else "the person", text) if len(user) > 3 else text
 
 
+# a count, a ratio and a short statistic such as (n=50, or p=0.01)
+PLAIN = re.compile(r"\(?(?:\d+[/:]\d+|[A-Za-z]{1,2}=-?\d+(?:\.\d+)?%?)[).,;]*")
+
+
 def copy_filter(T, s):
     """Last pass over short result fields. Personal text is only used to remove quotes."""
-    private = words(T) + [s.name, s.dir.name, Path.home().name]
+    private = words(T) + [Path.home().name]
+    # a name of one word is the topic itself, and answers need that word
+    private += [n for n in (s.name, s.dir.name) if len(re.split(r"[\s_-]+", n)) > 1]
     messages = [m.get("text") for m in s.messages()]
     messages.extend(x.get("answer") for x in T.clean.read(s.meta)["person"].values())
     messages.extend([T.read_json(s.meta / "next.json", {}).get("text"), s.step_note().get("text")])
@@ -87,11 +93,11 @@ def copy_filter(T, s):
         line = named.sub("[removed]", " ".join(text.split()))
         line = re.sub(r"""(?ix)\b(?:[\w-]+_|api|access|auth|refresh)?
                        (?:(?:user|name|author|owner|authorization|cookie)["']?\s*[:=]|
-                       (?:key|token|password|secret|bearer|username)["']?\s*(?:[:=]|\bis\b|\s))
-                       \s*(?:bearer\s+)?\S+""", "[removed]", line)
+                       (?:key|token|password|secret|username)["']?\s*[:=]|(?:password|secret)\s+is\b|bearer\s)
+                       \s*(?:(?:bearer|basic|token)\s+)?\S+""", "[removed]", line)
         line = clean(line)
         line = re.sub(r"(?i)\b(?:claude|gpt|gemini|chatgpt)(?:[-.][\w.-]+)?\b", "AI", line)
-        return " ".join("[removed]" if suspect.search(t) and not re.fullmatch(r"\d+/\d+[.,]?", t) else t
+        return " ".join("[removed]" if suspect.search(t) and not PLAIN.fullmatch(t) else t
                         for t in line.split())
 
     return safe
