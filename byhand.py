@@ -1,6 +1,7 @@
 """A step that the person asks in the Gemini app, because its limit is apart from that of Google's program for
 the command line. Trio never opens, reads or clicks that page itself: it packs a file and a question, and the
 person brings the answer back. What comes back is data, like the answer of every other AI."""
+from heapq import merge
 import json
 import re
 import time
@@ -51,11 +52,10 @@ def change(s, T, q):
     T.write_json(s.meta / "byhand.json", settings(s.meta, T) | new)
 
 
-# The file for the app needs source paths and filenames. Only the result copy
-# goes through the full list below. Both kinds of copy must lose keys.
+# The app keeps source paths. Both kinds of copy must lose keys.
 KEY = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)"
-    r"|\b(?:AIza|sk-|gh[pousr]_|github_pat_|glpat-|hf_|xox[a-z]-|xapp-|AKIA|ASIA)[\w-]{8,}"
+    r"|\b(?:AIza|sk-|sk_live_|pk_live_|whsec_|gh[pousr]_|github_pat_|glpat-|hf_|xox[a-z]-|xapp-|AKIA|ASIA)[\w-]{8,}"
     r"|\bSG\.[\w-]{8,}(?:\.[\w-]+)*", re.S)
 
 
@@ -73,80 +73,143 @@ def clean(text, home="", private=()):
     return re.sub(rf"(?i)\b{re.escape(user)}[\w-]*(/[\w.-]+)?", lambda m: "person/[project]" if m[1] else "the person", text) if len(user) > 3 else text
 
 
-# A slash between two words can be a unit or a comparison. Look for a root,
-# a directory, a second slash or a filename before treating it as a path.
-PATH_START = r"""(?:
-    (?:[a-z]:|~|\.\.?)?[/\\](?=\S) | [\w.-]+\\ | (?:folder|dir|home|jobs|results|src|tmp)/
-  | [\w.-]+/(?=[\w.-]+(?:[/\\]|\.\d*[a-z]))
-)"""
-LOCATION = re.compile(rf"""(?ix)
-    \b[a-z][\w+.-]*://[^\s"'<>]+
-  | (?P<quote>["'`]){PATH_START}.*?(?P=quote)
-  | (?<![\w./]){PATH_START}[^,;!?"'`<>]*?(?:\.\w+\b(?![./\\]\w)|(?=[,;!?"'`<>]|\.(?:\s|$)|$))
-  | (?<![\w.+-])[\w.+-]+@[a-z_][\w.-]*
-  | (?: \b(?:\d{{1,3}}\.){{3}}\d{{1,3}}\b
-      | (?<!\w)(?:[\da-f:]*::[\da-f:]*|(?:[\da-f]{{1,4}}:){{5,7}}[\da-f]{{1,4}})\b
-      | \blocalhost\b | \b[a-z][\w.-]*:\d{{2,5}}(?=[\s,;./)]|$)
-    )(?:[/:]\S+)?
-""")
-
+# These are hints for the local preview. Only inspect whole tokens, so a long
+# string of dots or hyphens is never searched again from each separator.
+TOKEN = re.compile(r"""[^\s,;!"'`<>(){}“”]+""")
 LABEL = re.compile(r"""(?ix)
-    \b(?:
-        (?P<label>(?:[\w-]+[_-]|(?:api|access|auth|refresh|ssh)[ -]?|my|client|session)?
-            (?:(?P<password>password|passphrase)|passwd|pwd|passcode|pass|pin|secret|key|token|
-               user(?:name)?|name|author|owner|login|authorization|cookie))
-        ["']?\s*(?P<sep>[:=]|\b(?:is|was)\b(?:\s*[:=–-])?)\s*
-        (?:(?:bearer|basic|token)\s+)?
-      | (?P<header>bearer|basic|token)\s+
-    )
-    (?!-----BEGIN)  # Keep a whole key block together for KEY.
-    (?P<value>"(?:\\.|[^"\\])*(?:"|$) | '(?:\\.|[^'\\])*(?:'|$) | `[^`]*` | “[^”]*”
-      | (?(password)(?:[a-z]+\s+)*\S+|\S+))
+    (?<![\w-])
+    (?:(?:[\w-]+[_-]|(?:api|access|auth|refresh|ssh|secret)[ -]?|my|client|session)?
+       (?:(?P<phrase>password|passphrase)|passwd|pwd|passcode|pass|pin|secret|key|token|
+          (?P<name>user(?:name)?|name|author|owner)|login|authorization|cookie|bearer|basic|client_id|session_id)
+       ["']?[ \t]*(?:[:=]|\b(?:is|was)\b[ \t]*+[:=–-]?)[ \t]*(?:(?:bearer|basic|token)[ \t]+)?
+      |(?:bearer|basic|token)[ \t]+)
+    (?P<value>"[^"\r\n]*"|'[^'\r\n]*'|`[^`\r\n]*`|“[^”\r\n]*”|[^\s,;)}]+)
 """)
+MORE_WORDS = re.compile(r"[ \t]+([\w'-]+)")
+QUOTED = re.compile(r"""(["'`])([^\r\n"'`]+)\1""")
 
 
-def hide_value(match):
-    """A plain word in a sentence about a key or token can be ordinary prose."""
-    value = match["value"]
-    more_words = match.string[match.end():].lstrip()[:1].isalpha()
-    if match["header"]:
-        word, equals, number = value.rstrip(".,;:").partition("=")
-        if match["header"].lower() == "token" and word.isalpha() and number.isdecimal():
-            return match[0]
-        if not equals and word.isalpha() and (word.islower() or word.istitle()) and (more_words or match["header"].lower() == "token"):
-            return match[0]
-    elif (match["label"].lower() in ("key", "token", "name", "author", "user", "owner")
-          and match["sep"].lower() in ("is", "was", ":") and value.replace("-", "").isalpha() and more_words):
-        return match[0]
-    return "[removed]"
+def labelled(text):
+    end = 0
+    for m in LABEL.finditer(text):
+        if m.start() < end or m["value"].rstrip(".") in ("[key]", "[removed]"):
+            continue
+        end = m.end()
+        if (m["name"] or m["phrase"]) and m["value"].isalpha():
+            # Include full names and short passphrases. Leave the rest of the sentence alone.
+            for _ in range(3):
+                word = MORE_WORDS.match(text, end)
+                if (not word or word[1].lower() in ("and", "or", "but", "is", "was")
+                        or LABEL.match(text, word.start(1))
+                        or m["name"] and not word[1][0].isupper()):
+                    break
+                end = word.end()
+        yield m.start(), end - (text[end - 1] == ".")
 
 
-# Long words alone are ordinary. Look for an opaque mix of letters and digits.
-OPAQUE = re.compile(r"\b(?=[a-zA-Z0-9_]{24,}\b)(?=\w*\d)(?=\w*[a-zA-Z])\w+")
-# Leave decimal measurements (including units) and abbreviations alone.
-FILENAME = re.compile(r"""(?ix)(?<![\w.])
-    (?:\.[a-z_][\w.-]*\b | (?!\d+\.\d)(?!(?:e\.g|i\.e|u\.s)\.)\w[\w-]*(?:\.[\w-]+)*\.[a-z0-9]+\b)
-""")
+def doubtful(word):
+    if not word or word in ("[key]", "[removed]"):
+        return False
+    if "/" in word and (word == "+/-" or re.fullmatch(r"\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?)+", word)):
+        return False
+    if "\\" in word or "/" in word:
+        return True
+    if "@" in word:
+        return not re.fullmatch(r"\w+@(?:\d+|k)", word, re.I)
+    if word.lower() == "localhost" or "::" in word or word.count(":") >= 5:
+        return True
+    if ":" in word:
+        host, _, port = word.rpartition(":")
+        if host and not host.isdecimal() and port.isdecimal():
+            return True
+    if "." in word:
+        # Keep decimals and versions quiet. Numeric filenames still have an extension.
+        number = word.rpartition("=")[-1].strip("[]~")
+        if re.fullmatch(r"(?i)[-+v]?\d*\.\d+(?:e[+-]?\d+|[a-z]+)?", number):
+            return False
+        return True
+    return len(word) >= 24 and any(c.isdigit() for c in word) and any(c.isalpha() for c in word)
+
+
+def locations(text):
+    pending = None
+    user = Path.home().name.casefold()
+    for m in TOKEN.finditer(text):
+        word = m[0].rstrip(".?")
+        if not doubtful(word) and not (user and word.casefold().startswith(user + "_")):
+            continue
+        start, end = m.start(), m.start() + len(word)
+        if pending:
+            a, b = pending
+            # A folder name can contain spaces. Join a nearby continuation
+            # only if it looks like another part of the same path.
+            gap = text[b:start] if start - b <= 60 else ""
+            if (re.fullmatch(r"[\w ()-]+", gap) and not {"and", "or"} & set(gap.lower().split())
+                    and not word.startswith(("/", "\\", "~")) and "@" not in word and ":" not in word):
+                start = a
+            else:
+                yield pending
+            pending = None
+        if "/" in word or "\\" in word:
+            pending = start, end
+        else:
+            yield start, end
+    if pending:
+        yield pending
+
+
+def copy_places(text):
+    """Non-overlapping character ranges. No markup or private source data goes to the page."""
+    quoted = (m.span() for m in QUOTED.finditer(text) if "/" in m[2] or "\\" in m[2])
+    places = []
+    for a, b in merge(labelled(text), locations(text), quoted):
+        if places and a < places[-1][1]:
+            places[-1][1] = max(places[-1][1], b)
+        else:
+            places.append([a, b])
+    return places
+
+
+def review_copy(data):
+    """Keep the original fields, including chart labels, with their positions for review."""
+    marks = []
+
+    def visit(value, path):
+        if isinstance(value, str):
+            if spans := copy_places(value):
+                marks.append([path, spans])
+        elif isinstance(value, (list, dict)):
+            for key, child in (enumerate(value) if isinstance(value, list) else value.items()):
+                visit(child, [*path, key])
+
+    visit(data, [])
+    if marks:
+        data["marks"] = marks
+    return data
 
 
 def copy_filter(T, s):
     """Last pass over short result fields. Personal text is only used to remove quotes."""
     private = words(T)
+    singles = set()
 
-    def quotes(text, minimum=5):
+    def quotes(text):
         if isinstance(text, str):
             for line in text.splitlines():
                 for part in [line, *re.split(r"(?<=[.!?])\s+", line)]:
-                    if len(part.split()) >= minimum:
-                        private.append(" ".join(part.split()).rstrip(".!?"))
+                    phrase = " ".join(part.split()).rstrip(".!?")
+                    if " " in phrase:
+                        private.append(phrase)
+                    elif phrase:
+                        singles.add(phrase.casefold())
 
     # The page can hide the step while busy or asking, and moves old endings
-    # to history on reopening. Even a short private note stays out of the copy.
+    # to history on reopening. A sentence of one word can be ordinary prose.
     for file in (s.meta / "step.json", s.meta / "ended.json", *(s.meta / "endings").glob("*.json")):
         note = T.read_json(file)
         if isinstance(note, dict):
-            for key in ("text", "note", "reopen_if"):
-                quotes(note.get(key), 1)
+            for key in ("text", "note", "reopen_if", "reason"):
+                quotes(note.get(key))
     for m in s.messages():
         quotes(m.get("text"))
     for x in T.clean.read(s.meta)["person"].values():
@@ -155,20 +218,20 @@ def copy_filter(T, s):
     for job in s.state["jobs"]:
         quotes(s.declined(job["id"]))
 
+    home = Path.home()
+    if home.name:
+        private.extend((str(home), home.name))
     phrases = sorted(set(filter(None, private)), key=len, reverse=True)
-    names = [r"\s+".join(map(re.escape, phrase.split())) for phrase in phrases]
-    if user := Path.home().name:
-        names.append(re.escape(user) + r"(?:[_\d-][\w-]*)?")
+    names = [r"\s++".join(map(re.escape, KEY.sub("[key]", phrase).split())) for phrase in phrases]
     named = re.compile(r"(?<!\w)(?:" + "|".join(names) + r")(?!\w)", re.I) if names else None
 
     def safe(text):
-        line = named.sub("[removed]", text) if named else text
-        line = LOCATION.sub("[removed]", line)
-        line = LABEL.sub(hide_value, line)
-        line = KEY.sub("[key]", line)
-        line = OPAQUE.sub("[key]", line)
-        line = re.sub(r"(?i)\b(?:claude|gpt|gemini|chatgpt)(?:[-.][\w.-]+)?\b", "AI", line)
-        return FILENAME.sub("[removed]", line)
+        line = KEY.sub("[key]", text)
+        # A single word is only a quote when explicitly given as the note itself.
+        if singles and (note := re.fullmatch(r"(?i)(?:note|message|reason):\s*(\S+)", line.strip())):
+            if note[1].rstrip(".!?").casefold() in singles:
+                return "[removed]"
+        return named.sub("[removed]", line) if named else line
 
     return safe
 
@@ -179,11 +242,14 @@ def result_copy(T, s, research, key):
     if not r or not r["ok"] or r["label"] == "Files not verified":
         raise ValueError("Trio could not check this result. Open the results again.")
     limits = ((research.get("paper") or {}).get("page") or {}).get("limits", [])
-    return copy_test(r, copy_filter(T, s), research.get("question", ""), list(limits))
+    return review_copy(copy_test(r, copy_filter(T, s), research.get("question", ""), list(limits)))
 
 
 def copy_numbers(r, safe, *, single=False):
     w, n = r["words"] or {}, r["count"]
+    # Single-step progress can have no count. Keep its unit out of the review too.
+    if n and not n["done"]:
+        n = None
     charts = []
     for c in r["charts"]:  # view.chart already checked the numbers and the point fields
         series = [{"name": safe(row["name"]), "points": [
@@ -254,12 +320,14 @@ def study_copy(T, s, research, known):
             answer = said if r.get("recount") else T.tables.whole(w.get("why")) or said
             if r["label"] == "Can't tell" and not answer.startswith("Can't tell"):
                 answer = ("Can't tell. " + answer).strip()
-        tests.append({"name": safe(name or r["kind"] or "Test"), "question": safe(w.get("question") or name),
+        title, question_text = safe(name or r["kind"] or "Test"), safe(w.get("question") or name)
+        # The article shows a question identical to the title only once.
+        tests.append({"name": title, "question": question_text if question_text != title else "",
                       "answer": safe(said), "numbers": {} if r.get("recount") else copy_numbers(r, safe),
                       "limits": limits, "date": time.strftime("%Y-%m-%d", time.localtime(ended)) if ended else "",
                       "checked_by": checked})
-    return {"question": safe(question), "answer": safe(answer or T.read_ending(s.meta / "ended.json")["learned"]),
-            "open": [safe(t) for t in left if t], "tests": tests}
+    return review_copy({"question": safe(question), "answer": safe(answer or T.read_ending(s.meta / "ended.json")["learned"]),
+                        "open": [safe(t) for t in left if t], "tests": tests})
 
 
 def pack(folder, task, private=()):

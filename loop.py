@@ -453,7 +453,7 @@ def fix(d, rows, options):
     d.update(table=fixed, needs=needs, settled=True)
 
 
-def finish(d, raw=None, options=None, unknown=False, out_of_time=False):
+def finish(d, raw=None, options=None, unknown=False, out_of_time=False, interrupted=False):
     r = d["requests"][-1]
     if r["state"] != "pending":
         raise ValueError("That request has ended.")
@@ -485,8 +485,11 @@ def finish(d, raw=None, options=None, unknown=False, out_of_time=False):
             if not again(d["requests"][:-1], phase, a):
                 r["reason"] += " One more try."
                 return
-    if unknown and out_of_time:
-        d["shorten"] = True
+    # Stop and Pause can be saved while the request is still pending.
+    # Recovering that file must keep the same team as a live interruption.
+    if unknown and (out_of_time or interrupted or d["status"] in ("paused", "stopped", "limit")):
+        if out_of_time or phase in ("decide", *TOOLS):
+            d["shorten"] = True
     else:
         exclude(d, a, r["reason"])
     if phase == "propose":

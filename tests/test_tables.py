@@ -807,6 +807,46 @@ class Tables(unittest.TestCase):
         self.assertEqual(copy["tests"][0]["answer"], "The sprouts grew faster.")
         self.assertNotIn("recount", page.research()["results"][0])
 
+    def test_replace_with_finished_test_only_by_explicit_id(self):
+        s = self.s
+        old = self.job(s)
+        other = old | dict(id="r1-other")
+        new = old | dict(id="r2-water")
+        s.state["jobs"].extend([other, new])
+        self.record(s, 2, [dict(script=new["script"], asks="Does water help?")])
+        upnext.history(s, new["id"]).touch()
+        self.finish(s, new)
+        # A later result for the very same script changes nothing on its own.
+        self.assertEqual(trio.Study(s.dir).waiting(), [old, other])
+        self.assertIn("replaced by " + new["id"], self.command("replace", str(s.dir), old["id"], new["id"]))
+        self.assertEqual(trio.Study(s.dir).state["jobs"],
+                         [old | dict(status="replaced", replaced_by=new["id"]), other, new])
+        self.assertFalse(upnext.read(trio))
+        (s.dir / "results" / new["id"] / "answer.json").write_text("{}")
+        self.assertRaises(ValueError, s.replace_job, other["id"], new["id"])
+        self.assertEqual(trio.Study(s.dir).waiting(), [other])
+
+    def test_results_or_past_approval_protect_a_waiting_test(self):
+        s = self.s
+        old = self.job(s)
+        new = old | dict(id="r2-water")
+        s.state["jobs"].append(new)
+        self.record(s, 2, [dict(script=new["script"], asks="Does water help?")])
+        self.finish(s, new)
+        for marker in ("files", "ended", "approval"):
+            with self.subTest(marker=marker):
+                if marker == "approval":
+                    upnext.history(s, old["id"]).touch()
+                else:
+                    old[marker] = new[marker]
+                s.save()
+                fresh = trio.Study(s.dir)
+                self.assertRaises(ValueError, fresh.replace_job, old["id"], new["id"])
+                entry = dict(script=new["script"], replaces=[old["id"]])
+                self.assertEqual(fresh.replacements([entry], 3, strict=False), {})
+                self.assertEqual(trio.Study(s.dir).state["jobs"], [old, new])
+                old.pop(marker, None)
+
     def test_replaced_test_has_no_link_to_an_absent_card(self):
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
         page = self.house.for_path(str(self.s.dir))
@@ -1144,15 +1184,16 @@ class Tables(unittest.TestCase):
         s.end("Keep it.")
         return self.house.for_path(str(s.dir)).study_copy()
 
-    def test_study_copy_hides_short_keys_and_assignments(self):
-        private = ("my_api_key=abc123456 openai_token=tok_987654 db_password=guess123",
-                   "client_secret=xyz98765 hf_token=hf_short12345 sk-1234567890abcdef ghp_1234567890abcdef")
-        text = json.dumps(self.ended_copy(private))
-        for field in " ".join(private).split():
-            with self.subTest(field=field):
-                self.assertNotIn(field.split("=")[-1], text)
+    def test_study_copy_hides_known_keys_and_marks_assignments(self):
+        labels = "my_api_key=abc123456 openai_token=tok_987654 db_password=guess123"
+        keys = "hf_short12345 sk-1234567890abcdef ghp_1234567890abcdef"
+        out = self.ended_copy([labels, keys])
+        self.assertEqual(out["open"], [labels, "[key] [key] [key]"])
+        (path, spans), = out["marks"]
+        self.assertEqual(path, ["open", 0])
+        self.assertEqual([labels[a:b] for a, b in spans], labels.split())
 
-    def test_copy_hides_private_values(self):
+    def test_copy_can_remove_each_private_value(self):
         # Check each part of the value. Losing a label or just the first word is not enough.
         private = [
             ("Read /home/testbox/my secret notes/report.txt today.", "testbox secret notes report"),
@@ -1247,9 +1288,18 @@ class Tables(unittest.TestCase):
             ("Edited .bashrc today.", "bashrc"),
             ("Used .netrc here.", "netrc"),
             ("Read .env.local here.", ".env local"),
-            # Ambiguous single values or paths could identify a key, a person or a file. Remove them.
+            # Ambiguous values stay available for review.
             ("Basic abcdefgh", "abcdefgh"),
             ("Bearer cornflower", "cornflower"),
+            ("Bearer: topsecret771", "topsecret771"),
+            ("Token amethyst", "amethyst"),
+            ("Author: Blue Sky", "Blue Sky"),
+            ("The token is marigold today.", "marigold"),
+            ("Password=rose token=iris", "rose iris"),
+            ("The secret key was indigo yesterday.", "indigo"),
+            ("Read 2026.05.dat, 1.2.log and 3.5.mp4.", "2026.05.dat 1.2.log 3.5.mp4"),
+            ("Connect to 2001:db8:: now.", "2001:db8::"),
+            ("Relative path docs/my hidden folder/plan.md.", "docs hidden folder plan"),
             ("Key: amber", "amber"),
             ("token is violet", "violet"),
             ("Name: willow", "willow"),
@@ -1263,6 +1313,10 @@ class Tables(unittest.TestCase):
         for text, value in private:
             with self.subTest(text=text):
                 out = safe(text)
+                if "[key]" not in out:
+                    self.assertEqual(out, text)
+                for a, b in reversed(trio.byhand.copy_places(out)):
+                    out = out[:a] + out[b:]
                 for part in value.split():
                     self.assertNotIn(part, out)
 
@@ -1340,6 +1394,8 @@ class Tables(unittest.TestCase):
             "Does prompt-length affect accuracy?",
             "Results from the sleep_study were clear.",
             "Seeds germinated early.",
+            "14.2 +/- 0.8, 70/15/15, 5 mg/kg/day, 2026/05/12, i.i.d., a.m., v2.1, pass@k.",
+            "GPT and Gemini. Read /work/seed today and compare n=50.",
         ]
         with mock.patch.object(Path, "home", return_value=self.root / "stem"):
             safe = trio.byhand.copy_filter(trio, self.s)
@@ -1349,22 +1405,42 @@ class Tables(unittest.TestCase):
                     self.assertEqual(safe(text), text)
 
     def test_study_copy_keeps_the_rest_of_a_line_with_a_key(self):
-        copy = self.ended_copy(["One tray. apiKey = hiddenvalue", "Two trays. my_token = othersecret",
-                                "In /work/seed tray/a.csv password=clay78 and n=50."])
-        self.assertIn("One tray.", json.dumps(copy))
-        self.assertIn("Two trays.", json.dumps(copy))
-        self.assertNotIn("hiddenvalue", json.dumps(copy))
-        self.assertNotIn("othersecret", json.dumps(copy))
-        self.assertEqual(copy["open"][2], "In [removed] [removed] and n=50.")
+        block = "-----BEGIN PRIVATE KEY-----\nMIIE/abc/def==\n-----END PRIVATE KEY-----"
+        text = "In /work/seed tray/a.csv password=clay78 and n=50."
+        copy = self.ended_copy(["One tray. " + block + " Two trays.", text])
+        self.assertEqual(copy["open"], ["One tray. [key] Two trays.", text])
+        (path, spans), = copy["marks"]
+        self.assertEqual(path, ["open", 1])
+        self.assertEqual([text[a:b] for a, b in spans], ["/work/seed tray/a.csv", "password=clay78"])
 
-    def test_study_copy_hides_addresses_and_whole_paths(self):
-        addresses = "2001:db8::1 fe80::1 localhost:8765 labhost:8080 abc_lab sample@invalid.test"
-        with mock.patch.object(Path, "home", return_value=self.root / "abc"):
-            text = json.dumps(self.ended_copy([addresses, r"C:\Users\First Last", "Keep 3/7."]))
-        for field in addresses.split() + ["First", "Last", "notes"]:
-            with self.subTest(field=field):
-                self.assertNotIn(field, text)
-        self.assertIn("Keep 3/7.", text)
+    def test_study_copy_marks_addresses_and_hides_only_own_home(self):
+        addresses = "2001:db8::1 fe80::1 localhost:8765 labhost:8080 sample@invalid.test"
+        home = self.root / "testbox"
+        with mock.patch.object(Path, "home", return_value=home):
+            out = self.ended_copy([addresses, f"testbox used {home}/results.", "Keep 3/7."])
+        self.assertEqual(out["open"], [addresses, "[removed] used [removed]/results.", "Keep 3/7."])
+        self.assertNotIn("testbox", json.dumps(out))
+        path, spans = out["marks"][0]
+        self.assertEqual(path, ["open", 0])
+        self.assertEqual([addresses[a:b] for a, b in spans], addresses.split())
+
+    def test_copy_long_unbroken_tokens(self):
+        safe = trio.byhand.copy_filter(trio, self.s)
+        for word in ("a-" * 500_000, "a.b-c" * 200_000):
+            self.assertLessEqual(len(trio.byhand.copy_places(word)), 1)
+            self.assertEqual(safe(word), word)
+
+    def test_live_keys_leave_neither_copy(self):
+        safe = trio.byhand.copy_filter(trio, self.s)
+        for prefix in ("sk_live_", "pk_live_", "whsec_"):
+            key = prefix + "test1234567890"
+            self.assertEqual(safe(key), "[key]")
+            self.assertEqual(trio.byhand.clean(key), "[key]")
+            task = "Read jobs/trial.sh with " + key
+            (self.s.dir / "BRIEF.md").write_text(task)
+            packed, _, _ = trio.byhand.pack(self.s.dir, task)
+            self.assertNotIn(key, packed)
+            self.assertEqual(packed.count("jobs/trial.sh with [key]"), 2)
 
     def test_study_copy_excludes_quoted_messages_and_decisions(self):
         quote, decision = "The blue tray needs water.", "My private choice was tray seven."
@@ -1377,9 +1453,12 @@ class Tables(unittest.TestCase):
         self.assertIn("One tray.", text)
 
     def test_study_copy_preserves_answers_after_short_chat(self):
-        for message in ("no", "yes", "water helped another group", "No other factor changed"):
+        for message in ("no", "yes", "another", "Change the plan. Done."):
             self.s.tell(message)
-        copy = self.ended_copy()
+        upnext.step(trio, self.s, "Use shade. Done. Greenbox.")
+        self.s.tell("Only indoors.")
+        copy = self.ended_copy(["The analysis was done. Only indoors. Use shade.", "Note: Greenbox"])
+        self.assertEqual(copy["open"], ["The analysis was done. [removed]. [removed].", "[removed]"])
         self.assertEqual(copy["answer"], "Yes. No other factor changed it.")
         self.assertEqual(copy["tests"][0]["answer"], "Yes, water helped another group.")
 
@@ -1405,8 +1484,9 @@ class Tables(unittest.TestCase):
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
         s = self.s
         note = "Keep the shaded tray for later."
-        trio.write_json(s.dir / trio.paper.PAPER, {"limits": ["One crop only. " + note]})
-        s.end("Finished.", note=note)
+        reason = "The grant ended."
+        trio.write_json(s.dir / trio.paper.PAPER, {"limits": ["One crop only. " + note + " " + reason]})
+        s.end(reason, note=note)
         page = self.house.for_path(str(s.dir))
         for state in ("ended", "reopened"):
             with self.subTest(state=state):
@@ -1416,6 +1496,7 @@ class Tables(unittest.TestCase):
                 out = page.study_copy()
                 self.assertIn("One crop only.", out["open"][0])
                 self.assertNotIn("shaded tray", json.dumps(out))
+                self.assertNotIn("grant ended", json.dumps(out))
 
     def test_study_copy_keeps_the_full_topic(self):
         s = self.s = self.make("Seed spacing")
@@ -1494,9 +1575,13 @@ class Tables(unittest.TestCase):
         with mock.patch.object(subprocess, "Popen", side_effect=AssertionError), mock.patch.object(trio, "write_json", side_effect=AssertionError):
             out = page.study_copy()
         self.assertEqual((out["answer"], out["question"]), ("Yes. Three grew.", "Does water help?"))
-        self.assertEqual(set(out), {"question", "answer", "open", "tests"})
+        self.assertEqual(set(out), {"question", "answer", "open", "tests", "marks"})
         self.assertEqual(out["open"][:2], ["Only one season.", "One crop only."])
-        self.assertEqual(out["open"][2], "AI checked " + s.name)
+        self.assertEqual(out["open"][2], "GPT checked " + s.name)
+        self.assertIn("Name: hidden", out["open"])
+        chart = ["tests", 0, "numbers", "charts", 0]
+        self.assertEqual([path for path, spans in out["marks"]],
+                         [["open", 3], chart + ["x"], chart + ["y"], chart + ["series", 0, "name"]])
         test, = out["tests"]
         self.assertEqual(set(test), {"name", "question", "answer", "numbers", "limits", "date", "checked_by"})
         self.assertEqual((test["name"], test["question"], test["checked_by"]), ("Did they grow?", "Did water help?", "Gemini"))
@@ -1504,8 +1589,8 @@ class Tables(unittest.TestCase):
         self.assertEqual(test["numbers"]["count"], dict(done=8, bad=1, unit="cases"))
         self.assertEqual(test["numbers"]["bars"][0]["count"], 3)
         self.assertEqual(test["numbers"]["charts"][0]["series"][0]["points"][0]["y"], 3)
-        for secret in ("GPT", j["id"], "hidden", "unlisted", "folder/", "Remember", "private write-up",
-                       "Private", "Compare growth", "Do not copy", ".json", "jobs/", "review", "token="):
+        for secret in (j["id"], "unlisted", "Remember", "private write-up",
+                       "Private", "Compare growth", "Do not copy", ".json", "jobs/", "review"):
             self.assertNotIn(secret, json.dumps(out))
         (s.dir / "results" / j["id"] / "answer.json").write_text("{}")
         with self.assertRaises(ValueError):

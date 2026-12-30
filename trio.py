@@ -679,6 +679,10 @@ ARCHIVED = re.compile(rb"(?m)^Older entries in LOG\.archive\.md \(bytes (\d{1,18
 class Unavailable(Exception):
     """This AI could not give a usable answer right now."""
 
+    @property
+    def at_limit(self):
+        return isinstance(self, TimedOut) or is_limit(str(self))
+
 
 class NoJson(Unavailable):
     """The AI did answer, only not in the form that was asked for. So asking once more is no second try at an unknown outcome."""
@@ -5224,7 +5228,8 @@ class Study:
         ready = {}
         for j in self.state["jobs"]:
             key = j["id"]
-            if j["status"] != "waiting" or key in row or not (m := re.match(r"r(\d+)-", key)):
+            if (j["status"] != "waiting" or key in row or "files" in j or "ended" in j
+                    or not (m := re.match(r"r(\d+)-", key))):
                 continue
             if (self.declined(key) is None and not upnext.history(self, key).exists()
                     and not (self.dir / "results" / key).exists()
@@ -5262,11 +5267,16 @@ class Study:
             with upnext.changing(ME):
                 self.state = self.read_state()
                 jobs = self.replaceable()
-                if self.ended() or new not in jobs:
-                    raise ValueError("Choose a later test that still waits here and has never been approved.")
-                if old not in jobs or jobs[old] >= jobs[new]:
+                replacement = next((j for j in self.state["jobs"] if j["id"] == new), None)
+                if self.ended() or not replacement or not (later := re.match(r"r(\d+)-", new)):
+                    raise ValueError("Choose a later test in an open study.")
+                if old not in jobs or jobs[old] >= int(later[1]):
                     raise ValueError("Choose a test from an earlier round that still waits here and has never been approved.")
-                replacement = next(j for j in self.state["jobs"] if j["id"] == new)
+                # Only the named successor may already have run. Never add it
+                # to the pool of requests a round can mark as replaced.
+                if new not in jobs and (replacement["status"] != "finished"
+                                        or f"results/{new}/run.json" not in self.verified().get(new, {})):
+                    raise ValueError("Choose a later test that still needs approval or has finished with verified files.")
                 if reason := self.held(replacement, self.preview(replacement)):
                     raise ValueError("The later test needs a correction first. " + reason)
                 job = next(j for j in self.state["jobs"] if j["id"] == old)

@@ -657,6 +657,86 @@ class Pace(FilmService):
                          [(first["by"], "unknown"), (other, "done")])
         self.assertTrue(loop.best(after))
 
+    def interrupt_plan(self, target, action, at):
+        def interrupt(phase, ai):
+            d = self.s.loop.data
+            if target == "note" and phase == "settle":
+                self.control("loop-tell", round=d["run"], message="d"*16, text="Remember the sky.")
+            if phase == target:
+                if action == "limit":
+                    self.now += self.s.loop.left() + 1
+                else:
+                    self.now = d["requests"][-1]["started"] + at
+                    self.control(action, round=d["run"])
+                raise InterruptedError
+        self.after = interrupt
+
+    def continue_plan(self, target, action, status):
+        d = self.result()
+        self.assertEqual((d["status"], d["left_out"]), (status, {}), d["reason"])
+        lost = d["requests"][-1]
+        self.assertEqual((lost["phase"], lost["state"]), (target, "unknown"))
+        if action == "loop-pause" and not d.get("through"):
+            # Earlier plans have no deadline for planning or record of the shortcut.
+            d["version"] = 1
+            for key in ("through", "pace", "orders", "shorten"):
+                d.pop(key, None)
+            studio.write(self.s.loop.path(self.ident, d["run"]), d)
+        self.after = lambda *args: None
+        self.start("loop-resume", round=d["run"], minutes=120, make=False)
+        after = self.result()
+        self.assertEqual(after["authors"], d["authors"])
+        self.assertFalse(after["left_out"])
+        self.assertEqual([r for r in after["requests"] if r["phase"] == target and r["by"] == lost["by"]], [lost])
+        return after
+
+    def test_interrupted_planning_keeps_the_writers_and_finishes_only_the_plan(self):
+        for size in (2, 3):
+            self.p = self.s.do({"do": "create", "film": test_loop.film(size) | {"seconds": 20}})["film"]
+            self.ident = self.q["id"] = self.p["id"]
+            for target in (*loop.DEBATE, "decide", *loop.TOOLS, "note"):
+                seconds = 180 if target in loop.TOOLS else 300
+                for action, status in (("stop", "stopped"), ("loop-pause", "paused"), ("limit", "limit")):
+                    for at in (0, seconds // 2, seconds - 1) if action != "limit" else (None,):
+                        with self.subTest(size=size, phase=target, action=action, at=at):
+                            self.interrupt_plan(target, action, at)
+                            self.start()
+                            after = self.continue_plan(target, action, status)
+                            self.assertEqual(after["status"], "ready to make", after["reason"])
+                            self.assertFalse(after.get("through") or self.orders or self.joins)
+                            self.assertTrue(after["cut"] and after["table"])
+
+    def test_stop_while_choosing_where_to_resume(self):
+        for size in (2, 3):
+            self.p = self.s.do({"do": "create", "film": test_loop.film(size) | {"seconds": 20}})["film"]
+            self.ident = self.q["id"] = self.p["id"]
+            old = self.play("fast")
+            for at in (0, 90, 179):
+                with self.subTest(size=size, at=at):
+                    self.interrupt_plan("route", "stop", at)
+                    self.start("loop-nudge", round=old["run"], message=f"{at:016x}", text="Plan again", step=2, minutes=120)
+                    after = self.continue_plan("route", "stop", "stopped")
+                    self.assertEqual(after["status"], "your turn", after["reason"])
+                    self.assertTrue(loop.best(after))
+
+    def test_request_limit_before_film_limit_keeps_both_writers(self):
+        import trio
+        self.p = self.s.do({"do": "create", "film": test_loop.film(2) | {"seconds": 20}})["film"]
+        self.ident = self.q["id"] = self.p["id"]
+        self.s.call = None
+        self.tools.clear()
+        for error in (trio.TimedOut("Time up"), trio.Unavailable("Quota exhausted")):
+            with self.subTest(error=error):
+                def limit(phase, ai):
+                    if phase == "decide":
+                        raise error
+                self.after = limit
+                self.start()
+                after = self.continue_plan("decide", "limit", "limit")
+                self.assertEqual(after["status"], "ready to make")
+                self.assertEqual(set(after["pieces"]), set(after["table"]))
+                self.assertEqual({row["runs"] for row in after["table"].values()}, {"hand"})
+
     def test_continue_never_repeats_a_lost_planning_question(self):
         for target in ("decide", "table", "object", "settle"):
             for action, status in (("stop", "stopped"), ("loop-pause", "paused"), ("limit", "limit")):
@@ -704,6 +784,8 @@ class Pace(FilmService):
                 self.assertEqual([(r["by"], r["state"]) for r in after["requests"]],
                                  [(a, "unknown") for a in loop.team(d)])
                 self.assertEqual(after["status"], "incomplete", after["reason"])
+                saved = json.loads(self.s.loop.path(self.ident, d["run"]).read_text())
+                self.assertEqual(saved["status"], "incomplete", saved["reason"])
                 with self.assertRaisesRegex(ValueError, "cannot be continued"):
                     self.start("loop-resume", round=d["run"])
 

@@ -15,8 +15,9 @@
     python3 trio.py status ~/my-study
     python3 trio.py usage [DIR] YYYY-MM-DD [--ai claude]
 
-Use the test IDs from `jobs` for `replace`. Both tests must still be waiting in that study,
-with no previous approval or start. NEW must come from a later round. Trio refuses the change
+Use the test IDs from `jobs` for `replace`. OLD must still be waiting in that study,
+with no previous approval, start or result. NEW must come from a later round in the same study.
+It can still be waiting under the same conditions or have finished with verified files. Trio refuses the change
 if it cannot read the new request or the test needs a correction. The command keeps OLD in the
 history and leaves NEW to follow its own approval rules.
 

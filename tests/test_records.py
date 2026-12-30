@@ -91,8 +91,13 @@ class Records(unittest.TestCase):
                      {"label": "sk-" + "z" * 24, "count": 2, "of": 3, "from": "hidden"}]})
         data = {"results": [r], "paper": {"page": {"limits": ["Small sample", "privateword"]}}}
         out = T.byhand.result_copy(T, self.s, data, "hidden")
-        for secret in ("hidden", "privateword", "sample@", "please skip", "abc", "zzzz"):
+        for secret in ("privateword", "please skip", "zzzz", "tail", "told", "files"):
             self.assertNotIn(secret, json.dumps(out))
+        self.assertEqual(json.dumps(out).count("hidden"), 1)  # Only the marked folder name.
+        self.assertEqual(out["charts"][0]["note"], "sample@invalid.test")
+        self.assertEqual(out["charts"][0]["x"], "token=abc")
+        self.assertEqual([path[2:] for path, spans in out["marks"]],
+                         [["x"], ["note"], ["series", 0, "name"]])
         self.assertEqual((out["question"], out["answer"], out["read"]), ("How many?", "Two.", True))
         self.assertIn("Small sample", out["limits"])
         self.assertEqual(out["charts"][0]["series"][0]["points"][0]["y"], 2)

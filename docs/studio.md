@@ -77,9 +77,11 @@ At the time limit only the cut can go on, for up to 90 more seconds on this PC.
 **Continue** asks you to confirm fresh limits. Earlier use stays visible.
 If the last requests still need a weekly reading, Studio counts the drop when
 you continue, before the new allowance starts. Other use during the gap can count.
-Pause or stop to keep the work so far. After a
-restart Studio can repeat interrupted local work. A lost request or subscription
-order is marked unknown and never automatically sent again.
+Pause or stop to keep the work so far. An interruption or a limit during planning keeps
+the same writers for **Continue**. Studio can finish with the proposals it saved.
+If every proposal was lost, start a new plan. After a restart Studio can repeat
+interrupted local work. A lost request or subscription order is marked unknown
+and never automatically sent again.
 
 **Counting requests.** For a first turn with a fixed team, usable replies, no extra
 messages and no interruptions, the winner gets seven planning requests and each other

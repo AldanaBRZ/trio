@@ -118,9 +118,12 @@ the original result.
 On an ended study, **Save study result on this PC** previews the short question, the answer
 and what is still open. For each finished test it includes the name, question, answer, numbers,
 limits, date and who checked it, where recorded. **Save a clean copy of this result** previews
-one checked test. Trio leaves out study files, notes and messages. Read the text and chart
-labels before you share the copy. They can still hold names. Enter extra words to remove before
-you confirm. The copy is a single HTML file on your PC. You can open it offline. Trio sends nothing.
+one checked test. Trio leaves out study files, known keys, your account name and home folder,
+and text it recognises from private notes and messages. It marks possible names, passwords,
+addresses and files for you to check. Use **Take out** or **Edit** beside a mark, or enter
+extra words to remove. Read the whole copy, including the chart labels. Trio can miss things.
+If any marks remain when you save, Trio tells you how many and asks once. The copy is a
+single HTML file on your PC. You can open it offline. Trio sends nothing.
 
 ### Memory on Windows with WSL
 

@@ -921,15 +921,27 @@ if(row.kids.length!==1 || !row.kids[0].endsWith("Replaced"))throw Error("Invalid
 
     def test_copy_review_before_local_download(self):
         self.assertIn("Read it before you share it. It can still hold names from the study's texts.", PAGE)
+        numbers = trio.byhand.copy_numbers(dict(words={}, count=dict(done=0, unit="unit.txt", bad=0), charts=[]), str)
+        self.assertIsNone(numbers["count"])
+        marked = trio.byhand.review_copy(dict(question="Check?", answer="🌱 Author: Blue Sky, plot.csv, plot.csv.",
+                                             status="Finished", limits=["Keep 14.2 +/- 0.8."],
+                                             charts=[dict(title="Trial", x="day", y="output", note="",
+                                                          series=[dict(name="folder/private", points=[dict(x="day", y=1)])])]))
+        self.assertEqual(sum(len(spans) for _, spans in marked["marks"]), 4)
         js("""
 const all=[], stored=[], URL={createObjectURL:b=>stored.push(b),revokeObjectURL(){}},
  Blob=class {constructor(parts){this.text=parts.join("")}}, setTimeout=()=>{},
- document={body:{append(){}},createElement(tag){
-   const e={tag,kids:[],value:"",append(...xs){this.kids.push(...xs)},showModal(){},close(){},click(){},focus(){},
-     replaceChildren(x){this.firstChild=x},querySelectorAll(){return []},
-     get outerHTML(){return JSON.stringify(this.kids.map(x=>x.textContent))},set innerHTML(x){throw Error("HTML")}};
+ asks=[], confirm=text=>{asks.push(text);return accept}, prompt=()=>"<img onerror=bad> edited",
+ document={body:{append(){}},createElementNS(ns,tag){return this.createElement(tag);},createElement(tag){
+   const e={tag,kids:[],value:"",style:{},setAttribute(){},addEventListener(){},showModal(){},close(){},click(){},focus(){},
+     append(...xs){this.kids.push(...xs)},replaceChildren(...kids){this.kids=kids},
+     querySelectorAll(q){return this.kids.flatMap(k=>typeof k==="string"?[]:
+       [...(q.split(",").includes(k.tag)?[k]:[]),...k.querySelectorAll(q)]);},
+     set textContent(x){this.kids=[String(x)]},get textContent(){return this.kids.map(x=>x.textContent??x).join("")},
+     get outerHTML(){return this.textContent.replaceAll("<","&lt;")},set innerHTML(x){throw Error("HTML")}};
    all.push(e);return e;}};
-""" + part(PAGE, "const el =", "const svg =") + part(PAGE, "function copyArticle(", "// all studies on one page") + """
+let accept=false;
+""" + part(PAGE, "const el =", "const put =") + part(PAGE, "function hover(", "// all studies on one page") + """
 reviewCopy({question:"Which [item]?",answer:"One [ITEM].",status:"Finished",read:true,
  bars:[{label:"Count",count:1,of:2}],charts:[],limits:["Early"]});
 const save=all.find(e=>e.textContent==="Save on this PC"), [hide,ok]=all.filter(e=>e.tag==="input");
@@ -951,6 +963,25 @@ const copy=stored[1].text;
 for(const required of ["Yes.","Main test","2026-01-02","Gemini","8 cases","One season.","default-src 'none'"])
  if(!copy.includes(required)) throw Error(required);
 if(/\\[item\\]|<script|https?:/i.test(copy) || stored.length!==2)throw Error(copy);
+all.length=0;
+reviewCopy(""" + json.dumps(marked) + """);
+const dialog=all.find(e=>e.tag==="dialog"), rows=()=>dialog.querySelectorAll("li"),
+ button=(box,text)=>box.querySelectorAll("button").find(b=>b.textContent===text),
+ check=dialog.querySelectorAll("input")[1], download=button(dialog,"Save on this PC");
+if(!dialog.textContent.includes("Look at these 4 places before you save") || rows().length!==4 ||
+ dialog.querySelectorAll("article")[0].querySelectorAll("mark").length!==4)throw Error("Missing marks");
+check.checked=true;check.onchange();
+button(rows()[1],"Take out").onclick();
+if(!download.disabled || check.checked || rows().length!==3)throw Error("Old consent or wrong occurrence");
+button(rows()[2],"Take out").onclick();
+button(rows()[0],"Edit").onclick();
+check.checked=true;check.onchange();download.onclick();
+if(stored.length!==2 || asks.length!==1 || !asks[0].includes("2 marked places"))throw Error("Skipped warning");
+accept=true;download.onclick();
+if(stored.length!==3 || asks.length!==2)throw Error("Wrong number of confirmations");
+const saved=stored[2].text;
+if(!saved.includes("🌱 &lt;img onerror=bad> edited, [removed], plot.csv.") || !saved.includes("14.2 +/- 0.8") ||
+ /<img|Blue Sky|folder|Take out|marked places|<mark/.test(saved))throw Error(saved);
 """)
 
     def test_result_table_numbers_have_no_badge(self):
@@ -1739,7 +1770,6 @@ const document={createElement:tag=>new Element(tag)}, box=new Element("div"), ba
 const check=(ok,msg)=>{if(!ok)throw Error(msg);}, all=q=>box.querySelectorAll(q);
 """ + code)
 
-    @unittest.skipUnless(shutil.which("node"), "Node is unavailable")
     def test_resting_card_has_a_step_or_no_next_line(self):
         study = trio.Study(self.study().path)
         study.pause(by="person")

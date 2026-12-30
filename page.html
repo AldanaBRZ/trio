@@ -118,6 +118,7 @@ button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration
 #rnds{padding:18px 26px;border-radius:18px;display:grid;gap:12px}#rnds>h2{font-size:18px}#rnds .try{border-top:1px solid var(--line);border-radius:0;padding:0;background:none;border-width:1px 0 0}#rnds .try>summary,#rnds .try.now{list-style:none;display:grid;grid-template-columns:20px 76px minmax(0,1fr) auto;gap:4px 12px;align-items:baseline;padding:11px 2px}#rnds .try>summary{cursor:pointer}#rnds .try>summary::-webkit-details-marker{display:none}#rnds .try>summary:hover .one{text-decoration:underline}#rnds .try i{font-style:normal;font-weight:700;color:var(--dim)}#rnds .try i.good{color:var(--good)}#rnds .try>summary::before{content:none}#rnds .try.now{margin:0}#rnds .try>summary{margin-left:0}#all{white-space:nowrap}#rnds .try .one{font-weight:400;color:var(--ink)}#rnds .try[open]>:not(summary){margin:0 0 12px 32px}#rnds .end{text-align:right}#rnds .end .pill{margin-right:8px}
 #tabs{gap:4px 20px;padding:0 8px}#tabs button{border:0;padding:4px 0;border-radius:4px;text-decoration:underline;font-size:14px}#tabs button[aria-expanded=true]{color:var(--ink);font-weight:600}#panel>.head2{display:flex;margin-bottom:14px}#panelhead{font-size:20px}
 #copyresult{width:min(780px,94vw);max-height:90vh;overflow:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;overflow-wrap:anywhere}#copyresult article{border-block:1px solid var(--line);margin-block:16px;padding-bottom:12px}#copyresult input{max-width:100%}#copyresult details{overflow:auto}
+#copyresult li{margin-block:8px}#copyresult li button{margin-left:10px}#copyresult mark{background:#ffdf82;color:#302305;border-radius:3px}
 #sayopen{position:fixed;right:22px;bottom:20px;z-index:7;border-radius:99px;padding:12px 20px;box-shadow:var(--lift)}#say{position:fixed!important;right:22px;bottom:20px!important;width:min(620px,calc(100vw - 28px))}body:not(.home){padding-bottom:96px}#sayopen.tiny{padding:8px 12px;font-size:13px;right:6px}
 #since{border-color:var(--accent)}#since ul{list-style:none;padding:0;margin-top:10px;display:grid;gap:9px}#since li{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:start}#since .quiet{font-weight:600;color:var(--ink);font-size:15px}#quickat{position:relative}#quick{position:absolute;right:0;top:calc(100% + 10px);z-index:30;width:432px;padding:12px 16px;background:color-mix(in srgb,var(--card) 94%,#fff);border:1px solid var(--line);border-radius:18px;box-shadow:0 2px 6px #0003,0 16px 44px #0004;font-size:14px;color:var(--ink);cursor:default}#quick h2{font-size:16px}#quick .top{display:flex;gap:10px;align-items:baseline;margin-bottom:4px}#quick .top button{margin-left:auto;font-size:13px;padding:3px 10px}#quick section{display:grid;grid-template-columns:32px minmax(0,1fr);gap:0 12px;padding:9px 0;border-top:1px solid var(--line)}#quick .kid{width:32px;height:32px}#quick .nm{display:flex;gap:10px;align-items:center;min-height:26px}#quick .nm b{margin-right:auto}#quick .nm button,#quick .nm input[type=number]{font-size:13px;padding:2px 9px}#quick .nm input[type=number]{width:62px}#quick .some{color:var(--dim);font-size:13px}#quick .lim{display:grid;grid-template-columns:50px minmax(0,1fr) 62px 98px;gap:8px;align-items:center;font-size:13px;min-height:21px}#quick .lim b{text-align:right}#quick .lim small{overflow-wrap:anywhere}#quick .low b{color:var(--lowtext)}#quick .bar{position:relative;height:7px;border-radius:9px;background:color-mix(in srgb,var(--dim) 25%,var(--card))}#quick .bar i{position:absolute;inset:0 auto 0 0;border-radius:9px;background:var(--me)}#quick .bar u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}#quick .foot{border-top:1px solid var(--line);padding-top:9px;display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between}#quick .quiet{font-size:13px}#quickmore{flex-basis:100%;display:grid;gap:8px;max-height:210px;overflow:auto}#quickmore[hidden]{display:none}#quick .sw{appearance:none;flex:none;margin:0;padding:0;border:0;box-sizing:border-box;min-width:0;width:36px;height:21px;border-radius:99px;background:color-mix(in srgb,var(--dim) 55%,var(--card));position:relative;cursor:pointer}.sw::after{content:"";position:absolute;width:15px;height:15px;top:3px;left:3px;border-radius:50%;background:#fff;transition:left .15s}#quick .sw:checked{background:var(--fill)}.sw:checked::after{left:18px}#quick .sw:indeterminate{background:color-mix(in srgb,var(--fill) 60%,var(--dim))}.sw:indeterminate::after{left:10.5px}#sharelist{flex-basis:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:8px 28px}#sharelist label{justify-content:space-between}#sharelist small{color:var(--dim)}@media (max-width:700px){#quickat{position:static}#quick{left:12px;right:12px;width:auto;top:auto;margin-top:10px}#quick .lim{grid-template-columns:48px minmax(0,1fr) 66px 96px;gap:6px}}
 @media (max-width:1000px){#answer{grid-template-columns:1fr}#project{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:16px}#cols.w1:has(.on),#cols.w2{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -1217,10 +1218,7 @@ function chart(c) {
 }
 
 // The file contains just the reviewed article, with its own styles and no scripts or links.
-function copyArticle(data, hide) {
-  const words = hide.split(",").map(x => x.trim()).filter(Boolean).sort((a,b) => b.length-a.length);
-  const remove = words.length && new RegExp(words.map(x => x.replace(/[.*+?^\x24{}()|[\]\\]/g, "\\$&")).join("|"), "gi");
-  const d = remove ? JSON.parse(JSON.stringify(data, (_, v) => typeof v === "string" ? v.replace(remove, "[removed]") : v)) : data;
+function copyArticle(d) {
   const box = el("article", null, "", el("h2", d.question || (d.tests ? "Study result" : "Test result")));
   if (!d.tests) box.append(el("b", d.status));
   box.append(el("p", d.answer || "No short answer was recorded."));
@@ -1235,8 +1233,8 @@ function copyArticle(data, hide) {
     }
     if (t.read) box.append(el("p", "Read by AIs. Trio records no human check of the replies."));
     const {count, bars = [], charts = []} = t.numbers || t;
-    if (count?.done) box.append(el("p", count.done + " " + count.unit + " · Unusable " + count.bad));
-    for (const b of bars) box.append(el("p", b.label + " · " + b.count + " of " + b.of));
+    if (count) box.append(el("p", null, "", count.done + " ", el("span", count.unit), " · Unusable " + count.bad));
+    for (const b of bars) box.append(el("p", null, "", el("span", b.label), " · " + b.count + " of " + b.of));
     for (const c of charts) box.append(chart({title:"Measurements", ...c}));
   }
   if (d.tests) {
@@ -1247,31 +1245,80 @@ function copyArticle(data, hide) {
   }
   return box;
 }
-function reviewCopy(data) {
+function reviewCopy({marks = [], ...data}) {
   const d = el("dialog"), hide = el("input"), checked = el("input"), cancel = el("button", "Cancel"),
-    save = el("button", "Save on this PC", "main"), preview = el("div");
+    save = el("button", "Save on this PC", "main"), preview = el("div"),
+    heading = el("h3"), list = el("ol"), changes = new Map();
+  let copy, left;
   checked.type = "checkbox"; hide.maxLength = 500; hide.autocomplete = "off";
   try { hide.value = localStorage.getItem("trio-greeting") || ""; } catch {}
   d.id = "copyresult"; d.append(el("h2", "Check the copy before saving"),
     el("p", "Only the result below goes into the file on this PC. Nothing is sent."),
     el("p", "Read it before you share it. It can still hold names from the study's texts."),
-    el("label", "Words to remove, separated by commas ", "", hide), preview,
+    el("label", "Words to remove, separated by commas ", "", hide), heading, list, preview,
     el("label", null, "row", checked, "I checked the words and numbers for names, folders, addresses, keys and private messages."),
     el("div", null, "row", cancel, save));
   const redraw = () => {
     checked.checked = false; save.disabled = true;
-    preview.replaceChildren(copyArticle(data, hide.value));
+    const words = hide.value.split(",").map(x => x.trim()).filter(Boolean).sort((a,b) => b.length-a.length);
+    const remove = words.length && new RegExp(words.map(x => x.replace(/[.*+?^\x24{}()|[\]\\]/g, "\\$&")).join("|"), "giu");
+    // Keep character positions stable even for emoji and words crossing a mark.
+    const mask = v => remove && typeof v === "string" ? v.replace(remove, x => "•".repeat(Array.from(x).length)) : v;
+    copy = JSON.parse(JSON.stringify(data, (_, v) => mask(v)));
+    const highlights = new Map();
+    left = 0;
+    list.replaceChildren();
+    for (const [path, ranges] of marks) {
+      const field = path.slice(0, -1).reduce((x, k) => x[k], copy), key = path.at(-1);
+      const chars = Array.from(field[key]), parts = [];
+      let at = 0;
+      for (const [i, place] of ranges.entries()) {
+        const [start, end] = place, value = mask(changes.get(place)) ?? chars.slice(start, end).join("");
+        const before = chars.slice(Math.max(at, start-28), start).join("");
+        const after = chars.slice(end, Math.min(end+28, ranges[i+1]?.[0] ?? chars.length)).join("");
+        parts.push(chars.slice(at, start).join(""));
+        at = end;
+        if (!value) { parts.push("[removed]"); continue; }
+        if (/^•+$/.test(value)) { parts.push(value); continue; }
+        parts.push({value});
+        left++;
+        const take = el("button", "Take out"), edit = el("button", "Edit");
+        take.onclick = () => { changes.set(place, ""); redraw(); };
+        edit.onclick = () => {
+          const text = prompt("Change this part of the copy", value);
+          if (text !== null) { changes.set(place, text.trim()); redraw(); }
+        };
+        list.append(el("li", null, "", el("span", null, "", before, el("mark", value), after), take, edit));
+      }
+      parts.push(chars.slice(at).join(""));
+      field[key] = parts.map(p => p.value ?? p).join("");
+      highlights.set(field[key], parts);
+    }
+    heading.hidden = !left;
+    heading.textContent = left === 1 ? "Look at this place before you save" : `Look at these ${left} places before you save`;
+    preview.replaceChildren(copyArticle(copy));
     for (const table of preview.querySelectorAll("details")) table.open = true;
+    for (const e of preview.querySelectorAll("h2,h3,h4,p,small,td,th,span")) {
+      const parts = highlights.get(e.textContent);
+      if (parts) {
+        e.replaceChildren();
+        for (const p of parts) e.append(typeof p === "string" ? p : el("mark", p.value));
+      }
+    }
   };
   hide.oninput = redraw; checked.onchange = () => save.disabled = !checked.checked;
   cancel.onclick = () => d.close(); d.onclose = () => d.remove();
   save.onclick = () => {
     if (!checked.checked) return;
+    if (left && !confirm((left === 1 ? "1 marked place is" : left + " marked places are") + " still in the copy. Save it on this PC?")) return;
+    // Build the plain article from the reviewed fields. No preview controls or marks.
+    const article = copyArticle(copy);
+    for (const table of article.querySelectorAll("details")) table.open = true;
     const head = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>Result</title><style>body{--s1:#2153ae;--s2:#a03962;--s3:#007659;--ink:#17202d;--card:white;color:var(--ink);font:17px/1.5 system-ui;max-width:760px;margin:auto;padding:20px;overflow-wrap:anywhere}
 .grid{stroke:#ddd}.d{font-size:12px}.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}table{width:100%;text-align:left}td,th{border-bottom:1px solid #ddd}details{overflow:auto}summary{cursor:pointer}</style><body>`;
-    const a = el("a"), url = URL.createObjectURL(new Blob([head, preview.firstChild.outerHTML, "</body></html>"], {type: "text/html"}));
+    const a = el("a"), url = URL.createObjectURL(new Blob([head, article.outerHTML, "</body></html>"], {type: "text/html"}));
     a.download = "result.html"; a.href = url; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30000); d.close();
   };
   redraw(); document.body.append(d); d.showModal(); cancel.focus();

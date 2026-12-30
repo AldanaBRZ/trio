@@ -277,7 +277,7 @@ class FilmLoop:
             self.data = d
             self.phase = "waiting"
             if d["requests"] and d["requests"][-1]["state"] == "pending":
-                loop.finish(d, unknown=True)
+                loop.finish(d, unknown=True, interrupted=True)
             if restart and d.get("since") is not None and d["status"] == "working":
                 wait = max(0, time.time() - d["since"])
                 d["elapsed"] += wait
@@ -389,7 +389,7 @@ class FilmLoop:
                         stop = f"This film reached its limit for {scenes.NAMES[ai]}'s week. Everything so far is saved."
                 if a in letters and (ai in no or not valid or ai not in on):
                     why = "This AI is switched off." if ai not in on else no.get(ai) or "The week's allowance could not be read."
-                    if d["requests"] or d.get("nudges") or d.get("batch"):
+                    if ai in on or d["requests"] or d.get("nudges") or d.get("batch"):
                         stop = stop or why
                     else:
                         loop.exclude(d, a, why)
@@ -892,11 +892,12 @@ class FilmLoop:
         if not d["table"]:
             # Catalogue order prefers local tools. Never fall back to a paid order.
             for k, tools in catalogue(self.s, d).items():
-                pick = next((x for x in tools.values() if x["runs"] in ("pc", "plan")), None)
+                pick = next((x for x in tools.values() if x["runs"] in ("pc", "plan")), tools.get("hand"))
                 if pick:
                     d["table"][k] = dict(pick, tool=pick["key"], why="Planning ended early. This tool is available.")
-        d.update(settled=True, shortened=True)
-        loop.prepare(d)
+        d.update(step=3, settled=True, shortened=True)
+        if d.get("through"):
+            loop.prepare(d)
 
     def partial(self):
         """A reserve permits only the local cut. A slow piece can still leave time for review."""
@@ -943,8 +944,8 @@ class FilmLoop:
                 if (s.folder(d["id"]) / "media").is_symlink():
                     raise ValueError("Check the media folder.")
                 routing = d.get("routing")
-                if (d.get("pace") and self.phase == "plan" and
-                        (d.pop("shorten", False) or self.left() < film_time.plan_request(d))):
+                if self.phase == "plan" and (d.pop("shorten", False) or
+                                             d.get("pace") and self.left() < film_time.plan_request(d)):
                     if routing:
                         loop.route(d)
                     else:
@@ -994,17 +995,20 @@ class FilmLoop:
                     if phase == "join" and d["status"] != "working":
                         return
                 continue
-            raw, unknown = None, False
+            raw, unknown, limited = None, False, False
             try:
                 raw = s.generate(ai, prompt, field, frames, minutes=minutes)
             except Exception as e:  # only an answer that did arrive may be asked for again
                 unknown = not getattr(e, "answered", False)
+                limited = unknown and (isinstance(e, TimeoutError) or getattr(e, "at_limit", False))
             with s.guard:
                 if options and not unknown:
                     now = catalogue(s, d)
                     options = {k: {i: x for i, x in tools.items() if i in options[k]} for k, tools in now.items()}
-                clipped = self.phase == "plan" and d.get("pace") and self.left() <= 1
-                loop.finish(d, raw, options, unknown, out_of_time=clipped)
+                clipped = self.phase == "plan" and self.left() <= 1
+                if limited and self.phase == "plan" and not clipped and d["status"] == "working":
+                    d.update(status="limit", reason="A planning request reached its limit. The work so far is saved.")
+                loop.finish(d, raw, options, unknown, out_of_time=clipped, interrupted=s.cancel.is_set())
                 d["requests"][-1]["elapsed"] = d["elapsed"] + max(0, time.time() - d["since"])
                 self.save()
 

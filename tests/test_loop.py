@@ -361,18 +361,21 @@ class Worker(unittest.TestCase):
         self.assertEqual(self.s.get(dict(id=self.ident))["rounds"], [])
         self.assertEqual(d["table"]["1-moving"]["runs"], "hand")
 
-    def test_two_after_reserve_and_one_after_missing_week(self):
+    def test_reserve_or_missing_week_keeps_the_team_for_continue(self):
         self.blocked = {"gpt": "Keep your share."}
         self.start()
         d = self.result()
-        self.assertEqual(d["status"], "ready to make")
-        self.assertEqual(len(self.calls), 12)
-        self.assertEqual({a for a, _ in self.calls}, {"claude", "gemini"})
+        self.assertEqual((d["status"], d["left_out"]), ("limit", {}))
+        self.blocked.clear()
         self.remaining["claude"] = None
-        self.start()
+        self.start("loop-resume", round=d["run"])
         d = self.result()
-        self.assertEqual(d["status"], "incomplete")
-        self.assertEqual(len(self.calls), 12)
+        self.assertEqual((d["status"], d["left_out"]), ("limit", {}))
+        self.assertFalse(self.calls)
+        self.remaining["claude"] = 90
+        self.start("loop-resume", round=d["run"])
+        self.assertEqual(self.result()["status"], "ready to make")
+        self.assertEqual({a for a, _ in self.calls}, set(studio.TEAM))
 
     def test_limit_between_requests_and_raise_it(self):
         def spend():
@@ -484,8 +487,9 @@ class Worker(unittest.TestCase):
         result = self.result()
         self.assertEqual(result["requests"][0]["state"], "unknown")
         self.assertEqual(result["status"], "ready to make")
-        self.assertNotIn(d["authors"]["A"], [a for a, _ in self.calls])
-        self.assertEqual(len(self.calls), 12)
+        self.assertFalse(result["left_out"])
+        self.assertEqual([r["by"] for r in result["requests"] if r["phase"] == "propose"], list("ABC"))
+        self.assertFalse(any(ai == d["authors"]["A"] and p.startswith("Propose an") for ai, p in self.calls))
 
     def test_catalogue_refuses_absent_tools_and_never_buys(self):
         self.s.google.key = "invented"
