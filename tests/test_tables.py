@@ -711,6 +711,32 @@ class Tables(unittest.TestCase):
         (s.dir / "results/r2-more/answer.json").write_text("{}")
         self.assertNotIn("update", page.research()["results"][1])
 
+    def test_round_updates_require_results_or_changed_answers(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        s = self.s
+        page = self.house.for_path(str(s.dir))
+        job = self.job(s)
+        self.assertFalse(page.research()["round_updates"])  # only a request
+        job.update(status="finished", ended=150, files={})
+        s.save()
+        self.assertFalse(page.research()["round_updates"])  # no output
+        self.finish(s, job)
+        self.record(s, 2, answer="Yes.", answer_test=job["id"])
+        self.record(s, 3, answer="Yes.", answer_test=job["id"], did="Repaired the count.")
+        self.record(s, 4, passed=False, answer="No.", answer_test=job["id"])
+        self.record(s, 5, answer="No.", answer_test="missing")
+        self.record(s, 6, answer="No.", answer_test=job["id"])
+        for n in range(7, 58):
+            self.record(s, n, did="Prepared the next test.")
+        for n in (2, 6):
+            os.utime(s.meta / "rounds" / f"{n:03}.json", (100*n, 100*n))
+        data = page.research()
+        self.assertEqual(len(data["rounds"]), 50)
+        self.assertEqual(data["round_updates"], {1: 150, 2: 200, 6: 600})
+        self.assertEqual(page.research(older=True)["round_updates"], data["round_updates"])
+        (s.dir / "results" / job["id"] / "answer.json").write_text("{}")
+        self.assertFalse(page.research()["round_updates"])
+
     def test_only_passed_answers_link_tests_with_different_wording(self):
         page, old, new = self.two_results(same=False)
         for passed in (False, True):

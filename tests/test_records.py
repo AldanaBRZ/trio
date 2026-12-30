@@ -917,6 +917,48 @@ class Records(unittest.TestCase):
         self.assertEqual({r["name"]: r["left"] for r in shown["rows"]}, {"5-hour": None, "Week": 60})
         self.assertEqual(lim.rows()["claude"], [])  # and nobody goes by them
 
+    def test_night_reuses_only_durations(self):
+        night, path = T.Night(), str(self.d)
+        feed = self.s.meta / "feed.jsonl"
+        default = T.lengths(self.s)
+        T.append(feed, dict(who="trio", text="round 1: proposing", t=100))
+        end = dict(who="trio", text="round 1: passed", t=110)
+        T.append(feed, end)
+        with mock.patch.object(T.jsonl, "records", wraps=T.jsonl.records) as read:
+            self.assertEqual(night.why_not(path, float("inf")), ("", ""))
+            start, whole = T.lengths(self.s)
+            self.assertEqual(start, default[0] - 350)
+            self.assertEqual(night.why_not(path, time.time())[1], "time")
+            self.s.pause()
+            self.assertEqual(night.why_not(path, float("inf"))[1], "person")
+            self.s.pause(False)
+            with (self.s.meta / "lock").open("a") as lock:
+                self.assertTrue(T.hold(lock))
+                self.assertEqual(night.why_not(path, float("inf"))[1], "busy")
+            with mock.patch.object(T.Study, "all_done", return_value=True):
+                self.assertEqual(night.why_not(path, float("inf"))[1], "done")
+            self.assertEqual(night.why_not(path, float("inf")), ("", ""))
+            self.assertEqual(read.call_args_list.count(mock.call(feed)), 1)
+            self.s.set_option("discuss", False)
+            self.assertEqual(T.lengths(self.s), (start - 440, whole - 440))
+            self.s.set_option("discuss", True)
+            old = feed.stat().st_mtime_ns
+            feed.write_bytes(feed.read_bytes().replace(b"110", b"120"))
+            os.utime(feed, ns=(old, old + 1_000_000_000))
+            self.assertEqual(T.lengths(self.s)[0], start + 10)
+            stamp = feed.stat().st_mtime_ns
+            other = feed.with_suffix(".tmp")
+            other.write_bytes(feed.read_bytes().replace(b"120", b"130"))
+            os.utime(other, ns=(stamp, stamp))
+            other.replace(feed)
+            self.assertEqual(T.lengths(self.s)[0], start + 20)
+            T.append(feed, dict(who="trio", text="round 2: proposing", t=200))
+            T.append(feed, end | {"t": 240})
+            os.utime(feed, ns=(stamp, stamp))
+            self.assertEqual(T.lengths(self.s)[0], start + 30)
+            feed.unlink()
+            self.assertEqual(T.lengths(self.s), default)
+
     def test_a_round_by_hand_breaks_the_run_of_failed_starts(self):
         path, night = str(self.d), T.Night()
         def failed():

@@ -734,8 +734,12 @@ def advice(audits, ways):
 
 def round_line(text):
     """Leave the auditors' identifiers in the full account only."""
-    code = r"\b(?:r\d+-)?[PK]\d+\b"
-    return re.sub(code + r"(?:(?:\s*[-–—,]\s*|\s+and\s+)" + code + ")*", "the faults", text)
+    code = r"\b(?:(?:[rc]\d+-)?[PK]|[rc]\d+-S)\d+\b"
+    ids = code + r"(?:(?:\s*[-–—,]\s*(?:and\s+)?|\s+and\s+)" + code + ")*"
+    # Keep the noun in "audit objections P1–P3". Only bare identifiers need a noun.
+    named = r"(?i:\b(?:objections?|faults?|issues?|problems?|points?|remarks?|notes?))"
+    text = re.sub(r"(" + named + r")\s+" + ids, r"\1", text)
+    return re.sub(ids, "the faults", text)
 
 
 def faults(rounds, hand):

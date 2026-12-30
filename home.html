@@ -235,7 +235,7 @@ function headline(d) {
   const next = plans.filter(x => x.from > Date.now()/1000).sort((a,b) => a.from - b.from)[0] ||
     plans.filter(x => !x.from && x.order != null).sort((a,b) => a.order - b.order)[0];
   const time = next?.from ? ", expected about " + when(next.from) : next?.when ? ", " + next.when : "";
-  const n = d.tables.faults?.person;
+  const n = d.tables.studies?.reduce((sum, s) => sum + (s.resting ? 0 : s.questions || 0), 0) ?? d.tables.faults?.person;
   const now = n ? `Nothing urgent. ${n} ${n === 1 ? "question" : "questions"} can wait.` : "Nothing needs you right now.";
   return now + (next ? " Next: a yes for “" + next.what + "” in " + next.name + time + "." : "");
 }

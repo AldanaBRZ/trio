@@ -33,7 +33,7 @@ import ctypes, sys
 if __name__ == "__main__" and sys.argv[1:2] == ["ui"] and "--handed" in sys.argv:
     ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)  # what the earlier page hands over is closed to other programs at once
 import argparse, concurrent.futures as cf, contextlib, copy, datetime as dt, difflib, fcntl, hashlib, hmac
-import getpass, http.server, json, math, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys
+import functools, getpass, http.server, json, math, os, re, secrets, shlex, shutil, signal, socket, subprocess, sys
 import stat, tempfile, threading, time, tomllib, urllib.parse, zoneinfo
 from pathlib import Path
 import app as trio_app
@@ -2771,13 +2771,25 @@ def in_force():
 
 def lengths(s):
     """Seconds that a round of this study usually takes: until its first work is done, and in all."""
+    f = s.meta / "feed.jsonl"
+    try:
+        st = f.stat()
+        version = st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+    except FileNotFoundError:
+        version = None
+    return feed_lengths(f, version, s.option("discuss"))
+
+
+@functools.lru_cache(maxsize=128)
+def feed_lengths(f, version, discuss):
+    """Cache only the two durations. Night still checks whether this study can start on each pass."""
     import view
-    story, f = view.Story(), s.meta / "feed.jsonl"
-    for event in jsonl.records(f):
+    story = view.Story()
+    for event in jsonl.records(f) if version else ():
         story.add(event)
     mid = lambda k, none: sorted(v)[len(v) // 2] if (v := story.took.get(k)) else none
     start = mid("propose", 360) + mid("critique", 300) + mid("work", 1200) + (
-        mid("reply", 280) + mid("rescore", 160) if s.option("discuss") else 0)
+        mid("reply", 280) + mid("rescore", 160) if discuss else 0)
     return start, start + 2 * mid("audit", 700) + mid("fix", 1500)
 
 
@@ -5410,6 +5422,11 @@ class Study:
                     return end
         return 0
 
+    @staticmethod
+    def has_output(key, files):
+        return any(f.startswith(f"results/{key}/") and Path(f).name not in ("run.json", "output.log", "progress.json")
+                   for f in files)
+
     def main_times(self, verified):
         """End times of finished main tests with real, unchanged output."""
         times = {}
@@ -5417,8 +5434,7 @@ class Study:
             id = j["id"]
             run = f"results/{id}/run.json"
             files = verified.get(id, {})
-            if j["status"] == "finished" and run in files and self.handed_in(j).get("role") == "main" and any(
-                    f.startswith(f"results/{id}/") and Path(f).name not in ("run.json", "output.log", "progress.json") for f in files):
+            if j["status"] == "finished" and run in files and self.handed_in(j).get("role") == "main" and self.has_output(id, files):
                 times[id] = self.result_time(j, verified)
         return times
 
@@ -6857,9 +6873,13 @@ class Page:
         s.row = self.row(s, asked)
         free = [j for j in asked if j["id"] not in s.row]
         ready = not s.warning and self.view.ready((s.dir / "BRIEF.md").read_text())
-        rest = {a: max(0, round((s.state["rest"].get(a, 0) - time.time()) / 60)) if not (s.meta / f"wake-{a}").exists() else 0 for a in AIS}
+        rest = {a: max(0, math.ceil((s.state["rest"].get(a, 0) - time.time()) / 60)) if not (s.meta / f"wake-{a}").exists() else 0 for a in AIS}
+        opened = (s.meta / "open.json").exists()
+        notes = {a: "rests" for a in AIS if rest[a]}
+        if busy or opened:  # "out" can still name the last round until a new one starts
+            notes.update({a: "off during this round" for a in AIS if a in s.state.get("out", [])})
         st = self.tell(story, busy, on, rest, len(free), s.cfg["loop"]["max_fixes"], ready, runs,
-                       (s.meta / "open.json").exists(), s.paused(), s.option("discuss"), self.limit(s, busy), any(s.auto_tests(j) for j in free))
+                       opened, s.paused(), s.option("discuss"), self.limit(s, busy), any(s.auto_tests(j) for j in free))
         state = self.standing(s, story, busy, on, free, st)
         s.home_needs, s.local_questions = state["needs"], state["local_questions"]
         s.round_story = st
@@ -6895,7 +6915,7 @@ class Page:
                 "ask": about.get("ask", ""), "icon": about.get("icon", ""), "color": about["color"], "turn": turn,
                 "fable": any("fable" in models[k] for k in ("using", "using_easy")),
                 "queued": busy and not turn and not st["limit"], "round": s.state["round"], "passed": [x["passed"] for x in reversed(rounds)], "accepted": sum(bool(x["accepted"]) for x in rounds), "on": on,
-                "answer": r["known"]["answer"], "missing_step": r["known"]["missing"],
+                "switch_notes": notes, "answer": r["known"]["answer"], "missing_step": r["known"]["missing"],
                 "finding": next((x["text"] for x in r["known"]["findings"] if x["checked"]), ""), "events": self.news(s, rounds, ended, busy),
                 "stages": [{"name": x["plain"] or x["name"], "status": x["status"]} for x in r["stages"]],
                 "story": st | {"asleep": [a for a in AIS if a not in on]} if turn else None,
@@ -7116,7 +7136,7 @@ class Page:
                             ("why", "answer", "label", "explanation", "answered")}})
         return out
 
-    def known_result(self, s, roles, verified, rounds=None):
+    def answer_times(self, s, roles, verified):
         # A pilot, a first look or an inconclusive test cannot support an answer.
         full = {k: files for k, files in verified.items() if roles[k]["role"] == "main"
                 and not roles[k]["first"] and not roles[k]["small"]}
@@ -7130,7 +7150,10 @@ class Page:
                     del full[key]
         ended = [s.result_time(j, full) for j in s.state["jobs"]
                  if j["status"] == "finished" and j["id"] in full]
-        times = s.main_times(full)
+        return s.main_times(full), ended, incomplete
+
+    def known_result(self, s, roles, verified, rounds=None):
+        times, ended, incomplete = self.answer_times(s, roles, verified)
         known = self.view.known(self.rounds(s) if rounds is None else rounds, times,
                                 read_json(s.meta / "told.json", {}), [t for t in ended if t > 0])
         if not known["answer"] and not ended:
@@ -7449,13 +7472,32 @@ class Page:
             raise ValueError("The study result changed. Check its source before saving a copy.")
         return byhand.study_copy(ME, s, research, known)
 
+    def round_updates(self, s, rounds, roles, verified, tests):
+        """One time per round, including those beyond the first page of summaries."""
+        times, ended, _ = self.answer_times(s, roles, verified)
+        old_times = [t for t in ended if t > 0]
+        updates, previous = {}, ""
+        for r in reversed(rounds):
+            if not kept(r):
+                continue
+            n = r["round"]
+            at = tests.get(n, 0)
+            if r["answer"] and self.view.answer_ready(r, times, old_times):
+                answer = self.view.capitals(r["answer"])
+                if answer != previous:
+                    at = max(at, r["at"])
+                    previous = answer
+            if at:
+                updates[n] = at
+        return updates
+
     def research(self, older=False, *, s=None):
         s = s or CardStudy(self.path)
         rounds = s.card_rounds = self.rounds(s)
         text = (s.dir / "CLAIMS.md").read_text() if (s.dir / "CLAIMS.md").exists() else ""
         found, loose = self.view.claims(text)
         verified = s.verified(self.digest)
-        results, kinds = [], self.roles(s)
+        results, kinds, tests = [], self.roles(s), {}
         for j in reversed([j for j in s.state["jobs"] if j["status"] in ENDED]):
             out, charts, odd = s.dir / "results" / j["id"], [], 0
             if j["id"] in verified:  # nothing is drawn from files that were touched
@@ -7470,6 +7512,10 @@ class Page:
             files = verified.get(j["id"], {})
             run = read_json(out / "run.json", {}) if f"results/{j['id']}/run.json" in files else {}
             result = s.test_result(j, verified)
+            if (result["label"] in ("Finished", "Can't tell", "Answer recorded")
+                    and s.has_output(j["id"], files) and (match := re.match(r"r(\d+)-", j["id"]))):
+                n = int(match[1])
+                tests[n] = max(tests.get(n, 0), s.result_time(j, verified))
             told = ""  # what it wrote for people, when it has no answer in one sentence
             if j["id"] in verified and f"results/{j['id']}/summary.md" in j.get("files", {}):
                 told = (out / "summary.md").read_text(errors="replace")[:30_000]
@@ -7509,6 +7555,7 @@ class Page:
                 "paper": sheet, "logbook": book,
                 "claims": found, "loose": loose, "results": results,
                 "rounds": rounds if older else rounds[:50], "total": len(rounds),
+                "round_updates": self.round_updates(s, rounds, kinds, verified, tests),
                 "cheaper": model_counts(True), "main": model_counts(False),
                 "passed": sum(bool(r["passed"]) for r in rounds), "accepted": sum(bool(r["accepted"]) for r in rounds),
                 **{k: [f | {"place": f["place"] or fault_place(f["full"])} for f in xs] for k, xs in (("known", s.known() + board["extra"]), ("small", s.small()))}}
@@ -8446,7 +8493,12 @@ class Home:
         elif q["do"] == "switch-all":
             if q.get("ai") not in AIS:
                 raise ValueError("That AI is not known.")
+            # A study added while the confirmation was open was never shown.
+            if "studies" in q and not isinstance(q["studies"], list):
+                raise ValueError("Check the list of studies again.")
             for x in self.listed():
+                if "studies" in q and (x["id"] not in q["studies"] or study_ended(x["path"])):
+                    continue
                 with contextlib.suppress(SystemExit, OSError, ValueError):
                     s = Study(x["path"])
                     if s.is_off(q["ai"]) == bool(q.get("on")):

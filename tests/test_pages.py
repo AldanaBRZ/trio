@@ -507,6 +507,22 @@ if(calls.length!==1 || !calls[0].on || calls[0].day!==3 || calls[0].do!=="scout"
    $("tileWeekly").checked || $("scouton").checked)throw Error("Wrong switch or failed to restore");
 """)
 
+    def test_conversation_changes_with_the_same_message_count(self):
+        js(RESERVE + "{" + part(PAGE, "const same =", "// a sheet") + """
+const boxes={}, $=id=>boxes[id]??={dataset:{},getBoundingClientRect:()=>({top:1}),
+ replaceChildren(...kids){this.kids=kids;}}, NAMES={}, badge=String, long=String, study="a", scores=()=>{};
+""" + part(PAGE, "const SAYS =", "// one bar per proposal") + """
+const msg={from:"gpt",to:[],kind:"work",part:"Round 1",at:"12:00",body:[["","Dry"]]};
+talk([msg]);
+const old=$("msgs").kids;
+talk([{...msg}]);
+if($("msgs").kids!==old)throw Error("Redrew unchanged messages");
+msg.body[0][1]="Wet";
+talk([msg]);
+if(!JSON.stringify($("msgs").kids).includes("Wet"))throw Error("Still showing the old message");
+}
+""")
+
     def test_short_study_headings(self):
         js(part(PAGE, "function summaryText(", "function attempt(") + """
 if(summaryText("**Check** [count](https://invalid.test) in results/run/answer.json")!=="Check count in a study file")
@@ -701,6 +717,48 @@ if(b.text!=="New study" || opened!=="new") throw Error("No way to start");""")
         self.assertIn('"New study"', form)
         self.assertIn('openPart("new"', form)
 
+    def test_new_rounds_last_one_visit_and_at_most_a_day(self):
+        js("""
+let t=new Date(2026,1,1,23,40).getTime(), study="a";
+Date.now=()=>t;
+const saved=new Map([["seen-a",'{"rounds":[]}']]), document={hidden:false},
+ localStorage={getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,String(v))},
+ history={replaceState(s){this.state=s;}}, last={ready:true},
+ clockAt=t=>new Date(t*1000).toTimeString().slice(0,5),clock=String;
+const data={rounds:Array.from({length:6},(_,i)=>({round:6-i,passed:true})),
+ claims:[],results:[],round_updates:{1:t/1000-1}};
+function page(type="navigate"){
+ const performance={getEntriesByType:()=>[{type}]}, box={dataset:{},contains:()=>false,querySelectorAll:()=>[],
+ replaceChildren(...rows){this.rows=rows;}}, boxes={sums:box}, $=id=>boxes[id]??={},
+ el=(tag,text)=>({tag,text}),count=(n,w)=>n+" "+w+(n===1?"":"s"),put=(id,t)=>$(id).textContent=t,
+ known=()=>{}, paperPage=()=>{}, logBook=()=>{}, attempt=(r,open,fresh)=>({fresh}), show=()=>summary(data);
+""" + part(PAGE, "const same =", "// a sheet") + part(PAGE, "// A reload keeps", "const problemList") +
+            part(PAGE, "let allRounds =", "// The paper page") + """
+ return (expected,visible)=>{
+  show();
+  if(box.rows.filter(x=>x.fresh).length!==visible || ($("rndnew").hidden?"":$("rndnew").textContent)!==expected)
+    throw Error(JSON.stringify(boxes));
+ };
+}
+page()("",0); // Ignore the old list of which rounds were opened.
+t+=10*60000;
+for(let n=1;n<=6;n++)data.round_updates[n]=t/1000;
+t+=20*60000;
+let check=page();
+check("6 new rounds since yesterday, 23:40",5);
+check=page("reload");
+check("6 new rounds since yesterday, 23:40",5);
+study="b";page()("",0);
+study="a";page()("",0);
+t+=1000;
+data.round_updates[6]=t/1000;
+document.hidden=true;page()("",0);
+document.hidden=false;check=page();
+check("1 new round since today, 00:10",1);
+t+=86400000;
+check("",0);
+""")
+
     def test_latest_rounds(self):  # 34
         p = self.study()
         s = p.study()
@@ -719,7 +777,7 @@ if(b.text!=="New study" || opened!=="new") throw Error("No way to start");""")
         js("""const study="a", last={mark:"m",ready:true}, document={}, box={dataset:{},contains:()=>false,
  replaceChildren(...rows){this.rows=rows;}}, $=()=>box, el=(tag,text)=>({tag,text}), count=(n,w)=>n+" "+w+"s",
  known=()=>{},paperPage=()=>{},logBook=()=>{},changed=()=>true,put=(id,text)=>box[id]=text,attempt=r=>r.round,
- unseen=()=>({fresh:{rounds:[]}}),saw=()=>{},show=()=>{},api=async path=>path;
+ unseen=()=>({rounds:[],line:""}),show=()=>{},api=async path=>path;
 """ + part(PAGE, 'let data = null, dataOf', 'async function show()') + part(PAGE, 'let allRounds =', '// The paper page') + """
 summary({rounds:Array.from({length:50},(_,i)=>({round:65-i,passed:true})),total:65,passed:63,accepted:1,
  cheaper:{rounds:2,blocked:1},main:{rounds:63,blocked:2}});
@@ -729,17 +787,41 @@ if(await load()!=="/research")throw Error("Loaded all at once");
 box.rows.find(x=>x.text==="Load 15 older rounds").onclick();
 if(!allRounds || await load()!=="/research?older=1")throw Error("No earlier rounds");""")
 
-    def test_closed_round_explains_the_dot(self):
-        js(RESERVE + part(PAGE, "function attempt(", "let allRounds") + """
-const who=String, summaryText=String, cut=String, long=String, list=()=>[], problems=()=>[], count=n=>n+" open note";
+    def test_round_lines_without_file_or_fault_lists(self):
+        p = self.study()
+        self.record(p.study(), 1, summary={"did": "Fixed audit objections P1–P3 and minor note 1."})
+        row, = p.research()["rounds"]
+        self.assertNotIn("objections the faults", row["did"])
+        self.assertNotIn("P1", row["did"])
+        js(RESERVE + part(PAGE, "function summaryText(", "let allRounds") + """
+const who=String, cut=String, long=String, list=()=>[], problems=()=>[];
+const heading=(did,headline="Check the count",fix_of=null)=>attempt({did,headline,fix_of,
+ audits:[],points:[],weak:[],steps:[]},false,false).kids[0].kids[2].textContent;
+if(heading("Updated a.md, b.py, and c.json.")!=="Updated several files.")throw Error("File list");
+for(const text of ["In a.py, updated b.py, c.md, and d.csv.", "Fixed audit objections the faults and minor note 1.",
+ "Checked the faults, then fixed the faults.", "Changed the the faults.", "Checked and.", "Fixed (the faults",
+ "Updated the test.py.", "a.md, b.md"]){
+ if(heading(text)!=="Check the count")throw Error(heading(text));
+}
+if(heading("Fixed the faults.", "Check")!=="Fixed the faults.")throw Error("Lost a good sentence");
+if(!heading("Fixed and.", "Fixed and.", 2).includes("round 2"))throw Error("No useful fallback");
+""")
+
+    def test_closed_round_shows_the_check_and_its_kind(self):
+        js(RESERVE + part(PAGE, "function summaryText(", "let allRounds") + """
+const who=String, cut=String, long=String, list=()=>[], problems=()=>[], count=n=>n+" open note";
 const row=(rule,passed=true,accepted=null)=>attempt({rule,passed,accepted,round:1,did:"Counted.",
   audits:[],points:[],weak:[],steps:[]},false,false).kids[0].kids;
 for(const [rule,word] of [["first","First look"],["small","Small check"],["full",""]]){
   const line=row(rule);
-  if(line[0].textContent!==(word?"·":"✓")||!line[3].kids.join("").includes(word)||
+  if(line[0].textContent!=="✓"||!line[3].kids.join("").includes(word)||
      !line[3].kids.join("").includes("Passed"))throw Error(rule);
 }
-if(!row("full",false,{open:1})[3].kids.join("").includes("Accepted by you"))throw Error("Lost acceptance");
+if(row("first",false)[0].textContent==="✓"||row("full",false,{open:1})[0].textContent!=="·"||
+   !row("full",false,{open:1})[3].kids.join("").includes("Accepted by you"))throw Error("Lost outcome");
+const fresh=attempt({round:2,passed:true,audits:[],points:[],weak:[],steps:[]},false,true);
+fresh.open=true;fresh.ontoggle?.();
+if(fresh.kids[0].kids[3].kids[0].textContent!=="New")throw Error("Opening a round cleared the tag");
 """)
 
     def test_round_numbers(self):  # 42
@@ -868,12 +950,72 @@ if(prompts.length!==1 || !prompts[0][0].includes("started") || !prompts[0][1].jo
 if(calls.length!==2 || calls.some(q=>q.status!=="waiting")) throw Error("Stopped a running test");
 """)
 
+    def test_switch_notes_and_scope(self):
+        first, second = self.study().study(), self.study("Wind").study()
+        first.state.update(rest={"gpt": trio.time.time() + 120}, out=["gemini"])
+        first.save()
+        first.switch("claude", False)
+        second.switch("claude", False)
+        def card():
+            return self.h.look()["studies"][0]
+        self.assertEqual(card()["switch_notes"], {"gpt": "rests"})
+        with mock.patch.object(trio.Study, "busy", return_value=True):
+            self.assertEqual(card()["switch_notes"], {"gpt": "rests", "gemini": "off during this round"})
+        first.switch("gpt", True)
+        self.assertFalse(card()["switch_notes"])
+        self.assertTrue((first.meta / "wake-gpt").exists())
+        self.h.do({"do": "switch-all", "ai": "claude", "on": True, "studies": [card()["id"]]})
+        self.assertFalse(first.is_off("claude"))
+        self.assertTrue(second.is_off("claude"))
+        self.start.assert_not_called()
+
+    def test_mixed_switch_lists_studies_before_asking(self):
+        self.assertNotIn("sw.indeterminate", PAGE)
+        js(RESERVE + """{
+const calls=[], prompts=[], NAMES={gpt:"GPT"}, previous={}, $=id=>previous[id],
+ act=async q=>{calls.push(q);return true;}, ask=async (...q)=>{prompts.push(q);return yes;};
+let yes=false;
+const xs=[{id:"a", name:"Rain", on:["gpt"],switch_notes:{gpt:"rests"}},
+ {id:"b",name:"Snow",on:[],cleanup:{switch:{gpt:"GPT checks the repairs"}}},
+ {id:"c",name:"Wind",on:[],cleanup:{switch:{gpt:"GPT prepares repairs"}}}],
+ lastHome={studies:xs}, top=el("div");
+""" + part(PAGE, "function quickSwitches(", "function quickCard(") + """
+const extras=quickSwitches(top,"gpt",xs,1), button=top.kids[0], detail=find("details");
+if(top.kids.length!==1||button.tag!=="button"||button.textContent!=="On in 1 of 3")throw Error("Mixed switch");
+if(detail.open||detail.kids[0].textContent!=="Clean-up may start in 2 studies if you switch it on"||
+ !JSON.stringify(detail.kids.slice(1)).includes("Snow"))throw Error("Missing risks");
+const list=extras.find(e=>e.hidden);
+button.onclick();
+if(calls.length||prompts.length||list.hidden||!JSON.stringify(list).includes("rests"))throw Error("Opening changed a study");
+previous[list.id]=list;
+previous[detail.kids[0].id]={parentElement:{open:true}};
+const refreshed=quickSwitches(el("div"),"gpt",xs,1);
+if(!refreshed[0].open||refreshed[1].hidden)throw Error("Lost open lists during refresh");
+const all=elements.find(e=>e.textContent==="Switch on in all");
+await all.onclick();
+if(calls.length||!prompts[0][1].join(" ").includes("Snow")||!prompts[0][1].join(" ").includes("Clean-up"))throw Error("No warning");
+yes=true;
+await all.onclick();
+if(calls.length!==1||calls[0].do!=="switch-all"||!calls[0].on||calls[0].studies.join()!=="b,c")throw Error("Wrong scope");
+const switches=list.kids.flatMap(row=>row.kids.filter(e=>e.tag==="input"));
+if(switches.length!==3||!switches[0].checked||switches[1].checked)throw Error("Wrong switches");
+yes=false;switches[1].checked=true;await switches[1].onchange();
+if(switches[1].checked||calls.length!==1)throw Error("Cancelled clean-up");
+yes=true;switches[1].checked=true;await switches[1].onchange();
+if(calls.length!==2||calls[1].do!=="switch"||calls[1].study!=="b"||!calls[1].on)throw Error("Wrong study");
+for(const on of [true,false]){
+ const bar=el("div");
+ quickSwitches(bar,"gpt",[{name:"Rain",on:on?["gpt"]:[]}],+on);
+ if(bar.kids[0].type!=="checkbox"||bar.kids[0].checked!==on)throw Error("Lost global switch");
+}
+}""")
+
     def test_switch_off_warns_during_repairs(self):
         control = part(PAGE, "sw.onchange = async", "top.append(sw)")
         self.assertIn("s.busy", control)
         self.assertIn("repairs", control)
         self.assertNotIn("s.turn", control)
-        js("""let sw={checked:false}, a="gpt", NAMES={gpt:"GPT"}, seen;
+        js("""let sw={checked:false}, a="gpt", NAMES={gpt:"GPT"}, seen, one=null;
 const lastHome={studies:[{busy:true,turn:false,name:"Example",on:["gpt"]}]},
  ask=async(t,lines)=>{seen=lines.join(" ");return false;},act=()=>{throw Error("Switched off");};
 """ + control + """
@@ -1393,6 +1535,17 @@ if(calls.length!==1 || calls[0].on || calls[0].portions.a!==70) throw Error("Sav
         self.assertIsNone(trio.in_force())
         self.assertIsNone(trio.read_json(self.root / "plan.json")["work"]["main"])
         self.assertTrue(q.study().can_work(True, False))
+
+    def test_greeting_leaves_out_resting_questions(self):
+        js(part(HOME, "function headline(", "function draw1(") + """
+const tables={queue:[],warnings:[],faults:{person:3},studies:[{resting:true,questions:2},{questions:1}]};
+const greeting=()=>headline({tables,needs:[]});
+if(greeting()!=="Nothing urgent. 1 question can wait.")throw Error(greeting());
+tables.studies[1].resting=true;
+if(greeting()!=="Nothing needs you right now.")throw Error(greeting());
+tables.studies[0].resting=false;
+if(greeting()!=="Nothing urgent. 2 questions can wait.")throw Error(greeting());
+""")
 
     def test_end_and_home_counts(self):
         p = self.study()

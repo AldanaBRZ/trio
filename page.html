@@ -120,7 +120,8 @@ button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration
 #copyresult{width:min(780px,94vw);max-height:90vh;overflow:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;overflow-wrap:anywhere}#copyresult article{border-block:1px solid var(--line);margin-block:16px;padding-bottom:12px}#copyresult input{max-width:100%}#copyresult details{overflow:auto}
 #copyresult li{margin-block:8px}#copyresult li button{margin-left:10px}#copyresult mark{background:#ffdf82;color:#302305;border-radius:3px}
 #sayopen{position:fixed;right:22px;bottom:20px;z-index:7;border-radius:99px;padding:12px 20px;box-shadow:var(--lift)}#say{position:fixed!important;right:22px;bottom:20px!important;width:min(620px,calc(100vw - 28px))}body:not(.home){padding-bottom:96px}#sayopen.tiny{padding:8px 12px;font-size:13px;right:6px}
-#since{border-color:var(--accent)}#since ul{list-style:none;padding:0;margin-top:10px;display:grid;gap:9px}#since li{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:start}#since .quiet{font-weight:600;color:var(--ink);font-size:15px}#quickat{position:relative}#quick{position:absolute;right:0;top:calc(100% + 10px);z-index:30;width:432px;padding:12px 16px;background:color-mix(in srgb,var(--card) 94%,#fff);border:1px solid var(--line);border-radius:18px;box-shadow:0 2px 6px #0003,0 16px 44px #0004;font-size:14px;color:var(--ink);cursor:default}#quick h2{font-size:16px}#quick .top{display:flex;gap:10px;align-items:baseline;margin-bottom:4px}#quick .top button{margin-left:auto;font-size:13px;padding:3px 10px}#quick section{display:grid;grid-template-columns:32px minmax(0,1fr);gap:0 12px;padding:9px 0;border-top:1px solid var(--line)}#quick .kid{width:32px;height:32px}#quick .nm{display:flex;gap:10px;align-items:center;min-height:26px}#quick .nm b{margin-right:auto}#quick .nm button,#quick .nm input[type=number]{font-size:13px;padding:2px 9px}#quick .nm input[type=number]{width:62px}#quick .some{color:var(--dim);font-size:13px}#quick .lim{display:grid;grid-template-columns:50px minmax(0,1fr) 62px 98px;gap:8px;align-items:center;font-size:13px;min-height:21px}#quick .lim b{text-align:right}#quick .lim small{overflow-wrap:anywhere}#quick .low b{color:var(--lowtext)}#quick .bar{position:relative;height:7px;border-radius:9px;background:color-mix(in srgb,var(--dim) 25%,var(--card))}#quick .bar i{position:absolute;inset:0 auto 0 0;border-radius:9px;background:var(--me)}#quick .bar u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}#quick .foot{border-top:1px solid var(--line);padding-top:9px;display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between}#quick .quiet{font-size:13px}#quickmore{flex-basis:100%;display:grid;gap:8px;max-height:210px;overflow:auto}#quickmore[hidden]{display:none}#quick .sw{appearance:none;flex:none;margin:0;padding:0;border:0;box-sizing:border-box;min-width:0;width:36px;height:21px;border-radius:99px;background:color-mix(in srgb,var(--dim) 55%,var(--card));position:relative;cursor:pointer}.sw::after{content:"";position:absolute;width:15px;height:15px;top:3px;left:3px;border-radius:50%;background:#fff;transition:left .15s}#quick .sw:checked{background:var(--fill)}.sw:checked::after{left:18px}#quick .sw:indeterminate{background:color-mix(in srgb,var(--fill) 60%,var(--dim))}.sw:indeterminate::after{left:10.5px}#sharelist{flex-basis:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:8px 28px}#sharelist label{justify-content:space-between}#sharelist small{color:var(--dim)}@media (max-width:700px){#quickat{position:static}#quick{left:12px;right:12px;width:auto;top:auto;margin-top:10px}#quick .lim{grid-template-columns:48px minmax(0,1fr) 66px 96px;gap:6px}}
+#since{border-color:var(--accent)}#since ul{list-style:none;padding:0;margin-top:10px;display:grid;gap:9px}#since li{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:start}#since .quiet{font-weight:600;color:var(--ink);font-size:15px}#quickat{position:relative}#quick{max-height:75vh;overflow:auto;position:absolute;right:0;top:calc(100% + 10px);z-index:30;width:432px;padding:12px 16px;background:color-mix(in srgb,var(--card) 94%,#fff);border:1px solid var(--line);border-radius:18px;box-shadow:0 2px 6px #0003,0 16px 44px #0004;font-size:14px;color:var(--ink);cursor:default}#quick h2{font-size:16px}#quick .top{display:flex;gap:10px;align-items:baseline;margin-bottom:4px}#quick .top button{margin-left:auto;font-size:13px;padding:3px 10px}#quick section{display:grid;grid-template-columns:32px minmax(0,1fr);gap:0 12px;padding:9px 0;border-top:1px solid var(--line)}#quick .kid{width:32px;height:32px}#quick .nm{display:flex;flex-wrap:wrap;gap:10px;align-items:center;min-height:26px}#quick .nm b{margin-right:auto}#quick .nm button,#quick .nm input[type=number]{font-size:13px;padding:2px 9px}#quick .nm input[type=number]{width:62px}#quick .lim{display:grid;grid-template-columns:50px minmax(0,1fr) 62px 98px;gap:8px;align-items:center;font-size:13px;min-height:21px}#quick .lim b{text-align:right}#quick .lim small{overflow-wrap:anywhere}#quick .low b{color:var(--lowtext)}#quick .bar{position:relative;height:7px;border-radius:9px;background:color-mix(in srgb,var(--dim) 25%,var(--card))}#quick .bar i{position:absolute;inset:0 auto 0 0;border-radius:9px;background:var(--me)}#quick .bar u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}#quick .foot{border-top:1px solid var(--line);padding-top:9px;display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between}#quick .quiet{font-size:13px}#quickmore{flex-basis:100%;display:grid;gap:8px;max-height:210px;overflow:auto}#quickmore[hidden]{display:none}#quick .sw{appearance:none;flex:none;margin:0;padding:0;border:0;box-sizing:border-box;min-width:0;width:36px;height:21px;border-radius:99px;background:color-mix(in srgb,var(--dim) 55%,var(--card));position:relative;cursor:pointer}.sw::after{content:"";position:absolute;width:15px;height:15px;top:3px;left:3px;border-radius:50%;background:#fff;transition:left .15s}#quick .sw:checked{background:var(--fill)}.sw:checked::after{left:18px}#sharelist{flex-basis:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:8px 28px}#sharelist label{justify-content:space-between}#sharelist small{color:var(--dim)}@media (max-width:700px){#quickat{position:static}#quick{left:12px;right:12px;width:auto;top:auto;margin-top:10px}#quick .lim{grid-template-columns:48px minmax(0,1fr) 66px 96px;gap:6px}}
+#quick .choices{margin:8px 0;padding:4px 10px 10px;background:var(--soft);border-radius:10px}#quick .choices label{display:flex;gap:8px;align-items:center;padding:6px 0;overflow-wrap:anywhere}#quick .choices .sw{margin-left:auto}#quick .choices button{font-size:13px;margin-top:6px}#quick .cleanHint{font-size:13px}#quick .cleanHint summary{cursor:pointer}#quick .cleanHint ul{padding-left:20px}
 @media (max-width:1000px){#answer{grid-template-columns:1fr}#project{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:16px}#cols.w1:has(.on),#cols.w2{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:700px){#answer,#rnds,#exps{padding:16px}#ans{font-size:26px}#crumb{order:-1;flex-basis:100%}body:not(.home) header h1{display:none}#cols.st{grid-template-columns:1fr!important}#cols.w1 .on{grid-column:auto}#rnds .try>summary,#rnds .try.now{grid-template-columns:18px minmax(0,1fr)}#rnds .end{grid-column:2;grid-row:3;text-align:left}#rnds .try .one{grid-column:2/-1;grid-row:2}#rnds .try[open]>:not(summary){margin-left:0}#resting{flex-wrap:wrap}#sayopen{right:14px;bottom:12px}#say{right:14px;bottom:12px!important}}
 .home .st{display:none!important}#controls{display:contents}#study{overflow-wrap:anywhere}
@@ -209,7 +210,7 @@ body.loading>:not(#loading):not(#alert){display:none!important}.lost #hneeds{dis
 <div id="cols" class="st"></div>
 <section id="paperpage" class="card st" aria-labelledby="paperhead" hidden><div class="row head2"><h2 id="paperhead">The paper so far</h2><p id="paperline" class="barline"></p><button id="papershut" aria-expanded="false" aria-controls="paperbody">Open</button></div><div id="paperbody" hidden></div></section>
 <section id="logbook" class="card st" aria-labelledby="loghead" hidden><div class="row head2"><h2 id="loghead">Logbook</h2><p id="logline" class="barline"></p><button id="logshut" aria-expanded="false" aria-controls="logbody">Open</button></div><div id="logbody" hidden></div></section>
-<section id="rnds" class="card st" aria-labelledby="rndhead"><h2 id="rndhead">Rounds</h2><p id="rndsay" class="dim"></p><div id="goon"></div><div id="sums"></div></section>
+<section id="rnds" class="card st" aria-labelledby="rndhead"><h2 id="rndhead">Rounds</h2><p id="rndnew" class="news" hidden></p><p id="rndsay" class="dim"></p><div id="goon"></div><div id="sums"></div></section>
 <details id="spast" class="card st" hidden><summary></summary><div class="pasts"></div></details>
 <section id="known" class="card st" aria-labelledby="knownhead" hidden><div class="row head2"><h2 id="knownhead">Known faults</h2><span id="knownsay" class="pill mid"></span></div><p class="dim" id="knownwhat">Faults that did not stop the work, or that were left when a round was set aside. The AIs see this list. They may fix one during a round or in a clean-up. A repair goes into the study only after another AI passes it.</p><div id="knownbar"></div><div id="localQuestions" class="decisions" hidden></div><div id="knownlist"></div></section>
 <nav class="st" id="tabs" aria-label="More about this study"></nav>
@@ -703,14 +704,28 @@ function parts(id, text) {
 }
 const list = (head, xs, n = 160) => xs.length ? [el("h3", head), el("ul", null, "", ...xs.map(x => el("li", null, "", long(x, n))))] : [];
 const cut = (t, n) => t.length <= n ? t : t.slice(0, n).replace(/\s+\S*$/, "") + "…", who = a => NAMES[a] || a, count = (n, one, more) => n + " " + (n === 1 ? one : more || one + "s");
-// what was on the page when the person last looked, per study, in this browser
-const seenKey = () => "seen-" + study; let before = null, beforeOf = null;
+// A reload keeps the start of this visit. A new visit uses the last visible look at this study.
+let visit = performance.getEntriesByType("navigation")[0]?.type === "reload" ? history.state?.visit : null;
 function unseen(d) {
-  const now = {rounds: d.rounds.map(r => r.round), claims: d.claims.map(c => c.title), results: d.results.map(r => r.id)};
-  if (beforeOf !== study) { beforeOf = study; try { before = JSON.parse(localStorage.getItem(seenKey())); } catch { before = null; } before ||= now; }
-  const fresh = Object.fromEntries(Object.entries(now).map(([k, v]) => [k, v.filter(x => !(before[k] || []).includes(x))])); return {now, fresh};
+  const now = Date.now() / 1000, key = "last-visit-" + study;
+  if (!document.hidden) {
+    if (visit?.study !== study) {
+      let since;
+      try { since = Number(localStorage.getItem(key)); } catch {}
+      visit = {study, since: since > 0 && since <= now ? since : now};
+      try { history.replaceState({visit}, ""); } catch {}
+    }
+    try { localStorage.setItem(key, now); } catch {}
+  }
+  const since = visit?.study === study ? visit.since : now;
+  const rounds = Object.entries(d.round_updates || {}).filter(([, at]) => at > since && at <= now && now - at < 86400).map(([n]) => +n);
+  if (!rounds.length) return {rounds, line: ""};
+  const day = new Date(since * 1000).toDateString(), today = new Date(now * 1000), yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const when = day === today.toDateString() ? "today, " + clockAt(since) :
+    day === yesterday.toDateString() ? "yesterday, " + clockAt(since) : clock(since);
+  return {rounds, line: count(rounds.length, "new round") + " since " + when};
 }
-function saw(now, rounds) { if (document.hidden) return; let old; try { old = JSON.parse(localStorage.getItem(seenKey())); } catch {} old ||= before; try { localStorage.setItem(seenKey(), JSON.stringify({rounds: [...new Set([...old.rounds, ...rounds])], claims: now.claims, results: now.results})); } catch {} }
 const problemList = ps => el("ul", null, "ticks", ...ps.map(p => el("li", null, p.fixed ? "done" : "", el("i", p.fixed ? "✓" : "○"), el("div", null, "", el("small", (p.fixed ? "Fixed, says an auditor" : "Not fixed yet") + ". Found by " + who(p.by)), long(p.text, 160)))));
 function problems(r) {
   const objections = r.audits.flatMap(a => a.blocking.map(x => `${who(a.by)}: ${x}`)); if (!r.problems) return list("What the auditors said must be fixed", objections, 160);
@@ -720,22 +735,38 @@ function problems(r) {
 function summaryText(text) {
   return String(text || "").replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g, "$1")
     .replace(/https?:\/\/\S+/g, "source").replace(/(?:[\w.-]+\/)*[\w.-]+\.(?:jsonl?|md|py|csv|sh|txt)\b/gi, "a study file")
-    .replace(/[*`#|]+/g, " ").replace(/\bGPU\b/g, "graphics card").replace(/\s+/g, " ").trim();
+    .replace(/[*`#|]+/g, " ").replace(/\bGPU\b/g, "graphics card").replace(/\s+/g, " ").trim()
+    .replace(/ +([.,;!?])/g, "$1")
+    .replace(/\ba study file(?:(?:, *(?:(?:and|or) )?| (?:and|or) )a study file\b)+/gi, "several files");
 }
-function attempt(r, open, isNew, now) {
+function roundLine(text) {
+  const t = summaryText(text);
+  // A list can span several clauses. Keep the title instead of guessing how to join them.
+  if ((t.match(/\b(?:a study file|several files)\b/gi) || []).length > 1 ||
+      /\b(the faults|source|graphics card)\b.*\b\1\b/i.test(t)) return "";
+  if (/\b(?:the|faults?|objections?|issues?|problems?|notes?) the faults\b|\bminor note \d+\b/i.test(t) ||
+      /\b(?:the|a|an) a study file\b|^(?:a study file|several files|the faults)[.!]?$/i.test(t)) return "";
+  if (!/\p{L}/u.test(t) || /\b(?:and|or|the|in|of|to|with|for)[.!?]?$|[,;:]\s*[,;:.]|^[,;:]|[,;:]$/i.test(t) ||
+      (t.match(/\(/g) || []).length !== (t.match(/\)/g) || []).length) return "";
+  return t;
+}
+function attempt(r, open, isNew) {
   const early = r.rule === "first" ? "First look" : r.rule === "small" ? "Small check" : "";
   const outcome = r.passed ? "Passed" : r.accepted ? `Accepted by you with ${count(r.accepted.open, "open note")}` : r.after || "Set aside";
-  const c = el("details", null, "try"), mark = el("span", "New", "pill new"), minor = r.audits.flatMap(a => a.minor.map(x => `${who(a.by)}: ${x}`)), i = el("i", early || r.accepted ? "·" : r.passed ? "✓" : "✕", r.passed ? "good" : ""); c.dataset.round = r.round; c.name = "round-summary"; c.open = open; i.setAttribute("aria-hidden", "true");
-  c.append(el("summary", null, "", i, el("b", "Round " + r.round), el("span", cut(summaryText(r.did || r.short || r.headline), 150), "one"), el("small", null, "end", isNew ? mark : "", early ? early + " · " + outcome : outcome)));
-  c.append(el("p", `${r.passed ? "It passed the check." : r.accepted ? `Accepted by you with ${count(r.accepted.open, "open note")}, ${r.accepted.blocked} blocked it. The notes are in the known faults.` : r.cut ? "It was cut off, so it was set aside." : "It was set aside."} ` + (r.fix_of ? `One more fix of round ${r.fix_of}. ` : "") + (r.did && r.short ? r.short : "")), el("small", (r.rule === "first" ? "First look only. It gives an early clue." : r.rule === "small" ? "Audited by the gentler rule for small first checks. What it left open is in the known faults." : r.cut ? "The round ended before the final check." : "The usual checks applied.") + (r.why_lead ? " " + r.why_lead : "")), ...(r.by_hand ? [el("small", "The sentence above was written afterwards, from the summary of this round.")] : []));
-  if (summaryText(r.did || r.short || r.headline).length > 150) c.append(md(r.did || r.short || r.headline));
+  const line = roundLine(r.did || r.short) || roundLine(r.headline) ||
+    (r.fix_of ? `Another try at fixing round ${r.fix_of}.` : r.cut ? "Work stopped before the last check." :
+      r.rule === "first" ? "Tried one question early." : r.rule === "small" ? "Checked whether a test works." : "Work on the study.");
+  const c = el("details", null, "try"), mark = el("span", "New", "pill new"), minor = r.audits.flatMap(a => a.minor.map(x => `${who(a.by)}: ${x}`)), i = el("i", r.passed ? "✓" : r.accepted ? "·" : "✕", r.passed ? "good" : ""); c.dataset.round = r.round; c.name = "round-summary"; c.open = open; i.setAttribute("aria-hidden", "true");
+  c.append(el("summary", null, "", i, el("b", "Round " + r.round), el("span", cut(line, 150), "one"), el("small", null, "end", isNew ? mark : "", early ? early + " · " + outcome : outcome)));
+  c.append(el("p", `${r.passed ? "It passed the check." : r.accepted ? `Accepted by you with ${count(r.accepted.open, "open note")}, ${r.accepted.blocked} blocked it. The notes are in the known faults.` : r.cut ? "It was cut off, so it was set aside." : "It was set aside."} ` + (r.fix_of ? `One more fix of round ${r.fix_of}. ` : "") + (r.did ? roundLine(r.short) : "")), el("small", (r.rule === "first" ? "First look only. It gives an early clue." : r.rule === "small" ? "Audited by the gentler rule for small first checks. What it left open is in the known faults." : r.cut ? "The round ended before the final check." : "The usual checks applied.") + (r.why_lead ? " " + r.why_lead : "")), ...(r.by_hand ? [el("small", "The sentence above was written afterwards, from the summary of this round.")] : []));
+  if (line.length > 150) c.append(el("p", line));
   if (r.audit_note) c.append(el("p", r.audit_note, "dim"));
   if (r.worded && r.worded.length) { const ws = r.worded.filter((w, i) => r.worded.findIndex(x => x.was === w.was) === i), by = w => [...new Set(r.worded.filter(x => x.was === w.was).map(x => who(x.by)))].join(" and "), n = ws.length, d = el("details", null, "more"); d.append(el("summary", n === 1 ? "One sentence was corrected after the audit" : `${n} sentences were corrected after the audit`), ...ws.flatMap(w => [el("h3", `${by(w)} objected`), el("p", w.problem), el("h3", "Before"), el("p", w.was), el("h3", "Now"), el("p", w.now)])); c.append(d); }
   if (r.points.length) c.append(el("ul", null, "", ...r.points.map(p => el("li", p)))); if (r.weak.length) c.append(el("h3", r.passed || r.accepted ? "What is still uncertain" : "What went wrong, in plain words"), said3(r.weak.slice(0, 3)), ...(r.weak_by_hand ? [el("small", "Written afterwards, from the auditors' reports.")] : [])); { const ps = problems(r); c.append(...(r.weak.length && ps.length > 1 ? [el("details", null, "more", el("summary", "The auditors' own words"), ...ps)] : ps)); } if (r.way) c.append(el("h3", "Still open"), el("p", cut(r.way, 260)));
   const m = el("details", null, "more"); m.append(el("summary", "What they tried, who checked it and which models they used"), el("p", `Led by ${who(r.lead)}, checked by ${r.audits.map(a => who(a.by)).join(" and ")}` + (r.fixes ? `, sent back to be fixed ${r.fixes === 1 ? "once" : r.fixes + " times"}.` : ".")), el("h3", "What they tried"), el("p", r.title));
   if (r.plain) m.append(el("h3", "In plain words"), long(r.plain)); m.append(el("h3", "What the lead wrote"), long(r.summary)); if (r.next && r.next !== '""') m.append(el("h3", "Still open, in full"), long(r.next)); m.append(...list("Smaller points from the auditors", minor, 160));
   if (r.routine) m.append(el("small", `The work was done by the ${r.routine.cheaper ? "cheaper" : "main"} model, because ${r.routine.why}.`)); if (r.steps.length) m.append(el("h3", "Models used"), el("p", r.steps.map(s => `${s.step}: ${NAMES[s.ai]} with ${s.model}, effort ${s.effort}${s.cheaper ? " (cheaper)" : ""}${s.credit ? " (on credit)" : ""}`).join("\n")));
-  c.append(m); let first = open; c.ontoggle = () => { if (first) { first = false; return; } if (c.open) { saw(now, [r.round]); before.rounds.push(r.round); mark.remove(); } }; return c;
+  c.append(m); return c;
 }
 let allRounds = false, older = false;
 function summary(d) {
@@ -743,15 +774,17 @@ function summary(d) {
   $("pastends").hidden = !d.history?.length;
   if (d.history?.length && changed("history", d.history)) $("endlist").replaceChildren(...d.history.flatMap(endLinesOf));
   known(d); paperPage(d.paper); logBook(d.logbook || []);
-  if (!changed("summary", [d.rounds, d.total, d.passed, d.accepted, d.cheaper, d.main, going, now1 && [now1.part, now1.now, last.small, last.why_lead], study, allRounds])) return;
+  const fresh = unseen(d);
+  if (!changed("summary", [fresh, d.rounds, d.total, d.passed, d.accepted, d.cheaper, d.main, going, now1 && [now1.part, now1.now, last.small, last.why_lead], study, allRounds])) return;
   const box = $("sums"), was = box.dataset.of === study ? new Set([...box.querySelectorAll("details.try[open]")].map(x => +x.dataset.round)) : new Set(), focus = box.contains(document.activeElement) && document.activeElement.closest("details.try"); box.dataset.of = study; const n = d.rounds.length, total = d.total ?? n, ok = d.passed ?? d.rounds.filter(r => r.passed).length, accepted = d.accepted ?? d.rounds.filter(r => r.accepted).length;
   put("rndsay", n ? (total > n ? `Latest ${n} of ${total}. ` : "") + `${ok} of ${total} passed` + (accepted ? `, ${accepted} accepted by you with open notes` : "") + `. Work set aside is kept separately. It may be unfinished or have faults.` : "No round is finished yet. When one is, you can read here what they tried and what the others said about it.");
-  const {now, fresh} = unseen(d), cheap = c => `${count(c.rounds, "round")}, ${c.blocked} blocked at the first audit`;
+  put("rndnew", fresh.line); $("rndnew").hidden = !fresh.line;
+  const cheap = c => `${count(c.rounds, "round")}, ${c.blocked} blocked at the first audit`;
   const more = el("button", total > n ? `Show latest ${n}` : `Show all ${n} rounds`, "quiet");
   more.onclick = () => { allRounds = true; show(); };
   const loadMore = el("button", `Load ${count(total - n, "older round")}`, "quiet"); loadMore.onclick = () => { older = allRounds = true; show(); };
-  box.replaceChildren(...(now1 ? [el("div", null, "try now", el("i", "●", "good"), el("b", now1.part), el("span", now1.now + (going ? going.chosen === "fix" ? ` One more fix of round ${going.round}.` : going.chosen === "first" ? ` A first look, from round ${going.round}.` : ` A smaller try, from round ${going.round}.` : "") + (last.small ? " As a small first check it gets the gentler audit rule." : "") + (last.why_lead ? " " + last.why_lead : ""), "one"), el("small", "Now", "end"))] : []), ...(allRounds ? d.rounds : d.rounds.slice(0, 5)).map(r => attempt(r, was.has(r.round), fresh.rounds.includes(r.round), now)), ...(!allRounds && n > 5 ? [more, " "] : []), ...(total > n ? [loadMore] : []), ...(d.cheaper?.rounds ? [el("small", `Work done by a cheaper model: ${cheap(d.cheaper)}. By the main model: ${cheap(d.main)}.`)] : []));
-  if (n) saw(now, []); if (focus) { const x = box.querySelector(`details.try[data-round="${focus.dataset.round}"]>summary`); if (x) x.focus({preventScroll: true}); }
+  box.replaceChildren(...(now1 ? [el("div", null, "try now", el("i", "●", "good"), el("b", now1.part), el("span", now1.now + (going ? going.chosen === "fix" ? ` One more fix of round ${going.round}.` : going.chosen === "first" ? ` A first look, from round ${going.round}.` : ` A smaller try, from round ${going.round}.` : "") + (last.small ? " As a small first check it gets the gentler audit rule." : "") + (last.why_lead ? " " + last.why_lead : ""), "one"), el("small", "Now", "end"))] : []), ...(allRounds ? d.rounds : d.rounds.slice(0, 5)).map(r => attempt(r, was.has(r.round), fresh.rounds.includes(r.round))), ...(!allRounds && n > 5 ? [more, " "] : []), ...(total > n ? [loadMore] : []), ...(d.cheaper?.rounds ? [el("small", `Work done by a cheaper model: ${cheap(d.cheaper)}. By the main model: ${cheap(d.main)}.`)] : []));
+  if (focus) { const x = box.querySelector(`details.try[data-round="${focus.dataset.round}"]>summary`); if (x) x.focus({preventScroll: true}); }
 }
 
 // The paper page: what the AIs say in PAPER.json, and beside it what Trio itself found in the saved results
@@ -918,7 +951,7 @@ function lastFive(key, rows, name, again) {
 }
 function talk(all) {
   const parts = [...new Set(all.map(m => m.part))], now = follow || !parts.includes($("part").value) ? parts.at(-1) : $("part").value, mine = all.filter(m => m.part === now);
-  if (!changed("talk", [now, parts, mine.length])) return;
+  if (!changed("talk", [now, parts, mine])) return;
   const box = $("msgs"), high = box.dataset.part === now && box.getBoundingClientRect().top < 0 ? box.offsetHeight : 0; box.dataset.part = now;  // who reads further down keeps the place
   $("part").replaceChildren(...parts.toReversed().map(p => el("option", p))); $("part").hidden = !parts.length; if (now) $("part").value = now; $("scores").hidden = !parts.length; scores(mine);
   if (!all.length) return $("msgs").replaceChildren(el("p", "Nothing here yet. The conversation appears as they pass work to each other. Rounds that began on an older version appear when they are finished.", "empty"));
@@ -1326,7 +1359,8 @@ function reviewCopy({marks = [], ...data}) {
 
 // all studies on one page. The part of the address after # says which study is open.
 const go = (id, where) => { try { sessionStorage.setItem("go", where || ""); } catch {} location.hash = id; };
-addEventListener("hashchange", () => location.reload());
+addEventListener("hashchange", () => { history.replaceState(null, ""); location.reload(); });
+addEventListener("pageshow", e => { if (e.persisted && !house) { visit = null; show(); } });
 $("all").onclick = () => go("all");
 let house = null, knew = null;
 const GLYPH = {loop: "M17 3l3 3-3 3M20 6H9a5 5 0 0 0-5 5v1M7 21l-3-3 3-3M4 18h11a5 5 0 0 0 5-5v-1", eye: "M3 12s3.500-6 9-6 9 6 9 6-3.500 6-9 6-9-6-9-6zM12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5zM4 4l16 16", note: "M5 4h14v10l-6 6H5zM19 14h-6v6M8.500 9h7", hidden: "M4 6h16M4 10h16M4 18h16M4 14h3M10.500 14h3M17 14h3", broken: "M4 7h6M14 7h6M4 12h3M11 12h9M4 17h9M17 17h3", bubble: "M4 5h16v11H11l-4 4v-4H4zM8.500 10.500v.1M12 10.500v.1M15.500 10.500v.1", wall: "M19 4v16M4 12h10M10 8l4 4-4 4", scale: "M12 4v16M8 20h8M5 7h14M5 7l-2.500 6a2.700 2.700 0 0 0 5 0zM19 7l-2.500 6a2.700 2.700 0 0 0 5 0z", lock: "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3", key: "M8 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 12h9v4M17 12v3", flask: "M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M7.500 15h9", chart: "M4 4v16h16M8 16v-4M12 16V8M16 16v-6", clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2", shield: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z", link: "M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.700 5.700l1-1", book: "M12 6c-2-1.500-5-2-8-2v14c3 0 6 .5 8 2 2-1.500 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14", globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18", target: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", bulb: "M9 18h6M10 21h4M8.500 14.500a6 6 0 1 1 7 0c-.7.6-1 1.500-1 3.500h-5c0-2-.3-2.900-1-3.500z", branch: "M6 4v16M6 14c8 0 12-2 12-8M15 9l3-3 3 3"};
@@ -1422,17 +1456,74 @@ function quickReserve(a, k) {
   i.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); save(); } };
   return el("div", null, "", el("label", null, "row", "Keep", i, "%"), note);
 }
+function quickSwitches(top, a, xs, n) {
+  const extra = [], may = xs.filter(s => s.cleanup?.switch?.[a]), notice = "notice-" + a;
+  const risk = s => s.name + " — " + s.cleanup.switch[a];
+  if (may.length) {
+    const title = el("summary", `Clean-up may start in ${may.length} ${may.length === 1 ? "study" : "studies"} if you switch it on`);
+    title.id = notice; title.dataset.sw = notice;
+    const d = el("details", null, "cleanHint", title, el("ul", null, "", ...may.map(s => el("li", risk(s)))));
+    d.open = !!$(notice)?.parentElement.open;
+    extra.push(d);
+  }
+  function addSwitch(top, one) {
+    const sw = el("input", null, "sw");
+    sw.type = "checkbox"; sw.setAttribute("role", "switch"); sw.dataset.sw = one ? a + "-" + one.id : a;
+    sw.setAttribute("aria-label", NAMES[a] + (one ? " in " + one.name : " works in all studies"));
+    sw.checked = one ? one.on.includes(a) : n > 0; sw.disabled = !xs.length;
+    if (may.length && (!one || may.includes(one))) sw.setAttribute("aria-describedby", notice);
+    sw.onchange = async () => {
+      const on = sw.checked, active = lastHome.studies.filter(s => (!one || s.id === one.id) && s.busy && s.on?.includes(a)).map(s => s.name);
+      if (!on && (!one || active.length) && !await ask(`Switch off ${NAMES[a]} in ${one ? one.name : "all studies"}?`, [
+        ...(!one && active.length ? ["Studies in progress with this AI on — " + active.join(", ")] : []),
+        "If it is working, its current step will be lost. This includes repairs and checks."
+      ], "Switch off", "Keep it on")) { sw.checked = true; return; }
+      if (on && one && may.includes(one) && !await ask(`Switch on ${NAMES[a]} in ${one.name}?`,
+          ["Clean-up may start here. " + one.cleanup.switch[a] + "."], "Switch on", "Cancel", true)) { sw.checked = false; return; }
+      same.quick = "";
+      if (!await act(one ? {do: "switch", study: one.id, ai: a, on} :
+          {do: "switch-all", studies: xs.map(s => s.id), ai: a, on})) sw.checked = !on;
+    }; top.append(sw);
+  }
+  if (!n || n === xs.length) { addSwitch(top); return extra; }
+
+  const button = el("button", `On in ${n} of ${xs.length}`), list = el("div", null, "choices");
+  list.id = "switches-" + a; button.dataset.sw = a;
+  button.setAttribute("aria-controls", list.id);
+  if (may.length) button.setAttribute("aria-describedby", notice);
+  const expand = on => { list.hidden = !on; button.setAttribute("aria-expanded", String(on)); };
+  expand($(list.id)?.hidden === false);
+  button.onclick = () => expand(list.hidden);
+  top.append(button);
+  for (const s of xs) {
+    const row = el("label", null, "", el("span", s.name)), why = s.switch_notes?.[a];
+    if (why) row.append(el("small", why));
+    addSwitch(row, s);
+    list.append(row);
+  }
+  const all = el("button", "Switch on in all");
+  all.dataset.sw = "all-" + a;
+  all.onclick = async () => {
+    const studies = xs.filter(s => !s.on.includes(a)).map(s => s.id);
+    if (await ask(`Switch on ${NAMES[a]} in all studies?`, [
+      "Waiting rounds and clean-ups may start or continue. They can use your plans or credit you turned on.",
+      ...(may.length ? ["Clean-up may start in these studies.", ...may.map(risk)] : []),
+      "Studies with automatic tests can run them with a round."
+    ], "Switch on in all", "Cancel", true)) await act({do: "switch-all", ai: a, on: true, studies});
+  };
+  list.append(all);
+  return [...extra, list];
+}
 function quickCard(d) {
   lastHome = d; const xs = d.studies.filter(s => s.on), fable = d.studies.some(s => s.fable), read = Object.keys(NAMES).map(a => d.limits[a].now && d.limits[a].now.at).filter(Boolean), mins = read.length ? Math.floor((Date.now() / 1000 - Math.min(...read)) / 60) : null;
   put("quickread", Object.keys(NAMES).some(a => d.limits[a].reading) ? "reading..." : mins === null ? "not read yet" : mins < 1 ? "read just now" : `read ${mins} min ago`);
   if (changed("quickmore", Object.keys(NAMES).map(a => allLimits(a, d.limits[a].now && {...d.limits[a].now, rows: []}, d.limits[a].reading).map(x => x.outerHTML)))) $("quickmore").replaceChildren(...Object.keys(NAMES).map(a => el("div", null, "left " + a, el("b", NAMES[a]), ...allLimits(a, d.limits[a].now && {...d.limits[a].now, rows: []}, d.limits[a].reading))));
   if (kept && d.plan.usual[kept.a] !== kept.now) kept = null;  // changed elsewhere, so Undo would undo that
-  if (keeping && $("quick").querySelector("[data-edit]") || !changed("quick", [d.limits, d.plan.keep, d.plan.usual, d.plan.until, d.plan.exceptions, xs.map(s => [s.on, s.name, s.cleanup]), fable, keeping, kept])) return;
+  if (keeping && $("quick").querySelector("[data-edit]") || !changed("quick", [d.limits, d.plan.keep, d.plan.usual, d.plan.until, d.plan.exceptions, xs.map(s => [s.id, s.on, s.name, s.switch_notes, s.cleanup]), fable, keeping, kept])) return;
   const at = document.activeElement, was = $("quickais").contains(at) ? [at.dataset.keep, at.dataset.sw] : null;
   $("quickais").replaceChildren(...Object.keys(NAMES).map(a => {
-    const x = d.limits[a].now, k = d.plan.usual[a], effective = d.plan.keep[a], n = xs.filter(s => s.on.includes(a)).length, some = n > 0 && n < xs.length, sw = el("input", null, "sw"), kid = svg("svg", {class: "kid", viewBox: "-30 -32 60 62", "aria-hidden": "true"}), top = el("div", null, "nm", el("b", NAMES[a]));
+    const x = d.limits[a].now, k = d.plan.usual[a], effective = d.plan.keep[a], n = xs.filter(s => s.on.includes(a)).length, kid = svg("svg", {class: "kid", viewBox: "-30 -32 60 62", "aria-hidden": "true"}), top = el("div", null, "nm", el("b", NAMES[a]));
     kid.append(person(a, [0, 0], n ? "" : "asleep", [0, 0])); kid.querySelectorAll("text").forEach(t => t.remove());
-    if (some) top.append(el("span", `on in ${n} of ${xs.length} studies`, "some"));
     if (kept && !keeping && kept.a === a) { if (!kept.old) top.append(el("span", "Saved", "good")); const u = el("button", "Undo", "quiet"); u.onclick = () => keep(a, kept.was, undefined, kept.now).catch(e => problem(e.message)); top.append(u); }
     if (d.plan.until) top.append(el("small", `While away you keep ${effective}% until ${clock(d.plan.until)}. Edits change your usual share.`));
     for (const e of d.plan.exceptions.filter(x => x.ai === a)) {
@@ -1442,26 +1533,12 @@ function quickCard(d) {
     }
     if (keeping === a) top.append(quickReserve(a, k));
     else { const b = el("button", `${d.plan.until ? "Usually keep" : "Keep"} ${k}%`); b.dataset.keep = a; b.setAttribute("aria-label", `Keep ${k}% of ${NAMES[a]} for yourself. Change it`); b.onclick = () => { if (!keeping) { keeping = a; same.quick = ""; quickCard(lastHome); } const i = $("quick").querySelector("[data-edit]"); i.focus(); i.select(); }; top.append(b); }
-    sw.type = "checkbox"; sw.setAttribute("role", "switch"); sw.dataset.sw = a; sw.setAttribute("aria-label", `${NAMES[a]} works in all studies`); sw.checked = n > 0 && !some; sw.indeterminate = some; sw.disabled = !xs.length;
-    sw.onchange = async () => {
-      const on = sw.checked, active = lastHome.studies.filter(s => s.busy && s.on?.includes(a)).map(s => s.name);
-      if (!on && !await ask(`Switch off ${NAMES[a]} in all studies?`, [
-        ...(active.length ? ["Studies in progress with this AI on — " + active.join(", ")] : []),
-        "If it is working, its current step will be lost. This includes repairs and checks."
-      ], "Switch off", "Keep it on")) { sw.checked = true; return; }
-      same.quick = ""; act({do: "switch-all", ai: a, on});
-    }; top.append(sw);
-    const notices = xs.filter(s => s.cleanup?.switch?.[a]).map(s => el("small",
-      "Clean-up may start in " + s.name + ": " + s.cleanup.switch[a] + ".", "cleanHint"));
-    if (notices.length) {
-      notices.forEach((note, i) => note.id = "notice-" + a + i);
-      sw.setAttribute("aria-describedby", notices.map(note => note.id).join(" "));
-    }
+    const controls = quickSwitches(top, a, xs, n);
     const visible = (x?.rows || []).filter(r => r.left !== null && (!/fable/i.test(r.name) || fable));
     const rows = x?.failed || x?.warning ? allLimits(a, {...x, rows: visible}) : visible.filter(r => usableLimits(x).includes(r)).map(r => { const v = Math.round(r.left), main = r.name === "Week", low = v < Math.max(20, main ? effective : 0), i = el("i"), bar = el("span", null, "bar", i); i.style.width = v + "%"; if (main && effective > 0) { const u = el("u"); u.style.left = `min(${effective}%, 100% - 2px)`; bar.append(u); } return el("div", null, "lim" + (low ? " low" : ""), el("span", r.name === "5-hour" ? "5 hours" : r.name.replace("Week, ", "")), bar, el("b", (low ? "Low: " : "") + v + "%"), el("small", resetAt(renewal(r)) || "renewal not known")); });
     for (const name of ["Week", "5-hour"]) if (!usableLimits(x).some(r => r.name === name && r.left != null))
       rows.push(el("small", (name === "Week" ? "Week" : "5 hours") + " · not known"));
-    return el("section", null, a, kid, el("div", null, "", top, ...notices, ...(rows.length ? rows : [el("small", x?.warning || (d.limits[a].reading ? "Reading what is left..." : "What is left: not reported"))])));
+    return el("section", null, a, kid, el("div", null, "", top, ...controls, ...(rows.length ? rows : [el("small", x?.warning || (d.limits[a].reading ? "Reading what is left..." : "What is left: not reported"))])));
   }));
   if (was) { const e = was[0] ? $("quick").querySelector(`[data-keep=${was[0]}]`) : was[1] ? $("quick").querySelector(`[data-sw=${was[1]}]`) : null; if (e) e.focus({preventScroll: true}); }
 }

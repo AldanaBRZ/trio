@@ -283,6 +283,7 @@ to fold up the question and open it again when ready.
 
 **The queue** shows current work, the next starts and what needs your yes. **Studies** is the same list
 as in Research. A study rests only when marked as resting. A pause alone stops new rounds.
+Questions in resting studies stay in the study. They count in the Home greeting again when the study resumes.
 **Last night** shows recorded finishes since 20:00 yesterday.
 
 ### How should they work?
@@ -370,7 +371,9 @@ has the turn, this one waits in line.
 
 ### Who works
 
-Who works switches one AI on or off in all studies at once. Shares always add up to 100%.
+In Research, open **What is left** to switch an AI on or off. If it is on in some studies,
+press the count to see each study's switch. **Switch on in all** tells you what could start and asks
+you first. Open the clean-up warning to see which studies it affects. Shares always add up to 100%.
 
 ### An AI that cannot open its files
 
@@ -465,6 +468,12 @@ changing anything or running the study's tests, use `python3 tools/stricter.py S
 
 Rounds are one line each: what the round did and what became of its faults. "Fixed" stands there
 only when one more fix of that round passed. Open a line for the full account.
+The check mark means the round passed its check. A first look still gives only an early clue.
+
+**New** marks rounds with a test result or a change to the answer since your last visit to this
+study in this browser. The count includes folded and older rounds. Opening a line or reloading
+the page keeps the marks. They disappear on your next visit or when the news is 24 hours old,
+whichever comes first.
 
 ### The end time
 
