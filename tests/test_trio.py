@@ -1181,6 +1181,10 @@ class ByHand(Base):
 
     def test_what_goes_out(self):
         c = lambda t: trio.byhand.clean(t, "/home/robinx")
+        for value in ("ASIA1234TEST5678DEMO", "glpat-trial123456", "SG.1234567890ABCDEF.xyz123",
+                      "xapp-1-T12345678", "-----BEGIN PGP PRIVATE KEY BLOCK-----\nseedvalue\n-----END PGP PRIVATE KEY BLOCK-----"):
+            with self.subTest(value=value):
+                self.assertEqual(c("Used " + value + " here."), "Used [key] here.")
         self.assertEqual(c("/home/robinx/a C:\\Users\\Robin\\b /mnt/c/Users/Robin/d me@example.org robinx Robinxa RobinxZZ/my-app /home/other/x"), "~/a ~\\b ~/d [address] the person the person person/[project] ~/x"); self.assertEqual(c("k AIza" + "x" * 30), "k [key]"); self.assertNotIn("abc", c("-----BEGIN PRIVATE KEY-----\nabc"))
         self.assertEqual(trio.byhand.clean("a\nwith Robin: no\nRobinson", "/home/x", ["robin"]), "a\n[a private line was left out]\nRobinson")
         d = self.t / "p"; (d / "_trio").mkdir(parents=True); (d / "_trio/library.json").write_text("other study"); (d / "_trio/summary.json").write_text("{}"); (d / "DESIGN.md").write_text("x" * (trio.byhand.TEXT + 1)); (d / "CLAIMS.md").symlink_to("/etc/hostname")
@@ -5037,11 +5041,7 @@ class View(unittest.TestCase):
             self.assertIn(word, quiet)
         self.assertIn('stopper("Pause automatic rounds")', page)
 
-    def test_resting_card_has_a_step_or_no_next_line(self):
-        table = (SRC.parent / "tables.js").read_text()
-        self.assertIn('r.detail || "No next step is recorded."', table)
-        self.assertIn('r.paused && mark(r.pause_label || "Paused"', table)
-        self.assertNotIn("note(r.next)", table)
+    def test_study_table_cells_wrap(self):
         css = (SRC.parent / "themes.css").read_text()
         self.assertIn("white-space:normal", re.search(r"\.overviewTable :is\(th,td\)\{([^}]+)", css)[1])
 

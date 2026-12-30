@@ -51,6 +51,14 @@ def change(s, T, q):
     T.write_json(s.meta / "byhand.json", settings(s.meta, T) | new)
 
 
+# The file for the app needs source paths and filenames. Only the result copy
+# goes through the full list below. Both kinds of copy must lose keys.
+KEY = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)"
+    r"|\b(?:AIza|sk-|gh[pousr]_|github_pat_|glpat-|hf_|xox[a-z]-|xapp-|AKIA|ASIA)[\w-]{8,}"
+    r"|\bSG\.[\w-]{8,}(?:\.[\w-]+)*", re.S)
+
+
 def clean(text, home="", private=()):
     """Without what tells who the person is or opens something: their folder, addresses and keys."""
     user = Path(home or Path.home()).name
@@ -60,45 +68,107 @@ def clean(text, home="", private=()):
     text = re.sub(r"""(?i)(?:/mnt/[a-z]/|[a-z]:[\\/]+)Users[\\/]+[^\\/"'\r\n,;]+""", "~", text)
     text = re.sub(r"/home/[^/\s\"'`:;,)]+", "~", text.replace(str(home or Path.home()), "~"))
     text = re.sub(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+", "[address]", text)
-    text = re.sub(r"\b(?:AIza|sk-|gh[pousr]_|github_pat_|hf_|xox[a-z]-|AKIA)[\w-]{8,}", "[key]", text)
-    text = re.sub(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", "[key]", text, flags=re.S)
+    text = KEY.sub("[key]", text)
     # the account's name, also at the start of a longer one, and a repository that belongs to it
     return re.sub(rf"(?i)\b{re.escape(user)}[\w-]*(/[\w.-]+)?", lambda m: "person/[project]" if m[1] else "the person", text) if len(user) > 3 else text
 
 
-# a count, a ratio and a short statistic such as (n=50, or p=0.01)
-PLAIN = re.compile(r"\(?(?:\d+[/:]\d+|[A-Za-z]{1,2}=-?\d+(?:\.\d+)?%?)[).,;]*")
+# A slash between two words can be a unit or a comparison. Look for a root,
+# a directory, a second slash or a filename before treating it as a path.
+PATH_START = r"""(?:
+    (?:[a-z]:|~|\.\.?)?[/\\](?=\S) | [\w.-]+\\ | (?:folder|dir|home|jobs|results|src|tmp)/
+  | [\w.-]+/(?=[\w.-]+(?:[/\\]|\.\d*[a-z]))
+)"""
+LOCATION = re.compile(rf"""(?ix)
+    \b[a-z][\w+.-]*://[^\s"'<>]+
+  | (?P<quote>["'`]){PATH_START}.*?(?P=quote)
+  | (?<![\w./]){PATH_START}[^,;!?"'`<>]*?(?:\.\w+\b(?![./\\]\w)|(?=[,;!?"'`<>]|\.(?:\s|$)|$))
+  | (?<![\w.+-])[\w.+-]+@[a-z_][\w.-]*
+  | (?: \b(?:\d{{1,3}}\.){{3}}\d{{1,3}}\b
+      | (?<!\w)(?:[\da-f:]*::[\da-f:]*|(?:[\da-f]{{1,4}}:){{5,7}}[\da-f]{{1,4}})\b
+      | \blocalhost\b | \b[a-z][\w.-]*:\d{{2,5}}(?=[\s,;./)]|$)
+    )(?:[/:]\S+)?
+""")
+
+LABEL = re.compile(r"""(?ix)
+    \b(?:
+        (?P<label>(?:[\w-]+[_-]|(?:api|access|auth|refresh|ssh)[ -]?|my|client|session)?
+            (?:(?P<password>password|passphrase)|passwd|pwd|passcode|pass|pin|secret|key|token|
+               user(?:name)?|name|author|owner|login|authorization|cookie))
+        ["']?\s*(?P<sep>[:=]|\b(?:is|was)\b(?:\s*[:=–-])?)\s*
+        (?:(?:bearer|basic|token)\s+)?
+      | (?P<header>bearer|basic|token)\s+
+    )
+    (?!-----BEGIN)  # Keep a whole key block together for KEY.
+    (?P<value>"(?:\\.|[^"\\])*(?:"|$) | '(?:\\.|[^'\\])*(?:'|$) | `[^`]*` | “[^”]*”
+      | (?(password)(?:[a-z]+\s+)*\S+|\S+))
+""")
+
+
+def hide_value(match):
+    """A plain word in a sentence about a key or token can be ordinary prose."""
+    value = match["value"]
+    more_words = match.string[match.end():].lstrip()[:1].isalpha()
+    if match["header"]:
+        word, equals, number = value.rstrip(".,;:").partition("=")
+        if match["header"].lower() == "token" and word.isalpha() and number.isdecimal():
+            return match[0]
+        if not equals and word.isalpha() and (word.islower() or word.istitle()) and (more_words or match["header"].lower() == "token"):
+            return match[0]
+    elif (match["label"].lower() in ("key", "token", "name", "author", "user", "owner")
+          and match["sep"].lower() in ("is", "was", ":") and value.replace("-", "").isalpha() and more_words):
+        return match[0]
+    return "[removed]"
+
+
+# Long words alone are ordinary. Look for an opaque mix of letters and digits.
+OPAQUE = re.compile(r"\b(?=[a-zA-Z0-9_]{24,}\b)(?=\w*\d)(?=\w*[a-zA-Z])\w+")
+# Leave decimal measurements (including units) and abbreviations alone.
+FILENAME = re.compile(r"""(?ix)(?<![\w.])
+    (?:\.[a-z_][\w.-]*\b | (?!\d+\.\d)(?!(?:e\.g|i\.e|u\.s)\.)\w[\w-]*(?:\.[\w-]+)*\.[a-z0-9]+\b)
+""")
 
 
 def copy_filter(T, s):
     """Last pass over short result fields. Personal text is only used to remove quotes."""
-    private = words(T) + [Path.home().name]
-    # a name of one word is the topic itself, and answers need that word
-    private += [n for n in (s.name, s.dir.name) if len(re.split(r"[\s_-]+", n)) > 1]
-    messages = [m.get("text") for m in s.messages()]
-    messages.extend(x.get("answer") for x in T.clean.read(s.meta)["person"].values())
-    messages.extend([T.read_json(s.meta / "next.json", {}).get("text"), s.step_note().get("text")])
-    messages.extend(s.declined(j["id"]) for j in s.state["jobs"])
-    for text in messages:
+    private = words(T)
+
+    def quotes(text, minimum=5):
         if isinstance(text, str):
             for line in text.splitlines():
                 for part in [line, *re.split(r"(?<=[.!?])\s+", line)]:
-                    if len(part.split()) >= 5:
+                    if len(part.split()) >= minimum:
                         private.append(" ".join(part.split()).rstrip(".!?"))
+
+    # The page can hide the step while busy or asking, and moves old endings
+    # to history on reopening. Even a short private note stays out of the copy.
+    for file in (s.meta / "step.json", s.meta / "ended.json", *(s.meta / "endings").glob("*.json")):
+        note = T.read_json(file)
+        if isinstance(note, dict):
+            for key in ("text", "note", "reopen_if"):
+                quotes(note.get(key), 1)
+    for m in s.messages():
+        quotes(m.get("text"))
+    for x in T.clean.read(s.meta)["person"].values():
+        quotes(x.get("answer"))
+    quotes(T.read_json(s.meta / "next.json", {}).get("text"))
+    for job in s.state["jobs"]:
+        quotes(s.declined(job["id"]))
+
     phrases = sorted(set(filter(None, private)), key=len, reverse=True)
-    named = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, phrases)) + r")(?!\w)", re.I)
-    suspect = re.compile(r"(?i)[/\\@~_=]|:\S|[\w-]{24,}|\b(?:\d+\.){3}\d+\b|\w\.[a-z]{2,}\b")
+    names = [r"\s+".join(map(re.escape, phrase.split())) for phrase in phrases]
+    if user := Path.home().name:
+        names.append(re.escape(user) + r"(?:[_\d-][\w-]*)?")
+    named = re.compile(r"(?<!\w)(?:" + "|".join(names) + r")(?!\w)", re.I) if names else None
 
     def safe(text):
-        line = named.sub("[removed]", " ".join(text.split()))
-        line = re.sub(r"""(?ix)\b(?:[\w-]+_|api|access|auth|refresh)?
-                       (?:(?:user|name|author|owner|authorization|cookie)["']?\s*[:=]|
-                       (?:key|token|password|secret|username)["']?\s*[:=]|(?:password|secret|token|[_ ]key)["']?\s+is\b|bearer\s)
-                       \s*(?:(?:bearer|basic|token)\s+)?\S+""", "[removed]", line)
-        line = clean(line)
+        line = named.sub("[removed]", text) if named else text
+        line = LOCATION.sub("[removed]", line)
+        line = LABEL.sub(hide_value, line)
+        line = KEY.sub("[key]", line)
+        line = OPAQUE.sub("[key]", line)
         line = re.sub(r"(?i)\b(?:claude|gpt|gemini|chatgpt)(?:[-.][\w.-]+)?\b", "AI", line)
-        return " ".join("[removed]" if suspect.search(t) and not PLAIN.fullmatch(t) else t
-                        for t in line.split())
+        return FILENAME.sub("[removed]", line)
 
     return safe
 

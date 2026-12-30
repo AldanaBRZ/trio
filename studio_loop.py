@@ -88,6 +88,8 @@ class FilmLoop:
         d = read(self.path(ident, run))
         if d["version"] not in (1, loop.VERSION) or (d["id"], d["run"]) != (ident, run) or not set(d["authors"].values()) <= set(TEAM):
             raise ValueError("This film plan needs a different version of Studio.")
+        if d["status"] in ("paused", "stopped", "limit"):
+            loop.check_proposals(d)  # Older plans could offer Continue with no writers left.
         return d
 
     def history(self, ident):
@@ -236,6 +238,13 @@ class FilmLoop:
                         d["step"] = 4
                 d.pop("pace", None)
                 d.pop("shorten", None)
+                # The debate can move to another writer. For a lost final cut
+                # or tool choice, finish from saved work even on an older plan.
+                if d["step"] < 4 and d["requests"]:
+                    last = d["requests"][-1]
+                    if (last["phase"] in ("decide", *loop.TOOLS) and last["state"] == "unknown"
+                            and last["by"] in loop.team(d)):
+                        d["shorten"] = True
                 d.update(limits=limits, status="working", reason="")
                 if d["elapsed"] >= film_time.end(d):
                     raise ValueError("Allow more time to continue this film.")
@@ -875,7 +884,8 @@ class FilmLoop:
     def shorten_plan(self):
         d = self.data
         if not loop.finish_planning(d):
-            d.update(status="limit", reason="Planning ran out of time before a shot list was ready.")
+            if d["status"] == "working":
+                d.update(status="limit", reason="Planning ran out of time before a shot list was ready.")
             raise InterruptedError
         if d["step"] >= 4:
             return

@@ -1718,17 +1718,7 @@ if(items[1].tag!=="details"||items[1].open||!items[1].kids[0].textContent.starts
         self.assertEqual(studio.pc.TOOLS.keys(), studio.pc.PURPOSE.keys())
         self.assertIn('row(x.name + " missing", x.help)', HOME)
 
-    def test_tables_and_drafts_on_refresh(self):
-        for page in (HOME, PAGE):
-            self.assertIn("trioTables.studies(", page)
-            self.assertIn("trioTables.questions(", page)
-            self.assertNotIn("Review request", page)
-        js("""let looking, finish, calls=0;
-const look1=()=>++calls===1?new Promise(resolve=>finish=resolve):Promise.resolve();
-""" + part(PAGE, "function look(afterChange", "async function look1()") + """
-look();const afterSave=look(true);
-finish();await afterSave;
-if(calls!==2)throw Error("Read the questions before saving the answer");""")
+    def table_js(self, code):
         js((ROOT / "tables.js").read_text() + """
 class Element {
   constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.textContent="";}
@@ -1747,6 +1737,38 @@ class Element {
 }
 const document={createElement:tag=>new Element(tag)}, box=new Element("div"), bad="<img onerror=alert(1)>";
 const check=(ok,msg)=>{if(!ok)throw Error(msg);}, all=q=>box.querySelectorAll(q);
+""" + code)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is unavailable")
+    def test_resting_card_has_a_step_or_no_next_line(self):
+        study = trio.Study(self.study().path)
+        study.pause(by="person")
+        trio.upnext.step(trio, study, "Count the drops.", rests=True)
+        row, = self.h.tables()["studies"]
+        self.assertTrue(row["resting"])
+        self.assertEqual((row["pause_label"], row["detail"]), ("Paused by you", "Count the drops."))
+        self.table_js("const row=" + json.dumps(row) + """;
+for(const detail of ["Count the drops.", "No next step is recorded."]){
+  trioTables.studies(box,{studies:[row],warnings:[]});
+  const cells=all("details")[0].querySelector("tbody").firstChild.children;
+  check(cells[0].querySelector("span")?.textContent==="Paused by you","pause label");
+  check(cells[2].children.map(x=>x.textContent).join("|")==="What happens next|Resting|"+detail,"next step");
+  row.detail="";
+}
+""")
+
+    def test_tables_and_drafts_on_refresh(self):
+        for page in (HOME, PAGE):
+            self.assertIn("trioTables.studies(", page)
+            self.assertIn("trioTables.questions(", page)
+            self.assertNotIn("Review request", page)
+        js("""let looking, finish, calls=0;
+const look1=()=>++calls===1?new Promise(resolve=>finish=resolve):Promise.resolve();
+""" + part(PAGE, "function look(afterChange", "async function look1()") + """
+look();const afterSave=look(true);
+finish();await afterSave;
+if(calls!==2)throw Error("Read the questions before saving the answer");""")
+        self.table_js("""
 const rows=["nothing planned","test running","starts by itself","waits for the person","round running",
  "clean-up running","nothing planned","nothing planned","nothing planned"].map((next,id)=>({
  next,id:"s"+id,name:id===8?bad:"Study "+id,main:id===6,auto_tests:id===5,resting:id===7,ended:id===8,

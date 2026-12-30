@@ -144,6 +144,16 @@ def answers(d, phase):
             and (phase != "object" or r["proposer"] == d["decision"]["proposer"])}
 
 
+def lost_writers(d, phase):
+    return {r["by"] for r in d["requests"] if r["phase"] == phase and r["state"] == "unknown"}
+
+
+def check_proposals(d):
+    """A fresh allowance cannot recover a lost proposal."""
+    if d["step"] == 2 and set(team(d)) <= lost_writers(d, "propose") and not answers(d, "propose"):
+        d.update(status="incomplete", reason="No proposal came back. Start a new plan.")
+
+
 def decide(d):
     votes, writers = answers(d, "score"), team(d)
     totals = {a: sum(votes[b][a]["score"] for b in writers if b != a) for a in writers}
@@ -169,13 +179,12 @@ def next_turn(d):
     for phase in DEBATE if d["step"] == 2 else ():
         done = answers(d, phase)
         # Continue can use the other proposals, but never resend a lost one.
-        lost = {r["by"] for r in d["requests"] if r["phase"] == phase and r["state"] == "unknown"}
+        lost = lost_writers(d, phase)
         for a in writers:
             if a not in done and a not in lost:
                 return phase, a
         if lost.intersection(writers):
             if not finish_planning(d):
-                d.update(status="incomplete", reason="No proposal came back. Start a new plan.")
                 return
             d["shortened"] = True
             break
@@ -455,10 +464,6 @@ def finish(d, raw=None, options=None, unknown=False, out_of_time=False):
         return
     if unknown:
         r.update(state="unknown", reason="The outcome is unknown. This request will not be sent again.")
-        if out_of_time:
-            # Never ask this turn again, including if paused before the next step.
-            d["shorten"] = True
-            return
     else:
         try:
             if not isinstance(raw, dict):
@@ -480,7 +485,12 @@ def finish(d, raw=None, options=None, unknown=False, out_of_time=False):
             if not again(d["requests"][:-1], phase, a):
                 r["reason"] += " One more try."
                 return
-    exclude(d, a, r["reason"])
+    if unknown and out_of_time:
+        d["shorten"] = True
+    else:
+        exclude(d, a, r["reason"])
+    if phase == "propose":
+        check_proposals(d)  # A stop or limit can take effect before next_turn.
 
 
 def selected(d):
@@ -558,6 +568,7 @@ def finish_planning(d):
     if not d["cut"]:
         proposals, replies, scores = (answers(d, phase) for phase in ("propose", "reply", "score"))
         if not proposals:
+            check_proposals(d)
             return False
         totals = {a: sum(row[a]["score"] for row in scores.values() if a in row) for a in proposals}
         winner = (d["decision"] or {}).get("winner") or max(totals, key=totals.get)
@@ -1041,7 +1052,8 @@ def branch(old, q):
     if not w or w not in old["watches"]:
         raise ValueError("Choose a saved film first.")
     d = deepcopy(old)
-    for field in ("best", "tool_ids", "tool_names", "since", "provided", "priority", "joining", "base", "shown", "pace", "shortened"):
+    for field in ("best", "tool_ids", "tool_names", "since", "provided", "priority", "joining", "base", "shown",
+                  "pace", "shorten", "shortened"):
         d.pop(field, None)
     now = time.time()
     d.update(version=VERSION, run=secrets.token_hex(8), created=now, step=6, previous=deepcopy(w),

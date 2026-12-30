@@ -219,8 +219,11 @@ class Process(unittest.TestCase):
 
     def test_branch_drops_early_planning_notice(self):
         old = self.play()
-        old["shortened"] = True
-        d = self.play(start=loop.branch(old, dict(message="e"*16, text="New idea", step=2)))
+        old.update(shorten=True, shortened=True)
+        branch = loop.branch(old, dict(message="e"*16, text="New idea", step=2))
+        self.assertNotIn("shorten", branch)
+        self.assertNotIn("shortened", branch)
+        d = self.play(start=branch)
         self.assertNotIn("Planning ended early.", loop.gaps(d, loop.best(d)))
 
     def test_timing_at_screening_cannot_remake_the_picture(self):

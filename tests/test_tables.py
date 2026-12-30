@@ -1152,21 +1152,210 @@ class Tables(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertNotIn(field.split("=")[-1], text)
 
-    def test_copy_keeps_ordinary_words_and_statistics(self):
+    def test_copy_hides_private_values(self):
+        # Check each part of the value. Losing a label or just the first word is not enough.
+        private = [
+            ("Read /home/testbox/my secret notes/report.txt today.", "testbox secret notes report"),
+            ("Read /work/tray (old) private notes/report.txt here.", "tray old private notes report"),
+            (r"See C:\Users\TestBox\My Secret Folder\report.txt today.", "TestBox Secret Folder report"),
+            ("Read '/work/quiet fields/shaded rows.csv' instead.", "quiet fields shaded rows"),
+            (r'Open "D:\green beds\blue rows" now.', "green beds blue rows"),
+            (r"Read \\labshare\trays\soil.dat next.", "labshare trays soil"),
+            ("Saved in ~/quiet/plot.pdf yesterday.", "quiet plot"),
+            ("Read ./local/rows.csv again.", "local rows"),
+            ("Check ../private/run.log next.", "private run"),
+            ("Read results/trial/answer.json first.", "results trial answer"),
+            ("The chart says folder/hidden.", "folder hidden"),
+            ("See https://box.invalid/private?id=34 now.", "box invalid private 34"),
+            ("Use postgres://worker:rose45@db.invalid:5432/set.", "worker rose45 db set"),
+            ("Send to plot+local@box.invalid today.", "plot+local box"),
+            ("Mail seed@localhost today.", "seed localhost"),
+            ("Served on localhost today.", "localhost"),
+            ("Open localhost:8765 now.", "localhost 8765"),
+            ("At labhost:8080 today.", "labhost 8080"),
+            ("At 192.0.2.34 today.", "192 34"),
+            ("At 192.0.2.34:9812/traydata today.", "192 9812 traydata"),
+            ("At 2001:db8::14 today.", "db8 14"),
+            ("Found fe80::9 here.", "fe80"),
+            ("Device 00:1a:2b:3c:4d:5e replied.", "1a 4d"),
+            ("Check lab.internal today.", "lab.internal"),
+            ("token is: x", "x"),
+            ("The password is: rose42.", "rose42"),
+            ("api key is: night67", "night67"),
+            ("token is - pear70", "pear70"),
+            ("Note (key is grass48) here.", "grass48"),
+            ("apikey is moss74", "moss74"),
+            ("api-key is ice97", "ice97"),
+            ("accesskey is tile56", "tile56"),
+            ("authkey is sun123", "sun123"),
+            ("ssh-key is blue34", "blue34"),
+            ("X-API-Key: pink456", "pink456"),
+            ("my_token is reed18", "reed18"),
+            ("myToken=loam22", "loam22"),
+            ("the api key is leaf92", "leaf92"),
+            ("api_key is berry32", "berry32"),
+            ("token: soil34", "soil34"),
+            ("password is moon98, db_password=rain35", "moon98 rain35"),
+            ("passphrase = x", "x"),
+            ("passwd = pond56", "pond56"),
+            ("pwd = x", "x"),
+            ("pass: desk38", "desk38"),
+            ("PIN is 4829", "4829"),
+            ("Passcode was 1976.", "1976"),
+            ("username is plot80", "plot80"),
+            ("User is bucket32", "bucket32"),
+            ("Login: tile920", "tile920"),
+            ("login:123-abc", "123 abc"),
+            ("Cookie is sess98765", "sess98765"),
+            ("The token was light2.", "light2"),
+            ("The password was rust21.", "rust21"),
+            ('password = "little green basket"', "little green basket"),
+            ("passphrase: 'round silver beads'", "round silver beads"),
+            ('{"password": "tiny violet arches"}', "tiny violet arches"),
+            ('{"api_key": "peach32"}', "peach32"),
+            ('export SERVICE_TOKEN="lime54"', "lime54"),
+            ("Basic YWNjdDpwYXNz", "YWNjdDpwYXNz"),
+            ("Token abc123def456", "abc123def456"),
+            ("Bearer twig12345", "twig12345"),
+            ("Authorization: Basic YWNjdDpwYXNz", "YWNjdDpwYXNz"),
+            ("Authorization: Token clay987", "clay987"),
+            ("Authorization: Bearer cloud333", "cloud333"),
+            ("Used ASIA1234TEST5678DEMO here.", "ASIA1234TEST5678DEMO"),
+            ("Used AKIA9876TEST1234DEMO here.", "AKIA9876TEST1234DEMO"),
+            ("Used glpat-trial123456 here.", "trial123456"),
+            ("Used SG.1234567890ABCDEF.xyz123 here.", "1234567890ABCDEF xyz123"),
+            ("Used xapp-1-T12345678 here.", "T12345678"),
+            ("Used github_pat_test78901234 here.", "test78901234"),
+            ("Used xoxb-test31415926 here.", "test31415926"),
+            ("Used d87u7f66dt99f17h9wsd6fz0a here.", "d87u7f66dt99f17h9wsd6fz0a"),
+            ("Private key: -----BEGIN PRIVATE KEY-----\nopaquevalue\n-----END PRIVATE KEY-----", "opaquevalue"),
+            ("-----BEGIN PGP PRIVATE KEY BLOCK-----\nseedvalue\n-----END PGP PRIVATE KEY BLOCK-----", "seedvalue"),
+            ("-----BEGIN RSA PRIVATE KEY-----\nfieldvalue\n-----END RSA PRIVATE KEY-----", "fieldvalue"),
+            ("Saved clip.mp4 today.", "clip"),
+            ("Saved audio.mp3 today.", "audio"),
+            ("Listen to voice.m4a today.", "voice"),
+            ("Read weights.h5 here.", "weights"),
+            ("Open archive.7z now.", "archive"),
+            ("Extract dump.bz2 here.", "dump"),
+            ("Open plot.backup.tar.gz here.", "plot backup tar gz"),
+            ("Read sample.001 first.", "sample 001"),
+            ("Read local.db3 here.", "local"),
+            ("Compile main.c today.", "main"),
+            ("Include config.h now.", "config"),
+            ("Run analysis.R here.", "analysis"),
+            ("Loaded .env today.", ".env"),
+            ("Edited .bashrc today.", "bashrc"),
+            ("Used .netrc here.", "netrc"),
+            ("Read .env.local here.", ".env local"),
+            # Ambiguous single values or paths could identify a key, a person or a file. Remove them.
+            ("Basic abcdefgh", "abcdefgh"),
+            ("Bearer cornflower", "cornflower"),
+            ("Key: amber", "amber"),
+            ("token is violet", "violet"),
+            ("Name: willow", "willow"),
+            ("Run trial.x here.", "trial"),
+            ("Compile x.c.", "x.c"),
+            ("Yes.Water helped plants grow.", "Yes.Water"),  # Could be a filename.
+            ("Password is pale yellow tulip.", "pale yellow tulip"),
+        ]
         safe = trio.byhand.copy_filter(trio, self.s)
-        for text in ("The key difference is larger when token count exceeds 100 (n=50, p=0.01).", "Odds of 3:1 with k=5, 7/10 right."):
-            self.assertEqual(safe(text), text)
-        self.assertNotIn("dXNlcjpwYXNz", safe("Authorization: Basic dXNlcjpwYXNz"))
-        self.assertNotIn("hunter2", safe("password is hunter2, db_password=hunter2"))
-        for text in ("my_token is hunter2", "the api key is hunter2", "api_key is hunter2", "token: hunter2"):
-            self.assertNotIn("hunter2", safe(text))
+        self.assertGreaterEqual(len(private), 60)
+        for text, value in private:
+            with self.subTest(text=text):
+                out = safe(text)
+                for part in value.split():
+                    self.assertNotIn(part, out)
+
+    def test_copy_keeps_ordinary_words_and_statistics(self):
+        ordinary = [
+            "The key difference is larger when token count exceeds 100 (n=50, p=0.01).",
+            "Odds of 3:1 with k=5, 7/10 right.",
+            "Each token is embedded as a vector.",
+            "The stop token is predicted early.",
+            "The response key is held for 200 ms.",
+            "The key is well-defined and stable.",
+            "The key is to compare both trays.",
+            "A key feature was the second leaf.",
+            "Token counts changed very little.",
+            "Token count=31 and p=0.1.",
+            "The token was split in two.",
+            "Key: blue bars show treated trays.",
+            "Name: control group grew faster.",
+            "User: novice participants performed worse.",
+            "Basic measurements were repeated.",
+            "Bearer bonds yielded 4% annually.",
+            "The benchmark stemmed from three stems.",
+            "We scored yes/no questions.",
+            "The before/after comparison held.",
+            "Plants received water and/or light.",
+            "The train/test split was fixed.",
+            "The precision/recall curve improved.",
+            "We recorded 120 tokens/s.",
+            "Concentration rose to 12 mg/L.",
+            "Speed stayed near 50 km/h.",
+            "We counted ~50 sprouts.",
+            "Variation was ~10%.",
+            "This took ~2.5 s.",
+            "A double-blind-randomized-trial showed no change.",
+            "We tested chain-of-thought-prompting.",
+            "The result was statistically-significant.",
+            "Measured electrocardiographically in all groups.",
+            "Some groups, e.g. green trays, grew faster.",
+            "The first group, i.e. the control, stayed dry.",
+            "Effect was significant (p<0.05).",
+            "Effect was significant (p<=0.05, r>=0.70).",
+            "The threshold was p=1e-4.",
+            "We used lr=3e-4 (p=2.3e-5).",
+            "Correlation was r=.82.",
+            "The effect was d=-.45.",
+            "The effect size was d=+0.45.",
+            "The sample size was n=1,000.",
+            "Use n=50.  Compare.",
+            "Tested n=50-100 per group.",
+            "Spread was SD=1.4 and SE=0.2.",
+            "Performance reached AUC=0.94.",
+            "Errors were MAE=0.12 and RMSE=0.21.",
+            "We observed IQR=4.2.",
+            "Parameters were mean=4.2 and std=1.5.",
+            "We chose alpha=0.05.",
+            "Agreement reached kappa=0.82.",
+            "Validation gave acc=92%.",
+            "Our score was F1=0.88.",
+            "The fit reached R2=0.91.",
+            "Welch's test gave t(48)=2.31.",
+            "We found F(2,47)=5.12.",
+            "The test gave chi2(1)=8.40.",
+            "Sample [n=50] gave (n=50; p=0.01).",
+            "Fit was R²=0.85.",
+            "We used α=0.05 and found ρ=0.72.",
+            "The score was 3.5/5.",
+            "We measured 3.5/5.5.",
+            "Use the ratio of hits / attempts.",
+            "The ratio was 2.5:1.",
+            "The mix was 1:2:3.",
+            "We reached pass@1 of 62% and pass@10 of 85%.",
+            "F_1 improved while p_value dropped.",
+            "Mean 4.2 with CI=[3.8, 4.6].",
+            "Latency was 2.5ms with 0.5mg dose.",
+            "Does prompt-length affect accuracy?",
+            "Results from the sleep_study were clear.",
+            "Seeds germinated early.",
+        ]
+        with mock.patch.object(Path, "home", return_value=self.root / "stem"):
+            safe = trio.byhand.copy_filter(trio, self.s)
+            self.assertGreaterEqual(len(ordinary), 60)
+            for text in ordinary:
+                with self.subTest(text=text):
+                    self.assertEqual(safe(text), text)
 
     def test_study_copy_keeps_the_rest_of_a_line_with_a_key(self):
-        copy = self.ended_copy(["One tray. apiKey = hiddenvalue", "Two trays. my_token = othersecret"])
+        copy = self.ended_copy(["One tray. apiKey = hiddenvalue", "Two trays. my_token = othersecret",
+                                "In /work/seed tray/a.csv password=clay78 and n=50."])
         self.assertIn("One tray.", json.dumps(copy))
         self.assertIn("Two trays.", json.dumps(copy))
         self.assertNotIn("hiddenvalue", json.dumps(copy))
         self.assertNotIn("othersecret", json.dumps(copy))
+        self.assertEqual(copy["open"][2], "In [removed] [removed] and n=50.")
 
     def test_study_copy_hides_addresses_and_whole_paths(self):
         addresses = "2001:db8::1 fe80::1 localhost:8765 labhost:8080 abc_lab sample@invalid.test"
@@ -1193,6 +1382,48 @@ class Tables(unittest.TestCase):
         copy = self.ended_copy()
         self.assertEqual(copy["answer"], "Yes. No other factor changed it.")
         self.assertEqual(copy["tests"][0]["answer"], "Yes, water helped another group.")
+
+    def test_result_copy_hides_step_even_while_busy_or_asking(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        s = self.s
+        job = self.job(s)
+        self.finish(s, job)
+        note = "Check the shaded tray before noon."
+        upnext.step(trio, s, note + " Call back.")
+        self.result_file(job, "answer.json", {"answer": "Three grew. " + note})
+        data = self.house.for_path(str(s.dir)).research(s=s)
+        for state in ("idle", "busy", "asking", "open"):
+            with self.subTest(state=state), mock.patch.object(s, "busy", return_value=state == "busy"), \
+                    mock.patch.object(s, "asks", return_value=state == "asking"):
+                if state == "open":
+                    trio.write_json(s.meta / "open.json", {})
+                out = trio.byhand.result_copy(trio, s, data, job["id"])
+                self.assertIn("Three grew.", out["answer"])
+                self.assertNotIn("shaded tray", out["answer"])
+
+    def test_study_copy_hides_private_ending_note_even_after_reopening(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        s = self.s
+        note = "Keep the shaded tray for later."
+        trio.write_json(s.dir / trio.paper.PAPER, {"limits": ["One crop only. " + note]})
+        s.end("Finished.", note=note)
+        page = self.house.for_path(str(s.dir))
+        for state in ("ended", "reopened"):
+            with self.subTest(state=state):
+                if state == "reopened":
+                    s.reopen()
+                    s.end("Finished again.", note="Other tray.")
+                out = page.study_copy()
+                self.assertIn("One crop only.", out["open"][0])
+                self.assertNotIn("shaded tray", json.dumps(out))
+
+    def test_study_copy_keeps_the_full_topic(self):
+        s = self.s = self.make("Seed spacing")
+        (s.dir / "BRIEF.md").write_text("## Question\nDoes seed spacing affect growth?")
+        out = self.ended_copy(["Seed spacing varied."], "Yes. Seed spacing mattered.")
+        self.assertEqual(out["question"], "Does seed spacing affect growth?")
+        self.assertEqual(out["answer"], "Yes. Seed spacing mattered.")
+        self.assertEqual(out["open"], ["Seed spacing varied."])
 
     def test_study_copy_uses_the_only_recorded_takeaway(self):
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
@@ -1265,6 +1496,7 @@ class Tables(unittest.TestCase):
         self.assertEqual((out["answer"], out["question"]), ("Yes. Three grew.", "Does water help?"))
         self.assertEqual(set(out), {"question", "answer", "open", "tests"})
         self.assertEqual(out["open"][:2], ["Only one season.", "One crop only."])
+        self.assertEqual(out["open"][2], "AI checked " + s.name)
         test, = out["tests"]
         self.assertEqual(set(test), {"name", "question", "answer", "numbers", "limits", "date", "checked_by"})
         self.assertEqual((test["name"], test["question"], test["checked_by"]), ("Did they grow?", "Did water help?", "Gemini"))

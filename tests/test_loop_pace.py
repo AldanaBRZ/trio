@@ -640,20 +640,82 @@ class Pace(FilmService):
         self.p = self.s.do({"do": "create", "film": test_loop.film(2) | {"seconds": 20}})["film"]
         self.ident = self.q["id"] = self.p["id"]
         self.q["minutes"] = 5
-        ask, late = self.s.ask, [True]
-
-        def slow(ai, cfg, directory, prompt, field, *a, **extra):
-            if field == "cut" and late.pop() if late else False:
-                self.now += 310
-                raise TimeoutError("timed out")
-            return ask(ai, cfg, directory, prompt, field, *a, **extra)
-
-        with patch.object(self.s, "ask", side_effect=slow):
-            d = self.play()
+        def late(phase, ai):
+            self.now += 310
+            raise TimeoutError
+        self.after = late
+        d = self.play("fast")
         self.assertEqual(d["status"], "limit")
-        self.s.do(dict(do="loop-resume", id=self.ident, version=self.p["version"], round=d["run"],
-                       included_only=True, make=True, minutes=60, week=50))
-        self.assertGreater(len(self.result()["requests"]), len(d["requests"]))
+        first, = d["requests"]
+        self.assertEqual((first["phase"], first["state"]), ("propose", "unknown"))
+        self.after = lambda *args: None
+        self.start("loop-resume", round=d["run"], minutes=60)
+        after = self.result()
+        self.assertEqual(after["status"], "your turn", after["reason"])
+        other, = set(loop.team(d)) - {first["by"]}
+        self.assertEqual([(r["by"], r["state"]) for r in after["requests"] if r["phase"] == "propose"],
+                         [(first["by"], "unknown"), (other, "done")])
+        self.assertTrue(loop.best(after))
+
+    def test_continue_never_repeats_a_lost_planning_question(self):
+        for target in ("decide", "table", "object", "settle"):
+            for action, status in (("stop", "stopped"), ("loop-pause", "paused"), ("limit", "limit")):
+                with self.subTest(target=target, action=action):
+                    def interrupt(phase, ai):
+                        d = self.s.loop.data
+                        # Quick replies leave time for another question after Continue.
+                        self.now = d["requests"][-1]["started"] + 15
+                        if phase == target:
+                            if action == "limit":
+                                self.now += 3601
+                            else:
+                                self.now += self.s.loop.left() + 1
+                                self.s.loop.control(dict(do=action, id=self.ident, round=d["run"]))
+                            raise TimeoutError
+                    self.after = interrupt
+                    d = self.play("fast")
+                    self.assertEqual(d["status"], status, d["reason"])
+                    lost = d["requests"][-1]
+                    self.assertEqual((lost["phase"], lost["state"]), (target, "unknown"))
+                    self.assertIn("will not be sent again", lost["reason"])
+                    if action == "loop-pause":
+                        # An earlier Continue could clear the flag before dispatch.
+                        d.pop("shorten", None)
+                        studio.write(self.s.loop.path(self.ident, d["run"]), d)
+                    self.after = lambda *args: None
+                    self.start("loop-resume", round=d["run"], minutes=120)
+                    after = self.result()
+                    self.assertEqual(after["status"], "your turn", after["reason"])
+                    self.assertEqual([r for r in after["requests"] if r["phase"] == target and r["by"] == lost["by"]], [lost])
+
+    def test_last_lost_proposal_ends_the_plan(self):
+        self.s.desk.switched = lambda: ["gpt", "claude"]
+        self.q["minutes"] = 10
+        for whole in (False, True):
+            with self.subTest(whole=whole):
+                def late(phase, ai):
+                    self.now += 601 if whole else self.s.loop.left() + 1
+                    raise TimeoutError
+                self.after = late
+                d = self.play("fast")
+                self.assertEqual(d["status"], "limit")
+                self.start("loop-resume", round=d["run"])
+                after = self.result()
+                self.assertEqual([(r["by"], r["state"]) for r in after["requests"]],
+                                 [(a, "unknown") for a in loop.team(d)])
+                self.assertEqual(after["status"], "incomplete", after["reason"])
+                with self.assertRaisesRegex(ValueError, "cannot be continued"):
+                    self.start("loop-resume", round=d["run"])
+
+    def test_old_limit_with_no_writer_cannot_continue(self):
+        d = loop.new(self.p, {}, self.q | {"make": True})
+        loop.exclude(d, "C", "Unavailable")
+        d.update(status="limit", requests=[dict(phase="propose", by=a, state="unknown") for a in "AB"])
+        studio.write(self.s.loop.path(self.ident, d["run"]), d)
+        saved = self.s.get(dict(id=self.ident, loop="latest"))["loop"]
+        self.assertEqual(saved["status"], "incomplete")
+        with self.assertRaisesRegex(ValueError, "cannot be continued"):
+            self.start("loop-resume", round=d["run"])
 
     def test_week_of_all_writers_and_resume(self):
         d = self.play("week")
