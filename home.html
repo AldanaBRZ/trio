@@ -37,6 +37,8 @@ body.loading>:not(#loading):not(#alert){display:none!important}
   <div id="welcomeText">
     <p id="today"></p>
     <h1 id="greeting"></h1>
+    <p id="overview"></p>
+    <div id="shortcuts" class="row"><a id="begin" class="b main" href="/studies#all">New study</a><a class="b" href="/studies">View studies</a></div>
   </div>
 </section>
 <div id="update" class="card row" hidden><span>A new version of Trio is installed. Loading it does not stop a running round.</span><button id="loadnew" class="main">Load it</button></div>
@@ -131,7 +133,7 @@ function greet() {
     $("greeting").replaceChildren(nickname ? "Good " + part + ", " : "Good ", el("em", (nickname || part) + "."));
   }
 }
-to($("create"), "/studies", {at:"all", go:"new"});
+for (const id of ["create", "begin"]) to($(id), "/studies", {at:"all", go:"new"});
 function mode(c) {
   const icon = svg("svg", {class: "ico", viewBox: "0 0 24 24", "aria-hidden": "true"}); icon.append(svg("path", {d: ICON[c.key] || "M4 4h16v16H4z"}));
   const open = named(link("Open " + c.name + " →", "moreLink", c.path, c), c.key + "open");
@@ -248,13 +250,14 @@ function frontTime() {
   greet();
   trioTables.queue($("queue"), last.tables, last.left);
   const title = headline(last);
-  if ($("needsTitle").textContent !== title) $("needsTitle").textContent = title;
+  const n = last.needs.length, line = n ? n + (n === 1 ? " thing needs you." : " things need you.") : title;
+  for (const [id, text] of [["needsTitle", title], ["overview", line]]) if ($(id).textContent !== text) $(id).textContent = text;
 }
 function draw1() {
   const d = last, data = d.tables, needs = d.needs.filter(x => !x.fault);
   frontTime();
   trioTitle("", d.needs.length);
-  $("needs").classList.toggle("clear", !d.needs.length);
+  $("needs").hidden = !d.needs.length;
   draw("requests", needs, () => needs.map((x, i) => {
     const b = named(needButton(x), [x.at, x.text, i].join("/"));
     b.setAttribute("aria-label", b.textContent + " · " + x.who + " · " + x.text);
@@ -305,7 +308,7 @@ async function look() {
       frontTime();
       return;
     }
-    $("needs").hidden = false; $("loading").hidden = true; document.body.classList.remove("loading");
+    $("needs").hidden = !last?.needs.length; $("loading").hidden = true; document.body.classList.remove("loading");
     if (lost) problem(""); lost = false;
   } catch (e) {
     $("needs").hidden = true; lost ||= Date.now(); $("loading").hidden = true;

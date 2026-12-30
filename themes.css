@@ -303,13 +303,9 @@
 [data-theme="day"] .nowai span{color:#fff;background:color-mix(in srgb,var(--me) 90%,#000)}
 
 /* The first page and the same study list on Research. */
-[data-space=home] #welcome{min-height:0;padding:0;margin-inline:0}
-[data-space=home] #welcomeText{padding:18px 0;max-width:100%;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center}
-[data-space=home] #greeting{font-size:clamp(25px,2.5vw,36px);margin:0}
-[data-space=home] #welcome::after{display:none}
-[data-space=home] #needs.clear{background:none;border:0;box-shadow:none;padding:0}
-[data-space=home] #needs.clear h2::before{display:none}
-[data-space=home] #needs.clear h2{font:600 16px/1.5 var(--sans);letter-spacing:normal;color:var(--ink)}
+#overview{font-size:clamp(15px,1.14vw,18px);max-width:85%}
+[data-theme=night] #overview{color:#e4ecfc;text-shadow:0 1px 5px #000}
+#shortcuts{margin-top:18px}
 #dashboard #left .card{display:grid;grid-template-columns:minmax(255px,26%) minmax(0,1fr);align-items:center;gap:4px 24px}
 #dashboard #left .name{margin:0}
 #dashboard #left .week{display:grid;grid-template-columns:minmax(70px,1fr) auto;gap:14px;align-items:center;font-size:14px}

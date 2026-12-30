@@ -1883,7 +1883,10 @@ if(items[1].tag!=="details"||items[1].open||!items[1].kids[0].textContent.starts
         self.assertNotIn(".studyQuestion{display:-webkit-box", style)
         self.assertIn("[data-space=home] body>header{display:grid;grid-template-columns:1fr auto auto auto", style)
         self.assertIn("[data-space=home] #workspaces{grid-column:1/-1;grid-row:2", style)
-        self.assertIn("#needs.clear{background:none;border:0", style)
+        self.assertNotIn("#welcome{min-height:0;padding:0;margin-inline:0}", style)  # the large picture stays the first thing on Home
+        home = (ROOT / "home.html").read_text()
+        self.assertIn('id="overview"', home)
+        self.assertNotIn('$("needs").hidden = false', home)
 
     def test_film_tool_lookup_and_guidance(self):
         studio = trio.workspaces.studio
