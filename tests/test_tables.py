@@ -2430,6 +2430,71 @@ class Tables(unittest.TestCase):
             self.assertFalse(got["then"])
             self.assertEqual(got["now"][0]["progress"]["done"], 2)
 
+    def test_method_decisions_stay_with_ais_and_person_override_goes_first(self):
+        s = self.s
+        c = trio.clean
+        rows = [{"id": f"r1-K{i}", "state": "open", "text": f"Fault {i}", "full": "", "place": "", "when": "", "round": 1} for i in range(1, 7)]
+        sorted_ = [
+            {"id": "r1-K1", "is": "person", "topic": "method", "ask": "Which cutoff?", "recommend": "Use 0.5.", "why": "Threshold"},
+            {"id": "r1-K2", "is": "person", "topic": "question", "ask": "Widen the question?", "recommend": "Keep it narrow.", "why": "Changes scope"},
+            {"id": "r1-K3", "is": "decide", "decision": "Count unclear replies as failures.", "why": "Avoids overstating accuracy."},
+            {"id": "r1-K4", "is": "decide", "decision": "Drop unclear replies.", "why": "Simpler count."},
+            {"id": "r1-K5", "is": "decide", "decision": "Require two matching runs.", "why": "Asks more of the evidence."},
+            {"id": "r1-K6", "is": "person", "ask": "How to count ties?", "recommend": "Split ties.", "why": "Count rule"},
+        ]
+        checked = [
+            {"id": "r1-K1", "right": True, "weight": "conclusion", "why": "ok"},
+            {"id": "r1-K2", "right": True, "weight": "conclusion", "why": "changes the study question"},
+            {"id": "r1-K3", "right": True, "weight": "conclusion", "why": "agreed"},
+            {"id": "r1-K4", "right": False, "weight": "conclusion", "decision": "Keep unclear replies in the denominator.", "why": "Stricter evidence.", "stricter": "second"},
+            {"id": "r1-K5", "right": False, "weight": "conclusion", "decision": "Allow one run.", "why": "Faster.", "stricter": "first"},
+            {"id": "r1-K6", "right": False, "weight": "conclusion", "decision": "Count ties as failures.", "why": "Stricter.", "stricter": "second"},
+        ]
+        gone, person, decided, matters = c.resolve(rows, sorted_, checked, "claude", "gpt", 100.0)
+        # Only r1-K2 (valid topic + recommendation) goes to person; r1-K1 (invalid topic) never goes to person
+        self.assertEqual(list(person), ["r1-K2"])
+        self.assertEqual(person["r1-K2"]["recommend"], "Keep it narrow.")
+        self.assertIn("r1-K1", matters)
+        # r1-K3 agreed; r1-K4 took stricter second (gpt); r1-K5 took stricter first (claude); r1-K6 caught by checker
+        self.assertEqual(decided["r1-K3"]["decision"], "Count unclear replies as failures.")
+        self.assertEqual((decided["r1-K4"]["decision"], decided["r1-K4"]["by"]), ("Keep unclear replies in the denominator.", "gpt"))
+        self.assertEqual((decided["r1-K5"]["decision"], decided["r1-K5"]["by"]), ("Require two matching runs.", "claude"))
+        self.assertEqual(decided["r1-K6"]["decision"], "Count ties as failures.")
+
+        # Write decisions and person question into clean.json and verify logbook, decisions prompt, needs, and override
+        faults = [dict(id=r["id"], by="gpt", text=r["text"], place="", when="", round=1, **{"pass": 1}) for r in rows]
+        for i, d in decided.items():
+            d["about"] = f"Method question for {i}"
+        trio.write_json(s.meta / "clean.json", {"new": faults, "person": person, "decided": decided})
+        page = self.house.for_path(str(s.dir))
+        # Person question carries recommendation in needs and front.research
+        self.make("Other")
+        card = page.card(self.house.listed()[0])
+        q_need = next(n for n in card["needs"] if n.get("fault") == "r1-K2")
+        self.assertEqual(q_need["recommend"], "Keep it narrow.")
+        home = trio.front.research({"studies": [card], "work": trio.work() | {"line": []}}, trio.NAMES)
+        self.assertEqual(next(n for n in home["needs"] if n.get("fault") == "r1-K2")["recommend"], "Keep it narrow.")
+        # AI decisions appear in clean.decisions() explicitly as AI decisions, never as the person's words
+        prompt = c.decisions(s.meta)
+        self.assertIn("Method decisions made by the AIs", prompt)
+        self.assertNotIn("The person's decisions", prompt)
+        self.assertIn("Require two matching runs.", prompt)
+        # AI decisions stand in the logbook as decided by the AIs, changeable by the person
+        book = page.logbook(s)
+        entry = next(x for x in book if x.get("fault") == "r1-K5")
+        self.assertEqual((entry["state"], entry["by"], entry["can_change"]), ("Decided by the AIs", "ai", True))
+        self.assertIn("stricter decision counted", entry["means"])
+        # Person changes the decision in the logbook -> person's answer goes first
+        page.do({"do": "override-decision", "fault": "r1-K5", "seen": entry["seen"], "text": "One run is enough for the pilot."})
+        prompt2 = c.decisions(s.meta)
+        self.assertIn("The person's decisions", prompt2)
+        self.assertIn("One run is enough for the pilot.", prompt2)
+        self.assertNotIn("Require two matching runs.", prompt2)
+        book2 = page.logbook(s)
+        changed = next(x for x in book2 if x.get("fault") == "r1-K5")
+        self.assertEqual((changed["state"], changed["by"], changed["result"]), ("Changed by you", "person", "One run is enough for the pilot."))
+        self.assertIn("Your answer goes first", changed["means"])
+
 
 if __name__ == "__main__":
     unittest.main()

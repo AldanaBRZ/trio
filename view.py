@@ -189,7 +189,8 @@ class Story:
                 if self.phase in ("work", "fix"):
                     self.by.setdefault((self.phase, self.lead), []).append(at - self.since)
         self.odd = False
-        step = "discuss" if phase in ("reply", "rescore") else phase
+        self.own = ""
+        step = "discuss" if phase in ("reply", "rescore") else ("fix" if self.fixes else "work") if phase == "mend" else "done" if phase == "finish" else phase
         self.phase, self.step, self.since = phase, step, at
         self.seen[step] = True
         self.waves = set()
@@ -242,8 +243,11 @@ class Story:
         elif re.match(r"round \d+: blocked, \w+ is fixing", text):
             self.fixes += 1
             self.go("fix", at)
-        elif m := re.match(r"round \d+: Trio (checks the work itself|found (\d+) things?)", text):
-            self.own = m[2] or "look"
+        elif m := re.match(r"round (\d+): Trio (checks the work itself|found (\d+) things?)", text):
+            part = f"Round {m[1]}"
+            if self.part != part:
+                self.begin(part, at)
+            self.own = m[3] or "look"
         elif m := re.match(r"round \d+: only wording is left, \w+ corrects (\w+)", text):
             self.words = int(m[1])
         elif re.match(r"round \d+: (not only wording|\d+ sentences? corrected)", text):
@@ -272,9 +276,12 @@ class Story:
             self.question, self.answered, self.question_id = m[1], False, ev.get("question_id")
         elif m := re.match(r"experiment (\S+): (\w+)", text):
             pass  # experiments are followed by their own files
-        elif m := re.match(r"round \d+: goes on from the (\w+), led by (\w+)", text):
-            self.lead, self.odd = m[2], True
-            self.go(m[1], at)
+        elif m := re.match(r"round (\d+): goes on from the (\w+), led by (\w+)", text):
+            part = f"Round {m[1]}"
+            if self.part != part:
+                self.begin(part, at)
+            self.lead, self.odd = m[3], True
+            self.go(m[2], at)
             self.odd = True
         elif re.match(r"(two AIs are needed|fewer than two|waiting, because|round \d+: waiting for|"
                       r"waiting for (its turn|the experiment))", text):
@@ -383,15 +390,16 @@ class Story:
             steps = [s for s in steps if s["label"] not in ("Work", "Audit", "Fix")]
         since = self.experiment["at"] if alone else self.since if self.part else None
         # an ordinary step, which the lines of the three AIs tell in full
-        plain = bool(busy and self.part and not self.waiting and not alone and not between and self.phase in LINES)
+        plain = bool(busy and self.part and not self.waiting and not alone and not between and self.phase in LINES and not self.own)
         kind = ("" if not self.part else "Clean-up of known faults" if self.part.startswith("Clean-up") else "They propose topics" if self.part.startswith("Pitches") else
                 "Between two rounds" if between else f"One more fix of round {self.fix_of}" if self.fix_of else "New round: they plan and do the next step")
         if limit:
             now, then, steps, since, plain, kind = limit, "The round goes on by itself when it can.", [], None, False, ""
         part = re.sub(r", \d{4}-\d\d-\d\d \d\d:\d\d$", "", self.part) if self.part.startswith("Clean-up") else self.part
+        phase = ("own" if self.own == "look" else "mend" if self.own else self.phase) if self.part and not limit else ""
         return {"now": now, "limit": limit, "plain": plain, "kind": kind, "next": then, "ends": None if between or limit else self.ends(working, max_fixes, discuss, estimate=True), "steps": steps, "part": part, "title": self.title,
                 "who": names(working) if working else "", "since": since if busy or alone else None,
-                "outcome": self.outcome, "phase": self.phase if self.part and not limit else "",
+                "outcome": self.outcome, "phase": phase,
                 "lead": self.lead, "ideas": sorted(self.proposals), "experiment": bool(
                     alone and self.experiment["status"] == "running"), "ais": {a: self.line(a, busy and not limit, on, rest, working) for a in AIS}}
 
@@ -499,7 +507,11 @@ class Story:
         if self.part.startswith("Clean-up with GPT alone") and self.phase in ("sort", "repair"):
             return ("GPT looks at which faults still matter." if self.phase == "sort" else "GPT prepares a repair in a copy.",
                     "Another AI will check the work later. The study stays as it is.")
-        return {
+        mend_what = "one thing that " if self.own == "1" else f"{self.own} things that " if self.own and self.own != "look" else "what "
+        key = ("wording" if self.phase == "audit" and self.words else
+               "own" if self.own == "look" else
+               "mend" if self.own or self.phase == "mend" else self.phase)
+        now, then = {
             "sort": (f"{lead} goes through the known faults and says which ones still matter.", "Then another AI checks that."),
             "sortcheck": (f"{who} {'is' if len(working) < 2 else 'are'} checking which known faults still matter.", "Then the ones that do are repaired."),
             "repair": (f"{lead} is repairing known faults.", "Then the others check only these repairs."),
@@ -528,10 +540,14 @@ class Story:
                    (f"{lead} is fixing what the auditors found, fix {self.fixes} of {self.max_fixes}.",
                     f"Then {others} will check it " + ("again." if self.fixes < self.max_fixes
                                                        else "one last time.")),
+            "finish": ("Trio is saving the round.", "Then the next step can start."),
             "done": (f"{self.part} is finished.", "The next step is starting."),
             "own": ("Trio checks the work itself before the others look: its form, its numbers and its tests.", f"Then {others} will try to find mistakes in it."),
-            "mend": (f"{lead} repairs {'one thing' if self.own == '1' else f'{self.own} things'} that Trio's own check found.", f"Then {others} will try to find mistakes in the work."),
-        }.get("wording" if self.phase == "audit" and self.words else ("own" if self.own == "look" else "mend") if self.own and self.phase in ("work", "fix") else self.phase, ("They are starting.", ""))
+            "mend": (f"{lead} repairs {mend_what}Trio's own check found.", f"Then {others} will try to find mistakes in the work."),
+        }.get(key, ("They are starting.", ""))
+        if self.part.startswith("Round") and key not in ("done", "words", "wordscheck") and not now.startswith(self.part):
+            now = f"{self.part}: {now}"
+        return now, then
 
     def line(self, a, busy, on, rest, working):
         """What one AI is doing, in a few words. `does`: the same after its name, for the home page."""
@@ -732,14 +748,57 @@ def advice(audits, ways):
     return {"how": said[0][1], "by": [by for by, _, _ in said], "why": " ".join(why for _, _, why in said)}
 
 
+def paused_round(o, paused=False):
+    """Plain description of a round stopped in the middle, strictly from open.json."""
+    o = o if isinstance(o, dict) else {}
+    n = o.get("n")
+    head = f"Round {n}" if isinstance(n, int) and not isinstance(n, bool) and n > 0 else "A round"
+    parts = [f"{head} is paused." if paused else f"{head} stopped in the middle."]
+    at = o.get("at")
+    if at not in ("work", "mend", "audit", "fix", "finish"):
+        return parts[0]
+    rec = o.get("rec") if isinstance(o.get("rec"), dict) else {}
+    audits = rec.get("audits") if isinstance(rec.get("audits"), list) else []
+    fix_of = rec.get("fix_of")
+    has_ref = isinstance(o.get("ref"), str) and bool(o["ref"].strip())
+    lead = NAMES.get(o.get("lead"), "")
+    tries = o.get("tries")
+    known_tries = isinstance(tries, int) and not isinstance(tries, bool) and tries >= 0
+    if at == "work":
+        if isinstance(o.get("best"), dict):
+            parts.append("Plan saved.")
+        parts.append(f"Next: {lead} does the work." if lead else "Next: doing the work.")
+    elif at == "mend":
+        if has_ref:
+            parts.append("Repairs saved." if audits or fix_of else "Work saved.")
+        parts.append(f"Next: {lead} repairs what Trio's own check found." if lead else "Next: repairing what Trio's own check found.")
+    elif at == "audit":
+        if has_ref:
+            parts.append("Repairs saved." if audits or fix_of or o.get("mended") else "Work saved.")
+        parts.append("Next: the last checks." if known_tries and tries == 0 else "Next: the checks.")
+    elif at == "fix":
+        if has_ref:
+            parts.append("Repairs saved." if len(audits) > 1 else "Work saved.")
+        parts.append(f"Next: {lead} repairs the work." if lead else "Next: repairing the work.")
+    elif at == "finish":
+        if rec.get("passed") is True:
+            parts.append("Passed work saved.")
+        elif has_ref:
+            parts.append("Work saved.")
+        parts.append("Next: saving the round.")
+    return " ".join(parts)
+
+
 def round_line(text):
     """Leave the auditors' identifiers in the full account only."""
     code = r"\b(?:(?:[rc]\d+-)?[PK]|[rc]\d+-S)\d+\b"
-    ids = code + r"(?:(?:\s*[-–—,]\s*(?:and\s+)?|\s+and\s+)" + code + ")*"
+    sep = r"(?:\s*[-–—,/+&]\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)"
+    ids = code + r"(?:" + sep + code + ")*"
     # Keep the noun in "audit objections P1–P3". Only bare identifiers need a noun.
     named = r"(?i:\b(?:objections?|faults?|issues?|problems?|points?|remarks?|notes?))"
     text = re.sub(r"(" + named + r")\s+" + ids, r"\1", text)
-    return re.sub(ids, "the faults", text)
+    text = re.sub(ids, "the faults", text)
+    return re.sub(r"\bthe faults(?:(?:\s*[/&,]\s*|\s+(?:and|or)\s+)the faults\b)+", "the faults", text, flags=re.I)
 
 
 def faults(rounds, hand):

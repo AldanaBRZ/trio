@@ -5,6 +5,7 @@ import sidework
 
 NOW = {"propose": "new ideas", "critique": "the ideas are criticised", "reply": "answers to the critics", "rescore": "last scores",
        "work": "{lead} does the work", "audit": "the work is checked", "fix": "{lead} repairs the work",
+       "own": "Trio checks the work itself", "mend": "{lead} repairs what Trio found", "finish": "Trio saves the round",
        "sort": "{lead} sorts the known faults", "sortcheck": "the sorting is checked", "repair": "{lead} repairs known faults", "recheck": "the repairs are checked",
        "words": "the last result is put into plain words", "wordscheck": "the plain words are checked"}
 UNIT = {"5-hour": "5 hours"}
@@ -136,6 +137,10 @@ def research(look, names, now=None):
             far = f"{p['done']} of {p['total']} {p.get('unit', '')}".rstrip() if p.get("total") else "No count yet"
             last = f" Last change at {dt.datetime.fromtimestamp(p['last']):%H:%M}." if p.get("last") else ""
             says = f"{far}.{last} Looks stuck, so there’s no end time yet."
+        elif s["turn"] and t.get("phase") == "own":
+            meter = signal(t, None)
+            says = f"{t['part']}: Trio checks the work itself" if t.get("part") else "Trio checks the work itself"
+            end = (t["ends"] or {}).get("about")
         elif s["turn"] and t.get("plain") and (meter := signal(t, None)):
             # A round can be between two calls. Name the step without claiming an AI is speaking.
             says = t["part"] + " · " + t["steps"][meter["step"] - 1]["label"]
@@ -163,7 +168,7 @@ def research(look, names, now=None):
     return {"says": f"{n} {'study' if n == 1 else 'studies'} working" if n else f"{len(here)} {'study' if len(here) == 1 else 'studies'}",
             "no_main": w["how"] == "one" and not main,
             "rows": rows, "quiet": quiet, "idle": "" if rows else "Nothing is running. " + (look.get("idle") or idle(here, w)), "at": "all", "new": {"text": "New study", "at": "all", "go": "new"},
-            "needs": [{"who": x["name"], "text": x["short"], "at": x["id"], "go": x["go"], "approval": bool(x.get("approval")), "retry": x.get("retry"), **{k: x[k] for k in ("fault", "seen", "later", "files") if k in x},
+            "needs": [{"who": x["name"], "text": x["short"], "at": x["id"], "go": x["go"], "approval": bool(x.get("approval")), "retry": x.get("retry"), **{k: x[k] for k in ("fault", "seen", "later", "files", "recommend") if k in x},
                        "button": {"say": "Answer", "": "Open"}.get(x["go"], "Read and decide")} for x in needs(here)],
             "latest": [{"when": e["at"], "who": s["name"], "text": e["text"], "at": s["id"], "go": ""} for s in here for e in s["events"]]}
 
