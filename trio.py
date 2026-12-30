@@ -6700,7 +6700,7 @@ class Page:
                 told["now"] = "Paused, the next step is planned"
         elif not busy and not story.experiment and (s.meta / "open.json").exists():
             told["now"] = self.view.paused_round(read_json(s.meta / "open.json", None), paused=False)
-            told["next"] = 'Press "Run 1 round" to go on.'
+            told["next"] = 'It goes on from the same step when you press "Run 1 round".'
         s.cleanup = {} if ending or s.warning else self.part(
             "automatic clean-up", lambda: idle.preview(ME, s, self.limits, self.digest), {})
         return {"auto_tests": s.auto_tests(), "pause_id": s.pause_id() if paused else "", "cleanup": s.cleanup,
