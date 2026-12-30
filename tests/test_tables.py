@@ -254,6 +254,190 @@ class Tables(unittest.TestCase):
         self.assertEqual(self.row()["question"], "Does shade matter?")
         self.assertEqual(self.house.listed()[0]["ask"], self.row()["question"])
 
+    def far_job(self, role, status="finished", **purpose):
+        s = self.s
+        n = s.state["round"] + 1
+        j = dict(id=f"r{n}-sprouts", script=f"jobs/sprouts{n}.sh", commit="abc", status=status)
+        s.state["jobs"].append(j)
+        self.record(s, n, [dict(script=j["script"], role=role, **purpose)])
+        if status != "waiting":
+            self.finish(s, j, status)
+            j["ended"] = n * 100 + 50
+            self.result_file(j, "answer.json", dict(answer="No. Both trays grew."))
+        return j
+
+    def far(self):
+        return self.row()["how_far"]
+
+    def test_how_far_fresh_manual_and_auto(self):
+        s = self.s
+        (s.dir / "BRIEF.md").write_text(trio.BRIEF)
+        self.assertEqual(self.far()["done"], 0)
+        (s.dir / "BRIEF.md").write_text("## Question\nDo seeds grow?\n## Order of work\n1. Write")
+        trio.write_json(s.dir / "stages.json", [dict(step=1, name="Write", status="done", evidence="A note")])
+        trio.write_json(s.dir / "PAPER.json", {"claims": [{"state": "shown"}]})
+        self.record(s, 1, answer="Yes. First look, final test, two models and paper done.")
+        before = s.state_file.read_bytes()
+        with mock.patch.object(subprocess, "Popen", side_effect=AssertionError):
+            self.assertEqual(self.far()["done"], 1)
+            show = self.command("how-far", s.name)
+            self.assertEqual(len(show.splitlines()), 7)
+            self.assertIn("The brief", show)
+            for i, state in enumerate(("now", "done", "again", "ready", "later"), 2):
+                self.command("how-far", s.name, str(i), state, "<b>One tray</b>", "--by", "Helper")
+            far = self.far()
+            self.assertEqual([x["state"] for x in far["steps"]], ["done", "now", "done", "again", "ready", "later"])
+            self.assertEqual(far["done"], 1)
+            self.assertRegex(far["steps"][1]["set"], r"Helper.*\d\d:\d\d.*<b>One tray</b>")
+            self.command("how-far", str(s.dir), "2", "done")
+            self.assertEqual(self.far()["done"], 3)
+            self.command("how-far", s.name, "3", "auto")
+            self.assertEqual(self.far()["done"], 2)
+            self.assertNotIn("set", self.far()["steps"][2])
+        self.assertEqual(s.state_file.read_bytes(), before)
+        self.assertFalse(upnext.read(trio))
+        f = s.meta / "how-far.json"
+        f.write_text("{")
+        with self.assertRaises(SystemExit):
+            self.command("how-far", s.name, "2", "auto")
+        self.assertEqual(f.read_text(), "{")
+
+    def test_how_far_needs_a_yes_for_this_step_only(self):
+        s = self.s
+        self.far_job("check", "waiting", step=3, asks="Is the main test ready?")
+        self.assertNotIn("ready", [x["state"] for x in self.far()["steps"]])
+        j = self.far_job("pilot", "waiting", step=5)
+        page = self.house.for_path(str(s.dir))
+        page.limits.refresh = lambda *a: None
+        with mock.patch.object(trio.Study, "git", return_value=""):
+            self.assertEqual(page.look(-1)["research"]["how_far"], self.far())
+        self.assertEqual(self.far()["steps"][1]["state"], "ready")
+        self.assertIn("2 First look · ready", self.command("how-far", s.name))
+        upnext.add(trio, s, j["id"], s.approval(j)["request"])
+        self.assertNotIn("ready", [x["state"] for x in self.far()["steps"]])
+        upnext.drop(trio, s, j["id"])
+        (s.meta / "config.toml").write_text(trio.CONFIG.replace('run = "ask"', 'run = "auto"'))
+        self.assertNotIn("ready", [x["state"] for x in self.far()["steps"]])
+        s.decline(j["id"])
+        self.assertNotIn("ready", [x["state"] for x in self.far()["steps"]])
+
+    def test_how_far_two_checks_belong_to_the_main_test(self):
+        first = self.far_job("pilot")
+        main = self.far_job("main")
+        self.assertEqual(self.far()["done"], 3)
+        f = self.s.meta / "clean.json"
+        def count(job, changes=False):
+            x = dict(experiment=job["id"], counted=True, changes=changes)
+            trio.write_json(f, {"runs": [{"ended": 900, "passes": [{"recounts": [x]}]}]})
+        count(main)
+        self.assertIn("second model", self.far()["steps"][3]["label"])
+        count(first)
+        second = self.far_job("check", second_model_for=main["id"])
+        self.assertIn("recount", self.far()["steps"][3]["label"])
+        count(main)
+        self.assertEqual(self.far()["done"], 4)
+        self.assertEqual(self.far()["steps"][3]["label"], "Yes, both")
+        self.command("how-far", self.s.name, "4", "done")
+        second["status"] = "declined"
+        self.s.save()
+        self.assertEqual(self.far()["steps"][3]["state"], "again")
+        self.command("how-far", self.s.name, "3", "done")
+        count(main, True)
+        self.assertEqual(self.far()["done"], 2)
+        self.assertEqual(self.far()["steps"][2]["state"], "again")
+
+    def test_how_far_unclear_pilot_and_unlabelled_result(self):
+        self.far_job("pilot", "unclear")
+        self.assertEqual([x["state"] for x in self.far()["steps"][1:3]], ["again", "later"])
+        self.far_job("pilot")
+        unknown = self.far_job("")
+        self.assertEqual(self.far()["done"], 2)
+        self.command("how-far", self.s.name, "3", "done")
+        self.far_job("")
+        self.assertEqual(self.far()["done"], 3)
+        (self.s.dir / next(iter(unknown["files"]))).unlink()
+        self.assertEqual(self.far()["steps"][2]["state"], "again")
+
+    def test_how_far_changed_withdrawn_or_unclear_beats_done(self):
+        s = self.s
+        self.far_job("pilot")
+        main = self.far_job("main")
+        rel = self.result_file(main, "answer.json", dict(answer="Nobody said yes or no."))
+        self.record(s, 3, answer="Yes. It worked.", answer_test=main["id"])
+        self.assertEqual(self.far()["done"], 2)
+        def pin(answer):
+            self.command("main-result", s.name, answer, "The count.", "--from", main["id"])
+        pin("Yes")
+        self.command("how-far", s.name, "3", "done")
+        self.assertEqual(self.far()["done"], 3)
+        pin("Can't tell")
+        self.assertEqual(self.far()["steps"][2]["state"], "again")
+        (s.meta / "main-result.json").unlink()
+        self.assertIn("withdrawn", self.far()["steps"][2]["why"])
+        pin("Yes")
+        (s.dir / rel).write_text("{}")
+        self.assertEqual(self.far()["done"], 2)
+        self.assertEqual(self.far()["steps"][2]["state"], "again")
+        self.result_file(main, "answer.json", dict(answer="No."))
+        self.command("how-far", s.name, "3", "auto")
+        (s.meta / "main-result.json").unlink()
+        self.result_file(main, "progress.json", dict(parts=[dict(done=1, total=3)]))
+        self.assertEqual(self.far()["done"], 2)
+
+    def test_how_far_fixed_plan_fresh_material_and_paper(self):
+        s = self.s
+        self.far_job("pilot")
+        main = self.far_job("main")
+        self.far_job("check", recount_of=main["id"])
+        self.far_job("check", second_model_for=main["id"])
+        test = self.far_job("main", final_for=main["id"])
+        (s.dir / "PLAN.md").write_text("Use fresh trays.")
+        self.assertEqual(self.far()["done"], 4)
+        # Reuse the paper checker. Only its strict result can supply the record.
+        claim = dict(text="Both trays grew.", state="shown", evidence=[dict(test=test["id"], says="Both grew.")])
+        text = json.dumps(dict(question="Do they grow?", why="For the garden.", claims=[claim], gaps=[dict(id="G1")]))
+        files = {"PLAN.md": "Use fresh trays.", "PAPER.json": text}
+        with mock.patch.object(trio.clean, "code_of", return_value=files), \
+                mock.patch.object(s, "git", side_effect=lambda *a: {"ls-tree": "PAPER.json\nPLAN.md", "show": text, "diff": ""}[a[0]]), \
+                mock.patch.object(trio.paper, "short_of", return_value="") as check:
+            review = lambda: trio.precheck.review(trio, s, "base", "kept", {}, rules={"rules": 2})
+            proof = review()["proof"]
+            check.assert_called_once_with(trio, s, test["id"], True)
+            check.return_value = "The test reused material."
+            self.assertNotIn("proof", review())
+        self.record(s, 6)
+        f = s.meta / "rounds/006.json"
+        (s.dir / "PAPER.json").write_text(text)
+        trio.write_json(f, trio.read_json(f) | dict(commit="kept", precheck=[dict(ref="kept", proof=proof)]))
+        self.assertEqual(self.far()["done"], 5)
+        (s.dir / "PAPER.md").write_text("Both trays grew at the same rate.")
+        self.assertEqual(self.far()["done"], 6)
+        upnext.step(trio, s, "Leave it here.", rests=True)
+        self.assertTrue(self.row()["resting"])
+        self.assertEqual(self.far()["done"], 6)
+        trio.write_json(s.meta / "ended.json", dict(date="2026-01-01", reason="Enough.", full=True, answered=True))
+        self.assertTrue(self.row()["ended"])
+        self.assertEqual(self.far()["done"], 6)
+        (s.dir / "PLAN.md").write_text("Changed.")
+        self.assertEqual(self.far()["done"], 4)
+        self.assertEqual(self.far()["steps"][4]["state"], "again")
+
+    def test_how_far_bounded_reads_no_git(self):
+        for i in range(10):
+            self.far_job("pilot" if i % 2 else "main")
+        page = self.house.for_path(str(self.s.dir))
+        s = trio.CardStudy(self.s.dir)
+        rounds = page.rounds(s)
+        roles, changed = s.roles(rounds), s.changed_results(page.digest)
+        with mock.patch.object(trio.Study, "git", side_effect=AssertionError), \
+                mock.patch.object(trio.howfar, "small", wraps=trio.howfar.small) as read, \
+                mock.patch.object(trio.Study, "test_result", side_effect=AssertionError):
+            auto = trio.howfar.automatic(trio, s, "## Question\nGrow?", roles, changed,
+                                          dict(basis="test", answer="none"), [], rounds, set())
+            far = trio.howfar.display(*auto, {})
+            self.assertEqual(far["done"], 3)
+            self.assertLessEqual(read.call_count, 4)
+
     def test_main_result_follows_its_own_source(self):
         s = self.s
         j = self.job(s)

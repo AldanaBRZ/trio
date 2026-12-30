@@ -1256,7 +1256,7 @@ def behind(stages, roles, answered=False):
         return ""
     if not stages:
         return f"{len(done)} test{'s' if len(done) != 1 else ''} done." + (
-            "" if answered else " The steps to an answer are not written down yet.")
+            "" if answered else " The brief has no order of work yet.")
     if not at or any((x["step"] or 0) > at for x in done) or (
             at == 1 and stages[0]["status"] != "done" and not any(x["step"] for x in done)):
         return f"{len(done)} test{'s' if len(done) != 1 else ''} done, the plan has not been brought up to date."

@@ -12,6 +12,7 @@ import time
 
 import clean
 import front
+import howfar
 import lineup
 import sidework
 import upnext
@@ -118,7 +119,7 @@ def findings(kept, files, measured):
     return measured or other or ("none", whole(kept["did"]) or NONE[1], "")
 
 
-def knowledge(T, page, s, roles, changed, rounds, row):
+def knowledge(T, page, s, roles, changed, rounds, row, runs):
     """Only the newest kept account can answer the study. A test can report its
     own outcome, even before the next round, but a pilot cannot answer the brief."""
     if changed:
@@ -141,7 +142,7 @@ def knowledge(T, page, s, roles, changed, rounds, row):
             ended.append((s.result_time(j, verified), j))
     ended.sort(key=lambda pair: pair[0])
     at = ended[-1][0] if ended else 0
-    for run in reversed(clean.read(s.meta)["runs"]):
+    for run in reversed(runs):
         if (run.get("ended") or 0) > max(since, at):
             for step in run["passes"]:
                 for count in step.get("recounts", []):
@@ -199,14 +200,26 @@ def knowledge(T, page, s, roles, changed, rounds, row):
     return findings(kept, {}, None) if kept else NONE
 
 
-def summary(T, page, s, roles, changed, rounds):
+def headline(T, page, s, roles, changed, rounds, runs):
     """The same verified result for the study and its row on Home."""
     row = {}
     if not main_result(T, page, s, row, changed, rounds):
-        row["answer"], row["sentence"], row["basis"] = knowledge(T, page, s, roles, changed, rounds, row)
+        row["answer"], row["sentence"], row["basis"] = knowledge(T, page, s, roles, changed, rounds, row, runs)
     if row["answer"] != "none":
         text = row["sentence"]
         row["sentence"] = text[:1].upper() + text[1:]
+    return row
+
+
+def summary(T, page, s, roles, changed, rounds, brief):
+    runs = s.clean_runs if hasattr(s, "clean_runs") else clean.read(s.meta)["runs"]
+    row = headline(T, page, s, roles, changed, rounds, runs)
+
+    def progress():
+        steps, evidence = howfar.automatic(T, s, brief, roles, changed, row, runs, rounds, getattr(s, "needs_yes", ()))
+        return howfar.display(steps, evidence, howfar.settings(s))
+
+    row["how_far"] = None if getattr(s, "warning", "") else page.part("How far", progress)
     return row
 
 
@@ -404,7 +417,6 @@ def study(T, house, about, row, plan, pool, snapshot=None):
         raise ValueError(s.warning)
     rounds = page.rounds(s)
     roles, changed = s.roles(rounds), s.changed_results(page.digest)
-    row.update(getattr(snapshot, "summary", None) or summary(T, page, s, roles, changed, rounds))
     row["resting"] = upnext.note(T, s).get("rests") is True
     row["off"] = [a for a in T.AIS if s.is_off(a)]
     row["limits"] = {a: wake for a, wake in s.state["rest"].items()
@@ -412,6 +424,17 @@ def study(T, house, about, row, plan, pool, snapshot=None):
     row["faults"] = clean.board(T, s, False)["counts"]
     row["questions"] = sum(group.get("person", 0) for group in row["faults"].values())
     row["events"] = recent(T, page, s, roles, rounds, plan["since"], changed)
+    now, busy = plan["now"], s.busy()
+    on = [a for a in T.AIS if a not in row["off"]]
+    if not row["ended"] and not hasattr(s, "home_needs"):
+        story = page.recalled(s, page.follow(s.meta / "feed.jsonl"), busy)
+        asked = s.waiting()
+        approved = page.row(s, asked)
+        free = [j for j in asked if j["id"] not in approved]
+        requests = page.part("needs", lambda: page.needs(s, busy, on, free, story), [])
+        s.home_needs = [n for n in requests if front.action(n) and not n.get("local")]
+        s.local_questions = [n for n in requests if n.get("local")]
+    row.update(getattr(snapshot, "summary", None) or summary(T, page, s, roles, changed, rounds, brief))
     if row["ended"]:
         # Its unresolved faults remain on file, but there is no form to answer them.
         for group in row["faults"].values():
@@ -423,16 +446,6 @@ def study(T, house, about, row, plan, pool, snapshot=None):
         row["detail"] = T.read_ending(s.meta / "ended.json")["text"]
         return []
 
-    now, busy = plan["now"], s.busy()
-    on = [a for a in T.AIS if a not in row["off"]]
-    if not hasattr(s, "home_needs"):
-        story = page.recalled(s, page.follow(s.meta / "feed.jsonl"), busy)
-        asked = s.waiting()
-        approved = page.row(s, asked)
-        free = [j for j in asked if j["id"] not in approved]
-        requests = page.part("needs", lambda: page.needs(s, busy, on, free, story), [])
-        s.home_needs = [n for n in requests if front.action(n) and not n.get("local")]
-        s.local_questions = [n for n in requests if n.get("local")]
     row["local_questions"] = s.local_questions
     if busy and (note := clean_now(T, s)):
         tests = list(experiments(s, sid, roles, plan, False))

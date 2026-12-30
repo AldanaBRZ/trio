@@ -106,11 +106,29 @@ html{scroll-padding:16px 0 118px;scrollbar-gutter:stable}textarea::placeholder{c
 #crumb{display:flex;gap:8px;align-items:center;margin-right:auto;min-width:0}#crumb b{font-size:18px;letter-spacing:-.01em;overflow-wrap:break-word;min-width:min-content}body:not(.home) header h1{margin-right:0}body:not(.home) #word{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#runnote.none{display:none}
 button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration:underline;font-size:14px;text-align:left}button.quiet:hover{color:var(--ink)}
 #setmore{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#settings #many{display:flex;flex-basis:100%;justify-content:space-between}#settings #pickicon{flex-basis:100%}#settings #pickicon>summary{display:inline-block}#settings #pickicon>div{position:static;box-shadow:none;margin-top:8px}
-#answer{border:2px solid var(--c);border-radius:18px;padding:22px 26px;display:grid;grid-template-columns:minmax(0,64fr) minmax(0,36fr);gap:18px 34px}#answer.alone{grid-template-columns:1fr}#ask{font:400 17px/1.45 Georgia,"Iowan Old Style",serif;color:var(--dim);margin:0}#ans{font-size:30px;line-height:1.2;letter-spacing:-.02em;margin:6px 0 8px;text-wrap:balance}#knows>.row{gap:6px 18px;margin-top:14px;align-items:start}#knows .more[open]{flex-basis:100%}
+#answer{border:2px solid var(--c);border-radius:18px;padding:22px 26px;display:grid;grid-template-columns:minmax(0,1fr);gap:18px}#ans{max-width:48ch}#ask{font:400 17px/1.45 Georgia,"Iowan Old Style",serif;color:var(--dim);margin:0}#ans{font-size:30px;line-height:1.2;letter-spacing:-.02em;margin:6px 0 8px;text-wrap:balance}#knows>.row{gap:6px 18px;margin-top:14px;align-items:start}#knows .more[open]{flex-basis:100%}
 #finds{list-style:none;padding:0;display:grid;gap:10px;margin-top:12px}#finds li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px}#finds i{width:20px;height:20px;margin-top:2px;border-radius:50%;background:radial-gradient(circle,var(--dim) 0 3px,transparent 3.5px)}#finds .now i{border:0;background:radial-gradient(circle,var(--accent) 0 5px,color-mix(in srgb,var(--accent) 25%,var(--card)) 5.6px)}#finds .word i{visibility:hidden}#finds p{font-weight:500}
 #endform{display:grid;gap:8px;margin-top:8px}#endform input,#endform select{display:block;width:100%}#endform button{justify-self:start}
 #standing,#pastends{overflow-wrap:anywhere}#standing{margin-bottom:10px}#stages .past i{border:0;background:var(--line);line-height:18px}
-#project{border-left:1px solid var(--line);padding-left:30px}#project h3{margin-bottom:12px}#project #stages{font-size:15px;gap:9px;margin-bottom:12px}#project .work{color:var(--ink)}#facts{display:block}
+#project{border-top:1px solid var(--line);padding-top:16px}#project h3{font-size:18px}
+#milestones{list-style:none;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin:15px 0}
+#milestones li{position:relative;text-align:center;display:grid;grid-template-rows:auto auto 1fr auto;gap:4px;padding:0 7px;isolation:isolate}
+#milestones li:not(:last-child)::after{content:"";position:absolute;z-index:-1;background:var(--stroke);height:2px;top:17px;left:50%;width:100%}
+#milestones .circle{display:grid;place-items:center;position:relative;border-radius:50%;width:36px;height:36px;margin:0 auto 4px;font-weight:650;color:var(--ink);background:var(--card);border:3px solid var(--step)}
+#milestones .far-done .circle{background:var(--step);color:var(--card)}
+#milestones .circle i{position:absolute;right:-8px;top:-5px;border-radius:50%;background:var(--ink);color:var(--card);font:700 12px/18px system-ui;width:18px;text-align:center}
+#milestones .far-ready .circle{background:linear-gradient(var(--card),var(--card)) padding-box,var(--stripes) border-box,var(--step) border-box;border:4px solid transparent}
+#milestones .word{font-size:14px;font-weight:600}#milestones .far-later .word{color:var(--dim)}
+#milestones .reason,#milestones .setBy{display:block;font-weight:400;margin-top:3px}
+#project details,#behind{margin:8px 0}
+@media(max-width:950px){
+  #milestones{grid-template-columns:minmax(0,1fr)}
+  #milestones li{grid-template-columns:36px minmax(0,1fr);grid-template-rows:auto;gap:1px 16px;text-align:left;padding:0 0 13px}
+  #milestones li:not(:last-child)::after{width:2px;height:100%;left:17px;top:18px}
+  #milestones .circle{grid-row:1/4}
+  #milestones li>:not(.circle){grid-column:2}
+}
+#project #stages{font-size:15px;gap:9px;margin-bottom:12px}#project .work{color:var(--ink)}#facts{display:block}
 #exps{padding:18px 26px;border-radius:18px}#exps h2{font-size:20px;margin:4px 0}.exp+.exp{border-top:1px solid var(--line);margin-top:14px;padding-top:14px}.exp .row{gap:8px 16px}#hero{border-radius:18px}
 #resting{display:flex;gap:12px 18px;align-items:center;padding:10px 22px}#faces{display:flex;gap:2px}#faces svg{width:62px;height:46px}#faces text{display:none}#restsay{color:var(--dim)}
 #cols.w1:has(.on){grid-template-columns:repeat(4,minmax(0,1fr))}#cols.w1 .on{grid-column:span 2;order:-1}#cols:not(.w0) .ai:not(.on)>:is(.fw,.ld){display:none}.ld{padding:0 16px 10px}.ld .limits{margin:6px 0 0}
@@ -119,7 +137,7 @@ button.quiet{border:0;background:none;padding:0;color:var(--dim);text-decoration
 #copyresult{width:min(780px,94vw);max-height:90vh;overflow:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;overflow-wrap:anywhere}#copyresult article{border-block:1px solid var(--line);margin-block:16px;padding-bottom:12px}#copyresult input{max-width:100%}#copyresult details{overflow:auto}
 #sayopen{position:fixed;right:22px;bottom:20px;z-index:7;border-radius:99px;padding:12px 20px;box-shadow:var(--lift)}#say{position:fixed!important;right:22px;bottom:20px!important;width:min(620px,calc(100vw - 28px))}body:not(.home){padding-bottom:96px}#sayopen.tiny{padding:8px 12px;font-size:13px;right:6px}
 #since{border-color:var(--accent)}#since ul{list-style:none;padding:0;margin-top:10px;display:grid;gap:9px}#since li{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:start}#since .quiet{font-weight:600;color:var(--ink);font-size:15px}#quickat{position:relative}#quick{position:absolute;right:0;top:calc(100% + 10px);z-index:30;width:432px;padding:12px 16px;background:color-mix(in srgb,var(--card) 94%,#fff);border:1px solid var(--line);border-radius:18px;box-shadow:0 2px 6px #0003,0 16px 44px #0004;font-size:14px;color:var(--ink);cursor:default}#quick h2{font-size:16px}#quick .top{display:flex;gap:10px;align-items:baseline;margin-bottom:4px}#quick .top button{margin-left:auto;font-size:13px;padding:3px 10px}#quick section{display:grid;grid-template-columns:32px minmax(0,1fr);gap:0 12px;padding:9px 0;border-top:1px solid var(--line)}#quick .kid{width:32px;height:32px}#quick .nm{display:flex;gap:10px;align-items:center;min-height:26px}#quick .nm b{margin-right:auto}#quick .nm button,#quick .nm input[type=number]{font-size:13px;padding:2px 9px}#quick .nm input[type=number]{width:62px}#quick .some{color:var(--dim);font-size:13px}#quick .lim{display:grid;grid-template-columns:50px minmax(0,1fr) 62px 98px;gap:8px;align-items:center;font-size:13px;min-height:21px}#quick .lim b{text-align:right}#quick .lim small{overflow-wrap:anywhere}#quick .low b{color:var(--lowtext)}#quick .bar{position:relative;height:7px;border-radius:9px;background:color-mix(in srgb,var(--dim) 25%,var(--card))}#quick .bar i{position:absolute;inset:0 auto 0 0;border-radius:9px;background:var(--me)}#quick .bar u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}#quick .foot{border-top:1px solid var(--line);padding-top:9px;display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between}#quick .quiet{font-size:13px}#quickmore{flex-basis:100%;display:grid;gap:8px;max-height:210px;overflow:auto}#quickmore[hidden]{display:none}#quick .sw{appearance:none;flex:none;margin:0;padding:0;border:0;box-sizing:border-box;min-width:0;width:36px;height:21px;border-radius:99px;background:color-mix(in srgb,var(--dim) 55%,var(--card));position:relative;cursor:pointer}.sw::after{content:"";position:absolute;width:15px;height:15px;top:3px;left:3px;border-radius:50%;background:#fff;transition:left .15s}#quick .sw:checked{background:var(--fill)}.sw:checked::after{left:18px}#quick .sw:indeterminate{background:color-mix(in srgb,var(--fill) 60%,var(--dim))}.sw:indeterminate::after{left:10.5px}#sharelist{flex-basis:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:8px 28px}#sharelist label{justify-content:space-between}#sharelist small{color:var(--dim)}@media (max-width:700px){#quickat{position:static}#quick{left:12px;right:12px;width:auto;top:auto;margin-top:10px}#quick .lim{grid-template-columns:48px minmax(0,1fr) 66px 96px;gap:6px}}
-@media (max-width:1000px){#answer{grid-template-columns:1fr}#project{border-left:0;padding-left:0;border-top:1px solid var(--line);padding-top:16px}#cols.w1:has(.on),#cols.w2{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1000px){#cols.w1:has(.on),#cols.w2{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:700px){#answer,#rnds,#exps{padding:16px}#ans{font-size:26px}#crumb{order:-1;flex-basis:100%}body:not(.home) header h1{display:none}#cols.st{grid-template-columns:1fr!important}#cols.w1 .on{grid-column:auto}#rnds .try>summary,#rnds .try.now{grid-template-columns:18px minmax(0,1fr)}#rnds .end{grid-column:2;grid-row:3;text-align:left}#rnds .try .one{grid-column:2/-1;grid-row:2}#rnds .try[open]>:not(summary){margin-left:0}#resting{flex-wrap:wrap}#sayopen{right:14px;bottom:12px}#say{right:14px;bottom:12px!important}}
 .home .st{display:none!important}#controls{display:contents}#study{overflow-wrap:anywhere}
 [hidden]{display:none!important}
@@ -196,7 +214,10 @@ body.loading>:not(#loading):not(#alert){display:none!important}.lost #hneeds{dis
 <small>Automatic rounds pause. An away plan that includes this study ends.</small></label>
 <button>End study</button></form></details>
 <details id="pastends" class="more" hidden><summary>Earlier endings</summary><div id="endlist"></div></details></div></div>
-<div id="project"><h3>The way to an answer</h3><p id="behind" hidden></p><ol id="stages"></ol><small id="facts"></small></div></section>
+<div id="project"><h3 id="distance">How far</h3><ol id="milestones" aria-labelledby="distance"></ol>
+<p id="behind" hidden></p>
+<details id="ownOrder" class="more" hidden><summary>This study’s own order of work</summary><ol id="stages"></ol><small id="orderNote"></small></details>
+<small id="facts"></small></div></section>
 <div id="notices" class="st" hidden></div>
 <section id="needs" class="card"><h2 id="needshead">Needs you</h2><ul id="needslist"></ul><div id="decisions" class="decisions"></div></section>
 <section id="exps" class="card st" aria-label="Running on your PC" hidden></section>
@@ -581,7 +602,7 @@ function retry(n, id) {
 function openAt(where) { if (where === "hand") return $("needs").scrollIntoView({block: "start"}); if (where.startsWith("faults ")) { const [, k, g] = where.split(" "); return toFaults(k, g, 4); } if (where === "say") { const q = last.needs.find(n => n.go === "say" && n.question_id); return q ? openSay(true, q) : problem("That question is no longer waiting."); } if (where === "goon") { $("goon").scrollIntoView({block: "center"}); const f = $("goon").querySelector("input,button"); if (f) f.focus({preventScroll: true}); } else openTab(where); }
 function research(r, d) {
   const busy = d.busy, k = r.known, live = d.live.map(p => p.about || "An experiment is running."); if (!changed("research", [r, busy, live, mine])) return;
-  $("answer").className = `card st c${mine.color ?? 0}`; $("mypic").replaceChildren(pic(mine, "small")); put("facts", r.facts); put("ask", mine.ask || r.plain || r.question || (d.ending ? "No question." : "No question yet. Press Ask AIs for topics, or write one in the Brief.")); put("moreabout", r.stages.length ? "The exact question and all stages" : "The exact question"); $("moreabout").parentElement.hidden = !r.question;
+  $("answer").className = `card st c${mine.color ?? 0}`; $("mypic").replaceChildren(pic(mine, "small")); put("facts", r.facts); put("ask", mine.ask || r.plain || r.question || (d.ending ? "No question." : "No question yet. Press Ask AIs for topics, or write one in the Brief.")); put("moreabout", "The exact question"); $("moreabout").parentElement.hidden = !r.question;
   put("ans", k.answer || (r.question ? "No answer yet." : "It has no question yet."));
   put("ansmore", k.more || ""); $("ansmore").hidden = !k.more;
   $("answerSource").hidden = !k.source; put("sourceText", k.source || "");
@@ -603,17 +624,40 @@ function research(r, d) {
   if (k.word) $("finds").append(el("li", null, "word", el("i"), el("small", k.word)));
   const n = r.behind ? -1 : r.stages.findIndex(x => x.status === "in progress");
   const behind = [r.behind, n < 0 && k.missing].filter(Boolean).join(" ");
-  $("project").hidden = !r.stages.length && !behind && !k.nothing_planned; $("answer").classList.toggle("alone", $("project").hidden);
+  const far = r.how_far;
+  put("distance", far ? `How far: ${far.done} of 6 done` : "How far: steps unavailable");
+  $("milestones").className = r.quiet ? "farQuiet" : "";
+  $("milestones").replaceChildren(...(far?.steps || []).map((s, i) => {
+    const number = el("span", i + 1, "circle");
+    if (s.state === "done") {
+      const check = el("i", "✓");
+      check.setAttribute("aria-hidden", "true");
+      number.append(check);
+    }
+    const word = el("div", s.label, "word");
+    if (s.state === "again" && s.why) word.append(el("small", s.why, "reason"));
+    if (s.set) word.append(el("small", s.set, "setBy"));
+    const step = el("li", null, "far-" + s.state, number, el("b", s.name), el("small", s.question), word);
+    if (i === far.done) step.setAttribute("aria-current", "step");
+    return step;
+  }));
+  $("ownOrder").hidden = !r.stages.length; put("orderNote", r.note || "");
   put("behind", behind); $("behind").hidden = !behind && !k.nothing_planned;
   if (k.nothing_planned) $("behind").append(behind ? "\n" : "", el("b", "Nothing planned"), "\n", el("small", k.nothing_planned));
   $("stages").replaceChildren(...r.stages.map((x, i) => {
-    if (x.status === "unfinished") return el("li", null, "past", el("i", "–"), el("span", (x.plain || x.name) + " · Started but unfinished when the study ended"));
-    if (x.status === "not run") return el("li", null, "past", el("i", "–"), el("span", (x.plain || x.name) + " · not run"));
-    const l = el("li", null, x.status === "done" ? "done" : i === n ? "now" : "", el("i", x.status === "done" ? "✓" : ""), el("span", x.plain || x.name, "", ...(i === n && x.work ? [el("small", "So far " + x.work + ".", "work")] : []), ...(i === n && k.missing ? [el("small", k.missing, "work")] : []))); if (i === n) l.setAttribute("aria-current", "step"); return l; }));
-  $("about").replaceChildren(md(r.question || ""), ...r.stages.flatMap((x, i) => [
-    el("p", `${i + 1}. ${summaryText(x.plain || x.name)} · ${x.status}` + (x.work ? ". " + x.work : "") + (x.doubt ? ". " + x.doubt : "")),
-    ...(x.evidence || x.plain ? [fold("Original step and evidence", 0, md(x.name), ...(x.evidence ? [md(x.evidence)] : []))] : [])
-  ]), ...(r.stages.length ? [el("small", r.note)] : []));
+    const past = x.status === "unfinished" || x.status === "not run";
+    const state = x.status === "unfinished" ? "Started but unfinished when the study ended" : x.status;
+    const label = el("div", (x.plain || x.name) + " · " + state);
+    if (x.work) label.append(el("small", x.work, "work"));
+    if (i === n && k.missing) label.append(el("small", k.missing, "work"));
+    if (x.doubt) label.append(el("small", x.doubt, "work"));
+    if (x.evidence || x.plain) label.append(fold("Original step and evidence", 0, md(x.name), ...(x.evidence ? [md(x.evidence)] : [])));
+    const l = el("li", null, past ? "past" : x.status === "done" ? "done" : i === n ? "now" : "",
+      el("i", past ? "–" : x.status === "done" ? "✓" : ""), label);
+    if (i === n) l.setAttribute("aria-current", "step");
+    return l;
+  }));
+  $("about").replaceChildren(md(r.question || ""));
   const p = r.proposal, out = []; if (r.title) { out.push(el("p", (busy ? r.round + " tries this: " : r.round + " tried this: ") + (p && p.plain || r.title)));
     if (p) { const m = el("details", null, "more"); m.append(el("summary", "Why, and the plan as first proposed (technical)")); if (p.plain) m.append(el("p", r.title)); for (const [h, t] of [["Why", p.why], ["Plan", p.plan]]) if (t) m.append(el("small", h), el("p", t)); out.push(m); } }
   $("trying").replaceChildren(...out);
