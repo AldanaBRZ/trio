@@ -2524,10 +2524,10 @@ assert.ok(!nodes.filmbar);
 // Point 5: title already contains length -> omitted from small line; finished draft shows "Finished today 16:49" (or day)
 whenVal = "16:49";
 renderStudio({film: {at: "film02", name: "04 EN · Harbor light · 15 seconds", seconds: 15, shots: 8, when: 100, finished: 200}, bar: null, idle: ""});
-assert.equal(rendered[0].kids[1].textContent, "8 shots · Finished today 16:49");
+assert.equal(rendered[0].kids[1].textContent, "Finished today 16:49");
 whenVal = "Tue 16:49";
 renderStudio({film: {at: "film02", name: "04 EN · Harbor light · 15 seconds", seconds: 15, shots: 8, when: 100, finished: 200}, bar: null, idle: ""});
-assert.equal(rendered[0].kids[1].textContent, "8 shots · Finished Tue 16:49");
+assert.equal(rendered[0].kids[1].textContent, "Finished Tue 16:49");
 renderStudio({film: {at: "film01", name: "Lantern", seconds: 18, shots: 2, when: 100},
   bar: {at: "film01", title: "Lantern", round: 1, step: "Making pictures", number: 2, of: 5, done: 0.4, end: 9999999999}});
 assert.equal(nodes.filmbar.style.width, "40%");

@@ -3990,19 +3990,19 @@ with credit_link.ask("audit", "opus") as (data, check):
         self.cli("off", "gpt"); self.cli("off", "claude"); self.assertTrue(any("two AIs must be on" in n["text"] for n in look()["needs"]))
 
     def test_first_page_shows_every_mode_and_leads_to_the_place(self):
-        """One card for each mode in the same shape, what waits for the person, the plans, the graphics card and the settings."""
+        """The studies, Studio, what waits for the person, the plans, the graphics card and the settings."""
         (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh"}]}))  # no details on the card
         m, h, get = self.m, self.srv.house, lambda p: json.loads(self.req("GET", p)[1]); h.limits.refresh = lambda *a: None
         h.limits.last = {a: {"at": 1.0, "rows": [{"name": "5-hour", "left": 80.0, "resets": 9e9}, {"name": "Week", "left": 40.4, "resets": None}, {"name": "Week, Fable", "left": 5.0, "resets": None}]} for a in ("claude", "gpt")}; h.limits.plans["gpt"] = "Pro"
-        code, page = self.req("GET", "/", key=None, cookie=self.cookie); self.assertEqual(code, 200); self.assertIn('id="modes"', page); self.assertIn('id="surekeep"', self.req("GET", "/studies", key=None, cookie=self.cookie)[1])
+        code, page = self.req("GET", "/", key=None, cookie=self.cookie); self.assertEqual(code, 200); [self.assertIn(f'id="{x}"', page) for x in ("welcome", "needs", "overview", "now", "studio")]; self.assertIn('id="surekeep"', self.req("GET", "/studies", key=None, cookie=self.cookie)[1])
         self.assertEqual(self.req("GET", "/front", key=None)[0], 403); d = get("/front"); i = h.listed()[0]["id"]
-        self.assertEqual([(c["key"], c["path"], c["says"]) for c in d["modes"]], [("research", "/studies", "1 study"), ("studio", "/studio", "No film yet")]); self.assertIn("Nothing is running", d["modes"][0]["idle"])
+        self.assertEqual([(s["name"], s["sentence"], s["next"], s["how_far"]["done"]) for s in d["studies"]][:1], [("study", "No answer yet.", "nothing planned", 0)]); self.assertEqual((d["studio"]["film"], d["studio"]["idle"], d["needs"]), (None, "Start with an idea for a short film.", []))
         self.cli("run", "--rounds", "1"); d = get("/front"); x = d["needs"][0]
-        self.assertEqual((x["at"], x["go"], x["button"], x["path"], x["text"]), (i, "Experiments", "Read and decide", "/studies", "Test · Waits for you")); self.assertIn("Round 1 passed", d["latest"][0]["text"])
+        self.assertEqual((x["at"], x["go"], x["button"], x["path"], x["text"]), (i, "Experiments", "Read and decide", "/studies", "Test · Waits for you"))
         by = {x["ai"]: x for x in d["left"]}; self.assertEqual([(r["name"], r["left"]) for r in by["gpt"]["rows"]], [("5 hours", 80), ("Week", 40)]); self.assertEqual((by["gpt"]["plan"], by["gemini"]["plan"], by["gemini"]["rows"]), ("Pro", "", []))
         self.assertEqual(self.req("POST", "/do", {"do": "plan-name", "ai": "gemini", "name": " big_one "})[0], 200); self.assertEqual(self.req("POST", "/do", {"do": "plan-name", "ai": "gemini", "name": "x" * 31})[0], 400)
         self.assertEqual({x["ai"]: x["plan"] for x in get("/front")["left"]}["gemini"], "Big one"); c = get("/front?settings=1"); self.assertEqual((c["gpt"]["asks"], c["gemini"]["asks"], list(c["claude"]["studies"])), (False, True, [i])); self.assertIn("easy_model", c["claude"]["studies"][i])
-        line = m.Line("card", "study"); self.assertTrue(line.take()); self.assertEqual(get("/front")["pc"]["who"], "study"); line.leave(); self.assertEqual(get("/front")["pc"]["who"], "")
+        line = m.Line("card", "study"); self.assertTrue(line.take()); card = lambda: next(x for x in get("/front")["now"] if x["who"] == "card"); self.assertIn("study", json.dumps(card())); line.leave(); self.assertNotIn("study", json.dumps(card()))
 
     def test_first_page_says_in_few_words_what_each_study_does(self):
         f, s = self.m.front, lambda i, **k: {"id": i, "name": i.upper(), "color": 1, "story": None, "live": [], "working": False, "turn": False, "queued": False, "needs": [], "events": []} | k

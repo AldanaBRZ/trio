@@ -155,7 +155,8 @@ function studyAnswer(r) {
   return capital(r.sentence || "No answer yet.");
 }
 function studyNext(r) {
-  return r.beside || r.detail || studyState(r)[0];
+  // Of a longer explanation only the first part: "Round 4: Trio checks the work itself: its form ..."
+  return r.beside || capital(String(r.detail || "").replace(/^(Round \d+: [^:]+): .*$/s, "$1.")) || studyState(r)[0];
 }
 function studyNextShort(r) {
   return r.beside ? (r.beside_short || "") : (r.short || "");
@@ -271,7 +272,7 @@ function renderStudio(s) {
       const whenDay = t => { const s = when(t); return /^\d\d:\d\d$/.test(s) ? "today " + s : s; };
       const parts = [
         !hasLength(f.name, f.seconds) && f.seconds ? `${f.seconds} ${f.seconds === 1 ? "second" : "seconds"}` : "",
-        f.shots ? `${f.shots} ${f.shots === 1 ? "shot" : "shots"}` : ""
+        f.shots && !f.finished ? `${f.shots} ${f.shots === 1 ? "shot" : "shots"}` : ""
       ].filter(Boolean);
       const stamp = f.finished ? `Finished ${whenDay(f.finished)}` : `Last changed ${when(f.when)}`;
       const a = el("a", null, "filmRow");
