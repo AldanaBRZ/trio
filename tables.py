@@ -73,7 +73,7 @@ def save_main(T, s, a):
                                                   open=left, checked=checked))
 
 
-def main_result(T, page, s, row, changed, rounds):
+def main_result(T, page, s, row, changed, rounds, *, require_checked=False):
     file = s.meta / "main-result.json"
     if not file.exists():
         return False
@@ -84,6 +84,8 @@ def main_result(T, page, s, row, changed, rounds):
         if stamp != saved["stamp"]:
             raise ValueError
         check = saved.get("checked", "")
+        if require_checked and not (isinstance(check, str) and check.strip()):
+            return False
         if job and not check:
             words = T.inwords.show(s, T, job, verified)
             ended = s.result_time(next(j for j in s.state["jobs"] if j["id"] == job), verified)

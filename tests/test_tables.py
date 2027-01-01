@@ -617,6 +617,33 @@ class Tables(unittest.TestCase):
         (s.dir / "BRIEF.md").write_text("A different question.")
         self.assertEqual(self.row()["sentence"], "This result has changed.")
 
+    def test_checked_main_result_answers_new_and_old_endings(self):
+        s = self.s
+        main = self.far_job("main")
+        self.command("main-result", s.name, "No", "Both trays grew.", "--from", main["id"], "--checked", "Ada")
+        self.assertIn("Answered", self.command("end", str(s.dir), "Done"))
+        file = s.meta / "ended.json"
+        ending = trio.read_json(file)
+        self.assertTrue(ending["answered"])
+        trio.write_json(file, ending | {"answered": False})
+        self.assertEqual(trio.read_ending(file)["status"], "Answered")
+        self.assertFalse(trio.read_json(file)["answered"])
+        main["ended"] += 1
+        self.record(s, 2, answer="No. Both trays grew.", answer_test=main["id"])
+        self.assertTrue(s.answered(s.roles()))
+        self.assertEqual(trio.read_ending(file)["status"], "Ended without a clear answer")
+
+    def test_saved_answer_needs_its_own_checked_main_test(self):
+        s = self.s
+        main = self.far_job("main")["id"]
+        pilot = self.far_job("pilot")["id"]
+        unclear = self.far_job("main", "unclear")["id"]
+        for source, answer, checked in [(main, "Can't tell", "Ada"), (main, "Yes", ""), (pilot, "Yes", "Ada"),
+                                        (unclear, "Yes", "Ada"), ("BRIEF.md", "Yes", "Ada")]:
+            self.command("main-result", s.name, answer, "One tray grew.", "--from", source,
+                         "--checked", checked, "--open", "Repeat.")
+            self.assertFalse(s.answered(s.roles()), (source, answer, checked))
+
     def test_main_answer_and_check_on_both_pages(self):
         s = self.s
         j = self.job(s)

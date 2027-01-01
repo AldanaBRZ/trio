@@ -2077,11 +2077,12 @@ def read_ending(file):
     if not isinstance(data, dict):
         data = {}
     answered = data.get("answered") is True and data.get("full") is True
-    if "answered" not in data and data.get("full") is True and file.name == "ended.json":
-        # Older endings recorded a full run even when it gave no answer.
+    if (data.get("full") is True and file.name == "ended.json" and
+            ("answered" not in data or data["answered"] is False and file.with_name("main-result.json").is_file())):
+        # An explicit false already accounts for rounds, but may have missed a saved main result.
         with contextlib.suppress(SystemExit, OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
             s = Study(file.parent.parent)
-            answered = s.answered(s.roles())
+            answered = s.answered(s.roles(), include_rounds="answered" not in data)
     label = ("Answered" if answered else "Ended without a clear answer" if data.get("full") is True
              else "Ended early" if data.get("full") is False else "Ended")
     def line(key):
@@ -4463,9 +4464,19 @@ class Study:
     def ended(self):
         return study_ended(self.dir)
 
-    def answered(self, roles):
+    def answered(self, roles, *, include_rounds=True):
         """Use the same evidence as the answer on the study page."""
-        return bool(Page(self.dir).known_result(self, roles, self.verified())["answer"])
+        page, row = Page(self.dir), {}
+        changed = self.changed_results(page.digest)
+        verified = self.verified(changed=changed)
+        if include_rounds and page.known_result(self, roles, verified)["answer"]:
+            return True
+        tables.main_result(ME, page, self, row, changed, (), require_checked=True)
+        answer = row.get("answer")
+        if not isinstance(answer, str) or not answer.strip() or tables.answer(answer)[0] == "can't tell":
+            return False
+        _, finished, _ = page.answer_times(self, roles, verified)
+        return row.get("answer_test") in finished
 
     def end(self, reason, note="", learned="", reopen_if="", next_main=None):
         for text in (reason, learned, reopen_if, note):
