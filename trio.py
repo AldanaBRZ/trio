@@ -6750,8 +6750,14 @@ class Page:
         elif not busy and not story.experiment and not needs and getattr(s, "row", None):
             told.update(now=next(iter(s.row.values())), next="")
         elif busy and (note := tables.clean_now(ME, s)):
-            told.update(now="Clean-up running" if note["step"] != "wait" else "Clean-up waiting",
-                        next=note.get("why", "") or self.view.LINES.get(note["step"], ("",))[0].capitalize())
+            if note["step"] == "wait":
+                told.update(now="Clean-up waiting", next=note.get("why", ""))
+            else:
+                workers, task, detail = tables.clean_activity(story, note)
+                told.update(now=detail, next="")
+                for a in workers:
+                    if told["ais"][a]["since"]:
+                        told["ais"][a]["does"] = "is " + task
         elif not busy and not story.experiment and needs and all(n.get("approval") for n in needs):
             told["now"] = "Waits for you"
             if not paused:
@@ -7351,6 +7357,17 @@ class Page:
                 "round": story.part, "title": story.title,
                 "proposal": story.proposals.get(story.lead) if story.title else None}
 
+    def needs_team(self, s, busy, story):
+        """A pause stops new rounds. A start already waiting for two AIs still needs help."""
+        if busy:
+            if note := tables.clean_now(ME, s):
+                return note["step"] == "wait" and note.get("needs_two") is True and not (s.meta / "STOP").exists()
+            # Collecting a test can take the lock long after a waiting start was stopped.
+            if story.waiting.startswith("two AIs are needed") and story.waiting_at:
+                if story.waiting_at >= (s.meta / "lock").stat().st_mtime - 2:
+                    return True
+        return not s.paused() and upnext.note(ME, s).get("rests") is not True
+
     def needs(self, s, busy, on, asked, story, *, followup=None):
         """What waits for the person. `go` is the tab that has it."""
         s.needs_yes = set()
@@ -7467,7 +7484,7 @@ class Page:
                             f"its files or run a command. This is a fault in Trio or in {NAMES[a]}'s program, not in the study. "
                             + ("The round can retry the check when the wait ends. " if busy and x.get("step") == "audit" else "It can try again when work resumes and its wait ends. ")
                             + f"To try it now, switch {NAMES[a]} off and on. To go on without it, leave it off.", "go": ""})
-        if len(on) < 2:
+        if len(on) < 2 and self.needs_team(s, busy, story):
             out.append({"short": "at least two AIs must be on.", "text": "At least two AIs must be on, because no work is kept until "
                                 "another AI has checked it. " + ("Switch one on to go on." if on else "All are off. Switch on two to go on."), "go": "", "action": True})
         if changed:

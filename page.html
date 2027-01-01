@@ -533,8 +533,10 @@ function studyState(d) {
   if (off) $("say").hidden = true;
   $("sayopen").hidden = off || !$("say").hidden;
   for (const k of ["run", "many", "pitch", "runnote"]) $(k).hidden = off || d.busy;
-  $("runwhy").hidden = off || d.busy || d.ready && !d.paused;
-  put("runwhy", d.paused ? "New rounds are paused." : "A round needs a question first.");
+  const why = d.paused ? "New rounds are paused." : d.ready ? "" : "A round needs a question first.";
+  const team = d.ais?.filter(a => a.on).length < 2 ? "A round needs at least two AIs so one can check the other's work." : "";
+  $("runwhy").hidden = off || d.busy || !(why || team);
+  put("runwhy", [why, team].filter(Boolean).join(" "));
   $("hold").hidden = $("holdAction").hidden = off;
   put("holdWhy", d.paused ? "Approved tests and repairs can still run. Allowing new rounds may start work right away." : "Pausing lets current work finish and stops new rounds.");
   cleanHint("holdClean", !off && d.cleanup?.pause);

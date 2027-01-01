@@ -456,6 +456,21 @@ def clean_now(T, s):
         return note
 
 
+def clean_activity(story, note):
+    """Use the same live workers for the study, its row and the queue."""
+    step = note["step"]
+    workers = [note.get("lead")] if step in ("sort", "repair") else note.get("check")
+    workers = [a for a in workers or [] if a in view.AIS and step != "finish"]
+    if story.phase == step and story.part.startswith("Clean-up"):
+        # One of several checkers may already have finished this very step.
+        workers = [a for a in workers if a not in story.waves or story.ai[a]["working"]]
+    task = view.LINES[step][0] if workers else "finishing the clean-up"
+    if note.get("credit") and "claude" in workers:
+        task += " on credit"
+    detail = f"{view.names(workers)} {'is' if len(workers) == 1 else 'are'} {task}" if workers else task.capitalize()
+    return workers, task, detail
+
+
 def cleaning(T, page, s, row, note, now):
     """A running clean-up holds the study lock, even between turns. Pending repairs alone
     promise no check. Only a live runner waiting for a place resumes on its own."""
@@ -464,6 +479,9 @@ def cleaning(T, page, s, row, note, now):
     if step == "wait":
         if (s.meta / "STOP").exists():
             row.update(next="clean-up stopping", detail="The clean-up was asked to stop.")
+            return []
+        if note.get("needs_two") and len(T.AIS) - len(row["off"]) < 2:
+            row.update(next=PERSON, detail="Switch on at least two AIs.")
             return []
         wait = view.few(note.get("why"), 30) or "Waiting for a free place."
         row.update(next=AUTO, detail=wait)
@@ -474,18 +492,11 @@ def cleaning(T, page, s, row, note, now):
         if progress["of"]:
             counts = progress
     progress = {"done": counts.get("done"), "total": counts.get("of"), "unit": "faults"}
-    workers = [note.get("lead")] if step in ("sort", "repair") else note.get("check")
-    workers = [a for a in workers or [] if a in T.AIS and step != "finish"]
-    story = page.follow(s.meta / "feed.jsonl")
-    if story.phase == step and story.part.startswith("Clean-up"):
-        # One of several checkers may already have finished this very step.
-        workers = [a for a in workers if a not in story.waves or story.ai[a]["working"]]
-    what = view.LINES[step][0].capitalize() if workers else "Finishing the clean-up"
-    if counts.get("apart"):
-        what += " · " + counts["apart"]
-    row.update(next="clean-up running", detail=what, cleaning=workers, clean_start=(note.get("run") or {}).get("t"))
+    workers, task, detail = clean_activity(page.follow(s.meta / "feed.jsonl"), note)
+    extra = " · " + counts["apart"] if counts.get("apart") else ""
+    row.update(next="clean-up running", detail=detail + extra, cleaning=workers, clean_start=(note.get("run") or {}).get("t"))
     end = (counts.get("end") or [None])[-1]
-    return [((0,), a, running(key, sid, what, "trio", row["clean_start"] or note.get("t"), now, progress, end)
+    return [((0,), a, running(key, sid, task.capitalize() + extra, "trio", row["clean_start"] or note.get("t"), now, progress, end)
              | {"clean_end": counts.get("end") or []}) for a in workers or ["trio"]]
 
 
@@ -616,9 +627,10 @@ def study(T, house, about, row, plan, pool, snapshot=None, *, home=False, follow
     if done and row["main"]:
         plan["auto"].clear()  # Night.pick stops automatic rounds at the end of the main study
     blocked = s.stuck() or (s.held_up() if not row["paused"] else "")
-    if not view.ready(brief) or len(on) < 2 or changed:
-        blocked = ("The results have changed." if changed else "Write the question first." if not view.ready(brief)
-                   else "Switch on at least two AIs.")
+    if not view.ready(brief) or changed:
+        blocked = "The results have changed." if changed else "Write the question first."
+    if len(on) < 2:
+        active = False  # Page.needs says when switching one on is actually needed.
     auto = turn or ticket or active and not done and not blocked
     tests = sorted(experiments(s, sid, roles, plan, auto), key=lambda x: x[0])
     rank, _, first = tests[0] if tests else ((), None, None)

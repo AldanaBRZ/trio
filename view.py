@@ -174,6 +174,7 @@ class Story:
         self.prep = ""
         self.part, self.at, self.lead, self.title, self.outcome = part, at, None, "", ""
         self.phase, self.seen, self.told, self.waiting = "", {}, False, ""
+        self.waiting_at = None
         self.own = ""  # what Trio itself does before an audit: "look", or how many things are being repaired
         self.words = 0  # sentences that are being corrected after the audit
         self.fixes, self.fix_of = 0, ""  # fix_of: the round whose work gets one more fix
@@ -308,7 +309,7 @@ class Story:
             self.odd = True
         elif re.match(r"(two AIs are needed|fewer than two|waiting, because|round \d+: waiting for|"
                       r"waiting for (its turn|the experiment))", text):
-            self.waiting = text
+            self.waiting, self.waiting_at = text, at
             self.odd = True
         elif m := re.match(r"(claude|gpt|gemini): got your message", text):
             self.read[m[1]] = ev.get("read", self.sent)

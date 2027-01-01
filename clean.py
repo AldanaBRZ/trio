@@ -969,7 +969,10 @@ def place(T, s, patient, kept=False, ready=None):
             free = [x for x in T.LANES if x not in used]
             why = ("A film plan goes first" if T.studio_goes_first() else T.held_by_studio(ais) or (
                 "A round waits for its turn" if T.queue() else "Every place is taken" if len(used) >= T.work()["many"] or not free else
-                T.crowded(len(used)).rstrip(".") or ("Fewer than two AIs have enough left" if not ready and len(able(T, s, len(used), kept)) < 2 else "")))
+                T.crowded(len(used)).rstrip(".")))
+            short_team = not why and not ready and len(able(T, s, len(used), kept)) < 2
+            if short_team:
+                why = "Fewer than two AIs have enough left"
             since = since or time.time() if not why else None
             if not why and time.time() - since >= (15 if patient else 0):
                 line = T.Line(free[0], s.name, str(s.dir), T.turn_rank)
@@ -979,7 +982,8 @@ def place(T, s, patient, kept=False, ready=None):
                 line.leave()
         if why and why != told:
             T.say(f"clean-up: waiting. {why}")
-            note(T, s, "wait", why=why)
+            # Only a clean-up the person started should ask them to switch another AI on.
+            note(T, s, "wait", why=why, needs_two=short_team and patient and not kept)
             told = why
         time.sleep(1)
 

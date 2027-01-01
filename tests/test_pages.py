@@ -152,8 +152,81 @@ const boxes={}, $=id=>boxes[id]??={}, put=(id,t)=>$(id).textContent=t, changed=(
 """ + part(PAGE, "function cleanHint(", '$("endform").onsubmit') + """
 studyState({cleanup:{pause:"GPT repairs, Gemini checks"}});
 if($("holdClean").hidden || $("holdClean").textContent!=="Clean-up may start here: GPT repairs, Gemini checks.")throw Error("Warning");
+studyState({paused:true,ais:[{on:true},{on:false},{on:false}]});
+if($("runwhy").hidden || !$("runwhy").textContent.includes("two AIs"))throw Error("Missing round requirement");
 studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Error("Old warning");
 """)
+
+    def one_ai(self):
+        page = self.study()
+        s = page.study()
+        s.switch("gpt", False)
+        s.switch("gemini", False)
+        return page, s
+
+    def test_only_active_rounds_need_a_second_ai(self):
+        page, s = self.one_ai()
+        def check(needed):
+            research = self.h.look()
+            for data in (self.home(), research, page.look(-1)):
+                self.assertEqual(any("two AIs" in n["text"] for n in data["needs"]), needed)
+            row, = research["tables"]["studies"]
+            self.assertEqual(row["next"] == "waits for the person", needed)
+            return row["detail"]
+        s.pause()
+        self.assertNotIn("two AIs", check(False))
+        s.pause(False)
+        trio.upnext.step(trio, s, "Wait for rain.", rests=True)
+        self.assertEqual(check(False), "Wait for rain.")
+        trio.upnext.step(trio, s, "")
+        self.assertIn("two AIs", check(True))
+
+    def test_paused_repair_check_names_claude_on_credit(self):
+        page, s = self.one_ai()
+        s.pause()
+        with (s.meta / "lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            trio.clean.note(trio, s, "recheck", ids=["c1-K1"], lead="gpt", check=["claude"], credit=True)
+            with mock.patch.object(trio, "FEED", s.meta / "feed.jsonl"):
+                s.part = "Clean-up, checking GPT's work"
+                s.step("recheck")
+                trio.feed("trio", "claude: working")
+            home, research, study = self.home(), self.h.look(), page.look(-1)
+            for data in (home, research, study):
+                self.assertFalse(data["needs"])
+            self.assertIn("on credit", research["studies"][0]["story"]["ais"]["claude"]["does"])
+            for text in (home["studies"][0]["detail"], research["tables"]["studies"][0]["detail"],
+                         research["studies"][0]["now"], study["story"]["now"]):
+                self.assertIn("Claude is checking the repairs on credit", text)
+
+    def test_start_with_one_ai_needs_help_even_if_marked_resting(self):
+        page, s = self.one_ai()
+        trio.upnext.step(trio, s, "Wait for rain.", rests=True)
+        def start(study, command, *args):
+            self.assertEqual(command, "run")
+            with mock.patch.object(study, "hold", lambda ready, why: trio.feed("trio", why())):
+                study.team()
+        with (s.meta / "lock").open("w") as lock, mock.patch.object(trio, "FEED", s.meta / "feed.jsonl"):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with mock.patch.object(page, "start", start):
+                page.do({"do": "run"})
+            for data in (self.home(), self.h.look(), page.look(-1)):
+                self.assertIn("two AIs", data["needs"][0]["text"])
+            os.utime(lock.name, (time.time() + 10,) * 2)  # a later use of the study lock
+            self.assertFalse(self.home()["needs"])
+        self.assertFalse(page.look(-1)["needs"])
+
+    def test_only_a_manual_clean_up_wait_asks_for_a_second_ai(self):
+        page, s = self.one_ai()
+        s.pause()
+        with (s.meta / "lock").open("w") as lock, mock.patch.object(trio, "say"), \
+                mock.patch.object(trio.clean, "able", return_value=["claude"]):
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            for automatic in (True, False):
+                with mock.patch.object(time, "sleep", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+                    trio.clean.place(trio, s, patient=True, kept=automatic)
+                self.assertEqual(bool(page.look(-1)["needs"]), not automatic)
+                self.assertEqual(self.home()["studies"][0]["next"], "starts by itself" if automatic else "waits for the person")
 
     def test_approval_on_home_study_and_queue(self):  # 64
         p = self.study()
