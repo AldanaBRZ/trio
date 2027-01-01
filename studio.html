@@ -1142,6 +1142,7 @@ async function rings(){
 }
 async function start(){
   const hash=location.hash.slice(1);
+  trioView.current=()=>view==="film" && saved ? current : "";
   await refresh();
   for(const [k,name] of Object.entries(names)){
     const label=make("label"),box=make("input"),title=make("span",name);
@@ -1151,7 +1152,8 @@ async function start(){
   const id=state.films.find(x=>x.id===hash)?.id,to=hash.startsWith("p-")?hash.slice(2):null;
   if(id)await openFilm(id);else if(hash==="new")setFilm(empty());
   else if(to==="other"&&inProject("").length)await openProject("");else if(to&&project(to))await openProject(to);else await openShelf();
-  if(state.active?.id===saved?.id && saved&&!state.active.loop)tab(state.active.make?"edit":"pitches");
+  if(id && saved?.id===id && steps.some(x=>x.dataset.step===trioView.panel))tab(trioView.panel);
+  else if(state.active?.id===saved?.id && saved&&!state.active.loop)tab(state.active.make?"edit":"pitches");
   try{await pollOnce();}catch(e){fail(e);}
   let nextRings=0;
   trioPoll(async wake=>{

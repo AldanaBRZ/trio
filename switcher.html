@@ -46,6 +46,7 @@ function trioPoll(check, delay, first = 0) {
   });
   if (first) schedule(first); else poll();
 }
+const trioView = {current: () => ""};
 (() => {
   const icons = {
     home:"M3 10 12 3 21 10V20H15V14H9V20H3Z",
@@ -69,20 +70,33 @@ function trioPoll(check, delay, first = 0) {
       if (link.id === "setopen") link.title = "Settings";
     }
   });
-  // URLs, including existing #all and #study links, stay usable without browser storage.
-  const key = "trio-view-{{MODE}}";
-  try {
-    for (const link of document.querySelectorAll("#workspaces a")) {
-      if (link.hasAttribute("aria-current")) {
-        link.addEventListener("click", e => e.preventDefault());
-        continue;
-      }
-      const hash = sessionStorage.getItem("trio-view-" + link.dataset.mode);
-      if (hash && /^#[a-zA-Z0-9_-]+$/.test(hash)) link.hash = hash;
+  // Only a workspace link carries the panel. Keep ordinary links and reloads as they were.
+  const address = /^(#[a-zA-Z0-9_-]+)(?::([a-zA-Z]+))?$/;
+  const match = location.hash.match(address);
+  if (match?.[2]) {
+    trioView.hash = match[1];
+    trioView.panel = match[2];
+    history.replaceState(history.state, "", match[1]);
+  }
+  for (const link of document.querySelectorAll("#workspaces a")) {
+    if (link.hasAttribute("aria-current")) {
+      link.addEventListener("click", e => e.preventDefault());
+      continue;
     }
-    addEventListener("pagehide", () => {
-      try { sessionStorage.setItem(key, location.hash); } catch {}
-    });
-  } catch {}
+    const restore = () => {
+      try {
+        const hash = sessionStorage.getItem("trio-view-" + link.dataset.mode);
+        link.hash = address.test(hash) ? hash : "";
+      } catch {}
+    };
+    restore();
+    addEventListener("pageshow", restore);
+  }
+  addEventListener("pagehide", () => {
+    try {
+      const panel = trioView.current();
+      sessionStorage.setItem("trio-view-{{MODE}}", location.hash + (panel ? ":" + panel : ""));
+    } catch {}
+  });
 })();
 </script>

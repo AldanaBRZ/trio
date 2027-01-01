@@ -1084,6 +1084,26 @@ results({results:[],declined:[],running:[],replaced:[{id:"r1-a",name:"Count drop
 if(row.kids.length!==1 || !row.kids[0].endsWith("Replaced"))throw Error("Invalid link");
 """)
 
+    def test_one_fold_for_replaced_tests(self):
+        js(part(PAGE, "function updateLine(", "function evidenceMark(") + part(PAGE, "function results(", "// how to go on") + """
+const assert=require("node:assert/strict"), boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.kids=kids}},
+  el=(tag,text,cls,...kids)=>({tag,text,kids,append(...xs){kids.push(...xs)}}),
+  changed=()=>true, lastFive=()=>[], outcome=()=>{}, count=(n,w)=>n+" "+w+(n===1?"":"s");
+const old={id:"r1-a",name:"Drops",by:"r3-b",new:"Rain",folded:true}, keep={...old,id:"r1-c",folded:false};
+const draw=replaced=>{results({results:[],declined:[],running:[],replaced});return $("results").kids;};
+const [shown,fold]=draw([old,keep,{...old,id:"r2-a",by:""}]);
+assert.equal(shown.id,"test-r1-c");
+assert.equal(fold.tag,"details");
+assert.ok(!fold.open);
+const [summary,a,b]=fold.kids;
+assert.equal(summary.tag,"summary");
+assert.equal(summary.text,"2 replaced tests");
+assert.ok(a.kids[0].includes("Rain"));
+assert.ok(b.kids[0].endsWith("Replaced"));
+assert.equal(draw([old])[0].kids[0].text,"1 replaced test");
+assert.equal(draw([keep]).length,1);
+""")
+
     def test_copy_review_before_local_download(self):
         self.assertIn("Read it before you share it. It can still hold names from the study's texts.", PAGE)
         numbers = trio.byhand.copy_numbers(dict(words={}, count=dict(done=0, unit="unit.txt", bad=0), charts=[]), str)
@@ -1559,16 +1579,36 @@ if(calls.length!==1 || calls[0].on || calls[0].portions.a!==70) throw Error("Sav
         self.assertIsNone(trio.read_json(self.root / "plan.json")["work"]["main"])
         self.assertTrue(q.study().can_work(True, False))
 
+    def test_resting_questions_and_approvals_stay_on_the_study(self):
+        p = self.study("Amber")
+        s = p.study()
+        self.record(s, 1, summary={"experiments": [dict(script="a.sh", asks="Is it wet?")]})
+        s.state.update(round=1, jobs=[dict(id="r1-a", script="a.sh", status="waiting", commit="made-up")])
+        s.save()
+        trio.write_json(s.meta / "asks.json", dict(after=1, read=0, text="Which day?"))
+        self.study("Breeze").story.question = "Which way?"
+        trio.upnext.step(trio, s, "Waiting for autumn", rests=True)
+        data = self.home()
+        self.assertEqual([x["who"] for x in data["needs"]], ["Breeze"])
+        self.assertEqual(data["resting_questions"], 2)
+        self.assertEqual({x["go"] for x in p.look(-1)["needs"]}, {"Experiments", "say"})
+        trio.upnext.step(trio, s, "Ready.")
+        data = self.home()
+        self.assertEqual(len(data["needs"]), 3)
+        self.assertTrue(data["needs"][0]["approval"])
+        self.assertEqual(data["resting_questions"], 0)
+
     def test_greeting_leaves_out_resting_questions(self):
         p = self.study("Amber")
         s = p.study()
         trio.upnext.step(trio, s, "Waiting for autumn", rests=True)
         fault = dict(id="c1-K1", by="gpt", text="Check count", place="", when="", round=1, **{"pass": 1})
-        trio.write_json(s.meta / "clean.json", {"new": [fault], "person": {fault["id"]: {"t": trio.time.time()}}})
+        trio.write_json(s.meta / "clean.json", {"new": [fault], "person": {fault["id"]: {"ask": "Both trays?", "t": trio.time.time()}}})
         data = self.home()
         self.assertEqual(data["studies"], [])
         self.assertEqual(data["resting"], 1)
         self.assertEqual(data["needs"], [])
+        self.assertEqual(data["resting_questions"], 1)
 
     def test_end_and_home_counts(self):
         p = self.study()
@@ -1973,6 +2013,66 @@ assert.equal(requests.length,4);assert(!requests[3].headers["If-None-Match"]);
 send(3,"after");await Promise.all([old,after]);assert.deepEqual(draw,["before","after"]);
 """)
 
+    def test_switch_workspaces_with_a_panel_open(self):
+        switch = part((ROOT / "switcher.html").read_text(), "function trioPoll(", "</script>")
+        js("""
+const assert=require("node:assert/strict"), store=new Map(), sessionStorage={
+  getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
+function page(mode,hash){
+  const events={}, addEventListener=(k,f)=>(events[k]??=[]).push(f), fire=k=>events[k]?.forEach(f=>f({})),
+    location={hash}, history={replaceState(_,__,v){location.hash=v}},
+    link={dataset:{mode:mode==="research"?"studio":"research"},hasAttribute:()=>false,addEventListener},
+    document={addEventListener(){},querySelectorAll:()=>[link],body:{classList:{toggle(){}}}}, $=()=>({});
+  return {location,history,document,$,addEventListener,leave(){fire("pagehide")},back(){fire("pageshow")},
+    switch(){fire("click");fire("pagehide");return link.hash}};
+}
+function research(hash,listed="all rain snow"){
+  const p=page("research",hash), {location,history,document,$,addEventListener}=p;
+""" + switch.replace("{{MODE}}", "research") + part(PAGE, "const TABS =", "const homeUpdates") + """
+  let house,goTo="";
+  const PARTS=[],INPLACE=[],noteState=()=>{};
+""" + part(PAGE, "function choose()", "function readOthers(").replace('"{{STUDIES}}"', "listed")
+           + part(PAGE, "choose(); noteState();", "trioPoll(") + """
+  return {...p,study,goTo,open(t){tab=t}};
+}
+async function studio(hash,films=["fog"],active=null){
+  const p=page("studio",hash), {location,history,document,$,addEventListener}=p;
+""" + switch.replace("{{MODE}}", "studio") + """
+  let current="",saved=null,view="";
+  const names={}, steps=["brief","pitches","edit","screen"].map(step=>({dataset:{step}})),
+    state={films:films.map(id=>({id})),active},tab=t=>current=t,refresh=async()=>{},pollOnce=async()=>{},
+    project=()=>null,openShelf=()=>view="shelf",openFilm=id=>{view="film";saved={id};tab("brief")};
+""" + part(STUDIO, "async function start()", "  let nextRings=") + """
+  }
+  await start();
+  return {...p,current,view,id:saved?.id,open:tab};
+}
+const r=research("#rain");r.open("Experiments");r.leave();
+const f=await studio("#fog");f.open("screen");
+const again=research(f.switch());
+assert.equal(again.study,"rain");
+assert.equal(again.goTo,"Experiments");
+again.open("Map");
+const film=await studio(again.switch(),["fog"],{id:"fog",make:true});
+assert.equal(film.id,"fog");assert.equal(film.current,"screen");
+assert.equal(research("#rain").goTo,"");
+assert.equal((await studio("#fog")).current,"brief");
+const missing=research(film.switch(),"snow snow");
+assert.equal(missing.study,"snow");assert.equal(missing.goTo,"");
+store.set("go","Brief");
+assert.equal(research(film.switch()).goTo,"Brief");
+assert.equal(research("#snow").goTo,"");
+assert.equal((await studio(again.switch(),[])).view,"shelf");
+film.open("gone");film.leave();
+again.back();assert.equal((await studio(again.switch())).current,"brief");
+const other=research("#snow");other.open("Brief");other.leave();film.back();
+const back=research(film.switch());assert.equal(back.study,"snow");assert.equal(back.goTo,"Brief");
+back.open("");back.leave();film.back();
+assert.equal(research(film.switch()).goTo,"");
+sessionStorage.getItem=()=>{throw Error("Storage off")};
+assert.equal(research("#rain").study,"rain");assert.equal((await studio("#fog")).current,"brief");
+""")
+
     def test_one_timer_hidden_and_visible(self):
         for page in [HOME, PAGE, STUDIO]:
             self.assertIn("trioPoll(", page)
@@ -2303,6 +2403,10 @@ renderStudies({studies: [{id: "a", name: "Amber", answer: "none", sentence: "No 
 const rest = rendered.find(x => x.className === "restingLine");
 assert.equal(rest.textContent, "3 resting");
 assert.equal(rest.href, "/studies#studies");
+renderStudies({studies: [], resting: 3, resting_questions: 2});
+assert.deepEqual(rendered.filter(x => x.className === "restingLine").map(x => x.textContent), ["3 resting · 2 questions"]);
+renderStudies({studies: [], resting: 1, resting_questions: 1});
+assert.equal(rendered.at(-1).textContent, "1 resting · 1 question");
 renderStudies({studies: [], resting: 0});
 assert.equal(rendered[0].textContent, "No active studies.");
 assert.ok(!rendered.some(x => x.className === "restingLine"));

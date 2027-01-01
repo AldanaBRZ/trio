@@ -1262,6 +1262,48 @@ class Tables(unittest.TestCase):
                 self.assertEqual(trio.Study(s.dir).state["jobs"], [old, new])
                 old.pop(marker, None)
 
+    def test_replaced_tests_keep_the_answer_and_open_questions_in_both_lists(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        s = self.s
+        page = self.house.for_path(str(s.dir))
+        for name in ("sun", "sun-2", "soil", "rain"):
+            self.job(s, name).update(status="replaced", replaced_by="r2-more")
+        s.state["jobs"].append(dict(id="r2-more", script="jobs/more.sh", commit="abc", status="waiting"))
+        self.record(s, 2, [dict(script="jobs/more.sh", asks="Do more grow?")])
+        self.finish(s, s.state["jobs"][-1])
+        source = s.dir / "results/r1-rain/count.txt"
+        source.parent.mkdir()
+        source.write_text("Both trays grew.")
+        self.command("main-result", s.name, "Yes", "Both trays grew.", "--from", "results/r1-rain/count.txt")
+        trio.write_json(s.meta / "asks.json", dict(after=2, read=0, text="Keep r1-sun-2?"))
+        fault = dict(id="c1-K1", by="gpt", text="Check depth", place="jobs/soil.sh:3", when="", round=1, **{"pass": 1})
+        trio.write_json(s.meta / "clean.json", {"new": [fault], "person": {"c1-K1": {"ask": "Which depth?", "t": 1}}})
+
+        def check(hidden):
+            rows = page.research()["replaced"]
+            self.assertEqual(len(rows), 4)
+            self.assertEqual({r["id"] for r in rows if r.get("folded")}, hidden)
+            jobs = self.command("jobs", str(s.dir))
+            self.assertIn(f"{len(hidden)} replaced test", jobs)
+            self.assertIn("--all", jobs)
+            self.assertIn("r2-more", jobs)
+            for r in rows:
+                self.assertEqual(r["id"] + " replaced by r2-more" in jobs, r["id"] not in hidden)
+
+        check({"r1-sun"})
+        mark = page.mark(s)
+        s.tell("Yes.", answer=s.question()["id"])
+        self.assertNotEqual(mark, page.mark(s))
+        self.command("answer", str(s.dir), "c1-K1", "Both.")
+        mark = page.mark(s)
+        self.command("main-result", s.name, "Yes", "Both trays grew.", "--from", "BRIEF.md")
+        self.assertNotEqual(mark, page.mark(s))
+        check({"r1-sun", "r1-sun-2", "r1-rain", "r1-soil"})
+        all_jobs = self.command("jobs", str(s.dir), "--all")
+        self.assertEqual(all_jobs.count("replaced by r2-more"), 4)
+        self.assertNotIn("--all", all_jobs)
+        self.assertEqual(trio.Study(s.dir).state["jobs"], s.state["jobs"])
+
     def test_replaced_test_has_no_link_to_an_absent_card(self):
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
         page = self.house.for_path(str(self.s.dir))

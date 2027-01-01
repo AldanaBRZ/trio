@@ -1210,11 +1210,17 @@ function results({results: xs, declined, running, replaced = []}) {
   if (!changed("results", [xs, declined, running, replaced, $("jobs").childElementCount])) return;
   const more = [...running.map(name => el("section", null, "sum", el("div", null, "row", el("h2", name), el("span", "Its results come in before the next round", "dim")))), ...declined.map(x => el("section", null, "sum", el("div", null, "row", el("h2", x.name && x.name !== "This test" ? x.name : x.id), ...kind(x), el("span", "– Not run, you declined it", "pill mid")), el("p", x.reason ? "Your reason: " + x.reason : "You gave no reason."), ...(x.undo ? [undecline(x.id, x.name === "This test" ? x.id : x.name)] : [])))];
   declined.forEach((x, i) => more[running.length + i].id = "test-" + x.id);
+  const folded = [];
   for (const x of replaced) {
     const name = x.new === "This test" ? "the test" : `“${x.new}”`;
     const later = x.by ? ` by ${name} from round ${x.by.split("-")[0].slice(1)}` : "";
     const line = el("div", null, "dim", ...updateLine(x), `Round ${x.id.split("-")[0].slice(1)} · ${x.name} — Replaced${later}`);
-    line.id = "test-" + x.id; more.push(line);
+    line.id = "test-" + x.id; (x.folded ? folded : more).push(line);
+  }
+  if (folded.length) {
+    const box = el("details", null, "more dim", el("summary", count(folded.length, "replaced test")), ...folded);
+    box.id = "replaced"; box.open = !!$("replaced")?.open;
+    more.push(box);
   }
   if (!xs.length && !more.length) return $("results").replaceChildren(el("p", ($("jobs").childElementCount ? "No experiment has run yet." : "No experiments yet.") + " Results and charts appear here, drawn only from files that an experiment wrote.", "empty"));
   $("results").replaceChildren(...more.slice(0, running.length), ...lastFive("results", xs.map(outcome), "results", () => same.results = ""), ...more.slice(running.length));
@@ -2244,6 +2250,8 @@ addEventListener("click", e => { if (!e.composedPath().includes($("settings"))) 
 $("setshut").onclick = () => { $("settings").open = false; $("settings").firstElementChild.focus(); };
 addEventListener("keydown", e => { if (e.key === "Escape" && $("settings").open) { $("settings").open = false; $("settings").firstElementChild.focus(); } });
 choose(); noteState();
+trioView.current = () => currentStudy(study) ? tab : "";
+if (!house && !goTo && trioView.hash === location.hash && Object.hasOwn(TABS, trioView.panel)) goTo = trioView.panel;
 trioPoll(wake => {
   if (wake) { turns = -1; detailsAt = 0; }
   return look().catch(() => {});

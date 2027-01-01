@@ -1408,7 +1408,12 @@ class Evidence(Base):
         self.assertIn("replaced by " + new, self.cli("replace", old, new))
         self.assertEqual(trio.Study(self.d).waiting(), [b])
         self.assertIn("1 experiments waiting", self.cli("status"))
-        self.assertIn("replaced by " + new, self.cli("jobs"))
+        jobs = self.cli("jobs")
+        self.assertNotIn(old, jobs)
+        self.assertIn(new, jobs)
+        self.assertIn("1 replaced test", jobs)
+        self.assertIn("--all", jobs)
+        self.assertIn("replaced by " + new, self.cli("jobs", "--all"))
         self.assertIn("no waiting", self.cli("approve", old, "--request", stamp, ok=False))
         with mock.patch.object(subprocess, "Popen") as start:
             self.assertRaises(ValueError, trio.Page(self.d).do, dict(do="approve", id=old, request=stamp))
@@ -1510,7 +1515,7 @@ class Evidence(Base):
                 old["replaced_by"] = target
             self.s.save()
             with self.subTest(target=target, where="jobs"):
-                self.assertEqual(self.cli("jobs").strip(), "r1-dots replaced")
+                self.assertEqual(self.cli("jobs", "--all").strip(), "r1-dots replaced")
             with self.subTest(target=target, where="page"):
                 row, = trio.Page(self.d).research()["replaced"]
                 self.assertEqual(row["id"], old["id"])

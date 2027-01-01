@@ -11,7 +11,7 @@ credit steps need the Python Agent SDK.
   trio.py pitch DIR                have them propose and attack research questions
   trio.py run DIR [--rounds N]     do N rounds of propose, critique, work, audit
   trio.py pause DIR                let this round finish and pause new rounds
-  trio.py jobs DIR                 list experiments waiting to run
+  trio.py jobs DIR [--all]         list tests, including replaced ones with --all
   trio.py approve DIR JOB          run one experiment
   trio.py replace DIR OLD NEW      mark a waiting test as replaced by a later one
   trio.py decline DIR JOB          never run it (--reason "..." for the AIs to read)
@@ -6877,6 +6877,7 @@ class Page:
     def mark(self, s):
         """Changes when the page has to read the rounds and results again."""
         files = [s.meta / "logbook.jsonl", s.dir / paper.PAPER, s.dir / "CLAIMS.md", s.dir / "BRIEF.md", s.meta / "told.json", s.meta / "roles.json", s.meta / "faults.json", s.meta / "clean.json", s.meta / "clean-now.json",
+                 s.meta / "main-result.json", s.meta / "asks.json", s.inbox,
                  s.meta / "open.json", s.meta / "next.json", s.meta / "rounds", s.meta / "config.toml", s.meta / "paused.json", s.meta / "ended.json"]
         got = [f.stat().st_mtime_ns if f.exists() else 0 for f in [*files, *round_files(s.meta), *sorted((s.meta / "copies").glob("*-repair/_trio/repaired.txt"))]]
         jobs = [(j["id"], j["status"], j.get("reading"), s.declined(j["id"]), (s.job_now(j["id"]) or {}).get("status")) for j in s.state["jobs"]]
@@ -7617,6 +7618,39 @@ class Page:
                 updates[n] = at
         return updates
 
+    def folded_tests(self, s, summary=None, *, changed=None):
+        """Only fold old requests that have no part in the answer or an open question."""
+        old = [j for j in s.state["jobs"] if j["status"] == "replaced"]
+        if not old:
+            return set()
+        if summary is None:  # jobs uses the same answer as the study page
+            rounds = self.rounds(s)
+            summary = tables.headline(ME, self, s, s.roles(rounds), changed, rounds, clean.read(s.meta)["runs"])
+        source = str(summary.get("source") or "")
+        keep = {summary.get("answer_test"), source}
+        if source.startswith("results/"):
+            keep.add(source.split("/")[1].removesuffix(BY_AIS))
+        questions = []
+        if not s.ended():
+            if (s.meta / "asks.json").exists():
+                ask = s.asks() or {}
+                if ask.get("job"):
+                    keep.add(ask["job"])
+                elif ask and s.question(ask):
+                    questions.append(ask["text"])
+            else:
+                story = self.follow(s.meta / "feed.jsonl")
+                if story.question and not story.answered:
+                    questions.append(story.question)
+            for f in clean.open_(clean.on_list(s, True)):
+                if f.get("ask"):
+                    questions.extend(f[k] for k in ("ask", "place", "text", "full", "when"))
+        text = "\n".join(questions)
+
+        def mentioned(name):
+            return text and name and re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)", text)
+        return {j["id"] for j in old if j["id"] not in keep and not mentioned(j["id"]) and not mentioned(j.get("script"))}
+
     def research(self, older=False, *, s=None, summary=None):
         s = s or CardStudy(self.path)
         rounds = s.card_rounds = self.rounds(s)
@@ -7660,17 +7694,18 @@ class Page:
                             "tail": self.tail(out) if j["status"] == "failed" and not none and f"results/{j['id']}/output.log" in files else ""})
         no = [{"id": j["id"], "name": kinds[j["id"]]["name"], "kind": kinds[j["id"]]["kind"], "reason": why, "undo": not s.ended() and j["status"] == "waiting"} for j in reversed(s.state["jobs"])
               if j["status"] != "replaced" and (why := s.declined(j["id"])) is not None]
+        brief = (s.dir / "BRIEF.md").read_text(errors="replace") if (s.dir / "BRIEF.md").is_file() else ""
+        s.summary = summary or tables.summary(ME, self, s, kinds, s.changed_results(self.digest), rounds, brief)
+        folded = self.folded_tests(s, s.summary)
         replaced = []
         for j in reversed(s.state["jobs"]):
             if j["status"] == "replaced":
                 by = s.replaced_by(j)
                 replaced.append({"id": j["id"], "name": kinds[j["id"]]["name"], "by": by,
-                                 "new": kinds[by]["name"] if by else ""})
+                                 "new": kinds[by]["name"] if by else "", "folded": j["id"] in folded})
         board = clean.board(ME, s, s.busy())
         sheet = self.part("paper", lambda: self.paper(s), None)
         book = self.part("logbook", lambda: self.logbook(s, kinds), [])
-        brief = (s.dir / "BRIEF.md").read_text(errors="replace") if (s.dir / "BRIEF.md").is_file() else ""
-        s.summary = summary or tables.summary(ME, self, s, kinds, s.changed_results(self.digest), rounds, brief)
         paper.later_results(s, results, kinds, rounds, verified, replaced, (sheet or {}).get("page"), found, book)
 
         def model_counts(cheaper):
@@ -8148,7 +8183,7 @@ class Home:
         limits_view = {"limits": {a: {"now": self.limits.last.get(a), "reading": a in self.limits.going} for a in AIS},
                        "renewed": read_json(home() / "renewed.json", {}), "plan": self._light_plan()}
         account = self.credit.state() if self.credit and self.credit.book.path.exists() else None
-        return {"studies": data["studies"], "resting": data["resting"], "now": data["now"],
+        return {"studies": data["studies"], "resting": data["resting"], "resting_questions": data["resting_questions"], "now": data["now"],
                 "warnings": data["warnings"], "needs": needs,
                 "studio": {"film": studio_card.get("film"), "bar": studio_card.get("bar"), "idle": studio_card.get("idle", "")},
                 "left": front.left(limits_view, self.plan_names(), NAMES, account, read_json(home() / "limits.json", {})),
@@ -9627,6 +9662,8 @@ def main():
         p.add_argument("dir", **({"nargs": "?"} if c == "ui" else {}))
         if c == "init":
             p.add_argument("--from", dest="source")
+        if c == "jobs":
+            p.add_argument("--all", action="store_true", help="show replaced tests too")
         if c in ("run", "pitch", "clean", "accept"):
             p.add_argument("--started", type=int, help=argparse.SUPPRESS)
         if c in ("run", "clean"):
@@ -9852,9 +9889,13 @@ def main():
             sys.exit(f"no waiting experiment called {a.arg}")
         s.run_job(job, a.request)
     elif a.cmd == "jobs":
-        verified = s.verified()
+        changed = s.changed_results()
+        verified = s.verified(changed=changed)
+        folded = set() if a.all else Page(s.dir).folded_tests(s, changed=changed)
         approved = upnext.places(ME, s, s.ready_jobs(), describe=True)
         for j in s.state["jobs"]:
+            if j["id"] in folded:
+                continue
             if j["status"] == "replaced":
                 by = s.replaced_by(j)
                 print(f"{j['id']} replaced" + (f" by {by}" if by else ""))
@@ -9875,6 +9916,8 @@ def main():
             elif (state == "waiting" or i.get("live") or s.completed(j)) and (about := readers.about(
                     j.get("approved_reading", s.handed_in(j).get("reading")), NAMES, on)):
                 print(about)
+        if folded:
+            print(f"{len(folded)} replaced test{'s' if len(folded) != 1 else ''} hidden. Add --all to show them.")
     elif a.cmd == "status":
         print(f"{s.state['round']} rounds done, {len(s.ready_jobs())} experiments waiting")
         show_status(s)

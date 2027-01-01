@@ -522,6 +522,11 @@ def study(T, house, about, row, plan, pool, snapshot=None, *, home=False, follow
         if ended:
             return []
         if row["resting"]:
+            # Keep warnings on Home. Decisions can wait in the study.
+            needs = row["home_needs"]
+            row["home_needs"] = [n for n in needs if not (n.get("approval") or n.get("retry")
+                                 or n.get("ask") or n.get("hand") or n["go"] in ("say", "goon"))]
+            row["resting_questions"] = len(s.local_questions) + len(needs) - len(row["home_needs"])
             if busy and (note := clean_now(T, s)):
                 tests = list(experiments(s, sid, s.roles(page.rounds(s)), plan, False))
                 return tests + cleaning(T, page, s, row, note, now)
@@ -986,7 +991,7 @@ def home(T, house):
         quiet_plan = plan | {"auto": []}
         results = [read_one(ordered[i], quiet_plan) if not row["main"] and ordered[i]["path"] in plan["auto"]
                    else item for i, item in enumerate(results) for _, row, _, _, _, _ in (item,)]
-    resting, raw_needs, main_close = 0, [], False
+    resting, resting_questions, raw_needs, main_close = 0, 0, [], False
     active_ids = []
     for sid, row, local_entries, local_warnings, needs, close in results:
         studies[sid] = row
@@ -997,6 +1002,7 @@ def home(T, house):
             main_close = close
         if row["resting"]:
             resting += 1
+            resting_questions += row.get("resting_questions", 0)
         elif not row["ended"]:
             active_ids.append(sid)
     try:
@@ -1055,7 +1061,7 @@ def home(T, house):
          **({"beside_short": r["beside_short"]} if r.get("beside_short") else {})}
         for sid in active_ids for r in (studies[sid],)
     ]
-    return {"studies": study_rows, "resting": resting, "now": now_rows, "needs": raw_needs,
+    return {"studies": study_rows, "resting": resting, "resting_questions": resting_questions, "now": now_rows, "needs": raw_needs,
             "warnings": warnings, "card_waiting": card_waiting, "main_close": main_close}
 
 

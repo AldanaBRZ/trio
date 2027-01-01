@@ -241,10 +241,12 @@ function studyRow(r) {
 function renderStudies(d) {
   const rows = [...(d.studies || [])], rank = r => r.main ? 0 : studyState(r)[2];
   rows.sort((a, b) => rank(a) - rank(b));
-  draw("studies", [rows, d.resting], () => {
+  const questions = d.resting_questions;
+  draw("studies", [rows, d.resting, questions], () => {
     const out = rows.length ? rows.map(studyRow) : [el("p", "No active studies.", "dim")];
     if (d.resting > 0) {
-      const rest = el("a", d.resting + " resting", "restingLine");
+      const note = questions ? " · " + questions + (questions === 1 ? " question" : " questions") : "";
+      const rest = el("a", d.resting + " resting" + note, "restingLine");
       rest.href = "/studies#studies";
       out.push(rest);
     }
