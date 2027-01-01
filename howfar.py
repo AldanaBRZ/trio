@@ -194,7 +194,7 @@ def automatic(T, s, brief, roles, changed, top, rounds, waiting):
                 return k, f"The effect showed up · {k}"
             if answer(k) == "no":
                 break
-        if verdict == "yes" and not unclear:
+        if verdict == "yes" and not unclear and (not pin or steps[2]["state"] == "done"):
             return "result", "The main result says yes."
         if pin and steps[2]["state"] == "done":
             return "result", f"Main result · {main}"
@@ -286,7 +286,7 @@ def automatic(T, s, brief, roles, changed, top, rounds, waiting):
 
     look = observed(first, [first, support], [first] if steps[1]["state"] == "again" or said == "no" else [])
     test = observed(result, [main, pin and "result"], [main or "result"] if steps[2]["state"] == "again" else [])
-    test.update(unclear=unclear, notice=top.get("recount_note"))
+    test.update(unclear=unclear and steps[2]["state"] == "again", notice=top.get("recount_note"))
     problems = [k for k in (check, second) if k and problem(k)]
     both = observed(checks, [main, check, second, counted and "counted"], problems)
     evidence = [(question or brief) if ready else "", look, test, both, final or unknown, paper]

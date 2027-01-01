@@ -305,7 +305,7 @@ def headline(T, page, s, roles, changed, rounds, runs):
             known["more"] = more[0]
 
     # Earlier recounts still describe the experiment, but cannot undo a later answer.
-    corrected = changes.keys() if overturned else changes.keys() - candidates
+    corrected = changes.keys() if overturned else newer | (changes.keys() - candidates)
     verdict = answer(original)[0] if not overturned and (pin or candidates) else "none"
     uncertain = overturned or verdict == "can't tell" or "recount_note" in row or "invalid" in row
     row.update(known=known, verdict=verdict, unclear=uncertain, answered=eligible and not uncertain,

@@ -7232,18 +7232,18 @@ class Page:
 
     def answer_times(self, s, roles, verified):
         # A pilot, a first look or an inconclusive test cannot support an answer.
-        full, why = {}, ""
+        times, why = {}, ""
         for j in s.state["jobs"]:
             key = j["id"]
             role = roles[key]
             if (j["status"] != "finished" or key not in verified or role["role"] != "main"
                     or role["small"] or role["first"]):
                 continue
-            if issue := howfar.incomplete(s, j, role, verified[key]):
+            files = verified[key]
+            if issue := howfar.incomplete(s, j, role, files):
                 why = issue
-            elif j.get("script"):
-                full[key] = verified[key]
-        times = s.main_times(full)
+            elif j.get("script") and f"results/{key}/run.json" in files and s.has_output(key, files):
+                times[key] = s.result_time(j, verified)
         if not times and not why:
             states = {x["state"] for x in roles.values() if x["role"] == "main" and not x["small"] and not x["first"]}
             if "no answer yet" in states:

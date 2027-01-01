@@ -41,8 +41,8 @@ class Tables(unittest.TestCase):
         trio.write_json(self.home / "studies.json", [*trio.studies(), {"name": name, "path": str(d)}])
         return trio.Study(d)
 
-    def record(self, s, n, tests=(), passed=True, **said):
-        rec = {"round": n, "rules": 2, "passed": passed, "lead": "gpt", "began": n * 100,
+    def record(self, s, n, tests=(), passed=True, rules=2, **said):
+        rec = {"round": n, "rules": rules, "passed": passed, "lead": "gpt", "began": n * 100,
                "audits": [{"gemini": {"verdict": "pass" if passed else "block"}}],
                "proposals": [{"proposal": {"title": "Stale idea", "plan": "Stale plan"}}],
                "summary": {"missing": "Stale next step.", "experiments": list(tests), **said}}
@@ -405,8 +405,14 @@ class Tables(unittest.TestCase):
         self.assertEqual(self.far()["steps"][1]["state"], "now")
 
     def test_how_far_main_result_can_settle_the_first_look(self):
-        self.command("main-result", self.s.name, "Yes", "One tray grew.", "--from", "BRIEF.md")
-        self.assertEqual(self.far()["done"], 2)
+        def pin(source, look):
+            with self.subTest(source=source):
+                self.command("main-result", self.s.name, "Yes", "One tray grew.", "--from", source, "--checked", "Ada")
+                self.assertEqual([x["state"] for x in self.far()["steps"][1:3]], [look, "later"])
+        pin("BRIEF.md", "later")
+        failed = self.far_job("pilot", "failed")
+        pin(f"results/{failed['id']}/answer.json", "again")
+        pin(self.far_job("pilot", answer="No.")["id"], "again")
         (self.s.meta / "main-result.json").unlink()
         self.far_job("main", answer="No.")
         self.assertEqual(self.far()["done"], 3)
@@ -1097,36 +1103,46 @@ class Tables(unittest.TestCase):
         """A pin competes with a different round answer. Only a checked main can settle the ending."""
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
         # Each cell gives the displayed answer and step 3. A pilot cannot complete step 3.
-        # Columns are intact, reading failed, reading pending, run record only.
+        # Columns are intact and incomplete (for any of the reasons below).
         cases = {
-            ("round", "main"): ["round", "retry", "retry", "retry"],
-            ("round", "pilot"): ["none"] * 4,
-            ("round", ""): ["none"] * 4,
-            ("pin", "main"): ["pin", "pin-retry", "pin-retry", "pin-retry"],
-            ("pin", "pilot"): ["pin-pilot"] * 4,
-            ("pin", ""): ["pin", "pin-retry", "pin-retry", "pin-retry"],
+            ("round", "main"): ("round", "retry"),
+            ("round", "pilot"): ("none", "none"),
+            ("round", ""): ("none", "none"),
+            ("pin", "main"): ("pin", "pin-retry"),
+            ("pin", "pilot"): ("pin-pilot", "pin-pilot"),
+            ("pin", ""): ("pin", "pin-retry"),
         }
-        issues = ["intact", "failed", "pending", "no output"]
+        issues = ["intact", "failed", "pending", "no output", "partial count"]
         counts = ["none", "named", "only possible test", "ambiguous"]
         verdicts = ["Yes", "No", "Can't tell"]
-        for i, ((origin, role), verdict, issue, count) in enumerate(itertools.product(cases, verdicts, issues, counts)):
-            with self.subTest(origin=origin, role=role, verdict=verdict, issue=issue, count=count):
+        trials = [(*case, None) for case in itertools.product(cases, verdicts, issues, counts)]
+        trials += [((origin, "main"), "Yes", "intact", "none", rules)
+                   for origin, rules in [("round", 1), ("round", 2), ("pin", 2)]]
+        for i, ((origin, role), verdict, issue, count, old_rules) in enumerate(trials):
+            with self.subTest(origin=origin, role=role, verdict=verdict, issue=issue, count=count, old_rules=old_rules):
                 s = self.s = self.make(f"Garden{i}")
                 trio.write_json(self.home / "studies.json", trio.studies()[-1:])
                 if count == "ambiguous":
                     self.far_job("pilot")
-                job = self.far_job(role, answer="Yes. Sprouts appeared.")
+                job = self.far_job("" if old_rules else role, answer="Yes. Sprouts appeared.")
                 key = job["id"]
+                if old_rules:
+                    trio.write_json(s.meta / "roles.json", {"jobs": {key: {"role": role}}})
                 if issue == "no output":
                     del job["files"][f"results/{key}/answer.json"]
                     (s.dir / "results" / key / "answer.json").unlink()
+                elif issue == "partial count":
+                    self.result_file(job, "progress.json", dict(parts=[dict(done=5, total=10)]))
                 elif issue == "failed":
                     job.update(reading="failed")
                 elif issue == "pending":
                     job.update(approved_reading=dict(file="replies.jsonl", question="Did it grow?", answers=["yes", "no"], most=5))
                 pin = origin == "pin"
                 said = verdict + ". Clay helped."
-                self.record(s, s.state["round"] + 1, answer="Yes. Earlier answer." if pin else said, answer_test=key)
+                if old_rules == 1:
+                    self.record(s, 2, rules=1, answer=said)
+                else:
+                    self.record(s, s.state["round"] + 1, answer="Yes. Earlier answer." if pin else said, answer_test=key)
                 if pin:
                     self.command("main-result", s.name, verdict, "Clay helped.", "--from", key, "--checked", "Ada")
                 if count != "none":
@@ -1137,7 +1153,7 @@ class Tables(unittest.TestCase):
                         del data["runs"][0]["passes"][0]["recounts"][0]["experiment"]
                         trio.write_json(path, data)
 
-                cell = cases[origin, role][issues.index(issue)]
+                cell = cases[origin, role][issue != "intact"]
                 shown = cell not in ("retry", "none")
                 changed = shown and count in ("named", "only possible test")
                 notice = " " + trio.tables.NOTICE if shown and count == "ambiguous" else ""
@@ -1158,6 +1174,12 @@ class Tables(unittest.TestCase):
                     self.assertEqual(progress["state"], step)
                     self.assertEqual("Counted again" in progress["label"], changed)
                     self.assertEqual(trio.tables.NOTICE in progress["label"], bool(notice))
+                    if pin and verdict == "Yes" and role != "pilot" and count == "none":
+                        self.assertEqual(row["how_far"]["steps"][1]["state"], "done" if step == "done" else "later")
+                if notice and step == "done":
+                    progress = self.command("how-far", s.name, "3", "done", "Checked it myself")
+                    self.assertIn("How far: 3 of 6 done", progress)
+                    self.assertIn("3 Main test · done · Yes · " + trio.tables.NOTICE, progress)
                 self.assertEqual(" ".join(filter(None, (known["answer"], known.get("more")))), expected)
                 self.assertEqual(known.get("answer_test"), key if shown else None)
                 self.assertEqual(s.answered(s.roles()), answered)
@@ -1204,18 +1226,20 @@ class Tables(unittest.TestCase):
     def test_only_a_possible_main_can_flag_an_ambiguous_round(self):
         pilot = self.far_job("pilot")
         main = self.far_job("main")
-        self.far_job("main")
-        self.record(self.s, 4, answer="Yes. Clay helped.")
-        path = self.s.meta / "rounds/004.json"
-        trio.write_json(path, trio.read_json(path) | {"rules": 1})
+        other = self.far_job("main")
+        self.record(self.s, 4, rules=1, answer="Yes. Clay helped.")
+        self.far_job("check", recount_of=other["id"])
+        self.far_job("check", second_model_for=other["id"])
         page = self.house.for_path(str(self.s.dir))
-        for job, end, notice in [(pilot, 500, False), (main, 350, False), (main, 500, True)]:
+        for job, end, notice in [(pilot, 500, False), (main, 350, False), (main, 500, True),
+                                 (other, 375, False), (other, 700, True)]:
             self.recount(job, end)
             row = self.row()
             suffix = " " + trio.tables.NOTICE if notice else ""
             self.assertEqual(row["sentence"], "Clay helped." + suffix)
             self.assertEqual(page.current(self.s, page.story, [])["known"]["answer"], "Yes. Clay helped." + suffix)
             self.assertEqual("recount" in row["how_far"]["steps"][2]["label"], notice)
+            self.assertEqual(row["how_far"]["steps"][3]["state"], "again" if job is other and notice else "done")
         path = self.s.meta / "clean.json"
         data = trio.read_json(path)
         del data["runs"][0]["passes"][0]["recounts"][0]["experiment"]
