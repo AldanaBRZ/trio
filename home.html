@@ -142,6 +142,7 @@ function studyState(r) {
   if (r.next === "test running") return ["Test running", "working", 1];
   if (r.beside || ["round running", "clean-up running", "clean-up stopping"].includes(r.next)) return ["Working now", "working", 2];
   if (r.next === "starts by itself") return ["Starts by itself", "auto", 3];
+  if (r.next === "approved") return ["Approved", "auto", 3];
   if (r.next === "waits for the person") return ["Waits for you", "waiting", 4];
   if (r.next === "planned") return ["Planned", "idle", 5];
   return ["Nothing planned", "idle", 5];
@@ -210,7 +211,9 @@ function stepBars(row) {
   return el("span", null, "studyFar", bars, el("small", far.done + " of 6 done", "farCount"));
 }
 function answerNode(r) {
-  const whole = studyAnswer(r), e = shortNode("small", shortAnswer(whole), "studyAns", 9);
+  const whole = studyAnswer(r);
+  if (r.answer_recounted || r.recount_note || whole.startsWith("Provisional (accepted by you).")) return el("small", whole, "studyAns");
+  const e = shortNode("small", shortAnswer(whole), "studyAns", 9);
   if (e.textContent !== whole) e.title = whole;
   return e;
 }
@@ -277,7 +280,7 @@ function renderStudio(s) {
       const stamp = f.finished ? `Finished ${whenDay(f.finished)}` : `Last changed ${when(f.when)}`;
       const a = el("a", null, "filmRow");
       a.href = "/studio#" + f.at;
-      a.append(el("b", f.name), el("small", [parts.join(", "), stamp].filter(Boolean).join(" · "), "dim"));
+      a.append(el("b", f.name), el("small", [parts.join(", "), f.note, stamp].filter(Boolean).join(" · "), "dim"));
       return [a];
     }
     return [el("p", (s && s.idle) || "No film yet.", "dim")];

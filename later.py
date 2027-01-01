@@ -175,23 +175,37 @@ def sort(T, s, data, p, rows, ref):
     got = out["faults"] if isinstance(out.get("faults"), list) else []
     s.talk("sort", "gpt", [], out | {"lines": clean.words(got, lambda r: f"{r.get('is')}, {r.get('weight')}. {r.get('why')}")})
     by = {x["id"]: x for x in got if isinstance(x, dict) and isinstance(x.get("id"), str)}
+    handled = set()
     for f in rows:
         i = f["id"]
-        if not (x := by.get(i)):
+        x = by.get(i, {})
+        text = lambda k: " ".join(x[k].split())[:400] if isinstance(x.get(k), str) else ""
+        kind = x.get("is")
+        valid = (
+            kind == "matters"
+            or (kind == "person" and x.get("topic") in clean.TOPICS and bool(text("ask")) and bool(text("recommend")))
+            or (kind == "decide" and bool(text("decision")) and bool(text("why")))
+            or (kind == "gone" and text("kind") in clean.KINDS and bool(text("why")) and bool(text("check")))
+        )
+        if not valid:
+            tries = data.setdefault("sort_tries", {})
+            tries[i] = tries.get(i, 0) + 1
             continue
-        text = lambda k: " ".join(str(x.get(k) or "").split())[:400]
+        handled.add(i)
+        data.get("sort_tries", {}).pop(i, None)
         item = {"weight": x["weight"] if x.get("weight") in clean.WEIGHTS else "conclusion", "why": text("why"), "t": time.time()}
         data["sorted"][i] = item
-        if x.get("is") == "person" and x.get("topic") in clean.TOPICS and text("ask") and text("recommend"):
+        if kind == "person":
             later = bool((data["person"].get(i) or {}).get("later"))
             data["person"][i] = item | {"ask": text("ask"), "recommend": text("recommend"), "topic": x["topic"]} | ({"later": True} if later else {})
             p["person"].append(i)
-        elif x.get("is") == "decide" and text("decision") and text("why"):
-            data["pending"][i] = {"decide": item | {"id": i, "is": "decide", "decision": text("decision")}}
-        elif x.get("is") == "gone" and text("kind") in clean.KINDS and text("why") and text("check") and f["state"] != "next" and i not in data["gone"]:
-            data["pending"][i] = {"gone": item | {"id": i, "is": "gone", "kind": text("kind"), "check": text("check")}}
         elif not (data["person"].get(i) or {}).get("answer"):
             data["person"].pop(i, None)
+            if kind == "decide":
+                data["pending"][i] = {"decide": item | {"id": i, "is": "decide", "decision": text("decision")}}
+            elif kind == "gone" and f["state"] != "next" and i not in data["gone"]:
+                data["pending"][i] = {"gone": item | {"id": i, "is": "gone", "kind": text("kind"), "check": text("check")}}
+    return handled
 
 
 def together(rows, data):
@@ -543,8 +557,8 @@ def work(T, s, data, run, requested):
                 if alone:
                     if (i not in data["sorted"] and i not in data["gone"]) or clean.old_question(data["person"].get(i)):
                         batch = rows[:clean.BATCH]
-                        sort(T, s, data, p, batch, live)
-                        seen.update(x["id"] for x in batch if x["id"] not in data["sorted"])
+                        handled = sort(T, s, data, p, batch, live)
+                        seen.update(x["id"] for x in batch if x["id"] not in handled)
                     else:
                         batch = together(rows, data)
                         repair(T, s, data, batch, tip(data) or head, keep, done)

@@ -81,6 +81,7 @@ const trioTables = (() => {
     if (r.next === "test running") return ["Test running", "working", 1];
     if (r.beside || ["round running","clean-up running","clean-up stopping"].includes(r.next)) return ["Working now", "working", 2];
     if (r.next === "starts by itself") return ["Starts by itself", "auto", 3];
+    if (r.next === "approved") return ["Approved", "auto", 3];
     if (r.next === "waits for the person") return ["Waits for you", "waiting", 4];
     if (r.resting) return ["Resting", "idle", 5];
     if (r.next === "planned") return ["Planned", "idle", 5];
@@ -161,7 +162,7 @@ const trioTables = (() => {
            r.auto_tests && !r.ended && note("Automatic tests can run without asking you.")],
           distance(r),
           [answer, sentence, /^can't tell\b/i.test(r.answer) && note("The evidence leaves the question open."),
-           sources[r.basis] && note(sources[r.basis]), r.check && note(r.check)],
+           !r.answer_recounted && sources[r.basis] && note(sources[r.basis]), r.check && note(r.check)],
           [r.ended ? note(detail) : mark(title, tone), !r.ended && note(detail), start, ...(r.tests || []).map(note), local], [b]
         ];
       }), "studyTable");
@@ -206,7 +207,7 @@ const trioTables = (() => {
           if (x.progress && x.progress.total > 0 && Number.isFinite(x.progress.done) && x.progress.done >= 0 && x.progress.done <= x.progress.total) {
             const p = x.progress, bar = label(node("progress"), x.what + " · " + x.name);
             const amount = p.timed ? p.done + "% of " + (x.capped ? "time limit" : "estimated time") + " used"
-              : (p.done + " of " + p.total + " " + p.unit).trimEnd();
+              : p.unit === "percent" ? p.done + "%" : (p.done + " of " + p.total + " " + p.unit).trimEnd();
             bar.max = p.total; bar.value = p.done;
             bar.setAttribute("aria-valuetext", amount);
             block.append(bar);

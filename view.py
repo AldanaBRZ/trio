@@ -7,6 +7,7 @@ import datetime as dt, hashlib, json, os, re, time
 import readers
 import upnext
 
+RECOUNT = "Counted again and changed"
 AIS = ("claude", "gpt", "gemini")
 NAMES = {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini"}
 
@@ -699,7 +700,9 @@ def known(rounds, mains, hand, old_times=None):
         told(hand)["missing"] if last and last["round"] <= upto else "")
     # what only the person can decide stays open until a later round says so
     decide = next((r["decide"] for r in rounds if r.get("decide") is not None), told(hand)["decide"]) or []
-    return {"answer": answer, "why": why, "findings": rows[:3], "missing": missing, "decide": decide, "word": few(hand.get("word"), 40)}
+    return {"answer": answer, "answer_test": source and source.get("answer_test"), "answer_at": source and source.get("began"),
+            "provisional": bool(source and not source["passed"]),
+            "why": why, "findings": rows[:3], "missing": missing, "decide": decide, "word": few(hand.get("word"), 40)}
 
 
 def weak(audits):
@@ -854,6 +857,14 @@ def of_step(jobs):
     return ". ".join(out)
 
 
+def share(parts):
+    """Whole percent of the work, using the same cost per item as the time estimate."""
+    weight = lambda key: sum(x[key] * x["cost"] for x in parts)
+    if all(x["done"] == x["total"] for x in parts):
+        return 100
+    return min(99, int(100 * weight("done") / weight("total")))
+
+
 def progress(said):
     """What a running script says about how far it is, or None if it is not in the agreed form.
     Only these fields are ever shown, so that no result can slip in."""
@@ -863,7 +874,7 @@ def progress(said):
         return None
     out = []
     for n, p in enumerate(parts, 1):
-        if not isinstance(p, dict) or not number(p.get("done")) or not number(p.get("total")) or not p["total"]:
+        if not isinstance(p, dict) or not number(p.get("done")) or not number(p.get("total")) or p["total"] < 1:
             return None
         cost = p.get("cost")
         out.append({"name": few(p.get("name"), 8) or f"part {n}", "done": min(int(p["done"]), int(p["total"])),
@@ -903,7 +914,7 @@ def track(t, p, now, start, past=None):
     done, total = sum(x["done"] for x in p["parts"]), sum(x["total"] for x in p["parts"])
     i = next((n for n, x in enumerate(p["parts"]) if x["done"] < x["total"]), len(p["parts"]) - 1)
     part, began = p["parts"][i], None
-    if done > t.get("done", 0):
+    if done > t.get("items", 0):
         for n, x in enumerate(p["parts"]):
             a = t["at"].get(str(n))
             if x["done"] and not a:  # its first item: until now it was loading
@@ -916,7 +927,13 @@ def track(t, p, now, start, past=None):
         same = t.get("n") == i + 1  # the speed is that of the last ten items of this part
         t["recent"] = ((t.get("recent") or []) if same else [])[-10:] + [[now, done]]
         t["last"] = now
-    t.update(done=done, total=total, loads=p["loads"], unit=p["unit"], failed=p["failed"], part=part["name"], n=i + 1, of=len(p["parts"]),
+    # Timing uses actual items. Display a single share even if a script revises its estimates.
+    unit, amount, size = p["unit"], done, total
+    if len(p["parts"]) > 1 or unit.lower() in ("percent", "%") or t.get("unit") == "percent" or t.get("total", total) != total:
+        unit, amount, size = "percent", share(p["parts"]), 100
+    if "total" in t and amount * t["total"] < size * t["done"]:
+        unit, amount, size = t["unit"], t["done"], t["total"]
+    t.update(items=done, done=amount, total=size, loads=p["loads"], unit=unit, failed=p["failed"], part=part["name"], n=i + 1, of=len(p["parts"]),
              part_done=part["done"], part_total=part["total"])
 
     def pace(n, whole):  # seconds per item of cost 1; whole: with the loading before it
@@ -1108,7 +1125,10 @@ def test_state(complete, unclear, code, progress, answer, words, reading, planne
     if not complete:
         if isinstance(code, str) and code.startswith("stopped by Trio: the approved time"):
             parts = (progress or {}).get("parts", [])
-            amount = f" after {sum(p['done'] for p in parts)} of {sum(p['total'] for p in parts)} {progress['unit']}" if parts else ""
+            amount = ""
+            if parts:
+                amount = (f" after {share(parts)}%" if len(parts) > 1 or progress["unit"].lower() in ("percent", "%")
+                          else f" after {parts[0]['done']} of {parts[0]['total']} {progress['unit']}")
             return "Not finished", f"Trio stopped the test when its approved time ran out{amount}.", False
         if type(code) is int and code == 3:
             parts = (progress or {}).get("parts", [])

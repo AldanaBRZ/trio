@@ -149,15 +149,15 @@ def old_question(q):
         q.get("topic") not in TOPICS or not q.get("recommend"))
 
 
-def changed_counts(meta):
+def counts(runs):
     """Newest first. A count in a clean-up still under way is not final."""
-    for run in reversed(read(meta)["runs"]):
+    for run in reversed(runs):
         end = run.get("ended")
         if type(end) not in (int, float) or not 0 < end < 1e11:
             continue
         for step in reversed(run["passes"]):
             for count in reversed(step.get("recounts", [])):
-                if isinstance(count, dict) and count.get("changes") is True and count.get("counted") is not False:
+                if isinstance(count, dict) and count.get("counted", True) is True:
                     yield end, count
 
 
@@ -320,13 +320,13 @@ def todo(faults, data, run=None, chosen=()):
         if i in mine or i in data.get("pending", {}) or i in data.get("decided", {}):
             continue
         if i in data["person"]:
-            if old_question(data["person"][i]):
+            if old_question(data["person"][i]) and data.get("sort_tries", {}).get(i, 0) < TRIES:
                 new.append(f)
             continue
         if i in data["sorted"] or i in data["gone"]:  # one that was closed and that the person opened again
             if data["tries"].get(i, 0) < TRIES:
                 fix.append(f)
-        else:
+        elif data.get("sort_tries", {}).get(i, 0) < TRIES:
             new.append(f)
     rank = lambda f: (f["state"] != "next", WEIGHTS.index((data["sorted"].get(f["id"]) or data["gone"].get(f["id"]) or {}).get("weight", "detail")))
     return new, sorted(fix, key=rank)
@@ -1095,6 +1095,8 @@ def progress(T, s, data, now, faults):
             state, says = "decided", f"Decided by the AIs: {f['ai_decision']['decision']}"
         elif tries >= TRIES:
             state, says = "left", tried or "Two repairs did not pass the check."
+        elif (data.get("sort_tries") or {}).get(i, 0) >= TRIES:
+            state, says = "left", "Sorting omitted this fault twice."
         else:
             state, says = "waiting", f"The first try did not succeed: {tried}" if tries and tried else ""
         rows.append({"id": i, "state": state, "says": says})
@@ -1186,7 +1188,14 @@ def board(T, s, alive):
             tries = (data.get("tries") or {}).get(i, 0)
             group, says = "open", "" if not tries else "A repair did not succeed. The next clean-up tries it once more." if tries < TRIES else (
                 "Repairs did not succeed twice, so clean-ups leave it alone now.")
-        rows[i] = {"group": group, "kind": kind, "says": says, "t": t, "how": how}
+        row = rows[i] = {"group": group, "kind": kind, "says": says, "t": t, "how": how}
+        if group in ("open", "person") and kind != "must" and not ended:
+            omitted = data.get("sort_tries", {}).get(i, 0)
+            if omitted >= TRIES:
+                row["says"] = "Clean-up could not sort this twice."
+            if (not alive and max(omitted, data["tries"].get(i, 0)) >= TRIES
+                    and not (s.meta / "clean-merge.json").exists() and not T.locked(T.home() / "repairs.lock")):
+                row["retry"] = True
     counts = {k: {g: 0 for g in ("open", "doing", "fixed", "closed")} for k in ("must", "known", "small")}
     for x in rows.values():
         row = counts[x["kind"]]

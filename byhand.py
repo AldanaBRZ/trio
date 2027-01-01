@@ -267,6 +267,9 @@ def copy_test(r, safe, fallback, limits):
     question = w.get("question") or (r["name"] if r["name"] != "This test" else fallback)
     if r["first"] or r["small"]:
         limits.insert(0, "This was an early check. It needs a fuller test.")
+    if r.get("recount"):
+        return dict(question=safe(question), answer=safe(r["recount"]), status=view.RECOUNT,
+                    read=False, limits=[safe(t) for t in limits], count=None, bars=[], charts=[])
     if r["explanation"]:
         limits.insert(0, r["explanation"])
     answer = r["answer"] or w.get("why", "")
@@ -285,14 +288,12 @@ def study_copy(T, s, research, known):
     question = view.few(view.short_question((s.dir / "BRIEF.md").read_text(), ask), 50) or paper.get("question", "")
     left = [s.summary.get("open"), *paper.get("limits", []), *(g["text"] for g in paper.get("gaps", []))]
     answer = " ".join(filter(None, (known["answer"], known.get("more"))))
-    if s.summary["basis"] == "test" and s.summary["answer"] == "can't tell":
-        answer = "Can't tell. " + s.summary["sentence"]
     jobs = {j["id"]: j for j in s.state["jobs"]}
     verified = s.verified()
     tests = []
     for r in research["results"]:
         key = r["id"]
-        if not verified.get(key) or r["label"] not in ("Finished", "Can't tell"):
+        if not verified.get(key) or r["label"] not in ("Finished", "Can't tell", view.RECOUNT):
             continue
         job, w = jobs[key], r["words"] or {}
         ended = s.result_time(job, verified)
@@ -315,9 +316,9 @@ def study_copy(T, s, research, known):
         checked, _ = view.result_check(w, s.card_rounds, key, ended)
         if r.get("recount"):
             said, checked = r["recount"], ""
-            limits.append("A new count changed this result.")
-        if s.summary["basis"] == "test" and known.get("source") == key:
-            answer = said if r.get("recount") else T.tables.whole(w.get("why")) or said
+            limits = [view.RECOUNT + "."]
+        elif s.summary["basis"] == "test" and known.get("source") == key and not s.summary.get("recount_note"):
+            answer = T.tables.whole(w.get("why")) or said
             if r["label"] == "Can't tell" and not answer.startswith("Can't tell"):
                 answer = ("Can't tell. " + answer).strip()
         title, question_text = safe(name or r["kind"] or "Test"), safe(w.get("question") or name)

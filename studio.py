@@ -509,8 +509,8 @@ class Studio:
 
     def front_light(self):
         """Only what Home shows for Studio: the running film or the newest one, and any active error."""
-        def film_times(path, updated):
-            finished, latest = None, updated
+        def film_info(path, whole):
+            latest, finished, take = whole.get("updated", 0), 0, {}
             try:
                 takes = self.media(path, include_loop=True)
             except (OSError, ValueError, TypeError):
@@ -521,45 +521,51 @@ class Studio:
                 at = t.get("ended") or t.get("time")
                 if type(at) not in (int, float) or at <= 0:
                     continue
-                if at > latest:
-                    latest = at
-                if t.get("makes") == "film" and (finished is None or at > finished):
-                    finished = at
-            return latest, finished
+                latest = max(latest, at)
+                if t.get("makes") == "film" and at > finished:
+                    finished, take = at, t
+            info = {"shots": len((whole.get("cut") or {}).get("shots") or []),
+                    "seconds": whole.get("seconds", 0), "when": whole.get("updated", 0)}
+            if take.get("loop"):
+                # Only the watch for this film knows how much of its own cut was included.
+                try:
+                    run = read(path / f"loop-{key(take['loop'])}.json")
+                    watch = next(w for w in reversed(run["watches"]) if w["film"] == take["id"])
+                    total = len((watch.get("cut") or run["cut"])["shots"])
+                    used = len(watch.get("included", range(total)))
+                    info["shots"] = total
+                    if run["status"] not in ("done", "your turn") or watch.get("partial") or watch.get("omitted") or used < total:
+                        note = f"Draft has {used} of {total} shots" if used < total else "Draft saved"
+                        return latest, info | {"note": note + (" (time limit)" if run["status"] == "limit" else "")}
+                except (StopIteration, OSError, ValueError, KeyError, TypeError, AttributeError):
+                    return latest, info
+            if finished:
+                info["finished"] = finished
+            return latest, info
 
         with self.guard:
             busy = ({k: v for k, v in self.active.items() if k != "source"} | self.bar()) if self.active else None
             problem = self.problem
             film = None
             if busy:
-                shots, seconds, updated, finished = 0, 0, 0, None
+                film = {"at": busy["id"], "name": busy["title"] or "New film", "shots": 0, "seconds": 0, "when": 0}
                 try:
                     path = self.folder(busy["id"])
-                    whole = read(path / "film.json")
-                    shots = len((whole.get("cut") or {}).get("shots") or [])
-                    seconds, updated = whole.get("seconds", 0), whole.get("updated", 0)
-                    _, finished = film_times(path, updated)
+                    film.update(film_info(path, read(path / "film.json"))[1])
                 except (KeyError, OSError, TypeError, ValueError):
                     pass
-                film = {"at": busy["id"], "name": busy["title"] or "New film", "seconds": seconds, "shots": shots,
-                        "when": updated, **({"finished": finished} if finished else {})}
             else:
                 best = None
                 for f in self.root.glob("*/film.json"):
                     try:
                         path = self.folder(f.parent.name)
                         whole = read(path / "film.json")
-                        latest, finished = film_times(path, whole["updated"])
-                        item = (latest, whole["updated"], path.name, whole["title"], whole["seconds"],
-                                len((whole.get("cut") or {}).get("shots") or []), finished)
-                        if best is None or item[0] > best[0]:
-                            best = item
+                        latest, info = film_info(path, whole)
+                        if best is None or latest > best:
+                            film = {"at": path.name, "name": whole["title"] or "New film", **info}
+                            best = latest
                     except (KeyError, OSError, TypeError, ValueError):
                         continue
-                if best:
-                    _, updated, fid, title, seconds, shots, finished = best
-                    film = {"at": fid, "name": title or "New film", "seconds": seconds, "shots": shots,
-                            "when": updated, **({"finished": finished} if finished else {})}
         bar = busy and {"at": busy["id"], "title": busy["title"] or "New film", "paid": bool(busy.get("paid")),
                         "round": busy["round"], "step": busy["step"]} | {k: v for k, v in busy.get("bar", {}).items() if k != "step"} | (
             {"number": busy["bar"]["step"]} if "bar" in busy else {})

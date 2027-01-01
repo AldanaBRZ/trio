@@ -5033,13 +5033,30 @@ class View(unittest.TestCase):
         self.assertEqual([view.verdict(x) for x in ("# Verdict\n\n**Verdict: STOP** (a)\nx", "| verdict | x |\nnothing", "")], ["**Verdict: STOP** (a)", "", ""])
         e = [{"who": "trio", "t": 5, "text": "gpt: working with m"}, {"who": "gpt", "t": 1, "text": '> WebSearch {"query": "old"}'}, {"who": "gpt", "t": 6, "text": '> WebSearch {"query": "new"}\n> WebFetch {"url": "https://arxiv.org/abs/1"}'}]; g = view.searches(e, 4)["gpt"]; self.assertEqual((g["state"], g["searches"], g["pages"], g["last"], g["doing"]), ("working", 1, 1, 6, "Opened a paper: arxiv.org"))
 
+    def test_progress_is_one_weighted_share(self):
+        def report(previous, *done):
+            parts = [dict(done=n, total=100, cost=5 if i == 5 else 1) for i, n in enumerate(done)]
+            return view.track(previous, view.progress(dict(unit="percent", parts=parts)), 1200, 1000)
+        t = report(None, 100, 100, 100, 48, 0, 0)
+        self.assertEqual((t["done"], t["total"]), (34, 100))
+        t = report(t, 100, 0, 0, 0, 0, 0)
+        self.assertEqual(t["done"], 34)
+        t = report(t, 100, 100, 100, 100, 100, 50)
+        self.assertEqual(t["done"], 75)
+        self.assertEqual(report(t, 100, 100, 100, 100, 100, 120)["done"], 100)
+        p = view.progress(dict(unit="percent", parts=[dict(done=100, total=100), dict(done=0, total=100, cost=4)]))
+        why = view.test_state(False, False, "stopped by Trio: the approved time ran out", p, "", None, "", False)[1]
+        self.assertIn("20%", why)
+        old = trio.view_progress(dict(unit="percent", done=348, total=600), 900)
+        self.assertEqual(trio.front.amount(old), "58%")
+
     def test_story_experiment_in_short(self):
         self.assertEqual([view.role(x) for x in ({"role": "main", "step": 5}, {"role": "boss", "step": True}, {"role": ["x"], "step": 0}, None)], [{"role": "main", "step": 5}] + [{"role": "", "step": None}] * 3); J = lambda r, s: {"role": r, "state": s}; self.assertEqual(view.of_step([J("check", "done"), J("check", "not run"), J("main", "running"), J("", "failed")]), "2 checks: 1 done, 1 not run. 1 main run: running. 1 experiment: failed"); self.assertEqual(view.of_step([]), "")
         P = lambda *d, cost=(1, 1, 1): view.progress({"unit": "replies", "parts": [{"name": f"part {n}", "done": x, "total": 100, "cost": c} for n, (x, c) in enumerate(zip(d, cost))]}); t, now = None, 1000
         for bad in (None, [], {}, {"parts": []}, {"parts": [{"done": 1, "total": 0}]}, {"parts": [{"done": "1", "total": 5}]}, {"parts": [{"done": True, "total": 5}]}): self.assertIsNone(view.progress(bad))
         t = view.track(t, P(0, 0, 0, cost=(1, 1, 3)), now, 1000); self.assertEqual((t["state"], t["end"]), ("loading", None)); now += 60
         for k in range(1, 101): t = view.track(t, P(k, 0, 0, cost=(1, 1, 3)), now, 1000); now += 2
-        self.assertAlmostEqual(t["end"] - now, 258 * 4, delta=20); self.assertEqual((t["done"], t["part"], t["state"], t["moved"]), (100, "part 1", "loading", ""))  # 1.0 and then 3 times as long
+        self.assertAlmostEqual(t["end"] - now, 258 * 4, delta=20); self.assertEqual((t["done"], t["part"], t["state"], t["moved"]), (20, "part 1", "loading", ""))  # 1.0 and then 3 times as long
         for k in range(1, 60): t = view.track(t, P(100, k, 0, cost=(1, 1, 3)), now, 1000); now += 8
         self.assertEqual(t["moved"]["why"], "the part 'part 1' is slower than expected"); self.assertGreater(t["moved"]["to"] - t["moved"]["from"], 600); s = lambda more: view.track(t, P(100, 59, 0, cost=(1, 1, 3)), t["last"] + more, 1000)["state"]; self.assertEqual([s(5), s(200), s(301)], ["running", "slow", "stuck"])
         t = view.track(t, P(100, 100, 100), now, 1000); self.assertEqual((t["state"], t["end"]), ("finishing", None)); self.assertEqual(view.track(t, P(100, 100, 100), now + 1000, 1000)["state"], "stuck")

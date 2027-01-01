@@ -3414,6 +3414,8 @@ def card_unseen():
 
 def view_progress(p, limit):
     out = p | {"deadline": limit}
+    if p.get("unit") in ("percent", "%") and p.get("total"):  # older supervisors summed the parts
+        out.update(unit="percent", done=min(100, 100 * p["done"] // p["total"]), total=100)
     if p.get("plan"):
         if not p.get("end") and max(p["plan"]) > limit:
             out["capped"] = True
@@ -4364,11 +4366,28 @@ class Study:
         return self.small_list
 
     def want(self, ids, to):
-        """What the person wants done about these known faults: "next", "left", or "open" again."""
+        """What the person wants done about these known faults: "next", "left", "open" again, or "retry" clean-up."""
         there = {f["id"]: f for f in self.known() + self.small()}
-        if to not in ("next", "left", "open") or not isinstance(ids, list) or not ids or not all(
+        if to not in ("next", "left", "open", "retry") or not isinstance(ids, list) or not ids or not all(
                 isinstance(i, str) and i in there and there[i]["state"] != "fixed" for i in ids):
             raise ValueError("That fault is not open any more.")
+        if to == "retry":
+            # Hold the study and solo repair locks through the save. A busy cleaner may have old counters.
+            with open(self.meta / "lock", "a") as lock, open(home() / "repairs.lock", "a") as repairs:
+                if not hold(lock):
+                    raise ValueError("Let the current work finish, then try again.")
+                with workspace_lock(self.meta / "decisions.lock"):
+                    rows = clean.board(ME, self, False)["rows"]
+                    if not hold(repairs):
+                        raise ValueError("Let clean-up finish, then try again.")
+                    if not all(rows.get(i, {}).get("retry") for i in ids):
+                        raise ValueError("This fault changed. Open it again.")
+                    data = clean.read(self.meta, strict=True)
+                    for i in ids:
+                        for field in ("sort_tries", "tries", "tried"):
+                            data.get(field, {}).pop(i, None)
+                    write_json(self.meta / "clean.json", data)
+            return
         closed = clean.read(self.meta)["gone"]  # opened again by the person, so a clean-up does not close it once more
         write_json(self.meta / "faults.json", read_json(self.meta / "faults.json", {}) | {i: "back" if to == "open" and i in closed else to for i in ids})
 
@@ -6586,7 +6605,7 @@ def brief_version(path):
     return {"text": text, "version": hashlib.sha256(text.encode()).hexdigest()}
 
 
-def followup_under_way(s, n, *, live_beside=None, notes=None, tickets=None):
+def followup_under_way(s, n, *, live_beside=None, notes=None, tickets=None, include_notes=True):
     """Whether a set-aside round already has its follow-up running, ordered, or starting by itself."""
     if (read_json(s.meta / "open.json", None) or {}).get("n") == n + 1:
         return True
@@ -6596,6 +6615,8 @@ def followup_under_way(s, n, *, live_beside=None, notes=None, tickets=None):
     live = sidework.entries(ME, history=False) if live_beside is None else live_beside
     if any(x["state"] == "running" and x["where"] == path for x in live):
         return True
+    if not include_notes:
+        return False
     if notes is None:
         try:
             notes = lineup.read(ME)
@@ -6606,6 +6627,12 @@ def followup_under_way(s, n, *, live_beside=None, notes=None, tickets=None):
     sid = study_id(path)
     if not any("run" not in x and x["study"] == sid and x.get("by_itself") and x["needs"] != "yes" for x in notes):
         return False
+    paths = {study_id(x["path"]): x["path"] for x in studies()}
+
+    @functools.cache
+    def study_ok(other):
+        return other in sidework.WHERE or other == sid or other in paths and can_be_main(paths[other])
+
     needed_after = {x["after"] for x in notes if "run" not in x and x.get("after")}
     live_by_id = {x["id"]: x for x in live}
     states, now_t = {}, time.time()
@@ -6615,13 +6642,7 @@ def followup_under_way(s, n, *, live_beside=None, notes=None, tickets=None):
                 run = live_by_id.get(x["run"]) or sidework.one(ME, x["run"])
                 states[x["id"]] = run["state"] if run else "unknown"
             continue
-        after, start = x["after"], x["from"]
-        if "when" not in x and start and now_t - start > 3600:
-            state = "overdue"
-        elif after and states.get(after) in ("failed", "stopped", "blocked", "unknown", "overdue"):
-            state = "blocked"
-        else:
-            state = "needs yes" if x["needs"] == "yes" else "automatic" if x.get("by_itself") else "planned"
+        state, _, _ = lineup.note_state(x, states, now_t, study_ok(x["study"]))
         states[x["id"]] = state
         if x["study"] == sid and state == "automatic":
             return True
@@ -6811,6 +6832,9 @@ class Page:
         s.row = self.row(s, asked)
         for j in asked:
             j["row"] = s.row.get(j["id"], "")
+            if j["row"]:
+                j["auto"] = False
+                j["scheduled"] = bool((s.saved_approval(j["id"]) or {}).get("starts"))
         free = [j for j in asked if not j["row"]]  # what still needs the person's yes
         ready = not s.warning and self.view.ready((s.dir / "BRIEF.md").read_text())
         inbox = s.messages()
@@ -7003,25 +7027,10 @@ class Page:
         n, c, k = last["round"], s.choice_made(), max(2, len(on))
         ideas, fixes = k * (4 if s.option("discuss") else 2), s.cfg["loop"]["max_fixes"]
         whole = f"About {ideas + k} AI steps, up to {ideas + k + fixes * k} if it has to be fixed." if fixes else f"About {ideas + k} AI steps."
-        o = read_json(s.meta / "open.json", None) or {}
-        opened = o.get("n") == n + 1
-        began = story.part == f"Round {n + 1}" or opened
-        continued = None
-        if began:
-            if c and c.get("sent") and c["how"] in ("first", "smaller", "fix", "else"):
-                continued = c["how"]
-            elif opened:
-                rec = o.get("rec") or {}
-                if rec.get("fix_of") == n:
-                    continued = "fix"
-                elif rec.get("from") == n:
-                    continued = "smaller" if rec.get("small") else "first"
-        # A fix that was stopped in the middle can go on or be replaced. An old order to pause is no such choice.
-        can = not began or bool(c) and c["how"] != "pause" and not busy
-        chosen = continued if began and not can else (c["how"] if c else "pause" if s.paused() else None)
+        began = story.part == f"Round {n + 1}"
         who, why = s.fixer(last["lead"], ahead=True)
         lead = self.view.NAMES[who or last["lead"]]
-        return {"round": n, "next": n + 1, "began": began, "chosen": chosen, "paused": s.paused(), "can": can,
+        return {"round": n, "next": n + 1, "began": began, "chosen": c["how"] if c else "pause" if s.paused() else None, "paused": s.paused(), "can": not began or bool(c) and not busy,
                 "sent": bool(c and c["sent"]), "ways": [
                     {"how": h, "name": name, "what": what, "steps": steps, "no": no,
                      "text": go_on_text(h, n, "", c)} for h, name, what, steps, no in (
@@ -7211,6 +7220,8 @@ class Page:
             if j["status"] in ENDED:
                 name = roles[j["id"]]["name"] if roles else self.view.test_name(s.handed_in(j))
                 result = s.test_result(j, verified)
+                if correction := getattr(s, "summary", {}).get("recounts", {}).get(j["id"]):
+                    result.update(answer=self.view.RECOUNT + ". " + correction[1], explanation="", why="", label=self.view.RECOUNT)
                 out.append({"id": j["id"], "name": name, "ok": s.completed(j), "unclear": s.no_answer(j),
                             "at": s.result_time(j, verified), **{k: result[k] for k in
                             ("why", "answer", "label", "explanation", "answered")}})
@@ -7309,9 +7320,12 @@ class Page:
                     stage["status"] = "unfinished" if stage["status"] == "in progress" else "not run"
         elif not running and not own and rounds and s.finished_since(rounds[0]["at"]):
             known["missing"] = "A test has finished since the last round. The next round reads its result."
-        s.summary = top = tables.summary(ME, self, s, roles, changed, rounds, brief)
-        source = top.get("source") if top["basis"] == "main" or not known["answer"] else None
-        if source:
+        s.summary = top = tables.summary(ME, self, s, roles, changed, rounds, brief, known)
+        source = top.get("source")
+        known["answer_test"] = top.get("answer_test")
+        if top.get("answer_recounted"):
+            known.update(answer=top["answer"] + ". " + top["sentence"], source=source, why="")
+        elif source:
             verdict = top["answer"]
             prefix = "" if verdict == "none" else verdict + (" " if verdict.endswith((".", "!", "?")) else ". ")
             first, *more = re.split(r"(?<=[.!?])\s+", self.view.capitals(top["sentence"]), maxsplit=1)
@@ -7319,16 +7333,20 @@ class Page:
             if more:
                 known["more"] = more[0]
             known.update(answer=text_[:1].upper() + text_[1:], source=source, why="Test result · not checked by a round")
+        elif top.get("recount_note"):
+            known["answer"] = (known["answer"] or top["sentence"].removesuffix(tables.NOTICE)).strip() + " " + tables.NOTICE
         behind = "" if ended else self.view.behind(stages, roles, bool(known["answer"]))
         same = {known["answer"].casefold().rstrip(".")}
         if source:
             same.add(top["sentence"].casefold().rstrip("."))
+        if top["recounts"]:
+            known["findings"] = tables.correct_findings(known["findings"], verified, top)
         if known["answer"]:
             known["findings"] = [f for f in known["findings"] if f["text"].casefold().rstrip(".") not in same]
         # Keep the main measurement among the findings unless it is already the headline.
-        mains = [j for j in reversed(jobs) if j["id"] in verified and s.completed(j)
+        mains = [j for j in reversed(jobs) if j["id"] in verified and j["id"] not in top["recounts"] and s.completed(j)
                  and (role := roles[j["id"]])["role"] == "main" and not role["small"] and not role["first"]]
-        if mains:
+        if mains and not top.get("answer_recounted"):
             j = max(mains, key=lambda x: s.result_time(x, verified))
             key = j["id"]
             result = s.test_result(j, verified)
@@ -7453,16 +7471,18 @@ class Page:
         last = self.round_one(s, n) if n else None
         paused = (c and c["how"] == "pause") or (not c and s.paused())
         tidy = paused and str(s.dir) in ((read_json(home() / "night-now.json", {}) or {}).get("idle") or {}).get("asks", [])
-        if (last and not last["passed"] and not last["accepted"] and not busy and story.part != f"Round {n + 1}"
-                and (tidy or not c and not paused) and not followup_under_way(s, n, **(followup or {}))):
-            main = f" The main problem: {last['weak'][0]['text']}" if last["weak"] else ""
-            out.append({"short": f"round {n} was set aside. Choose how to go on.", "text": f"Rounds {f[-2]} and {f[-1]} did not pass the audit, so this study has "
-                                "stopped. How do you want to go on?" if len(f := s.failures()) > 1
-                                and s.held_up() else
-                                f"Round {n} was set aside because its lead could not go on. "
-                                "How do you want to go on?" if s.was_cut(s.last_record()) else
-                                f"Round {n} did not pass the audit and was set aside.{main} "
-                                "How do you want to go on?", "go": "goon"})
+        if last and not last["passed"] and not last["accepted"] and not busy and story.part != f"Round {n + 1}" and (tidy or not c and not paused):
+            f = s.failures()
+            stopped_two = len(f) > 1 and not s.was_cut(s.last_record()) and bool(s.held_up())
+            if not followup_under_way(s, n, **(followup or {}), include_notes=not stopped_two):
+                main = f" The main problem: {last['weak'][0]['text']}" if last["weak"] else ""
+                out.append({"short": "Trio stopped after two rounds that did not pass. Choose how to go on." if stopped_two else f"round {n} was set aside. Choose how to go on.",
+                            "text": f"Rounds {f[-2]} and {f[-1]} did not pass the audit, so this study has "
+                                    "stopped. How do you want to go on?" if stopped_two else
+                                    f"Round {n} was set aside because its lead could not go on. "
+                                    "How do you want to go on?" if s.was_cut(s.last_record()) else
+                                    f"Round {n} did not pass the audit and was set aside.{main} "
+                                    "How do you want to go on?", "go": "goon"})
         for a, x in s.state.get("blocked", {}).items():
             if a in on:
                 out.append({"short": f"{NAMES[a]} cannot open its files. Its part is missing.", "text": f"{NAMES[a]} answered at {dt.datetime.fromtimestamp(x['t']):%H:%M} that it cannot open "
@@ -7572,8 +7592,8 @@ class Page:
             raise ValueError("Open an ended study to save its result.")
         if s.changed_results(self.digest):
             raise ValueError("A result changed or is missing. Restore it before saving a copy.")
-        research = self.research(s=s)
         known = self.current(s, self.story, [])["known"]
+        research = self.research(s=s, summary=s.summary)
         if s.summary.get("invalid"):
             raise ValueError("The study result changed. Check its source before saving a copy.")
         return byhand.study_copy(ME, s, research, known)
@@ -7597,7 +7617,7 @@ class Page:
                 updates[n] = at
         return updates
 
-    def research(self, older=False, *, s=None):
+    def research(self, older=False, *, s=None, summary=None):
         s = s or CardStudy(self.path)
         rounds = s.card_rounds = self.rounds(s)
         text = (s.dir / "CLAIMS.md").read_text() if (s.dir / "CLAIMS.md").exists() else ""
@@ -7628,6 +7648,8 @@ class Page:
             none, did = s.no_answer(j), self.view.progress(read_json(out / "progress.json", None)) if f"results/{j['id']}/progress.json" in files else None
             if j.get("reading") and self.view.reading_wait(told):
                 told = ""
+            if did and did["unit"].lower() in ("percent", "%"):
+                did = None  # a percentage is not a count of observations
             results.append({**result,
                             "count": {"done": sum(p["done"] for p in did["parts"] if p["total"] > 1), "unit": did["unit"], "bad": did["failed"]} if did else None,
                             "id": j["id"], "name": kinds[j["id"]]["name"], "empty_reading": j.get("reading") == "none", "status": "unclear" if none else j["status"], "ok": j["id"] in verified,
@@ -7648,7 +7670,7 @@ class Page:
         sheet = self.part("paper", lambda: self.paper(s), None)
         book = self.part("logbook", lambda: self.logbook(s, kinds), [])
         brief = (s.dir / "BRIEF.md").read_text(errors="replace") if (s.dir / "BRIEF.md").is_file() else ""
-        s.summary = tables.summary(ME, self, s, kinds, s.changed_results(self.digest), rounds, brief)
+        s.summary = summary or tables.summary(ME, self, s, kinds, s.changed_results(self.digest), rounds, brief)
         paper.later_results(s, results, kinds, rounds, verified, replaced, (sheet or {}).get("page"), found, book)
 
         def model_counts(cheaper):
@@ -8191,7 +8213,7 @@ class Home:
                         continue
                     if p.get("state") != "stuck":
                         ends.append(p.get("end") or p.get("told") or 0)
-                    far = f"{p['done']} of {p['total']} {p.get('unit') or ''}".strip() if p.get("total") else ""
+                    far = front.amount(p) if p.get("total") else ""
         return {"who": who, "far": far, "end": max(ends, default=0) or None, "waits": waits, "other": None if who else self.memory.get("used")}
 
     def choices(self, apps=None):
@@ -9831,6 +9853,7 @@ def main():
         s.run_job(job, a.request)
     elif a.cmd == "jobs":
         verified = s.verified()
+        approved = upnext.places(ME, s, s.ready_jobs(), describe=True)
         for j in s.state["jobs"]:
             if j["status"] == "replaced":
                 by = s.replaced_by(j)
@@ -9842,7 +9865,10 @@ def main():
                      "needs a correction" if j["status"] == "waiting" and s.held(j) else j["status"])
             if j["status"] in ENDED:
                 state = s.test_result(j, verified)["label"]
-            print(f"{state:9} {j['id']}  {j['script']} at {j['commit'][:8]}")
+            label = upnext.waiting(i.get("cpu")) if i.get("live") and i["status"] == "waiting" else state
+            if state == "waiting":
+                label = approved.get(j["id"], state)
+            print(f"{label:9} {j['id']}  {j['script']} at {j['commit'][:8]}")
             on = [a for a in AIS if not s.is_off(a)] if state == "waiting" else None
             if j.get("reading"):
                 print(s.read_out(j, verified).strip() or "The saved reading could not be checked.")

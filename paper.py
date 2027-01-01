@@ -488,14 +488,12 @@ def later_results(s, results, roles, rounds, verified, replaced, page, claims, b
     times = {key: s.result_time(j, verified) for key, j in jobs.items() if verified.get(key)}
     by = {r["id"]: r for r in results}
     updates, counted = {}, {}
-    for end, count in clean.changed_counts(s.meta):
-        key = count.get("experiment")
-        if (isinstance(key, str) and key in by and key not in counted and 0 < times.get(key, 0) < end
-                and by[key]["label"] in ("Finished", "Can't tell")
-                and count.get("counted") is True and isinstance(count.get("plain"), str) and count["plain"].strip()):
+    for key, (end, text) in s.summary["recounts"].items():
+        if key in by:
             counted[key] = end
-            by[key]["recount"] = count["plain"]
-            updates[key] = {"test": key, "text": "A later count changed this result.", "recount": True}
+            by[key].update(recount=text, label=view.RECOUNT, answer=text, words=None, count=None, charts=[], reading="",
+                           explanation="", told="", verdict="")
+            updates[key] = {"test": key, "text": view.RECOUNT + ".", "recount": True}
 
     # Use the same source as the study, including a result chosen by the person.
     # Older answers can identify related questions, never the current answer.
@@ -510,7 +508,7 @@ def later_results(s, results, roles, rounds, verified, replaced, page, claims, b
         question = view.asks(s.handed_in(jobs[target])) if jobs[target].get("script") else ""
         for key, r in by.items():
             if (not times.get(key) or times[target] <= max(times[key], counted.get(key, 0))
-                    or r["label"] not in ("Finished", "Can't tell")):
+                    or r["label"] not in ("Finished", "Can't tell", view.RECOUNT)):
                 continue
             if question and jobs[key].get("script") and view.asks(s.handed_in(jobs[key])) == question:
                 text = "A later main test has a result for the same question."
@@ -527,8 +525,13 @@ def later_results(s, results, roles, rounds, verified, replaced, page, claims, b
             if row["by"] == target:
                 updates[row["id"]] = {"test": target, "text": "A later test replaced this one."}
 
-    def mark(row, keys):
+    def mark(row, keys, evidence=False):
         keys = [k if k in jobs else k.removesuffix("-read-by-ais") for k in keys]
+        if evidence:
+            for key in keys:
+                if key in counted:
+                    row["update"] = {"test": key, "text": view.RECOUNT + ".", "recount": True}
+                    return by[key]["recount"]
         for key in keys:
             if (change := updates.get(key)) and (change.get("recount") or change["test"] not in keys):
                 row["update"] = change
@@ -536,14 +539,18 @@ def later_results(s, results, roles, rounds, verified, replaced, page, claims, b
 
     for row in results + replaced + [x for x in book if x["kind"] == "Test" and not x.get("interrupted")]:
         mark(row, [row["id"]])
+        if row.get("kind") == "Test" and row["id"] in counted:
+            row.update(result=by[row["id"]]["recount"], number="", means="", next="", drawn=None)
     for c in (page or {}).get("claims", []):
-        mark(c, [e["test"] for e in c["evidence"]])
+        if text := mark(c, [e["test"] for e in c["evidence"]], evidence=True):
+            c.update(state="out", text=text, evidence=[], note="")
     for chart in (page or {}).get("charts", []):
-        if chart["chart"]:
-            mark(chart, [chart["file"].split("/")[1]])
+        if chart["chart"] and (text := mark(chart, [chart["file"].split("/")[1]], evidence=True)):
+            chart.update(chart=None, shows=text)
     for c in claims:
         keys = re.findall(r"(?<![\w/.-])results/(r\d+-[\w.-]+?)(?=/|[\s,;)`\]]|\.$|$)", c["evidence"])
-        mark(c, keys)
+        if text := mark(c, keys, evidence=True):
+            c.update(status="overturned", title=text, text="", evidence="", confidence="", overturn="")
 
 
 # -- the logbook

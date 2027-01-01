@@ -35,6 +35,9 @@ copy, put the missing line back if you can, and move the `.damaged` files out of
 Model names are in `.trio/config.toml` in each study. The defaults are what one person's plans offered in December 2026,
 so you may have to change them, there or under Settings.
 
+Before installing, copy the program and all saved state, including every study, Studio and shared settings.
+To go back, restore the program and all saved state together from that copy.
+
 ## Decisions and next steps
 
     python3 trio.py answer DIR FAULT "Use both groups."

@@ -60,6 +60,8 @@ def read(T):
             if "run" in x:
                 if not isinstance(x["run"], str) or sidework.valid(x["run"]) in runs:
                     raise ValueError
+                if "bound" in x and (type(x["bound"]) not in (int, float) or not 0 < x["bound"] < 1e11):
+                    raise ValueError
                 runs.add(x["run"])
             elif not (isinstance(x["who"], str) and workers(x["who"]) and isinstance(x["what"], str) and 0 < len(x["what"]) <= 200
                       and all(isinstance(x.get(k, ""), str) and len(x.get(k, "")) <= 200 for k in ("when", "follows"))
@@ -87,6 +89,22 @@ def find(rows, key):
     raise ValueError("No such queue note.")
 
 
+def note_state(x, states, now, study_ok):
+    """State of a pending queue note from its study availability, start time and dependency."""
+    after, start = x["after"], x["from"]
+    state = "needs yes" if x["needs"] == "yes" else "automatic" if x.get("by_itself") else "planned"
+    wait = ""
+    if not study_ok:
+        state, wait = "unknown", "The study is missing or ended."
+    elif "when" not in x and start and now - start > 3600:
+        state, wait = "overdue", "The planned start passed over an hour ago."
+    elif after and states.get(after) in ("failed", "stopped", "blocked", "unknown", "overdue"):
+        state, wait = "blocked", "The preceding work did not finish successfully."
+    elif after and states.get(after) == "done":
+        after = ""
+    return state, wait, after
+
+
 def bind(T, key, where, who, run):
     """Claim once before launching. From here on only the beside record says what happened."""
     with T.workspace_lock(T.home() / "queue.lock"):
@@ -97,7 +115,7 @@ def bind(T, key, where, who, run):
         if "when" in x and not any(y.get("after") == key for y in rows):
             rows.remove(x)
         else:
-            rows[rows.index(x)] = {"id": key, "by": x["by"], "run": run}
+            rows[rows.index(x)] = {"id": key, "by": x["by"], "run": run, "bound": time.time()}
         T.write_json(T.home() / "queue.json", rows)
 
 

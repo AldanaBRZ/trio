@@ -167,7 +167,9 @@ studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Err
                 self.assertEqual((row["next"], row["detail"]), ("waits for the person", "Is it wet?"))
                 self.assertEqual((hrow["next"], hrow["detail"]), ("waits for the person", "Is it wet?"))
             elif state == "approved":
-                self.assertEqual((row["next"], row["start"]["id"]), ("waits for the person", j["id"]))
+                self.assertEqual((row["next"], row["start"]["id"]), ("approved", j["id"]))
+                self.assertEqual(hrow["next"], "approved")
+                self.assertIn(label, hrow["detail"])
             else:
                 self.assertEqual((row["next"], row["detail"]), ("starts by itself", task["approved"]))
                 self.assertFalse(row.get("tests") or row.get("start"))
@@ -191,6 +193,11 @@ studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Err
         check("needs yes", "Waits for you")
         trio.upnext.add(trio, s, j["id"], s.approval(j)["request"])
         check("approved", "Approved for the graphics card. Start in Experiments")
+        trio.upnext.add(trio, s, j["id"], s.approval(j)["request"], starts="when the graphics card is free")
+        look = p.look(-1)
+        self.assertTrue(look["jobs"][0]["scheduled"])
+        self.assertIn("when the graphics card is free", look["story"]["now"])
+        self.assertFalse(any(n.get("approval") for n in self.home()["needs"]))
         with mock.patch.object(trio, "processor", return_value={"cores": 1, "bytes": 2**30}):
             check("needs yes", "Waits for you", "trio")
             trio.upnext.add(trio, s, j["id"], s.approval(j)["request"])
@@ -409,7 +416,7 @@ for (const [j,label,action] of [[closed,"Run it anyway","review-job"],[opened,"C
         trio.upnext.add(trio, s, a["id"], s.approval(a)["request"])
         data = self.h.look()
         row, = data["tables"]["studies"]
-        self.assertEqual((row["next"], row["start"]["id"]), ("waits for the person", a["id"]))
+        self.assertEqual((row["next"], row["start"]["id"]), ("approved", a["id"]))
         line, = row["tests"]
         self.assertEqual(line, "Is it cold? · Waits for you")
         card = data["tables"]["queue"][0]
@@ -2186,10 +2193,11 @@ show([{...qs[2],seen:["Changed",4]}]);check(!all("textarea")[0].value,"draft mov
 """)
 
     def test_stuck_line(self):  # 38
-        live = part(PAGE, "function liveLine(", "const memoryBack")
+        live = part(PAGE, "const amount =", "const loads =") + part(PAGE, "function liveLine(", "const memoryBack")
         js('''const loads=()=>false,percent=()=>40,since=()=>"8 min",ago=()=>"10 min",
  num=String,one=String,el=(tag,text)=>text||{setAttribute(){}};
 ''' + live + '''const p={state:"stuck",done:4,total:10,unit:"drops",last:10,at:0,part_done:4};
+if (amount({...p, unit:"percent",total:100,done:40})!=="40%") throw Error("Duplicate percentage");
 const xs=liveCard(p);
 if(xs.length!==1 || !xs[0].includes("4 of 10") || xs[0].split("8 min").length!==2) throw Error("Repeated status");''')
         self.assertIn('if (p.state === "stuck")', live)
@@ -2577,7 +2585,7 @@ assert.equal(nodes.filmsays.textContent, "Step\u00a02\u00a0of\u00a05: making pic
         # Sleeping figures (#resting) stay hidden while a round is busy, even with 0 AI calls running (Trio precheck).
         self.assertIn('$("resting").hidden = d.busy || works > 0 || d.beside.live.length > 0;', PAGE)
 
-    def test_continued_round_never_shows_pause_as_reason(self):
+    def test_stopped_round_choices_follow_the_feed(self):
         # 1c: leftover pause order must not show as ": pause this study." under Rounds
         p = self.study()
         s = p.study()
@@ -2587,11 +2595,15 @@ assert.equal(nodes.filmsays.textContent, "Step\u00a02\u00a0of\u00a05: making pic
         s.pause(by="person")
         trio.write_json(s.meta / "open.json", {"n": 22, "at": "audit", "ref": "abc", "tries": 0, "rec": {"audits": [{}]}})
         g = p.go_on(s, p.story, False, list(trio.AIS))
-        self.assertFalse(g["can"])
-        self.assertIsNone(g["chosen"])
-        trio.write_json(s.meta / "open.json", {"n": 22, "at": "audit", "ref": "abc", "tries": 0, "rec": {"fix_of": 21, "audits": []}})
-        g2 = p.go_on(s, p.story, False, list(trio.AIS))
-        self.assertEqual(g2["chosen"], "fix")
+        # As in 0729cdf the feed, not the saved work, tells whether the next round began.
+        self.assertTrue(g["can"])
+        self.assertFalse(g["began"])
+        self.assertEqual(g["chosen"], "pause")
+        p.story.part = "Round 22"
+        self.assertFalse(p.go_on(s, p.story, False, list(trio.AIS))["can"])
+        s.go_on("fix")
+        self.assertTrue(p.go_on(s, p.story, False, list(trio.AIS))["can"])
+        self.assertFalse(p.go_on(s, p.story, True, list(trio.AIS))["can"])
         block = part(PAGE, "function goOn(", "function hover(")
         js("""const box={classList:{toggle(){}},before(){},after(){},replaceChildren(x){this.result=x;}},
  $=()=>box,changed=()=>true,put2=()=>{},who=String,Node=class{},
@@ -2640,6 +2652,39 @@ trioTables.questions(box,[{id:"s",name:"Study",fault:"k1",seen:["Change question
 const out=all("p").map(x=>x.textContent).join(" ");
 check(out.includes("Recommendation: Keep the narrower question"),"Missing recommendation");
 """)
+
+    def test_home_partial_time_limited_loop_film_not_marked_finished(self):
+        st = trio.workspaces.studio.Studio(self.root, None, None, None, None, None)
+        fdir = self.root / "b1b2c3d400000001"
+        fdir.mkdir()
+        shots = [{"id": f"s{i}", "seconds": 5} for i in range(4)]
+        run, take = "aaaa1111bbbb2222", "0000000000000010"
+        trio.write_json(fdir / "film.json", dict(title="River", seconds=20, updated=100, cut=dict(shots=shots[:1])))
+        trio.write_json(fdir / "media.json", [dict(id=take, makes="film", state="done", loop=run, time=150, ended=160)])
+        def watch(status, used):
+            trio.write_json(fdir / f"loop-{run}.json", dict(status=status, cut=dict(shots=shots),
+                            watches=[dict(film=take, included=list(range(used)), partial=used < 4)]))
+        watch("limit", 1)
+        picked = st.front_light()
+        self.assertNotIn("finished", picked["film"])
+        self.assertEqual(picked["film"]["shots"], 4)
+        self.assertIn("1 of 4", picked["film"].get("note", ""))
+        js("""
+const assert = require("node:assert/strict");
+let rendered = [], nodes = {};
+const el = (tag, text, cls, ...kids) => ({tag, textContent: text ?? "", className: cls || "", kids: kids.filter(Boolean),
+  dataset: {}, style: {}, parentNode: {hidden: false, setAttribute(){}}, append(...xs){ this.kids.push(...xs); }, setAttribute(){}});
+const named = e => e, draw = (id, seen, make) => { rendered = make(); };
+const $=id => nodes[id], when = () => "14:00", five = () => "17:15";
+""" + part(HOME, "function renderStudio(", "const unsaved") + f"""
+renderStudio({json.dumps(picked)});
+assert.ok(!rendered[0].kids[1].textContent.includes("Finished"));
+assert.ok(rendered[0].kids[1].textContent.includes("1 of 4"));
+""")
+        watch("done", 4)
+        done = st.front_light()
+        self.assertEqual(done["film"]["finished"], 160)
+        self.assertNotIn("note", done["film"])
 
 
 if __name__ == "__main__":

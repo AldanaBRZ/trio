@@ -79,6 +79,12 @@ def needs(here):
     return sorted(rows, key=lambda x: not x.get("approval"))
 
 
+def amount(p):
+    if p.get("unit") == "percent":
+        return f"{p['done']}%"
+    return f"{p['done']} of {p['total']} {p.get('unit', '')}".rstrip()
+
+
 def signal(story, experiment):
     """Report a measured count or a round's step markers. Steps are not equal units of time."""
     if experiment:
@@ -138,10 +144,10 @@ def research(look, names, now=None):
         elif tests:
             p = tests[0]
             meter = signal(None, p)
-            says, end = "Experiment" + (f" · {p['done']} of {p['total']} {p.get('unit', '')}".rstrip() if meter else " running"), p.get("end")
+            says, end = "Experiment" + (" · " + amount(p) if meter else " running"), p.get("end")
         elif s["live"]:  # only stuck experiments remain
             p = s["live"][0]
-            far = f"{p['done']} of {p['total']} {p.get('unit', '')}".rstrip() if p.get("total") else "No count yet"
+            far = amount(p) if p.get("total") else "No count yet"
             last = f" Last change at {dt.datetime.fromtimestamp(p['last']):%H:%M}." if p.get("last") else ""
             says = f"{far}.{last} Looks stuck, so there’s no end time yet."
         elif s["turn"] and t.get("phase") == "own":

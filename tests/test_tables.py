@@ -137,7 +137,7 @@ class Tables(unittest.TestCase):
                 self.assertFalse(data["paused"])
                 self.assertFalse(data.get("pause_label"))
 
-    def test_only_open_decisions_and_manual_starts_wait_for_you(self):
+    def test_only_open_decisions_wait_for_you(self):
         self.s.pause()
         upnext.step(trio, self.s, "Read the notes.")
         self.assertNotEqual(self.row()["next"], "waits for the person")
@@ -146,7 +146,7 @@ class Tables(unittest.TestCase):
         job = self.job(self.s)
         self.assertEqual(self.row()["next"], "waits for the person")
         upnext.add(trio, self.s, job["id"], self.s.approval(job)["request"])
-        self.assertEqual(self.row()["next"], "waits for the person")
+        self.assertEqual(self.row()["next"], "approved")
         self.assertEqual(self.row()["start"]["id"], job["id"])
 
     def test_watcher_and_manual_start_before_recount(self):
@@ -159,12 +159,16 @@ class Tables(unittest.TestCase):
             self.command("planned", "add", "--who", "gpt", "--where", s.name, "Count again", "--after", "the test")
             self.command(*row)
             manual = self.row()
-            self.assertEqual(manual["next"], "waits for the person")
+            self.assertEqual(manual["next"], "approved")
+            self.assertIn("Approved for the graphics card", self.command("jobs", str(s.dir)))
             start = dict(do="approve", saved=True, **manual["start"])
             self.command(*row, "--starts", "once the card is quiet")
             auto = self.row()
             self.assertEqual((auto["next"], auto["detail"]), ("starts by itself", "The approved test starts once the card is quiet."))
+            self.assertIn("starts once the card is quiet", self.command("jobs", str(s.dir)))
             self.assertFalse(auto.get("tests") or auto.get("start"))
+            self.assertEqual(trio.tables.home(trio, self.house)["studies"][0]["detail"], auto["detail"])
+            self.assertNotEqual(auto["how_far"]["steps"][2]["state"], "ready")
             self.assertEqual(self.worker()["then"][0]["state"], "automatic")
             self.assertNotIn("Start in Experiments", page.row(s, [job])[job["id"]])
             self.assertEqual(s.waiting_for(job), "starts once the card is quiet")
@@ -579,7 +583,7 @@ class Tables(unittest.TestCase):
                 mock.patch.object(trio.howfar, "small", wraps=trio.howfar.small) as read, \
                 mock.patch.object(trio.Study, "test_result", side_effect=AssertionError):
             auto = trio.howfar.automatic(trio, s, "## Question\nGrow?", roles, changed,
-                                          dict(basis="test", answer="none"), [], rounds, set())
+                                          dict(basis="test", answer="none"), rounds, set())
             far = trio.howfar.display(*auto, {})
             self.assertEqual(far["done"], 3)
             self.assertLessEqual(read.call_count, 4)
@@ -1036,6 +1040,119 @@ class Tables(unittest.TestCase):
         trio.write_json(self.s.meta / "clean.json", {"runs": [dict(t=180, ended=ended, start=0, passes=[step])]})
         return count["plain"]
 
+    def check_recount(self, expected, state, stale):
+        s = self.s
+        page = self.house.for_path(str(s.dir))
+        known = page.current(s, page.story, [])["known"]
+        for row in (self.row(), trio.tables.home(trio, self.house)["studies"][0]):
+            self.assertIn(expected, row["sentence"])
+            self.assertEqual(row["how_far"]["steps"][2]["state"], state)
+            self.assertEqual(bool(row.get("answer_recounted")), state == "again")
+            if state == "again":
+                self.assertEqual(row["answer"], "Counted again and changed")
+                self.assertIn("Counted again and changed", row["how_far"]["steps"][2]["label"])
+        self.assertIn(expected, known["answer"] + " " + known.get("more", ""))
+        self.assertNotIn(stale, json.dumps(known))
+        s.end("Done.")
+        copy = page.study_copy()
+        self.assertIn(expected, copy["answer"])
+        if state == "again":
+            for answer in known["answer"], copy["answer"]:
+                self.assertTrue(answer.startswith("Counted again and changed."), answer)
+        self.assertNotIn(stale, json.dumps(copy))
+        s.reopen()
+        s.pause(False)
+
+    def test_recount_main_and_pilot_findings(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        s = self.s
+        pilot = self.far_job("pilot", answer="Three of four.")
+        main = self.far_job("main", answer="Yes. Eight of ten.")
+        self.record(s, 3, answer="Yes. Water helped.", answer_test=main["id"])
+        first = dict(text="Eight of ten.", basis=f"results/{main['id']}/answer.json")
+        other = dict(text="Three of four.", basis=f"results/{pilot['id']}/answer.json")
+        self.record(s, 4, findings=[first, other])
+        self.recount(pilot, 500)
+        page = self.house.for_path(str(s.dir))
+        known = page.current(s, page.story, [])["known"]
+        self.assertNotIn("Three of four", json.dumps(known))
+        self.assertEqual(self.far()["steps"][2]["state"], "done")
+        self.assertNotEqual(self.row()["answer"], "can't tell")
+        self.assertNotIn("Three of four", json.dumps(page.ended(s)))
+        self.record(s, 5, findings=[other])
+        self.check_recount("Water helped", "done", "Three of four")
+        self.recount(main, 600)
+        self.check_recount("leaves a tie", "again", "Eight of ten")
+
+    def test_recount_accepted_and_passed_with_other_main_finding(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        s = self.s
+        sand = self.far_job("main", answer="Yes. Sand helped.")
+        clay = self.far_job("main", answer="Yes. Clay helped.")
+        self.record(s, 3, answer="Yes. Sand helped.", answer_test=sand["id"])
+        for passed in (False, True):
+            self.record(s, 4, passed=passed, answer="Yes. Clay helped.", answer_test=clay["id"])
+            if not passed:
+                path = s.meta / "rounds/004.json"
+                trio.write_json(path, trio.read_json(path) | {"accepted": {"at": 410}})
+            else:
+                self.record(s, 5, findings=[dict(text="Sand helped.", basis="results/r1-sprouts/answer.json")])
+            self.recount(sand, 600)
+            self.check_recount("Clay helped", "done", "Sand helped")
+            self.recount(clay, 600)
+            self.check_recount("leaves a tie", "again", "Clay helped")
+
+    def test_recount_reading_finding_and_copies(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        s = self.s
+        main = self.far_job("main", answer="Yes. Eight of ten.")
+        path = self.result_file(main, "reading.json", {}, "-read-by-ais")
+        self.record(s, 2, findings=[dict(text="Eight of ten.", basis=path)])
+        self.result_file(main, "progress.json", dict(parts=[dict(done=10, total=10)]))
+        self.recount(main, 300)
+        self.check_recount("leaves a tie", "again", "Eight of ten")
+        page = self.house.for_path(str(s.dir))
+        copy = trio.byhand.result_copy(trio, s, page.research(), main["id"])
+        self.assertIn("leaves a tie", copy["answer"])
+        self.assertEqual((copy["count"], copy["bars"], copy["charts"]), (None, [], []))
+        self.assertIn("counted again", copy["status"].lower())
+
+    def test_recount_unlabelled_and_ambiguous(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        main = self.far_job("main", answer="Yes. Eight of ten.")
+        self.recount(main, 500)
+        path = self.s.meta / "clean.json"
+        data = trio.read_json(path)
+        del data["runs"][0]["passes"][0]["recounts"][0]["experiment"]
+        trio.write_json(path, data)
+        self.check_recount("leaves a tie", "again", "Eight of ten")
+        self.far_job("main", answer="Yes. Sand helped.")
+        self.assertIn("Sand helped", self.row()["sentence"])
+        self.assertIn("recount", self.row()["sentence"].lower())
+        self.assertEqual(self.far()["steps"][2]["state"], "done")
+
+    def test_recount_pinned_file_and_unclear_source(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        main = self.far_job("main", answer="Yes. Eight of ten.")
+        self.recount(main, 500)
+        self.command("main-result", self.s.name, "Yes", "Eight of ten.", "--from", "results/r1-sprouts/answer.json",
+                     "--checked", "Eight of ten.")
+        self.check_recount("leaves a tie", "again", "Eight of ten")
+        (self.s.meta / "clean.json").unlink()
+        self.command("main-result", self.s.name, "Yes", "The soil helped.", "--from", "BRIEF.md")
+        before = self.far()["steps"][2]["state"]
+        self.recount(main, 500)
+        self.check_recount("The soil helped", before, "Eight of ten")
+        self.assertIn("recount", self.row()["sentence"])
+
+    def test_recount_pilot_finding_beside_main_result(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        pilot = self.far_job("pilot", answer="Three of four.")
+        self.far_job("main", answer="Yes. Water helped.")
+        self.record(self.s, 3, findings=[dict(text="Three of four.", basis=f"results/{pilot['id']}/answer.json")])
+        self.recount(pilot, 400)
+        self.check_recount("Water helped", "done", "Three of four")
+
     def test_recounted_main_cannot_overturn_a_pilot(self):
         page, old, new = self.two_results()
         (self.s.meta / "words").mkdir()
@@ -1098,6 +1215,7 @@ class Tables(unittest.TestCase):
         self.result_file(new, "answer.json", {"answer": "The sprouts grew faster."})
         self.record(self.s, 3, answer="Yes. Water helped.", answer_test=new["id"])
         self.recount(new, 0)
+        self.assertNotEqual(self.far()["steps"][2]["state"], "again")
         self.s.end("Finished.")
         copy = page.study_copy()
         self.assertEqual(copy["answer"], "Yes. Water helped.")
@@ -1179,17 +1297,21 @@ class Tables(unittest.TestCase):
         self.finish(s, job)
         page = self.house.for_path(str(s.dir))
         correction = self.recount(job, 250)
-        (s.dir / "CLAIMS.md").write_text("### First count\n- **Evidence:** results/r1-water/answer.json")
+        (s.dir / "CLAIMS.md").write_text("### First count\n- **Evidence:** Eight of ten in results/r1-water/answer.json")
+        claim = dict(text="Eight of ten.", state="idea", evidence=[dict(test=job["id"], says="Eight of ten.")])
+        trio.write_json(s.dir / trio.paper.PAPER, dict(claims=[claim]))
         data = page.research()
         old = data["results"][0]
-        self.assertEqual(old["answer"], "The seeds grew faster.")
+        self.assertEqual(old["answer"], correction)
         self.assertEqual(old["recount"], correction)
         self.assertEqual(data["claims"][0]["update"], old["update"])
+        self.assertNotIn("Eight of ten", json.dumps(data["claims"]))
+        self.assertNotIn("Eight of ten", json.dumps(data["paper"]["page"]["claims"]))
         self.assertTrue(old["update"]["recount"])
         s.end("Keep it.")
         copy = page.study_copy()
         self.assertIn(correction, copy["answer"])
-        self.assertNotIn(old["answer"], json.dumps(copy))
+        self.assertNotIn("The seeds grew faster.", json.dumps(copy))
 
     def test_paper_only_shows_real_gaps_sources_and_unverified_numbers(self):
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
@@ -1430,7 +1552,7 @@ class Tables(unittest.TestCase):
             trio.write_json(self.home / "plan.json", {"work": {"on": True}})
             trio.write_json(f, dict(at=now, status="running"))
             work, = self.worker()["now"]
-            self.assertTrue(work["progress"]["timed"])
+            self.assertIsNone(work["progress"])  # an estimate could run ahead of the first measurement
             self.assertEqual(work["until"], now+600)
             self.assertEqual(self.row()["next"], "test running")
             later, = self.worker("gpt")["then"]
@@ -2201,7 +2323,7 @@ class Tables(unittest.TestCase):
         self.record(s, 5, answer="Yes. Water helped.", answer_test=j["id"])
         trio.write_json(s.meta / "clean.json", {"runs": [{"ended": 600, "passes": [{"recounts": [
             {"changes": True, "plain": "The corrected count leaves a tie."}]}]}]})
-        self.assertEqual(self.row()["answer"], "can't tell")
+        self.assertEqual(self.row()["answer"], "Counted again and changed")
         self.assertIn("corrected", self.row()["sentence"])
         self.record(s, 7, answer="No. There was a tie.", answer_test=j["id"])
         self.assertEqual(self.row()["answer"], "no")
@@ -2606,6 +2728,116 @@ class Tables(unittest.TestCase):
         self.assertEqual(home["studies"][0]["detail"], "Gemini checks the soil logs. Then GPT verifies counts.")
         research = self.house.tables()
         self.assertEqual(research["studies"][0]["detail"], "Gemini checks the soil logs. Then GPT verifies counts.")
+
+
+    def test_solo_sort_defers_missing_or_invalid_rows_and_checks_the_old_question(self):
+        s = self.s
+        s.pause()
+        s.set_option("alone", True)
+        s.git = lambda *a, **k: ""
+        s.line = mock.Mock()
+        key = "c1-K1"
+        fault = dict(id=key, by="gpt", text="Missing count", place="", when="", round=0, **{"pass": 1})
+        question = {"ask": "Keep unclear replies?", "why": "method", "t": 1}
+        trio.write_json(s.meta / "clean.json", {"new": [fault], "sorted": {key: {}}, "person": {key: question}})
+        ask = self.enterContext(mock.patch.object(trio.clean, "ask"))
+        self.enterContext(mock.patch.object(trio, "readings", return_value={}))
+        self.enterContext(mock.patch.object(trio, "say"))
+        self.enterContext(mock.patch.object(trio.later, "gpt", return_value=True))
+        self.enterContext(mock.patch.object(trio.later, "checker", return_value=None))
+        self.enterContext(mock.patch.object(trio.clean, "place"))
+        bad = {"id": key, "is": "person", "topic": "money", "ask": "Pay for a test?"}
+        good = {"id": key, "is": "decide", "decision": "Keep unclear replies.", "why": "Avoid bias."}
+        ask.side_effect = [({"faults": rows}, None) for rows in ([], [bad], [good])]
+        for n in (1, 2, 2):
+            trio.later.go(trio, s, 0, False, 0, False)
+            self.assertEqual(ask.call_count, n)
+            self.assertEqual(trio.clean.read(s.meta)["person"][key], question)
+        row = trio.clean.board(trio, s, False)["rows"][key]
+        self.assertIn("twice", row["says"])
+        self.assertTrue(row["retry"])
+        s.want([key], "retry")
+        trio.later.go(trio, s, 0, False, 0, False)
+        data = trio.clean.read(s.meta)
+        self.assertNotIn(key, data["person"])
+        self.assertIn("decide", data["pending"][key])
+        self.assertEqual(len(trio.later.waiting(s, data)), 1)
+
+    def test_retry_cannot_be_lost_to_clean_up(self):
+        s = self.s
+        key = "c1-K1"
+        fault = dict(id=key, by="gpt", text="Missing count", place="", when="", round=0, **{"pass": 1})
+        trio.write_json(s.meta / "clean.json", {"new": [fault], "sort_tries": {key: 2}})
+        page = self.house.for_path(str(s.dir))
+        action = dict(do="faults", to="retry", ids=[key])
+        for lock in (s.meta / "lock", self.home / "repairs.lock"):
+            with self.hold(lock):
+                self.assertRaises(ValueError, page.do, action)
+                self.assertFalse(trio.clean.board(trio, s, s.busy())["rows"][key].get("retry"))
+        self.assertTrue(trio.clean.why_not(trio, s))
+        self.assertTrue(trio.clean.board(trio, s, False)["rows"][key]["retry"])
+        page.do(action)
+        self.assertFalse(trio.clean.why_not(trio, s))
+
+    def test_blocked_auto_followup_after_ended_or_moved_study_shows_goon(self):
+        s = self.s
+        other = self.make("Shoots")
+        self.house.limits.refresh = lambda *a: None
+        self.record(s, 1, passed=False)
+        pre_id = self.command("queue", "add", "gpt", "Other work", "--study", other.name)
+        trio.write_json(self.home / "queue.json", trio.read_json(self.home / "queue.json") + [
+            {"id": "cccccccccccc", "who": "gpt", "what": "Auto follow-up", "by": "person",
+             "study": trio.study_id(str(s.dir)), "minutes": 10, "from": None, "needs": "no",
+             "after": pre_id, "when": "", "follows": "", "by_itself": True, "added": time.time()}
+        ])
+        page = self.house.for_path(str(s.dir))
+        def has_goon():
+            with mock.patch.object(self.house, "read_memory", return_value={"use": "Quiet."}):
+                h_home = trio.tables.home(trio, self.house)
+                h_tables = self.house.tables()
+                p_look = page.look(-1)
+            row_r = next(r for r in h_tables["studies"] if r["id"] == trio.study_id(str(s.dir)))
+            return (any(n["go"] == "goon" for n in h_home["needs"]),
+                    row_r["next"] == "waits for the person",
+                    any(n["go"] == "goon" for n in p_look["needs"]))
+        self.assertEqual(has_goon(), (False, False, False))
+        other.end("Done.")
+        self.assertEqual(has_goon(), (True, True, True))
+        other.reopen()
+        other.pause(False)
+        self.assertEqual(has_goon(), (False, False, False))
+        moved = self.root / "other-moved"
+        other.dir.rename(moved)
+        self.assertEqual(has_goon(), (True, True, True))
+
+    def test_two_failed_rounds_need_person_even_with_auto_note(self):
+        s = self.s
+        self.house.limits.refresh = lambda *a: None
+        for n in (1, 2):
+            self.record(s, n, passed=False)
+            f = s.meta / f"rounds/{n:03}.json"
+            trio.write_json(f, trio.read_json(f) | {"cut": False})
+        self.command("planned", "add", "--who", "gpt", "--where", "Seeds", "Auto follow-up", "--by-itself")
+        expected = "Trio stopped after two rounds that did not pass. Choose how to go on."
+        home = trio.tables.home(trio, self.house)
+        self.assertTrue(any(n["short"] == expected for n in home["needs"]), home["needs"])
+        self.assertEqual(home["studies"][0]["next"], "waits for the person")
+        self.assertEqual(home["studies"][0]["detail"], expected)
+        research = self.house.tables()
+        self.assertEqual(research["studies"][0]["next"], "waits for the person")
+        self.assertEqual(research["studies"][0]["detail"], expected)
+
+    def test_beside_missing_run_waits_ten_seconds_before_warning(self):
+        key = self.cli("add", "gpt", "Read notes")
+        lineup.bind(trio, key, "trio", ["gpt"], f"{time.time_ns()}-99999")
+        # Link bound just now (< 10s ago) must not warn
+        self.assertFalse(any(key in w for w in self.house.tables()["warnings"]))
+        # Link older than 10s must warn
+        rows = lineup.read(trio)
+        rows[0]["bound"] = time.time() - 15
+        rows[0]["run"] = "123-4"
+        trio.write_json(self.home / "queue.json", rows)
+        self.assertTrue(any(f"The work for note {key} could not be found." in w for w in self.house.tables()["warnings"]))
 
 
 if __name__ == "__main__":

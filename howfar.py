@@ -69,15 +69,14 @@ def settings(s):
     raise ValueError("The saved steps could not be read.")
 
 
-def automatic(T, s, brief, roles, changed, top, runs, rounds, waiting):
+def automatic(T, s, brief, roles, changed, top, rounds, waiting):
     """Use the page's already checked files, roles, result and open decisions."""
     jobs = {j["id"]: j for j in s.state["jobs"]}
     bad = {key for key, _ in changed}
-    counts = [x for run in runs for p in run.get("passes", []) for x in p.get("recounts", []) if isinstance(x, dict)]
-    corrected = {x["experiment"] for x in counts if x.get("changes") and isinstance(x.get("experiment"), str)}
+    corrected = set(top.get("recounts", ()))
     pin = top["basis"] == "main"
     source = top.get("source") if pin else None
-    named = source and next((k for k, j in jobs.items() if source == k or source in j.get("files", {})), None)
+    named = top.get("answer_test")
     tests = {n: [] for n in range(2, 6)}
     unlabelled = []
     for k, r in roles.items():
@@ -89,7 +88,7 @@ def automatic(T, s, brief, roles, changed, top, runs, rounds, waiting):
             continue
         elif r["role"] == "pilot":
             tests[2].append(k)
-        elif r["role"] == "main" or k == named and not r["role"]:
+        elif r["role"] == "main" or pin and k == named and not r["role"]:
             tests[3].append(k)
         elif not r["role"] and jobs[k]["status"] == "finished":
             unlabelled.append(k)
@@ -105,6 +104,8 @@ def automatic(T, s, brief, roles, changed, top, runs, rounds, waiting):
     first = looks[0] if looks else None
     mains = ended(tests[3])
     main = named if named in tests[3] else next(iter(mains), None)
+    if not top.get("answer_recounted") and (named == main or top.get("recount_note")):
+        corrected.discard(main)  # no correction to the displayed answer
     if main:
         for k, r in roles.items():
             if k == main or r["small"] or r["first"] or r["state"] == "not run" or len(purpose(r)) != 1:
@@ -159,13 +160,12 @@ def automatic(T, s, brief, roles, changed, top, runs, rounds, waiting):
 
     verdict = T.tables.answer(top["answer"])[0]
     # A pilot can have an inconclusive result of its own.
-    main_answer = pin or top["basis"] == "round" or (main and top.get("source") == main)
-    correction = not top.get("source") and any(x.get("changes") for x in counts)
-    unclear = verdict == "can't tell" and (main_answer or correction)
+    main_answer = pin or (named == main if named else top["basis"] in ("round", "accepted"))
+    unclear = main_answer and (verdict == "can't tell" or top.get("answer_recounted", False))
     if pin and top["answer"] == "none":
         put(3, "again", "The main result changed or was withdrawn.")
-    elif main in corrected:
-        put(3, "again", "A new count changed the main result.")
+    elif top.get("answer_recounted"):
+        put(3, "again", top["sentence"], top["answer"])
     elif unclear:
         put(3, "again", "The main result says “Can’t tell”.")
     elif main:
@@ -212,8 +212,7 @@ def automatic(T, s, brief, roles, changed, top, runs, rounds, waiting):
         else:
             put(2, "now", f"First look · {first}", "Finished, no answer recorded")
 
-    counted = main and any(x.get("experiment") == main and x.get("counted") is True
-                           and x.get("changes") is False for x in counts)
+    counted = main in top.get("counted", ())
     check = latest([k for k in tests[4] if roles[k].get("recount_of") == main])
     second = latest([k for k in tests[4] if roles[k].get("second_model_for") == main])
     if main in bad or main in corrected:
@@ -257,6 +256,9 @@ def automatic(T, s, brief, roles, changed, top, runs, rounds, waiting):
             steps[n - 1]["running"] = True
         elif any(k in waiting for k in keys):
             put(n, "ready", "A test waits for your yes.")
+
+    if top.get("recount_note"):
+        steps[2]["label"] += " · " + top["recount_note"]
 
     # Remember what a person saw. A removed result, changed verdict or missing
     # half of a check must not silently inherit an old "done".
@@ -372,7 +374,7 @@ def command(T, a):
     brief = (s.dir / "BRIEF.md").read_text()
     runs = T.clean.read(s.meta)["runs"]
     top = T.tables.headline(T, page, s, roles, changed, rounds, runs)
-    steps, evidence = automatic(T, s, brief, roles, changed, top, runs, rounds, free)
+    steps, evidence = automatic(T, s, brief, roles, changed, top, rounds, free)
     if a.step:
         by, reason = " ".join(a.by.split()), " ".join(a.reason.split())
         if not by or len(by) > 60 or len(reason) > 200:

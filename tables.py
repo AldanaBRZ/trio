@@ -97,16 +97,22 @@ def main_result(T, page, s, row, changed, rounds):
     return True
 
 
-def findings(kept, files, measured):
-    """Prefer a finding tied to this test. Most basis fields give only a number,
-    so a round alone says nothing about whether the result was measured here."""
+def citations(basis):
+    return [f.rstrip(".") for f in re.findall(r"(?<![\w./-])results/[\w./-]+", basis)]
+
+
+def findings(kept, files, measured, row):
+    """Use only the files of the selected finding. Reading files belong to their original test."""
     other = None
     for x in kept["findings"]:
         if not (text := whole(x["text"])):
             continue
         basis = x["basis"]
-        cited = re.findall(r"(?<![\w./-])results/[\w./-]+", basis)
-        if cited and all(f.rstrip(".") in files for f in cited):
+        cited = citations(basis)
+        if cited and all(f in files for f in cited):
+            owners = {files[f] for f in cited}
+            if len(owners) == 1:
+                row["answer_test"] = owners.pop()
             return "none", text, "round"
         source = "reading" if not cited and re.search(r"https?://\S+", basis) else "round"
         if not other or other[2] == "reading" and source == "round":
@@ -114,20 +120,13 @@ def findings(kept, files, measured):
     return measured or other or ("none", whole(kept["did"]) or NONE[1], "")
 
 
-def knowledge(T, page, s, roles, changed, rounds, row, runs):
-    """Only the newest kept account can answer the study. A test can report its
-    own outcome, even before the next round, but a pilot cannot answer the brief."""
-    if changed:
-        return UNKNOWN
-    if s.state["round"] and (not rounds or rounds[0]["round"] != s.state["round"]):
+def knowledge(T, s, roles, changed, rounds, row, known, verified):
+    """A later finding about another test cannot replace the study answer."""
+    if changed or s.state["round"] and (not rounds or rounds[0]["round"] != s.state["round"]):
         return UNKNOWN
     kept = next((r for r in rounds if r["passed"] and r["rule"] not in ("small", "first")
                  and (r["answer"] or r["findings"])), None)
-    # The study can still show a previous round's answer above newer findings.
-    # Only identify a test for links when both views agree on the source.
-    reported = next((r for r in rounds if (r["passed"] or r["accepted"]) and r["answer"]), None)
     since = (kept or {}).get("began") or 0
-    verified = s.verified(changed=changed)
     ended = []
     for j in s.state["jobs"]:
         role = roles[j["id"]]
@@ -140,24 +139,32 @@ def knowledge(T, page, s, roles, changed, rounds, row, runs):
             ended.append((s.result_time(j, verified), j))
     ended.sort(key=lambda pair: pair[0])
     at = ended[-1][0] if ended else 0
-    for end, count in clean.changed_counts(s.meta):
-        if end > max(since, at):
-            return "can't tell", whole(count.get("plain")) or "A check changed the result.", "test"
+    if known["answer"]:
+        key = known["answer_test"]
+        if not isinstance(key, str) or not key:
+            # Old rounds did not name the main test. Do not guess between two.
+            mains = [j["id"] for end, j in ended if 0 < end < known["answer_at"]
+                     and roles[j["id"]]["role"] == "main" and j["status"] == "finished"]
+            key = mains[0] if len(mains) == 1 else None
+        row["answer_test"] = key
+        if key and since > known["answer_at"]:
+            # Home can show a newer finding about this same measurement.
+            match = findings(kept, dict.fromkeys(verified.get(key, {}), key), ("", "", ""), row)
+            if match[2]:
+                return match
+        if known["provisional"]:
+            return "none", known["answer"], "accepted"
+        return (*answer(known["answer"]), "round")
     if kept:
-        known = page.known_result(s, roles, verified, [kept])
-        if known["answer"]:
-            if kept is reported and kept["rules"] >= 2 and kept["rule"] == "full":
-                row["answer_test"] = kept["answer_test"]
-            return (*answer(known["answer"]), "round")
-        # A passed finding about a result already taken in outranks a test's own words.
-        files = {f for end, job in ended if end < since for f in verified.get(job["id"], {})}
-        match = findings(kept, files, ("", "", ""))
+        files = {f: j["id"] for end, j in ended if end < since and roles[j["id"]]["role"] != "pilot"
+                 for f in verified.get(j["id"], {})}
+        match = findings(kept, files, ("", "", ""), row)
         if match[2]:
             return match
     fresh = not kept or bool(at and at >= since)
     # A pilot cannot replace a round's result. An older, unlabelled test
     # cannot replace an original finding either, but can supplement a reading.
-    own = kept and not fresh and findings(kept, {}, None)[2] == "round"
+    own = kept and not fresh and findings(kept, {}, None, row)[2] == "round"
     for _, job in sorted(reversed(ended), key=lambda pair: roles[pair[1]["id"]]["role"] == "pilot"):
         key = job["id"]
         files = verified.get(key)
@@ -178,12 +185,13 @@ def knowledge(T, page, s, roles, changed, rounds, row, runs):
         if current["label"] in ("Not read yet", "Stopped by an error"):
             return "none", current["label"] + ". " + current["explanation"], "test"
         result = whole(current["answer"])
+        if not result and re.match(r"^(Yes|No)\. ", current["answer"], re.I):
+            result = view.few(current["answer"], 30)
         why = whole((words or {}).get("why"))
         if roles[key]["role"] == "main" and (current["label"] == "Can't tell" or
                 current["label"] == "Finished" and (result or why or current["reading"])):
             row["source"] = key
-            if not reported:
-                row["answer_test"] = key
+            row["answer_test"] = key
         if current["reading"] and not words:
             return "none", current["answer"], "test"
         if current["label"] == "Can't tell":
@@ -193,29 +201,86 @@ def knowledge(T, page, s, roles, changed, rounds, row, runs):
         if fresh:
             return "none", result or "The latest test awaits a checked explanation.", "test"
         if result:
-            return findings(kept, files, ("none", result, "test"))
+            return "none", result, "test"
     if not kept:
         kept = next((r for r in rounds if r["passed"] and r["rule"] == "full" and r["did"]), None)
-    return findings(kept, {}, None) if kept else NONE
+    return findings(kept, {}, None, row) if kept else NONE
 
 
-def headline(T, page, s, roles, changed, rounds, runs):
-    """The same verified result for the study and its row on Home."""
+NOTICE = "There is a recount. Its link to the answer is unclear."
+
+
+def recounts(s, runs, verified):
+    """Resolve completed counts to the verified results available at the time."""
+    changes, counted = {}, set()
+    times = {j["id"]: s.result_time(j, verified) for j in s.state["jobs"]
+             if verified.get(j["id"]) and s.completed(j)} if runs else {}
+    unclear = False
+    for end, count in clean.counts(runs):
+        key = count.get("experiment")
+        if not key and count.get("changes") is True:
+            # A legacy count without an id is safe only with one possible result.
+            possible = [k for k, at in times.items() if 0 < at < end]
+            if len(possible) != 1:
+                unclear |= bool(possible)
+                continue
+            key = possible[0]
+        if not isinstance(key, str) or not 0 < times.get(key, 0) < end:
+            continue
+        if count.get("changes") is False and count.get("counted") is True:
+            counted.add(key)
+        elif count.get("changes") is True and key not in changes:
+            text = count.get("plain")
+            text = " ".join(text.split()) if isinstance(text, str) else ""
+            changes[key] = end, text or "No new figures were given."
+    return changes, sorted(counted), unclear
+
+
+def correct_findings(findings, verified, top):
+    recounts = top["recounts"]
+    files = {f: key for key in recounts for f in verified[key]}
+    out = []
+    for finding in findings:
+        cited = citations(finding["basis"])
+        key = next((files[f] for f in cited if f in files), None)
+        if key:
+            if key != top.get("source"):
+                out.append(dict(text=recounts[key][1], basis=view.RECOUNT, checked=False, source="recount"))
+        elif cited or not top.get("answer_recounted"):
+            out.append(finding)
+    return out
+
+
+def headline(T, page, s, roles, changed, rounds, runs, known=None):
+    """Resolve the answer and its test together, including provisional and pinned answers."""
     row = {}
+    verified = s.verified(changed=changed)
+    since = 0
     if not main_result(T, page, s, row, changed, rounds):
-        row["answer"], row["sentence"], row["basis"] = knowledge(T, page, s, roles, changed, rounds, row, runs)
+        known = known or page.known_result(s, roles, verified, rounds)
+        row["answer"], row["sentence"], row["basis"] = knowledge(T, s, roles, changed, rounds, row, known, verified)
+        since = known["answer_at"] or 0
+    target = row.get("answer_test")
+    changes, row["counted"], unclear = recounts(s, runs, verified)
+    row["recounts"] = changes
+    if target in changes and changes[target][0] > since:
+        row.update(answer=view.RECOUNT, sentence=changes[target][1], answer_recounted=True,
+                   source=target, check="", open="")
+    elif (unclear or not target and changes) and not row.get("invalid"):
+        row["recount_note"] = NOTICE
+        row["sentence"] += " " + NOTICE
     if row["answer"] != "none":
         text = row["sentence"]
         row["sentence"] = text[:1].upper() + text[1:]
     return row
 
 
-def summary(T, page, s, roles, changed, rounds, brief):
+def summary(T, page, s, roles, changed, rounds, brief, known=None):
     runs = s.clean_runs if hasattr(s, "clean_runs") else clean.read(s.meta)["runs"]
-    row = headline(T, page, s, roles, changed, rounds, runs)
+    row = headline(T, page, s, roles, changed, rounds, runs, known)
 
     def progress():
-        steps, evidence = howfar.automatic(T, s, brief, roles, changed, row, runs, rounds, getattr(s, "needs_yes", ()))
+        steps, evidence = howfar.automatic(T, s, brief, roles, changed, row, rounds, getattr(s, "needs_yes", ()))
         return howfar.display(steps, evidence, howfar.settings(s))
 
     row["how_far"] = None if getattr(s, "warning", "") else page.part("How far", progress)
@@ -265,7 +330,7 @@ def experiments(s, sid, roles, plan, auto):
                 limit = info.get("deadline") or info["at"] + s.allowed(j) * 60
                 if end > limit:
                     end, p = limit, p | {"capped": True}
-            work = running(uid, sid, name, "unknown", info["at"], now, p, end, timed=True)
+            work = running(uid, sid, name, "unknown", info["at"], now, p, end)
             if p.get("capped"):
                 work["capped"] = True
             yield (0,), who, work
@@ -472,18 +537,20 @@ def study(T, house, about, row, plan, pool, snapshot=None, *, home=False, follow
         row["question"] = view.short_question(brief, about.get("ask")) or "No question yet."
     rounds = page.rounds(s)
     roles, changed = s.roles(rounds), s.changed_results(page.digest)
+    row.update(getattr(snapshot, "summary", None) or summary(T, page, s, roles, changed, rounds, brief))
     if not home:
         row["faults"] = clean.board(T, s, False)["counts"]
         row["questions"] = sum(group.get("person", 0) for group in row["faults"].values())
-        row["events"] = recent(T, page, s, roles, rounds, plan["since"], changed)
-    row.update(getattr(snapshot, "summary", None) or summary(T, page, s, roles, changed, rounds, brief))
+        row["events"] = recent(T, page, s, roles, rounds, plan["since"], changed, row["recounts"])
+    row.pop("recounts", None)
+    row.pop("counted", None)
     if row["ended"]:
         # Its unresolved faults remain on file, but there is no form to answer them.
         for group in row["faults"].values():
             group["open"] += group.pop("person", 0)
         row["questions"] = 0
         ending = T.read_json(s.meta / "ended.json", {}) or {}
-        if row["basis"] != "main" and not changed and (learned := whole(ending.get("learned"))):
+        if row["basis"] != "main" and not row.get("answer_recounted") and not row.get("recount_note") and not changed and (learned := whole(ending.get("learned"))):
             row.update(answer="none", sentence=learned, basis="")
         row["detail"] = T.read_ending(s.meta / "ended.json")["text"]
         return []
@@ -531,7 +598,7 @@ def study(T, house, about, row, plan, pool, snapshot=None, *, home=False, follow
     elif first and first["state"] == "planned":
         row.update(next="planned", detail=first["what"])
     elif first and first["state"] == "approved":
-        row.update(next=PERSON, detail=first["what"] + " · Approved", start=first["start"])
+        row.update(next="approved", detail=first["wait"], start=first["start"])
     elif first:
         row.update(next=AUTO if first["state"] == "automatic" else IDLE,
                    detail=first.get("approved") or first["wait"])
@@ -612,25 +679,28 @@ def schedule(T, now, *, home=False):
                                                     for i, x in enumerate(upnext.read(T))}}
 
 
-def recent(T, page, s, roles, rounds, since, changed):
+def recent(T, page, s, roles, rounds, since, changed, changes=None):
     """Use the log's original round times when available, including after a later acceptance."""
     s.known()
+    runs = clean.read(s.meta, strict=True)["runs"]
+    verified = s.verified(changed=changed)
+    if changes is None:
+        changes = recounts(s, runs, verified)[0]
     events = []
     for r in rounds:
         at = s.ended_at.get(r["round"], r["at"])
         if at >= since:
             outcome = "passed" if r["passed"] else "was accepted with open notes" if r["accepted"] else "was set aside"
             events.append((at, f"Round {r['round']} {outcome}. " + (r["did"] or r["short"])))
-    verified = s.verified(changed=changed)
     for j in s.state["jobs"]:
         if j["status"] in T.ENDED and (at := s.result_time(j, verified)) >= since:
             key = j["id"]
-            outcome = view.result_line(s.test_result(j, verified))
+            outcome = view.RECOUNT + ". " + changes[key][1] if key in changes else view.result_line(s.test_result(j, verified))
             events.append((at, roles[key]["name"] + " " + outcome))
         elif j["status"] == "waiting" and (info := s.job_now(j["id"])) and info["status"] in T.ENDED:
             if (at := info.get("ended") or 0) >= since:
                 events.append((at, roles[j["id"]]["name"] + " The test ended. Its result has yet to be collected."))
-    for run in clean.read(s.meta, strict=True)["runs"]:
+    for run in runs:
         if (at := run.get("ended") or 0) >= since:
             fixed = sum(len(p.get("fixed", [])) for p in run["passes"])
             events.append((at, f"Clean-up ended. {fixed} fixed."))
@@ -672,7 +742,12 @@ def beside(T, now, studies, warnings, history, *, home=False, live_runs=None, qu
         if x := sidework.one(T, key):
             runs[key] = x
         else:
-            warnings.append(f"The work for note {links[key]['id']} could not be found.")
+            bound = links[key].get("bound")
+            if type(bound) not in (int, float):
+                ns = int(key.partition("-")[0])
+                bound = ns / 1e9 if ns > 1e15 else 0
+            if not (0 <= now - bound < 10):
+                warnings.append(f"The work for note {links[key]['id']} could not be found.")
     states = {x["id"]: "unknown" for x in links.values()}
     newest = {}
     for key, x in runs.items():
@@ -723,18 +798,10 @@ def beside(T, now, studies, warnings, history, *, home=False, live_runs=None, qu
     for order, x in enumerate(notes):
         if "run" in x:
             continue
-        sid, after, start = x["study"], x["after"], x["from"]
+        sid, start = x["study"], x["from"]
         row = studies.get(sid)
-        state = "needs yes" if x["needs"] == "yes" else "automatic" if x.get("by_itself") else "planned"
-        wait = ""
-        if sid not in sidework.WHERE and (not row or row["missing"] or row["ended"]):
-            state, wait = "unknown", "The study is missing or ended."
-        elif "when" not in x and start and now - start > 3600:
-            state, wait = "overdue", "The planned start passed over an hour ago."
-        elif states.get(after) in ("failed", "stopped", "blocked", "unknown", "overdue"):
-            state, wait = "blocked", "The preceding work did not finish successfully."
-        elif states.get(after) == "done":
-            after = ""
+        study_ok = sid in sidework.WHERE or bool(row and not row["missing"] and not row["ended"])
+        state, wait, after = lineup.note_state(x, states, now, study_ok)
         if row and state != "unknown" and row["next"] in (IDLE, "planned"):
             rank = (bool(after or x.get("follows")), start or now, order)
             if sid not in earliest or rank < earliest[sid][0]:
@@ -981,6 +1048,7 @@ def home(T, house):
     study_rows = [
         {"id": r["id"], "name": r["name"], "main": r["main"], "missing": r["missing"],
          "answer": r["answer"], "sentence": r["sentence"],
+         **{k: r[k] for k in ("answer_recounted", "recount_note") if k in r},
          "how_far": _compact_far(r.get("how_far")), "next": r["next"], "detail": r["detail"],
          **({"short": r["short"]} if r.get("short") else {}),
          **({"beside": r["beside"]} if r.get("beside") else {}),
