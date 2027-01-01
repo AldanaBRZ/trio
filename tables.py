@@ -73,30 +73,26 @@ def save_main(T, s, a):
                                                   open=left, checked=checked))
 
 
-def main_result(T, page, s, row, changed, rounds, *, require_checked=False):
+def main_result(T, page, s, verified, rounds):
     file = s.meta / "main-result.json"
     if not file.exists():
-        return False
+        return None
     saved = T.read_json(file)
-    verified = s.verified(changed=changed)
     try:
         name, stamp, job = source(s, saved["source"], verified, page.digest)
-        if stamp != saved["stamp"]:
+        if stamp != saved["stamp"] or not all(isinstance(saved[k], str) and saved[k].strip() for k in ("answer", "sentence")):
             raise ValueError
-        check = saved.get("checked", "")
-        if require_checked and not (isinstance(check, str) and check.strip()):
-            return False
+        check = saved.get("checked", "").strip()
+        checked = bool(check)
         if job and not check:
             words = T.inwords.show(s, T, job, verified)
             ended = s.result_time(next(j for j in s.state["jobs"] if j["id"] == job), verified)
             check = " ".join(view.result_check(words, rounds, job, ended)).strip()
-        row.update(answer=saved["answer"], sentence=saved["sentence"], source=name, answer_test=job, open=saved.get("open", ""),
-                   check=" · ".join(filter(None, (check, saved.get("open") and "Still open: " + saved["open"]))))
-    except (ValueError, KeyError, TypeError, OSError, RuntimeError):
-        row.update(answer="none", sentence="This result has changed.", check="", invalid=True,
-                   source=(saved.get("source") if isinstance(saved, dict) else ""))
-    row["basis"] = "main"
-    return True
+        return dict(basis="main", answer=saved["answer"], sentence=saved["sentence"], source=name,
+                    answer_test=job, open=saved.get("open", ""), checked=checked,
+                    check=" · ".join(filter(None, (check, saved.get("open") and "Still open: " + saved["open"]))))
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError):
+        return dict(basis="main", answer="none", sentence="This result has changed.", check="", invalid=True)
 
 
 def citations(basis):
@@ -129,13 +125,20 @@ def findings(kept, verified, changes, files=None):
         return other or ("none", whole(kept["did"]) or NONE[1], "")
 
 
-def knowledge(T, s, roles, changed, rounds, row, known, verified):
+def knowledge(T, s, roles, rounds, row, known, verified):
     """A later finding about another test cannot replace the study answer."""
-    if changed or s.state["round"] and (not rounds or rounds[0]["round"] != s.state["round"]):
-        return UNKNOWN
     kept = next((r for r in rounds if r["passed"] and r["rule"] not in ("small", "first")
                  and (r["answer"] or r["findings"])), None)
     since = (kept or {}).get("began") or 0
+    if known["answer"]:
+        key = row["answer_test"] = known["answer_test"]
+        if key and since > known["answer_at"]:
+            # Home can show a newer finding about this same measurement.
+            if match := findings(kept, verified, {}, verified.get(key, {})):
+                return match
+        if known["provisional"]:
+            return "none", known["answer"], "accepted"
+        return (*answer(known["answer"]), "round")
     changes = row["recounts"]
     ended = []
     for j in s.state["jobs"]:
@@ -149,16 +152,6 @@ def knowledge(T, s, roles, changed, rounds, row, known, verified):
             ended.append((s.result_time(j, verified), j))
     ended.sort(key=lambda pair: pair[0])
     at = ended[-1][0] if ended else 0
-    if known["answer"]:
-        key = row["answer_test"] = known["answer_test"]
-        row["candidates"] = known.get("candidates", [key])
-        if key and since > known["answer_at"]:
-            # Home can show a newer finding about this same measurement.
-            if match := findings(kept, verified, {}, verified.get(key, {})):
-                return match
-        if known["provisional"]:
-            return "none", known["answer"], "accepted"
-        return (*answer(known["answer"]), "round")
     if kept:
         files = {f for end, j in ended if end < since and roles[j["id"]]["role"] != "pilot"
                  for f in verified.get(j["id"], {})}
@@ -173,7 +166,7 @@ def knowledge(T, s, roles, changed, rounds, row, known, verified):
         files = verified.get(key)
         if (kept and roles[key]["role"] == "pilot") or (own and not roles[key]["role"]):
             continue
-        current = s.test_result(job, verified)
+        current = s.test_result(job, verified, summary=False)
         if current["answered"]:
             return "none", view.result_line(current), "test"
         if not s.completed(job):
@@ -185,16 +178,14 @@ def knowledge(T, s, roles, changed, rounds, row, known, verified):
                 return UNKNOWN
             continue
         words = current["words"]
-        if current["label"] in ("Not read yet", "Stopped by an error"):
+        if current["label"] not in ("Finished", "Can't tell"):
             return "none", current["label"] + ". " + current["explanation"], "test"
         result = whole(current["answer"])
         if not result and re.match(r"^(Yes|No)\. ", current["answer"], re.I):
             result = view.few(current["answer"], 30)
         why = whole((words or {}).get("why"))
-        if roles[key]["role"] == "main" and (current["label"] == "Can't tell" or
-                current["label"] == "Finished" and (result or why or current["reading"])):
-            row["source"] = key
-            row["answer_test"] = key
+        if roles[key]["role"] == "main" and (current["label"] == "Can't tell" or result or why or current["reading"]):
+            row["source"] = row["answer_test"] = key
         elif key in changes:
             return "none", changes[key][1], "test"
         if current["reading"] and not words:
@@ -259,38 +250,80 @@ def correct_findings(findings, verified, top):
     return out
 
 
-def headline(T, page, s, roles, changed, rounds, runs, known=None):
-    """Resolve the answer and its test together, including provisional and pinned answers."""
-    row = {}
+def headline(T, page, s, roles, changed, rounds, runs):
+    """Decide once what to show, what supports it and whether it settles the study."""
     verified = s.verified(changed=changed)
-    changes, row["counted"], unclear = recounts(s, runs, verified)
-    row["recounts"] = changes
-    since = 0
-    if not main_result(T, page, s, row, changed, rounds):
-        known = known or page.known_result(s, roles, verified, rounds)
-        row["answer"], row["sentence"], row["basis"] = knowledge(T, s, roles, changed, rounds, row, known, verified)
-        since = known["answer_at"] or 0
+    changes, counted, unclear = recounts(s, runs, verified)
+    pin = main_result(T, page, s, verified, rounds)
+    times, why = page.answer_times(s, roles, verified)
+    # A pin keeps the findings and open decisions, never a competing round answer.
+    stale = changed or s.state["round"] and (not rounds or rounds[0]["round"] != s.state["round"])
+    known = view.known(rounds, {} if pin or stale else times, T.read_json(s.meta / "told.json", {}))
+    since = known["answer_at"] or 0
+    candidates = set()
+    if known["answer"] and not known["answer_test"]:
+        candidates = {k for k, end in times.items() if 0 < end < since}
+        if len(candidates) == 1:
+            known["answer_test"] = next(iter(candidates))
+    if not times and why:
+        known["why"] = why
+
+    row = pin or {"recounts": changes}
+    if pin:
+        eligible = row.pop("checked", False) and row.get("answer_test") in times
+    else:
+        row["answer"], row["sentence"], row["basis"] = UNKNOWN if stale else knowledge(T, s, roles, rounds, row, known, verified)
+        eligible = bool(known["answer"])
     target = row.get("answer_test")
-    mains = {k for k, r in roles.items() if r["role"] == "main" and not r["small"] and not r["first"]}
-    # Either the original answer or the recount can lack a test id in older records.
-    candidates = mains.intersection(row.pop("candidates", [target]))
+    if target:
+        candidates = {target}  # including a pin on an otherwise unlabelled test
+    original = known["answer"].removeprefix(view.PROVISIONAL) or row["answer"]
     newer = {k for k, (end, _) in changes.items() if end > since}
-    unknown = {k for k, end in unclear.items() if end > since and k in mains}
-    if target in candidates and target in newer:
+    ambiguous = {k for k, end in unclear.items() if end > since}
+    overturned = target in newer
+    if overturned:
         row.update(answer=view.RECOUNT, sentence=changes[target][1], answer_recounted=True,
                    source=target, check="", open="")
-    elif (len(candidates) > 1 and candidates & newer) or (len(unknown) > 1 and candidates & unknown):
+    elif candidates & (newer | ambiguous):
         row["recount_note"] = NOTICE
         row["sentence"] += " " + NOTICE
+        if known["answer"]:
+            known["answer"] += " " + NOTICE
+
     if row["answer"] != "none":
         text = row["sentence"]
         row["sentence"] = text[:1].upper() + text[1:]
+    known["answer_test"] = target
+    if row.get("source") or row.get("invalid"):
+        prefix = row["answer"]
+        prefix = "" if prefix == "none" else prefix + (" " if prefix.endswith((".", "!", "?")) else ". ")
+        first, *more = re.split(r"(?<=[.!?])\s+", view.capitals(row["sentence"]), maxsplit=1)
+        text = prefix + first
+        known.update(answer=text[:1].upper() + text[1:], source=row.get("source"),
+                     why=row.get("check", "Test result · not checked by a round"), provisional=False)
+        if more:
+            known["more"] = more[0]
+
+    # Earlier recounts still describe the experiment, but cannot undo a later answer.
+    corrected = changes.keys() if overturned else changes.keys() - candidates
+    verdict = answer(original)[0] if not overturned and (pin or candidates) else "none"
+    uncertain = overturned or verdict == "can't tell" or "recount_note" in row or "invalid" in row
+    row.update(known=known, verdict=verdict, unclear=uncertain, answered=eligible and not uncertain,
+               recounts=changes, counted=counted, corrected=sorted(corrected), times=times)
+    row["text"] = " ".join(filter(None, (known["answer"], known.get("more"))))
+    if not row["text"] and not changed and s.ended():
+        # A person's takeaway can fill a blank copy without becoming a research answer.
+        ending = T.read_json(s.meta / "ended.json")
+        learned = ending.get("learned") if isinstance(ending, dict) else None
+        row["text"] = learned[:200] if isinstance(learned, str) and learned.isprintable() else ""
+        if text := whole(row["text"]):
+            row.update(answer="none", sentence=text, basis="")
     return row
 
 
-def summary(T, page, s, roles, changed, rounds, brief, known=None):
+def summary(T, page, s, roles, changed, rounds, brief):
     runs = s.clean_runs if hasattr(s, "clean_runs") else clean.read(s.meta)["runs"]
-    row = headline(T, page, s, roles, changed, rounds, runs, known)
+    row = headline(T, page, s, roles, changed, rounds, runs)
 
     def progress():
         steps, evidence = howfar.automatic(T, s, brief, roles, changed, row, rounds, getattr(s, "needs_yes", ()))
@@ -560,17 +593,14 @@ def study(T, house, about, row, plan, pool, snapshot=None, *, home=False, follow
         row["faults"] = clean.board(T, s, False)["counts"]
         row["questions"] = sum(group.get("person", 0) for group in row["faults"].values())
         row["events"] = recent(T, page, s, roles, rounds, plan["since"], changed, row["recounts"])
-    row.pop("recounts", None)
-    row.pop("counted", None)
+    for field in ("recounts", "counted", "corrected", "known", "verdict", "unclear", "text", "times"):
+        row.pop(field, None)
     if row["ended"]:
         # Its unresolved faults remain on file, but there is no form to answer them.
         for group in row["faults"].values():
             group["open"] += group.pop("person", 0)
         row["questions"] = 0
-        ending = T.read_json(s.meta / "ended.json", {}) or {}
-        if row["basis"] != "main" and not row.get("answer_recounted") and not row.get("recount_note") and not changed and (learned := whole(ending.get("learned"))):
-            row.update(answer="none", sentence=learned, basis="")
-        row["detail"] = T.read_ending(s.meta / "ended.json")["text"]
+        row["detail"] = T.read_ending(s.meta / "ended.json", answered=row["answered"])["text"]
         return []
 
     row["local_questions"] = s.local_questions

@@ -746,8 +746,8 @@ function collect(){
 function setFilm(p, draft=false, files=[]){
   clearMedia();for(const u of urls.values())u.then(x=>URL.revokeObjectURL(x),()=>{});urls=new Map();media=files;saved=p.id?p:null;dirty=draft;
   for(const k of ["title","audience","format","languages","notes"])$(k).value=p[k];
-  const notes=trioDraft("notes",p.id).get();
-  if(notes && notes!==p.notes){$("notes").value=notes;dirty=true;}
+  const notes=p.id?trioDraft("notes",p.id).get():null;
+  if(notes!=null && notes!==p.notes){$("notes").value=notes;dirty=true;}
   $("goal").value=p.brief;$("duration").value=p.seconds;$("heading").textContent=p.title||"New film";
   for(const k in names)$("use-"+k).checked=p.team.includes(k);
   loadCut(p.cut);updateDirection();$("rounds").replaceChildren();$("results").replaceChildren();
@@ -758,7 +758,7 @@ function setFilm(p, draft=false, files=[]){
 for(const k of ["title","goal","audience","duration","format","languages","notes","hook","music","question"]){
   $(k).oninput=()=>{
     modified();
-    if(k==="notes")trioDraft("notes",saved?.id).set($(k).value!==saved?.notes && $(k).value);
+    if(k==="notes" && saved?.id)trioDraft("notes",saved.id).set($(k).value,$(k).value!==saved.notes);
     if(k==="duration")total();if(k==="title")$("heading").textContent=$("title").value||"New film";
   };
 }
@@ -900,7 +900,12 @@ async function refresh(){
 }
 function canLeave(){
   if(sameDirty())return confirmAction("Leave unsaved edits?","“Rules for all films” has changes that are not saved.","Leave without saving");
-  return !dirty||confirmAction("Leave unsaved edits?","Save your changes first to keep them in this film.","Leave without saving");
+  if(!dirty)return true;
+  const id=saved?.id;
+  return confirmAction("Leave unsaved edits?","Save your changes first to keep them in this film.","Leave without saving").then(leave=>{
+    if(leave && id)trioDraft("notes",id).clear();
+    return leave;
+  });
 }
 async function openFilm(id){
   if(busy||view==="film"&&id&&id===saved?.id)return;
@@ -912,7 +917,7 @@ async function openFilm(id){
 $("new").onclick=()=>openFilm(null).catch(fail);
 $("delete").onclick=async()=>{
   const p=saved;if(!p||busy||!await confirmAction("Delete “"+p.title+"”?","The film and its pitches leave the list. Trio keeps a copy of their files.","Delete film",false,true))return;
-  try{const d=await request({do:"delete",id:p.id,version:p.version});const h=here;dirty=false;await refresh();await openProject(h);message("Removed from the list. Trio kept the files.");}catch(e){fail(e);}
+  try{await request({do:"delete",id:p.id,version:p.version});trioDraft("notes",p.id).clear();const h=here;dirty=false;await refresh();await openProject(h);message("Removed from the list. Trio kept the files.");}catch(e){fail(e);}
 };
 $("example").onclick=async()=>{if(await canLeave())setFilm(example(),true);};
 async function save(){
@@ -922,7 +927,7 @@ async function save(){
   busy=true;controls();
   try{
     const film=collect(),data=await request(saved?{do:"save",id:saved.id,version:saved.version,film}:{do:"create",film,...(here?{project:here}:{})});
-    trioDraft("notes",saved?.id).clear();
+    if(saved?.id)trioDraft("notes",saved.id).clear();
     saved=data.film;dirty=JSON.stringify(film)!==JSON.stringify(collect());
     if($("notes").value!==film.notes)$("notes").oninput();
     history.replaceState(null,"","#"+saved.id);message();await refresh();return !dirty;

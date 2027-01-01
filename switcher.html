@@ -54,11 +54,11 @@ function trioDraft(...parts) {
     try { return JSON.parse(sessionStorage.getItem(key)); }
     catch { return unsent.get(key); }
   }
-  function set(value) {
+  function set(value, keep = Boolean(value)) {
     try {
-      if (value) sessionStorage.setItem(key, JSON.stringify(value));
+      if (keep) sessionStorage.setItem(key, JSON.stringify(value));
       else sessionStorage.removeItem(key);
-    } catch { if (value) unsent.set(key, value); else unsent.delete(key); }
+    } catch { if (keep) unsent.set(key, value); else unsent.delete(key); }
   }
   function bind(input) {
     input.value = get() || "";

@@ -114,10 +114,11 @@ class Records(unittest.TestCase):
         path = "results/run/progress.json"
         (self.d / path).parent.mkdir(parents=True)
         T.write_json(self.d / path, progress)
-        self.s.state["jobs"] = [dict(id="run", status="finished", ended=10)]
+        self.s.state["jobs"] = [dict(id="run", status="finished", ended=10, script="jobs/run.sh",
+                                    files={path: self.page.digest(self.d / path)})]
         roles = {"run": dict(state="done", role="main", first=False, small=False)}
-        rec = view.told({"answer": "Yes"}) | dict(round=1, began=20, passed=True)
-        known = self.page.known_result(self.s, roles, {"run": {path: "verified"}}, [rec])
+        rec = view.told({"answer": "Yes"}) | dict(round=1, began=20, passed=True, rule="full")
+        known = T.tables.headline(T, self.page, self.s, roles, [], [rec], [])["known"]
         self.assertFalse(known["answer"])
         self.assertIn("incomplete", known["why"])
 

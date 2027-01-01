@@ -199,7 +199,7 @@ function renderOverview(d) {
 function stepBars(row) {
   const far = row.how_far;
   if (!far || row.missing) return el("span", "Steps unavailable.", "dim studyFar");
-  const lines = far.steps.map((s, i) => `Step ${i + 1}, ${s.name}: ${s.state === "done" ? "Done" : s.label}`);
+  const lines = far.steps.map((s, i) => `Step ${i + 1}, ${s.name}: ${s.label === "Yes" ? "Done" : s.label}`);
   const bars = el("span", null, "farBars");
   bars.setAttribute("role", "img");
   bars.setAttribute("aria-label", lines.join(". "));

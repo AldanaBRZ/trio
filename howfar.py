@@ -69,11 +69,25 @@ def settings(s):
     raise ValueError("The saved steps could not be read.")
 
 
+def incomplete(s, job, role, files):
+    """A normal exit alone doesn't establish that counting and reading finished."""
+    if job.get("reading") == "failed":
+        return "The reading failed."
+    if job.get("reading") == "pending" or not job.get("reading") and (job.get("approved_reading") or role.get("reading")):
+        return "The replies still need reading."
+    path = f"results/{job['id']}/progress.json"
+    if path in files:
+        counts = view.progress(record(s.dir / path))
+        if not counts or any(p["done"] < p["total"] for p in counts["parts"]):
+            return "The count is incomplete."
+    return ""
+
+
 def automatic(T, s, brief, roles, changed, top, rounds, waiting):
     """Use the page's already checked files, roles, result and open decisions."""
     jobs = {j["id"]: j for j in s.state["jobs"]}
     bad = {key for key, _ in changed}
-    corrected = set(top.get("recounts", ()))
+    corrected = top.get("corrected", ())
     pin = top["basis"] == "main"
     source = top.get("source") if pin else None
     named = top.get("answer_test")
@@ -103,9 +117,9 @@ def automatic(T, s, brief, roles, changed, top, rounds, waiting):
     looks = ended(tests[2])
     first = looks[0] if looks else None
     mains = ended(tests[3])
-    main = named if named in tests[3] else next(iter(mains), None)
-    if not top.get("answer_recounted") and (pin or named == main or top.get("recount_note")):
-        corrected.discard(main)  # no correction to the displayed answer
+    main = named if named in tests[3] else None
+    if not pin and not main:
+        main = next(iter(mains), None)
     if main:
         for k, r in roles.items():
             if k == main or r["small"] or r["first"] or r["state"] == "not run" or len(purpose(r)) != 1:
@@ -134,19 +148,11 @@ def automatic(T, s, brief, roles, changed, top, rounds, waiting):
             return "The result changed or is missing."
         if k in corrected:
             return "A new count changed the result."
-        if j["status"] != "finished" or j.get("reading") == "failed":
+        if j["status"] != "finished":
             return "The test could not give an answer." if j["status"] == "unclear" else "The test did not finish."
-        if not j.get("reading") and (j.get("approved_reading") or roles[k].get("reading")):
-            return "The replies still need reading."
-        path = f"results/{k}/progress.json"
-        if path in j.get("files", {}):
-            p = view.progress(record(s.dir / path))
-            if not p or any(x["done"] < x["total"] for x in p["parts"]):
-                return "The count is incomplete."
-        if not look and not any(f.startswith(f"results/{k}/") and f.rsplit("/", 1)[-1] not in
-                                ("run.json", "output.log", "progress.json") for f in j["files"]):
+        if not look and not s.has_output(k, j["files"]):
             return "No result was saved."
-        return ""
+        return incomplete(s, j, roles[k], j.get("files", {}))
 
     @functools.cache
     def answer(k):
@@ -158,24 +164,22 @@ def automatic(T, s, brief, roles, changed, top, rounds, waiting):
             return "nothing to compare"
         return T.tables.answer(text)[0]
 
-    verdict = T.tables.answer(top["answer"])[0]
-    # A pilot can have an inconclusive result of its own.
-    main_answer = pin or (named == main if named else top["basis"] in ("round", "accepted"))
-    unclear = main_answer and (verdict == "can't tell" or top.get("answer_recounted", False))
-    if pin and top["answer"] == "none":
+    verdict = top.get("verdict")
+    unclear = top.get("unclear", False)
+    if top.get("invalid"):
         put(3, "again", "The main result changed or was withdrawn.")
     elif top.get("answer_recounted"):
         put(3, "again", top["sentence"], top["answer"])
-    elif unclear:
+    elif verdict == "can't tell":
         put(3, "again", "The main result says “Can’t tell”.")
     elif main:
-        script = answer(main)
+        script = verdict if pin else answer(main)
         if why := problem(main):
             put(3, "again", why)
         elif script == "can't tell" and not jobs[main].get("reading"):
             unclear = True
             put(3, "again", "The test says “Can’t tell”.")
-        elif (verdict if pin else script) in ("yes", "no") and (not pin or named == main):
+        elif script in ("yes", "no"):
             put(3, "done", f"Main result · {main}")
         else:
             put(3, "now", f"No Yes or No recorded for {main}.", "Waiting for an answer")
@@ -190,7 +194,7 @@ def automatic(T, s, brief, roles, changed, top, rounds, waiting):
                 return k, f"The effect showed up · {k}"
             if answer(k) == "no":
                 break
-        if main_answer and verdict == "yes" and (named if pin else main) not in corrected:
+        if verdict == "yes" and not unclear:
             return "result", "The main result says yes."
         if pin and steps[2]["state"] == "done":
             return "result", f"Main result · {main}"
@@ -257,9 +261,6 @@ def automatic(T, s, brief, roles, changed, top, rounds, waiting):
         elif any(k in waiting for k in keys):
             put(n, "ready", "A test waits for your yes.")
 
-    if top.get("recount_note"):
-        steps[2]["label"] += " · " + top["recount_note"]
-
     # Remember what a person saw. A removed result, changed verdict or missing
     # half of a check must not silently inherit an old "done".
     result = [main, source, top["answer"], top["sentence"]] if pin else main
@@ -285,7 +286,7 @@ def automatic(T, s, brief, roles, changed, top, rounds, waiting):
 
     look = observed(first, [first, support], [first] if steps[1]["state"] == "again" or said == "no" else [])
     test = observed(result, [main, pin and "result"], [main or "result"] if steps[2]["state"] == "again" else [])
-    test["unclear"] = unclear
+    test.update(unclear=unclear, notice=top.get("recount_note"))
     problems = [k for k in (check, second) if k and problem(k)]
     both = observed(checks, [main, check, second, counted and "counted"], problems)
     evidence = [(question or brief) if ready else "", look, test, both, final or unknown, paper]
@@ -344,6 +345,8 @@ def display(steps, evidence, saved):
         step["set"] = f'{who} {setting["by"]} · {setting["when"]}'
         if setting["reason"] and setting["reason"] != step["why"]:
             step["set"] += " · " + setting["reason"]
+    if notice := evidence[2].get("notice"):
+        steps[2]["label"] += " · " + notice
     done = next((i for i, step in enumerate(steps) if step["state"] != "done"), len(steps))
     return {"done": done, "steps": steps}
 

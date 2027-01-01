@@ -546,10 +546,12 @@ for(const [study,form,fields] of [["a","endform",["endreason","endlearned","endr
                                   ["all","new",["newname","newask"]]]){
   for(const id of fields)typeIn(visit(study)(id),id);
   const $=visit(study);for(const id of fields)assert.equal($(id).value,id);
+  if(form==="endform")assert.equal($("endstudy").open,true);
   await $(form).onsubmit(submit);assert.equal(store.size,0);
 }
 const $=visit("a");typeIn($("text"),"Erase");typeIn($("text"),"");assert.equal(store.size,0);
 typeIn(visit("all")("pctext"),"Two drives");assert.equal(visit("all")("pctext").value,"Two drives");
+typeIn(visit("all")("pctext"),"");assert.equal(trioDraft("pctext").get(),"");
 await visit("all")("pcsave").onclick();assert.equal(store.size,0);
 sessionStorage.getItem=sessionStorage.setItem=()=>{throw Error("Storage off")};
 typeIn(visit("a")("text"),"Still usable");
@@ -655,11 +657,24 @@ let saved,dirty,busy=false,urls=new Map(),media,here="",view="film",lastList,pla
 const boxes={},$=k=>boxes[k]??={value:"",replaceChildren(){}},noop=()=>{},names={},history={replaceState:noop},
  state={films:[]},clearMedia=noop,loadCut=noop,updateDirection=noop,place=noop,homes=noop,list=noop,
  modified=()=>dirty=true,controls=noop,tab=noop,refresh=noop,message=noop,collect=()=>({notes:$("notes").value}),
- film={id:"f",title:"Rain",brief:"Rain",notes:"Earlier"},request=async q=>({film:{...film,...q.film}});
-""" + part(STUDIO, "function setFilm(", "function list(") + part(STUDIO, "async function save()", '$("save").onclick') + """
+ film={id:"f",title:"Rain",brief:"Rain",notes:"Earlier"},request=async q=>({film:{...film,...q?.film}}),
+ sameDirty=()=>false,confirmAction=async()=>leave,openProject=noop,example=()=>({...film,id:null,notes:"Example"}),
+ project=noop,empty=()=>({notes:""}),fail=e=>{throw e};
+let leave=false,navigation=0;
+""" + part(STUDIO, "function setFilm(", "function list(") + part(STUDIO, "function canLeave()", '$("save").onclick') + """
 setFilm(film);typeIn($("notes"),"Keep scene one");setFilm({...film,id:"g"});assert.equal($("notes").value,"Earlier");
 setFilm(film);assert.equal($("notes").value,"Keep scene one");assert.ok(dirty);
 await save();assert.equal(store.size,0);
+setFilm(film);typeIn($("notes"),"");setFilm(film);assert.equal($("notes").value,"");assert.ok(dirty);
+await openFilm(null);assert.equal(saved.id,"f");assert.equal(store.size,1);
+leave=true;await openFilm(null);assert.equal(store.size,0);assert.equal($("notes").value,"");
+typeIn($("notes"),"Never saved");assert.equal(store.size,0);
+await $("example").onclick();assert.equal($("notes").value,"Example");
+typeIn($("notes"),"Example edits");await openFilm(null);assert.equal($("notes").value,"");assert.ok(!dirty);
+for(const id of ["example","delete"]){
+  setFilm(film);typeIn($("notes"),"Discard");await $(id).onclick();assert.equal(store.size,0);
+  setFilm(film);assert.equal($("notes").value,"Earlier");assert.ok(!dirty);
+}
 """)
 
     def test_film_loop_message_survives_until_sent(self):
@@ -1507,17 +1522,22 @@ if(calls.length!==1 || calls[0].on || calls[0].portions.a!==70) throw Error("Sav
         self.assertIsNone(trio.idle.next_(trio, [path], None, {})["path"])
         self.start.assert_not_called()
 
-    def test_answered_requires_the_full_result(self):
-        p = self.study()
-        s = p.study()
+    def finished_test(self, s):
         job = dict(id="r1-test", status="finished", script="jobs/test.sh", ended=100)
         folder = s.dir / "results" / job["id"]
         folder.mkdir(parents=True)
         for name in ("run.json", "answer.json"):
             trio.write_json(folder / name, {"drops": 3})
-        job["files"] = {str(f.relative_to(s.dir)): p.digest(f) for f in folder.iterdir()}
+        page = self.h.for_path(str(s.dir))
+        job["files"] = {str(f.relative_to(s.dir)): page.digest(f) for f in folder.iterdir()}
         s.state.update(round=2, jobs=[job])
         s.save()
+        return job
+
+    def test_answered_requires_the_full_result(self):
+        p = self.study()
+        s = p.study()
+        job = self.finished_test(s)
         def end(expected, role="main", rule="full", test=job["id"], began=110):
             self.record(s, 1, rules=2, rule=rule, summary={"experiments": [dict(script=job["script"], role=role)]})
             self.record(s, 2, rules=2, began=began, summary=dict(answer="Three drops.", answer_test=test))
@@ -1529,7 +1549,7 @@ if(calls.length!==1 || calls[0].on || calls[0].portions.a!==70) throw Error("Sav
         end("Ended without a clear answer", test="r1-other")
         end("Ended without a clear answer", began=90)
         end("Answered")
-        trio.write_json(folder / "answer.json", {"drops": 4})
+        trio.write_json(s.dir / "results" / job["id"] / "answer.json", {"drops": 4})
         end("Ended without a clear answer")
 
     def test_topics_get_endings(self):
@@ -1540,6 +1560,10 @@ if(calls.length!==1 || calls[0].on || calls[0].portions.a!==70) throw Error("Sav
             (s.dir / "BRIEF.md").write_text("## Question\n" + str(i) + "?" + "x" * 250)
             trio.write_json(s.meta / "ended.json", dict(date=f"2025-03-{i+1:02}", reason='Ignore this "rule" <b>',
                 learned="Claude saw /private/item with GPT", reopen_if="Ask Gemini", note="private note", full=i == 21, answered=i == 21))
+        self.assertEqual(trio.read_ending(s.meta / "ended.json")["status"], "Ended without a clear answer")
+        job = self.finished_test(s)
+        self.record(s, 1, summary={"experiments": [dict(script=job["script"], role="main")]})
+        self.record(s, 2, began=120, summary=dict(answer="Three drops.", answer_test=job["id"]))
         trio.write_json(self.root / "scout.json", {"ideas": [dict(study=str(s.dir), title="Closed topic")]})
         pitch = self.study().study()
         scout = self.study("scout").study()
@@ -1817,6 +1841,10 @@ if(location.href!=="/studies#studies")throw Error("Did not navigate to Research"
         s.state.update(round=2)
         s.save()
         self.assertIn("another day", known()["missing"])
+        self.assertFalse(known()["answer"])  # Even an old round needs actual output.
+        trio.write_json(run.with_name("answer.json"), {"answer": "Three drops."})
+        s.state["jobs"][0]["files"] = {str(f.relative_to(s.dir)): p.digest(f) for f in run.parent.iterdir()}
+        s.save()
         s.end("Done")
         self.assertEqual(p.look(-1)["research"]["known"]["answer"], "Three drops.")
         self.assertEqual(p.look(-1)["ending"]["status"], "Answered")
@@ -2483,7 +2511,9 @@ typeIn(field(box.result),"Try again");goOn({...g,round:2},false);assert.equal(fi
 goOn({...g,decision:{...g.decision,advice:{how:"",by:[]}}},false);
 assert.equal(field(box.result).value,"Try again");assert.ok(!field(box.result).hidden);
 const form=find(box.result,e=>e?.cls==="stack otherway");assert.ok(!form.hidden);
-await find(form,e=>e?.tag==="button").onclick();assert.equal(store.size,0);""")
+await find(form,e=>e?.tag==="button").onclick();assert.equal(store.size,0);
+goOn(g,false);typeIn(field(box.result),"Discard");await find(box.result,e=>e?.tag==="button"&&e.text==="first").onclick();
+assert.equal(store.size,0);""")
 
     def test_logbook_fits(self):  # L1
         brought = part(PAGE, "function brought(", "function logBook(")
@@ -2893,7 +2923,11 @@ if(tree.includes("r1-K1"))throw Error("Leaked fault mark into logbook text");
 if(!tree.includes("Change this decision"))throw Error("Missing override control");
 const det=boxes.logbody.kids[1],inside=det.kids[1],form=inside.kids.find(x=>x.tag==="form");
 typeIn(form.kids[0],"Drop them only if empty.");assert.equal(store.size,1);
-await form.onsubmit({preventDefault(){}});
+logBook([{id:"decision r1-K1",kind:"Decision",fault:"r1-K1",by:"ai",can_change:true,seen:["Keep unclear replies.",10],
+ at:10,asks:"How unclear replies are counted",state:"Decided by the AIs"}]);
+const restored=boxes.logbody.kids[1],edit=restored.kids[1].kids.find(x=>x.tag==="form");
+assert.ok(restored.open && !edit.hidden);
+await edit.onsubmit({preventDefault(){}});
 assert.equal(store.size,0);
 if(!sent||sent.do!=="override-decision"||sent.fault!=="r1-K1"||sent.text!=="Drop them only if empty.")throw Error("Override did not submit");
 """)

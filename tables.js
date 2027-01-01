@@ -102,7 +102,7 @@ const trioTables = (() => {
     const far = row.how_far;
     if (!far || row.missing) return [note("Steps unavailable.")];
     const {steps, done} = far, next = steps[done];
-    const lines = steps.map((s, i) => `Step ${i+1}, ${s.name}: ${s.state === "done" ? "Done" : s.label}`);
+    const lines = steps.map((s, i) => `Step ${i+1}, ${s.name}: ${s.label === "Yes" ? "Done" : s.label}`);
     const bars = label(node("div", null, "farBars" + (row.resting || row.ended ? " farQuiet" : "")), lines.join(". "));
     bars.setAttribute("role", "img");
     steps.forEach((s, i) => {

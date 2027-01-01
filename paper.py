@@ -482,7 +482,7 @@ def sift(v):
                 "verdict": "block" if stay else "pass", **({"moved": go} if go else {})}
 
 
-def later_results(s, results, roles, rounds, verified, replaced, page, claims, book):
+def later_results(s, results, rounds, verified, replaced, page, claims, book):
     """Attach pointers to the display copies only. A shared stage or a later date alone says nothing."""
     jobs = {j["id"]: j for j in s.state["jobs"]}
     times = {key: s.result_time(j, verified) for key, j in jobs.items() if verified.get(key)}
@@ -498,11 +498,8 @@ def later_results(s, results, roles, rounds, verified, replaced, page, claims, b
     # Use the same source as the study, including a result chosen by the person.
     # Older answers can identify related questions, never the current answer.
     target = s.summary.get("answer_test")
-    if (target in by and target not in counted and by[target]["label"] == "Finished"
-            and times.get(target) and roles[target]["role"] == "main"
-            and not roles[target]["small"] and not roles[target]["first"]
-            and not view.plain_answer(s.summary["answer"]).startswith("Can't tell")):
-        mains = s.main_times({key: files for key, files in verified.items() if jobs[key].get("script")})
+    mains = s.summary["times"]
+    if mains.get(target) and by[target]["label"] == "Finished" and not s.summary["unclear"]:
         answers = {r["answer_test"] for r in rounds if r["passed"] and r["rule"] == "full" and r["answer"]
                    and r["rules"] >= 2 and view.answer_ready(r, mains)}
         question = view.asks(s.handed_in(jobs[target])) if jobs[target].get("script") else ""

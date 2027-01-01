@@ -2071,18 +2071,19 @@ def reopened(path, started=0):
             and (not started or type(pause.get("t")) in (float, int) and pause["t"] * 1e9 >= started))
 
 
-def read_ending(file):
+def read_ending(file, *, answered=None):
     """The file itself keeps work off, even if its details cannot be read."""
     data = read_json(file)
     if not isinstance(data, dict):
         data = {}
-    answered = data.get("answered") is True and data.get("full") is True
-    if (data.get("full") is True and file.name == "ended.json" and
-            ("answered" not in data or data["answered"] is False and file.with_name("main-result.json").is_file())):
-        # An explicit false already accounts for rounds, but may have missed a saved main result.
+    if data.get("full") is not True:
+        answered = False
+    elif file.name != "ended.json":
+        answered = data.get("answered") is True  # frozen at reopening
+    elif answered is None:
         with contextlib.suppress(SystemExit, OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
             s = Study(file.parent.parent)
-            answered = s.answered(s.roles(), include_rounds="answered" not in data)
+            answered = s.answered(s.roles())
     label = ("Answered" if answered else "Ended without a clear answer" if data.get("full") is True
              else "Ended early" if data.get("full") is False else "Ended")
     def line(key):
@@ -4464,19 +4465,10 @@ class Study:
     def ended(self):
         return study_ended(self.dir)
 
-    def answered(self, roles, *, include_rounds=True):
-        """Use the same evidence as the answer on the study page."""
-        page, row = Page(self.dir), {}
-        changed = self.changed_results(page.digest)
-        verified = self.verified(changed=changed)
-        if include_rounds and page.known_result(self, roles, verified)["answer"]:
-            return True
-        tables.main_result(ME, page, self, row, changed, (), require_checked=True)
-        answer = row.get("answer")
-        if not isinstance(answer, str) or not answer.strip() or tables.answer(answer)[0] == "can't tell":
-            return False
-        _, finished, _ = page.answer_times(self, roles, verified)
-        return row.get("answer_test") in finished
+    def answered(self, roles):
+        page = Page(self.dir)
+        return tables.headline(ME, page, self, roles, self.changed_results(page.digest),
+                               page.rounds(self), clean.read(self.meta)["runs"])["answered"]
 
     def end(self, reason, note="", learned="", reopen_if="", next_main=None):
         for text in (reason, learned, reopen_if, note):
@@ -4504,7 +4496,7 @@ class Study:
                        and not x["first"] and not x["small"] for x in roles.values())
             ending = {"date": now()[:10], "reason": reason.strip(), "learned": learned.strip(),
                       "reopen_if": reopen_if.strip(), "note": note.strip(), "full": full,
-                      "answered": full and self.answered(roles)}
+                      "answered": self.answered(roles)}
             # Check the successor and save the ending under the same lock as changes to the line.
             with plan_file() as f:
                 data = read_json(f, {})
@@ -4540,7 +4532,7 @@ class Study:
             history.mkdir(exist_ok=True)
             file = self.meta / "ended.json"
             old = read_json(file)
-            if isinstance(old, dict) and old.get("full") is True and "answered" not in old:
+            if isinstance(old, dict) and old.get("full") is True:
                 # A later round must not change the label in the history.
                 write_json(file, old | {"answered": read_ending(file)["status"] == "Answered"})
             write_json(self.meta / "paused.json", {"t": time.time(), "reopened": True})
@@ -5936,7 +5928,7 @@ class Study:
         r = read_json(self.dir / f, None) if j.get("reading") and f in files.get(j["id"], {}) else None
         return " " + readers.sentence(r) if r else ""
 
-    def test_result(self, j, verified):
+    def test_result(self, j, verified, *, summary=True):
         """Current words for this exact test. A reading can supersede an earlier request for readers."""
         import view
         key = j["id"]
@@ -5947,7 +5939,7 @@ class Study:
 
         saved = data("answer")
         script = said = view.answer(saved)
-        if not said and f"results/{key}/summary.md" in files:
+        if summary and not said and f"results/{key}/summary.md" in files:
             with open(self.dir / "results" / key / "summary.md", errors="replace") as f:
                 said = view.verdict(f.read(30_000))
         words = inwords.show(self, ME, key, verified)
@@ -6743,11 +6735,12 @@ class Page:
             story.answered = False
         return story
 
-    def standing(self, s, story, busy, on, asked, told, *, followup=None):
+    def standing(self, s, story, busy, on, asked, told, roles, runs, *, followup=None):
         """One account of a study at rest, for its page and both lists."""
-        ending = read_ending(s.meta / "ended.json") if s.ended() else None
-        paused = s.paused()
-        rows = [] if ending else self.part("needs", lambda: self.needs(s, busy, on, asked, story, followup=followup))
+        ended, paused = s.ended(), s.paused()
+        rows = [] if ended else self.part("needs", lambda: self.needs(s, busy, on, asked, story, followup=followup))
+        research = self.current(s, story, asked, roles, runs)
+        ending = read_ending(s.meta / "ended.json", answered=s.summary["answered"]) if ended else None
         needs = [r for r in rows or [] if front.action(r) and not r.get("local")]
         notices = [r["text"] for r in rows or [] if not front.action(r)]
         if rows is None:
@@ -6780,7 +6773,7 @@ class Page:
         return {"auto_tests": s.auto_tests(), "pause_id": s.pause_id() if paused else "", "cleanup": s.cleanup,
                 "local_questions": [r for r in rows or [] if r.get("local")],
                 "paused": paused, "pause_label": s.pause_label() if paused else "", "ending": ending, "needs": needs, "warning": s.warning,
-                "notices": notices, "unread": rows is None}
+                "notices": notices, "unread": rows is None}, research
 
     def look(self, start):
         s = CardStudy(self.path)
@@ -6859,8 +6852,7 @@ class Page:
                 told |= {"now": f"{story.before} The next round starts by itself. {why}", "next": "Nothing for you to do."}
         if not busy and not asked and not runs and not s.paused() and (c := s.choice_made()) and not c["sent"] and c["how"] != "pause":
             told["next"] = "The choice for the next round is saved. You can change it below."
-        state = self.standing(s, story, busy, on, free, told)
-        research = self.current(s, story, free, roles, runs)
+        state, research = self.standing(s, story, busy, on, free, told, roles, runs)
         known = research["known"]
         if not known["answer"] and not known["findings"] and not s.changed_results(self.digest) and not s.warning:
             if text := self.part("other results", lambda: tables.other_result(ME, str(s.dir))):
@@ -6981,10 +6973,9 @@ class Page:
             notes.update({a: "off during this round" for a in AIS if a in s.state.get("out", [])})
         st = self.tell(story, busy, on, rest, len(free), s.cfg["loop"]["max_fixes"], ready, runs,
                        opened, s.paused(), s.option("discuss"), self.limit(s, busy), any(s.auto_tests(j) for j in free))
-        state = self.standing(s, story, busy, on, free, st, followup=followup)
+        state, r = self.standing(s, story, busy, on, free, st, roles, active, followup=followup)
         s.home_needs, s.local_questions = state["needs"], state["local_questions"]
         s.round_story = st
-        r = self.current(s, story, free, roles, active)
         stage = next((x["plain"] or x["name"] for x in r["stages"] if x["status"] == "in progress"), "")
         waits_for = {i["id"]: upnext.waiting(i.get("cpu")) for i in runs if i["status"] == "waiting"}
         tests = [f"{x['name']}{' ' + x['kind'].lower() if x['kind'] else ''}, " + (
@@ -7241,42 +7232,27 @@ class Page:
 
     def answer_times(self, s, roles, verified):
         # A pilot, a first look or an inconclusive test cannot support an answer.
-        full = {k: files for k, files in verified.items() if roles[k]["role"] == "main"
-                and not roles[k]["first"] and not roles[k]["small"]}
-        incomplete = False
-        for key, files in list(full.items()):
-            path = f"results/{key}/progress.json"
-            if path in files and roles[key]["state"] == "done":
-                counts = self.view.progress(read_json(s.dir / path))
-                if counts and any(p["done"] < p["total"] for p in counts["parts"]):
-                    incomplete = True
-                    del full[key]
-        ended = {j["id"]: s.result_time(j, full) for j in s.state["jobs"]
-                 if j["status"] == "finished" and j["id"] in full}
-        return s.main_times(full), ended, incomplete
-
-    def known_result(self, s, roles, verified, rounds=None):
-        times, ended, incomplete = self.answer_times(s, roles, verified)
-        known = self.view.known(self.rounds(s) if rounds is None else rounds, times,
-                                read_json(s.meta / "told.json", {}), [t for t in ended.values() if t > 0])
-        if known["answer"] and (not isinstance(known["answer_test"], str) or not known["answer_test"]):
-            # Use exactly the eligible main tests that let this older round supply an answer.
-            possible = [k for k, end in ended.items() if 0 < end < known["answer_at"]]
-            known["answer_test"] = possible[0] if len(possible) == 1 else None
-            known["candidates"] = possible
-        if not known["answer"] and not ended:
-            main = [x for x in roles.values() if x["role"] == "main" and not x["small"] and not x["first"]]
-            if incomplete:
-                known["why"] = "The main test ended with incomplete counts. Check the missing items."
-            elif any(x["state"] == "no answer yet" for x in main):
-                known["why"] = "The main test finished but could not answer its question."
-            elif any(x["state"] == "failed" for x in main):
-                known["why"] = "The main test ended without a complete result."
-            elif any(x["state"] == "done" for x in main):
-                known["why"] = "The main test ended. Its result has yet to be verified."
-        elif not known["answer"] and not times:
-            known["why"] = "The main test has finished."
-        return known
+        full, why = {}, ""
+        for j in s.state["jobs"]:
+            key = j["id"]
+            role = roles[key]
+            if (j["status"] != "finished" or key not in verified or role["role"] != "main"
+                    or role["small"] or role["first"]):
+                continue
+            if issue := howfar.incomplete(s, j, role, verified[key]):
+                why = issue
+            elif j.get("script"):
+                full[key] = verified[key]
+        times = s.main_times(full)
+        if not times and not why:
+            states = {x["state"] for x in roles.values() if x["role"] == "main" and not x["small"] and not x["first"]}
+            if "no answer yet" in states:
+                why = "The main test finished but could not answer its question."
+            elif "failed" in states:
+                why = "The main test ended without a complete result."
+            elif "done" in states:
+                why = "The main test ended. Its result has yet to be verified."
+        return times, why
 
     def current(self, s, story, asked, roles=None, runs=()):
         """The question, how far the study is, and what this round tries."""
@@ -7305,7 +7281,8 @@ class Page:
                 x["work"] = self.view.of_step([r for r in display.values() if r["step"] == n])
         ran = sum(s.completed(j) for j in jobs)
         rounds = self.rounds(s)
-        known = self.known_result(s, roles, verified, rounds)
+        s.summary = top = tables.summary(ME, self, s, roles, changed, rounds, brief)
+        known = top["known"]
         step_note = s.step_note()
         if step_note.get("nothing_planned") is True:
             step_note = tables.written_step(ME, s, roles, step_note)
@@ -7314,7 +7291,7 @@ class Page:
         running = any(x["state"] == "running" for x in roles.values())
         if running:
             known.update(missing="", decide=[])
-            if any(x["role"] == "main" and x["state"] == "running" for x in roles.values()):
+            if not known["answer"] and any(x["role"] == "main" and x["state"] == "running" for x in roles.values()):
                 known["why"] = "The main test is running."
         else:
             known["missing"] = own or known["missing"]
@@ -7337,22 +7314,7 @@ class Page:
                     stage["status"] = "unfinished" if stage["status"] == "in progress" else "not run"
         elif not running and not own and rounds and s.finished_since(rounds[0]["at"]):
             known["missing"] = "A test has finished since the last round. The next round reads its result."
-        s.summary = top = tables.summary(ME, self, s, roles, changed, rounds, brief, known)
         source = top.get("source")
-        known["answer_test"] = top.get("answer_test")
-        known.pop("candidates", None)
-        if top.get("answer_recounted"):
-            known.update(answer=top["answer"] + ". " + top["sentence"], source=source, why="")
-        elif source:
-            verdict = top["answer"]
-            prefix = "" if verdict == "none" else verdict + (" " if verdict.endswith((".", "!", "?")) else ". ")
-            first, *more = re.split(r"(?<=[.!?])\s+", self.view.capitals(top["sentence"]), maxsplit=1)
-            text_ = prefix + first
-            if more:
-                known["more"] = more[0]
-            known.update(answer=text_[:1].upper() + text_[1:], source=source, why="Test result · not checked by a round")
-        elif top.get("recount_note") and known["answer"]:
-            known["answer"] += " " + tables.NOTICE
         behind = "" if ended else self.view.behind(stages, roles, bool(known["answer"]))
         same = {known["answer"].casefold().rstrip(".")}
         if source:
@@ -7380,8 +7342,6 @@ class Page:
                                       "basis": "", "source": top["basis"]})
         for key in ("answer", "missing", "why"):
             known[key] = self.view.capitals(known[key])
-        if source and "check" in top:
-            known["why"] = top["check"]
         known["findings"] = [f | {"text": self.view.capitals(f["text"])} for f in known["findings"]]
         return {"question": self.view.question(brief), "stages": stages, "note": note, "behind": behind, "known": known,
                 "how_far": top["how_far"], "quiet": ended or step_note.get("rests") is True,
@@ -7610,23 +7570,20 @@ class Page:
             raise ValueError("Open an ended study to save its result.")
         if s.changed_results(self.digest):
             raise ValueError("A result changed or is missing. Restore it before saving a copy.")
-        known = self.current(s, self.story, [])["known"]
-        research = self.research(s=s, summary=s.summary)
+        research = self.research(s=s)
         if s.summary.get("invalid"):
             raise ValueError("The study result changed. Check its source before saving a copy.")
-        return byhand.study_copy(ME, s, research, known)
+        return byhand.study_copy(ME, s, research)
 
-    def round_updates(self, s, rounds, roles, verified, tests):
+    def round_updates(self, rounds, times, tests):
         """One time per round, including those beyond the first page of summaries."""
-        times, ended, _ = self.answer_times(s, roles, verified)
-        old_times = [t for t in ended.values() if t > 0]
         updates, previous = {}, ""
         for r in reversed(rounds):
             if not kept(r):
                 continue
             n = r["round"]
             at = tests.get(n, 0)
-            if r["answer"] and self.view.answer_ready(r, times, old_times):
+            if r["answer"] and self.view.answer_ready(r, times):
                 answer = self.view.capitals(r["answer"])
                 if answer != previous:
                     at = max(at, r["at"])
@@ -7668,7 +7625,7 @@ class Page:
             return text and name and re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)", text)
         return {j["id"] for j in old if j["id"] not in keep and not mentioned(j["id"]) and not mentioned(j.get("script"))}
 
-    def research(self, older=False, *, s=None, summary=None):
+    def research(self, older=False, *, s=None):
         s = s or CardStudy(self.path)
         rounds = s.card_rounds = self.rounds(s)
         text = (s.dir / "CLAIMS.md").read_text() if (s.dir / "CLAIMS.md").exists() else ""
@@ -7712,7 +7669,7 @@ class Page:
         no = [{"id": j["id"], "name": kinds[j["id"]]["name"], "kind": kinds[j["id"]]["kind"], "reason": why, "undo": not s.ended() and j["status"] == "waiting"} for j in reversed(s.state["jobs"])
               if j["status"] != "replaced" and (why := s.declined(j["id"])) is not None]
         brief = (s.dir / "BRIEF.md").read_text(errors="replace") if (s.dir / "BRIEF.md").is_file() else ""
-        s.summary = summary or tables.summary(ME, self, s, kinds, s.changed_results(self.digest), rounds, brief)
+        s.summary = tables.summary(ME, self, s, kinds, s.changed_results(self.digest), rounds, brief)
         folded = self.folded_tests(s, s.summary)
         replaced = []
         for j in reversed(s.state["jobs"]):
@@ -7723,7 +7680,7 @@ class Page:
         board = clean.board(ME, s, s.busy())
         sheet = self.part("paper", lambda: self.paper(s), None)
         book = self.part("logbook", lambda: self.logbook(s, kinds), [])
-        paper.later_results(s, results, kinds, rounds, verified, replaced, (sheet or {}).get("page"), found, book)
+        paper.later_results(s, results, rounds, verified, replaced, (sheet or {}).get("page"), found, book)
 
         def model_counts(cheaper):
             rows = [r for r in rounds if isinstance(r["routine"], dict) and r["routine"].get("cheaper") is cheaper]
@@ -7736,7 +7693,7 @@ class Page:
                 "paper": sheet, "logbook": book,
                 "claims": found, "loose": loose, "results": results,
                 "rounds": rounds if older else rounds[:50], "total": len(rounds),
-                "round_updates": self.round_updates(s, rounds, kinds, verified, tests),
+                "round_updates": self.round_updates(rounds, s.summary["times"], tests),
                 "cheaper": model_counts(True), "main": model_counts(False),
                 "passed": sum(bool(r["passed"]) for r in rounds), "accepted": sum(bool(r["accepted"]) for r in rounds),
                 **{k: [f | {"place": f["place"] or fault_place(f["full"])} for f in xs] for k, xs in (("known", s.known() + board["extra"]), ("small", s.small()))}}

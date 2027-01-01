@@ -8,6 +8,7 @@ import readers
 import upnext
 
 RECOUNT = "Counted again and changed"
+PROVISIONAL = "Provisional (accepted by you). "
 AIS = ("claude", "gpt", "gemini")
 NAMES = {"claude": "Claude", "gpt": "GPT", "gemini": "Gemini"}
 
@@ -662,26 +663,24 @@ def told(did):
                          if isinstance(x, dict) and (t := few(x.get("text"), 26))]}
 
 
-def answer_ready(r, mains, old_times=None):
+def answer_ready(r, mains):
     """For new rounds the named main test itself must have finished before work began."""
     began = r.get("began") or 0
-    if r.get("rules", 1) >= 2:
-        test = r.get("answer_test")
+    test = r.get("answer_test")
+    if test or r.get("rules", 1) >= 2:
         return isinstance(mains, dict) and isinstance(test, str) and 0 < mains.get(test, 0) < began
-    if old_times is None:
-        old_times = mains.values() if isinstance(mains, dict) else mains
-    return any(t < began for t in old_times)
+    return any(0 < t < began for t in (mains.values() if isinstance(mains, dict) else mains))
 
 
-def known(rounds, mains, hand, old_times=None):
+def known(rounds, mains, hand):
     """What the study can say so far. `rounds`: newest first. `mains`: when its main experiments ended.
     `hand`: sentences written afterwards for rounds of an older version. The code decides whether
     there is an answer. One accepted by the person alone is provisional."""
     good, hand = [r for r in rounds if r["passed"] or r.get("accepted")], hand if isinstance(hand, dict) else {}
-    source = next((r for r in good if r["answer"] and answer_ready(r, mains, old_times)), None)
+    source = next((r for r in good if r["answer"] and answer_ready(r, mains)), None)
     answer = capitals(source["answer"]) if source else ""
     if source and not source["passed"]:
-        answer = "Provisional (accepted by you). " + answer
+        answer = PROVISIONAL + answer
     by = next((r for r in good if r["findings"]), None)
     new = {str(x.get("text")) for x in hand.get("findings") or [] if isinstance(x, dict) and x.get("unchecked")}
     if by:

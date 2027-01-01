@@ -280,14 +280,14 @@ def copy_test(r, safe, fallback, limits):
             "limits": [safe(t) for t in limits], **copy_numbers(r, safe, single=True)}
 
 
-def study_copy(T, s, research, known):
+def study_copy(T, s, research):
     """Build the offline article from named fields. Page fallbacks can include notes and file contents."""
     safe = copy_filter(T, s)
     paper = (research.get("paper") or {}).get("page") or {}
     ask = next((x.get("ask") for x in T.studies() if x["path"] == str(s.dir)), "")
     question = view.few(view.short_question((s.dir / "BRIEF.md").read_text(), ask), 50) or paper.get("question", "")
     left = [s.summary.get("open"), *paper.get("limits", []), *(g["text"] for g in paper.get("gaps", []))]
-    answer = " ".join(filter(None, (known["answer"], known.get("more"))))
+    answer = s.summary["text"]
     jobs = {j["id"]: j for j in s.state["jobs"]}
     verified = s.verified()
     tests = []
@@ -312,22 +312,19 @@ def study_copy(T, s, research, known):
         if r["reading"].startswith("Read by AIs"):
             totals = r["reading"].partition("No person has checked it.")[2].strip()
             said = " ".join(filter(None, (said, totals)))
+            answer = answer.replace(r["reading"], totals).strip()
             limits.append("AIs read the replies. Trio records no human check of them.")
         checked, _ = view.result_check(w, s.card_rounds, key, ended)
         if r.get("recount"):
             said, checked = r["recount"], ""
             limits = [view.RECOUNT + "."]
-        elif s.summary["basis"] == "test" and known.get("source") == key and not s.summary.get("recount_note"):
-            answer = T.tables.whole(w.get("why")) or said
-            if r["label"] == "Can't tell" and not answer.startswith("Can't tell"):
-                answer = ("Can't tell. " + answer).strip()
         title, question_text = safe(name or r["kind"] or "Test"), safe(w.get("question") or name)
         # The article shows a question identical to the title only once.
         tests.append({"name": title, "question": question_text if question_text != title else "",
                       "answer": safe(said), "numbers": {} if r.get("recount") else copy_numbers(r, safe),
                       "limits": limits, "date": time.strftime("%Y-%m-%d", time.localtime(ended)) if ended else "",
                       "checked_by": checked})
-    return review_copy({"question": safe(question), "answer": safe(answer or T.read_ending(s.meta / "ended.json")["learned"]),
+    return review_copy({"question": safe(question), "answer": safe(answer),
                         "open": [safe(t) for t in left if t], "tests": tests})
 
 

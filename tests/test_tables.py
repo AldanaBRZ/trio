@@ -4,6 +4,7 @@ import contextlib
 from email.message import Message
 import fcntl
 import io
+import itertools
 import json
 import os
 import subprocess
@@ -630,14 +631,39 @@ class Tables(unittest.TestCase):
         self.assertFalse(trio.read_json(file)["answered"])
         main["ended"] += 1
         self.record(s, 2, answer="No. Both trays grew.", answer_test=main["id"])
-        self.assertTrue(s.answered(s.roles()))
+        self.assertFalse(s.answered(s.roles()))  # A round cannot replace an invalid pin.
         self.assertEqual(trio.read_ending(file)["status"], "Ended without a clear answer")
+
+    def test_recount_after_ending_and_before_reopening(self):
+        s = self.s
+        (s.dir / "CLAIMS.md").write_text("Still open.")
+        self.far_job("pilot")
+        main = self.far_job("main")
+        self.record(s, 3, answer="Yes. Clay helped.", answer_test=main["id"])
+        self.command("how-far", s.name, "3", "done")
+        self.assertIn("Answered", self.command("end", str(s.dir), "Done"))
+        self.recount(main, 400)
+        path = s.meta / "clean.json"
+        data = trio.read_json(path)
+        del data["runs"][0]["passes"][0]["recounts"][0]["experiment"]
+        trio.write_json(path, data)
+        self.assertIn(trio.tables.NOTICE, self.command("how-far", s.name))
+        self.assertIn("Ended without a clear answer", self.command("status", str(s.dir)))
+        self.recount(main, 500)
+        self.assertIn("Counted again and changed", self.command("how-far", s.name))
+        s.reopen()
+        self.record(s, 6, answer="No. Both trays tied.", answer_test=main["id"])
+        self.assertTrue(s.answered(s.roles()))
+        past, = (s.meta / "endings").glob("*.json")
+        self.assertEqual(trio.read_ending(past)["status"], "Ended without a clear answer")
 
     def test_saved_answer_needs_its_own_checked_main_test(self):
         s = self.s
         main = self.far_job("main")["id"]
         pilot = self.far_job("pilot")["id"]
         unclear = self.far_job("main", "unclear")["id"]
+        self.record(s, 4, answer="Yes. Earlier answer.", answer_test=main)
+        self.assertTrue(s.answered(s.roles()))
         for source, answer, checked in [(main, "Can't tell", "Ada"), (main, "Yes", ""), (pilot, "Yes", "Ada"),
                                         (unclear, "Yes", "Ada"), ("BRIEF.md", "Yes", "Ada")]:
             self.command("main-result", s.name, answer, "One tray grew.", "--from", source,
@@ -1066,6 +1092,82 @@ class Tables(unittest.TestCase):
         step = dict(fixed=[], gone=[], added=[], recounts=[count], back="")
         trio.write_json(self.s.meta / "clean.json", {"runs": [dict(t=180, ended=ended, start=0, passes=[step])]})
         return count["plain"]
+
+    def test_answer_in_every_view(self):
+        """A pin competes with a different round answer. Only a checked main can settle the ending."""
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        # Each cell gives the displayed answer and step 3. A pilot cannot complete step 3.
+        # Columns are intact, reading failed, reading pending, run record only.
+        cases = {
+            ("round", "main"): ["round", "retry", "retry", "retry"],
+            ("round", "pilot"): ["none"] * 4,
+            ("round", ""): ["none"] * 4,
+            ("pin", "main"): ["pin", "pin-retry", "pin-retry", "pin-retry"],
+            ("pin", "pilot"): ["pin-pilot"] * 4,
+            ("pin", ""): ["pin", "pin-retry", "pin-retry", "pin-retry"],
+        }
+        issues = ["intact", "failed", "pending", "no output"]
+        counts = ["none", "named", "only possible test", "ambiguous"]
+        verdicts = ["Yes", "No", "Can't tell"]
+        for i, ((origin, role), verdict, issue, count) in enumerate(itertools.product(cases, verdicts, issues, counts)):
+            with self.subTest(origin=origin, role=role, verdict=verdict, issue=issue, count=count):
+                s = self.s = self.make(f"Garden{i}")
+                trio.write_json(self.home / "studies.json", trio.studies()[-1:])
+                if count == "ambiguous":
+                    self.far_job("pilot")
+                job = self.far_job(role, answer="Yes. Sprouts appeared.")
+                key = job["id"]
+                if issue == "no output":
+                    del job["files"][f"results/{key}/answer.json"]
+                    (s.dir / "results" / key / "answer.json").unlink()
+                elif issue == "failed":
+                    job.update(reading="failed")
+                elif issue == "pending":
+                    job.update(approved_reading=dict(file="replies.jsonl", question="Did it grow?", answers=["yes", "no"], most=5))
+                pin = origin == "pin"
+                said = verdict + ". Clay helped."
+                self.record(s, s.state["round"] + 1, answer="Yes. Earlier answer." if pin else said, answer_test=key)
+                if pin:
+                    self.command("main-result", s.name, verdict, "Clay helped.", "--from", key, "--checked", "Ada")
+                if count != "none":
+                    self.recount(job, 500)
+                    if count != "named":
+                        path = s.meta / "clean.json"
+                        data = trio.read_json(path)
+                        del data["runs"][0]["passes"][0]["recounts"][0]["experiment"]
+                        trio.write_json(path, data)
+
+                cell = cases[origin, role][issues.index(issue)]
+                shown = cell not in ("retry", "none")
+                changed = shown and count in ("named", "only possible test")
+                notice = " " + trio.tables.NOTICE if shown and count == "ambiguous" else ""
+                expected = "Counted again and changed. The new count leaves a tie." if changed else said + notice if shown else ""
+                step = ("again" if changed or shown and verdict == "Can't tell" or cell.endswith("retry") else
+                        "later" if cell in ("none", "pin-pilot") else "done")
+                answered = role == "main" and issue == "intact" and count == "none" and verdict != "Can't tell"
+                status = "Answered" if answered else "Ended without a clear answer" if role == "main" else "Ended early"
+                page = self.house.for_path(str(s.dir))
+                study = page.current(s, page.story, [])
+                known = study["known"]
+                research, home = self.row(), trio.tables.home(trio, self.house)["studies"][0]
+                for row in home, research:
+                    text = "" if row["answer"] == "none" else row["answer"].capitalize() + ". " + row["sentence"]
+                    self.assertEqual(text, expected)
+                for row in home, research, study:
+                    progress = row["how_far"]["steps"][2]
+                    self.assertEqual(progress["state"], step)
+                    self.assertEqual("Counted again" in progress["label"], changed)
+                    self.assertEqual(trio.tables.NOTICE in progress["label"], bool(notice))
+                self.assertEqual(" ".join(filter(None, (known["answer"], known.get("more")))), expected)
+                self.assertEqual(known.get("answer_test"), key if shown else None)
+                self.assertEqual(s.answered(s.roles()), answered)
+                s.end("Done.")
+                file = s.meta / "ended.json"
+                ending = trio.read_json(file)
+                self.assertEqual(ending["answered"], answered)
+                self.assertEqual(page.study_copy()["answer"], expected)
+                trio.write_json(file, ending | {"answered": not answered})
+                self.assertEqual(trio.read_ending(file)["status"], status)
 
     def test_recount_without_an_answer_only_corrects_its_own_line(self):
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))

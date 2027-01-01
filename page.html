@@ -902,7 +902,8 @@ function logBook(xs) {
       const form = el("form", null, "stack"), input = el("textarea"), save = el("button", "Save your decision", "main"), openBtn = el("button", x.by === "person" ? "Change your answer" : "Change this decision", "quiet");
       const draft = trioDraft("decision", study, x.fault, x.seen);
       draft.bind(input);
-      openBtn.type = "button"; form.hidden = true; input.required = true; input.maxLength = 2000; input.rows = 2;
+      openBtn.type = "button"; form.hidden = !input.value; input.required = true; input.maxLength = 2000; input.rows = 2;
+      if (input.value) d.open = true;
       input.setAttribute("aria-label", "Your decision for: " + (x.asks || "this method question"));
       openBtn.onclick = () => { form.hidden = !form.hidden; if (!form.hidden) input.focus(); };
       form.onsubmit = async e => {
@@ -1315,7 +1316,7 @@ function goOn(g, busy) {
   const other = el("button", s ? "Choose another way" : "Choose how to go on"), form = el("div", null, "stack otherway", set, own, lab, el("div", null, "row", send, keep)), weak = sameOnce(g.decision.weak || []), first = el("button", s ? s.name : "", "main");
   const reason = g.decision.reason || weak[0]?.text || g.decision.happened;
   form.hidden = !again && !pending; other.setAttribute("aria-expanded", String(!form.hidden)); other.onclick = () => { form.hidden = !form.hidden; other.setAttribute("aria-expanded", String(!form.hidden)); if (!form.hidden) set.querySelector("input:checked, input:not(:disabled)").focus(); };
-  first.onclick = async () => { first.disabled = true; again = false; if (!await act({do: "go-on", round: g.round, how: s.how, words: "", text: s.text})) first.disabled = false; };
+  first.onclick = async () => { first.disabled = true; again = false; if (await act({do: "go-on", round: g.round, how: s.how, words: "", text: s.text})) draft.clear(); else first.disabled = false; };
   const line = s ? adviceLine(g.decision.advice, [], {[s.how]: s.name.toLowerCase()}) : g.decision.advice.by.length ? adviceLine(g.decision.advice, [], {}) : "The checkers don't suggest one way.";
   box.replaceChildren(el("section", null, "deal", el("h2", `Round ${g.round} didn't pass. How should it go on?`), el("p", reason, "reason"), ...(s ? [el("p", line, "says")] : []),
     el("div", null, "two", ...(s ? [choice2(first, SHORT[s.how])] : []), choice2(other, "You see every way, and can add your own words.")), form,
@@ -1976,7 +1977,7 @@ function scoutCard(p, show) {
 $("scoutstop").onclick = () => act({do: "scout-stop"});
 let pcDirty = false;
 const pcDraft = trioDraft("pctext");
-$("pctext").oninput = () => { pcDraft.set($("pctext").value); pcDirty = true; put("pcsaved", "Not saved yet"); };
+$("pctext").oninput = () => { pcDraft.set($("pctext").value, true); pcDirty = true; put("pcsaved", "Not saved yet"); };
 $("pcsave").onclick = async () => {
   const text = $("pctext").value;
   if (await act({do: "pc", text}) && $("pctext").value === text) {
@@ -1995,10 +1996,11 @@ function keepNew() {
 function restoreForms() {
   if (!house) {
     for (const id of endFields) trioDraft(id, study).bind($(id));
+    if (endFields.some(id => $(id).value)) $("endstudy").open = true;
     return;
   }
   const pc = pcDraft.get();
-  if (pc) { $("pctext").value = pc; pcDirty = true; put("pcsaved", "Not saved yet"); }
+  if (pc != null) { $("pctext").value = pc; pcDirty = true; put("pcsaved", "Not saved yet"); }
   $("newname").oninput = $("newask").oninput = keepNew;
   const draft = newStudy.get();
   if (draft) {
