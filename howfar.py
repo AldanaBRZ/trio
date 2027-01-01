@@ -104,7 +104,7 @@ def automatic(T, s, brief, roles, changed, top, rounds, waiting):
     first = looks[0] if looks else None
     mains = ended(tests[3])
     main = named if named in tests[3] else next(iter(mains), None)
-    if not top.get("answer_recounted") and (named == main or top.get("recount_note")):
+    if not top.get("answer_recounted") and (pin or named == main or top.get("recount_note")):
         corrected.discard(main)  # no correction to the displayed answer
     if main:
         for k, r in roles.items():

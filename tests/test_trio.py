@@ -5056,8 +5056,9 @@ class View(unittest.TestCase):
         p = view.progress(dict(unit="percent", parts=[dict(done=100, total=100), dict(done=0, total=100, cost=4)]))
         why = view.test_state(False, False, "stopped by Trio: the approved time ran out", p, "", None, "", False)[1]
         self.assertIn("20%", why)
-        old = trio.view_progress(dict(unit="percent", done=348, total=600), 900)
-        self.assertEqual(trio.front.amount(old), "58%")
+        for unit in ("percent", "Percent", "%"):
+            old = trio.view_progress(dict(unit=unit, done=348, total=600), 900)
+            self.assertEqual(trio.front.amount(old), "58%")
 
     def test_story_experiment_in_short(self):
         self.assertEqual([view.role(x) for x in ({"role": "main", "step": 5}, {"role": "boss", "step": True}, {"role": ["x"], "step": 0}, None)], [{"role": "main", "step": 5}] + [{"role": "", "step": None}] * 3); J = lambda r, s: {"role": r, "state": s}; self.assertEqual(view.of_step([J("check", "done"), J("check", "not run"), J("main", "running"), J("", "failed")]), "2 checks: 1 done, 1 not run. 1 main run: running. 1 experiment: failed"); self.assertEqual(view.of_step([]), "")
@@ -5153,6 +5154,7 @@ class View(unittest.TestCase):
     def test_story_page_calls_only_what_is_there(self):
         """A name that is written nowhere stops a button without a word. That happened to the box of the Gemini app."""
         known = set("file DOMException trioPoll ResizeObserver IntersectionObserver Uint8Array Option scrollBy trioTitle min rotate scale translate var if for while switch catch return function async await typeof new of in Array Blob Boolean CSS Date Error Intl JSON KeyboardEvent Map Math Notification Number Object Promise RegExp Set String URL URLSearchParams addEventListener alert atob btoa clearInterval clearTimeout confirm decodeURIComponent encodeURIComponent fetch getComputedStyle getSelection isNaN matchMedia parseFloat parseInt prompt queueMicrotask removeEventListener requestAnimationFrame scrollTo setInterval setTimeout structuredClone".split())
+        known.update(re.findall(r"^function (\w+)", (Path(SRC).parent / "switcher.html").read_text(), re.M))
         for page in ("page.html", "home.html", "studio.html"):
             s = "".join(re.findall(r"<script[^>]*>(.*?)</script>", (Path(SRC).parent / page).read_text(), re.S)); s = re.sub(r"(?m)(^|\s)//.*$", "", s); s = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', s)
             called = set(re.findall(r"(?<![\w$.#-])([A-Za-z_]\w*)\(", s)); code = re.sub(r"\b\w+\(", "(", s) ; made = set(re.findall(r"(?<![\w$.])([A-Za-z_]\w*)(?=\s*(?:=(?!=)|,|\)|\]|\}|;| of ))", code)) | set(re.findall(r"function\*? (\w+)", s))

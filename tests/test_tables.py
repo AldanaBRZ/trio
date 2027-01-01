@@ -1040,6 +1040,95 @@ class Tables(unittest.TestCase):
         trio.write_json(self.s.meta / "clean.json", {"runs": [dict(t=180, ended=ended, start=0, passes=[step])]})
         return count["plain"]
 
+    def test_recount_without_an_answer_only_corrects_its_own_line(self):
+        self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
+        cited = "results/r1-sprouts/answer.json"
+        cases = [("pilot", "full", ""), ("pilot", "full", cited), ("", "full", ""), ("", "full", cited), ("main", "full", cited),
+                 ("main", "small", ""), ("main", "first", ""), ("pilot", "full", "https://example.org")]
+        for i, (role, rule, basis) in enumerate(cases):
+            with self.subTest(role=role, rule=rule, basis=basis):
+                s = self.s = self.make(f"Seeds{i}")
+                trio.write_json(self.home / "studies.json", trio.studies()[-1:])
+                j = self.far_job(role, answer="Three of four.")
+                path = s.meta / "rounds/001.json"
+                trio.write_json(path, trio.read_json(path) | {"rule": rule})
+                literature = basis.startswith("https")
+                if basis:
+                    self.record(s, 2, findings=[dict(text="Rain helps." if literature else "Three of four.", basis=basis)])
+                page = self.house.for_path(str(s.dir))
+                self.assertFalse(page.current(s, page.story, [])["known"]["answer"])
+                new = self.recount(j, 300)
+                expected = "Rain helps." if literature else "No answer yet." if rule != "full" else new
+                for r in self.row(), trio.tables.home(trio, self.house)["studies"][0]:
+                    self.assertEqual((r["answer"], r["sentence"]), ("none", expected))
+                    self.assertNotIn("recount", r["how_far"]["steps"][2]["label"])
+                known = page.current(s, page.story, [])["known"]
+                self.assertFalse(known["answer"])
+                self.assertNotIn("Three of four", str(known))
+                if rule == "full":
+                    self.assertEqual(known["findings"][0]["text"], expected)
+                s.end("Done.")
+                copy = page.study_copy()
+                self.assertFalse(copy["answer"])
+                self.assertEqual(copy["tests"][0]["answer"], new)
+
+    def test_only_a_possible_main_can_flag_an_ambiguous_round(self):
+        pilot = self.far_job("pilot")
+        main = self.far_job("main")
+        self.far_job("main")
+        self.record(self.s, 4, answer="Yes. Clay helped.")
+        path = self.s.meta / "rounds/004.json"
+        trio.write_json(path, trio.read_json(path) | {"rules": 1})
+        page = self.house.for_path(str(self.s.dir))
+        for job, end, notice in [(pilot, 500, False), (main, 350, False), (main, 500, True)]:
+            self.recount(job, end)
+            row = self.row()
+            suffix = " " + trio.tables.NOTICE if notice else ""
+            self.assertEqual(row["sentence"], "Clay helped." + suffix)
+            self.assertEqual(page.current(self.s, page.story, [])["known"]["answer"], "Yes. Clay helped." + suffix)
+            self.assertEqual("recount" in row["how_far"]["steps"][2]["label"], notice)
+        path = self.s.meta / "clean.json"
+        data = trio.read_json(path)
+        del data["runs"][0]["passes"][0]["recounts"][0]["experiment"]
+        trio.write_json(path, data)
+        self.assertIn(trio.tables.NOTICE, self.row()["sentence"])
+
+    def test_later_finding_keeps_its_wording(self):
+        j = self.far_job("pilot")
+        self.recount(j, 180)
+        self.record(self.s, 2, findings=[dict(text="Both trays tied.", basis="results/r1-sprouts/answer.json")])
+        page = self.house.for_path(str(self.s.dir))
+        self.assertEqual(page.current(self.s, page.story, [])["known"]["findings"][0]["text"], "Both trays tied.")
+        main = self.far_job("main")
+        self.record(self.s, 4, answer="Yes. Clay helped.", answer_test=main["id"])
+        new = self.recount(main, 450)
+        self.record(self.s, 5, findings=[dict(text="Both trays tied.", basis=f"results/{main['id']}/answer.json")])
+        known = page.current(self.s, page.story, [])["known"]
+        self.assertIn(new, known["answer"])
+        self.assertEqual(known["findings"][0]["text"], "Both trays tied.")
+
+    def test_incomplete_main_cannot_support_a_legacy_answer(self):
+        main = self.far_job("main")
+        other = self.far_job("main")
+        self.result_file(other, "progress.json", dict(parts=[dict(done=1, total=2)]))
+        self.record(self.s, 3, answer="Yes. Clay helped.")
+        path = self.s.meta / "rounds/003.json"
+        trio.write_json(path, trio.read_json(path) | {"rules": 1})
+        self.recount(other, 400)
+        self.assertEqual(self.row()["sentence"], "Clay helped.")
+        new = self.recount(main, 400)
+        self.assertEqual(self.row()["sentence"], new)
+
+    def test_later_unchanged_recount_wins(self):
+        main = self.far_job("main", answer="Yes. Rain helped.")
+        self.recount(main, 400)
+        path = self.s.meta / "clean.json"
+        data = trio.read_json(path)
+        count = dict(experiment=main["id"], changes=False, counted=True)
+        data["runs"].append(dict(ended=500, passes=[dict(recounts=[count])]))
+        trio.write_json(path, data)
+        self.assertEqual(self.row()["sentence"], "Yes. Rain helped.")
+
     def check_recount(self, expected, state, stale):
         s = self.s
         page = self.house.for_path(str(s.dir))
@@ -1107,9 +1196,10 @@ class Tables(unittest.TestCase):
         s = self.s
         main = self.far_job("main", answer="Yes. Eight of ten.")
         path = self.result_file(main, "reading.json", {}, "-read-by-ais")
-        self.record(s, 2, findings=[dict(text="Eight of ten.", basis=path)])
+        self.record(s, 2, answer="Yes. Eight of ten.", answer_test=main["id"])
+        self.record(s, 3, findings=[dict(text="Eight of ten.", basis=path)])
         self.result_file(main, "progress.json", dict(parts=[dict(done=10, total=10)]))
-        self.recount(main, 300)
+        self.recount(main, 400)
         self.check_recount("leaves a tie", "again", "Eight of ten")
         page = self.house.for_path(str(s.dir))
         copy = trio.byhand.result_copy(trio, s, page.research(), main["id"])
@@ -1143,7 +1233,7 @@ class Tables(unittest.TestCase):
         before = self.far()["steps"][2]["state"]
         self.recount(main, 500)
         self.check_recount("The soil helped", before, "Eight of ten")
-        self.assertIn("recount", self.row()["sentence"])
+        self.assertNotIn("recount", self.row()["sentence"])  # one main, and the pinned source is a different file
 
     def test_recount_pilot_finding_beside_main_result(self):
         self.enterContext(mock.patch.object(trio.Study, "git", return_value=""))
@@ -2809,7 +2899,7 @@ class Tables(unittest.TestCase):
         s = self.s
         key = "c1-K1"
         fault = dict(id=key, by="gpt", text="Missing count", place="", when="", round=0, **{"pass": 1})
-        trio.write_json(s.meta / "clean.json", {"new": [fault], "sort_tries": {key: 2}})
+        trio.write_json(s.meta / "clean.json", {"new": [fault], "sort_tries": {key: 2}, "left_by_gpt": {key: "Old failure."}})
         page = self.house.for_path(str(s.dir))
         action = dict(do="faults", to="retry", ids=[key])
         for lock in (s.meta / "lock", self.home / "repairs.lock"):
@@ -2819,6 +2909,7 @@ class Tables(unittest.TestCase):
         self.assertTrue(trio.clean.why_not(trio, s))
         self.assertTrue(trio.clean.board(trio, s, False)["rows"][key]["retry"])
         page.do(action)
+        self.assertNotIn(key, trio.clean.read(s.meta)["left_by_gpt"])
         self.assertFalse(trio.clean.why_not(trio, s))
 
     def test_blocked_auto_followup_after_ended_or_moved_study_shows_goon(self):

@@ -543,6 +543,7 @@ $("endform").onsubmit = async e => {
   e.preventDefault();
   if (await act({do: "end", reason: $("endreason").value, learned: $("endlearned").value,
       reopen_if: $("endreopen").value, note: $("endnote").value, next_main: $("nextmain").value || null})) {
+    for (const id of endFields) trioDraft(id, study).clear();
     $("endform").reset(); $("endstudy").open = false;
   }
 };
@@ -899,12 +900,15 @@ function logBook(xs) {
     const change = [];
     if (dec && x.can_change) {
       const form = el("form", null, "stack"), input = el("textarea"), save = el("button", "Save your decision", "main"), openBtn = el("button", x.by === "person" ? "Change your answer" : "Change this decision", "quiet");
+      const draft = trioDraft("decision", study, x.fault, x.seen);
+      draft.bind(input);
       openBtn.type = "button"; form.hidden = true; input.required = true; input.maxLength = 2000; input.rows = 2;
       input.setAttribute("aria-label", "Your decision for: " + (x.asks || "this method question"));
       openBtn.onclick = () => { form.hidden = !form.hidden; if (!form.hidden) input.focus(); };
       form.onsubmit = async e => {
         e.preventDefault(); if (save.disabled || !input.value.trim()) return; save.disabled = true;
-        try { if (await act({do: "override-decision", fault: x.fault, seen: x.seen, text: input.value})) { dataOf = ""; await show(); hear("Your decision is saved."); } }
+        const text = input.value;
+        try { if (await act({do: "override-decision", fault: x.fault, seen: x.seen, text})) { draft.clear(text); dataOf = ""; await show(); hear("Your decision is saved."); } }
         finally { save.disabled = false; }
       };
       form.append(input, el("div", null, "row", save, el("small", "Saved as your own answer. It goes first in later rounds. No work starts.")));
@@ -1114,11 +1118,11 @@ function liveLine(p) {
     return `${far} Last change ${since(p.last)} ago. Looks stuck, so there’s no end time yet.`;
   }
   if (!p.total) return `Running for ${ago(p.at)}. ` + (p.plan ? planEnd(p) : p.none ? "Its script does not report progress." : "No progress reported yet.");
-  if (loads(p)) return (p.done ? amount(p) + " done. " : "") + loadText(p) + ". " + (p.end || p.plan ? planEnd(p) : ""); const end = p.capped ? `, time limit ${clockAt(p.deadline)}` : p.end ? `, ends at about ${clockAt(p.end)}` : ""; return p.state === "finishing" ? "Finishing: all items are done, it writes its result" : `${percent(p)}% done${end}` + (p.state === "slow" ? ". Slower than usual" : "");
+  if (loads(p)) return (p.done || p.share ? amount(p) + " done. " : "") + loadText(p) + ". " + (p.end || p.plan ? planEnd(p) : ""); const end = p.capped ? `, time limit ${clockAt(p.deadline)}` : p.end ? `, ends at about ${clockAt(p.end)}` : ""; return p.state === "finishing" ? "Finishing: all items are done, it writes its result" : `${percent(p)}% done${end}` + (p.state === "slow" ? ". Slower than usual" : "");
 }
 function liveCard(p) {
   if (p.state === "stuck") return [el("p", liveLine(p), "bad")];
-  if (loads(p) && p.total && !p.done) return loadCard(p);
+  if (loads(p) && p.total && !p.done && !p.share) return loadCard(p);
   if (!p.total) return [el("p", `It has been running for ${ago(p.at)}. ` + (p.plan ? planEnd(p) : "")), ...(p.none ? [el("p", `Its script does not report progress, so there is no percentage. Last file change ${since(p.last)} ago` + (p.card === null ? "." : `, graphics card ${p.card}% busy.`), "dim")] : [])];
   const bar = el("progress"), state = {running: "● Running", loading: "● Loading", slow: "Slower than usual", finishing: "● Finishing"}[p.state]; bar.max = 100; bar.value = percent(p); bar.setAttribute("aria-label", "How far the experiment is");
   return [el("div", null, "row", el("b", amount(p)), el("span", state, "pill " + (p.state === "slow" ? "mid" : "good"))), bar,
@@ -1155,7 +1159,10 @@ function jobs(xs) {
   const open = xs.filter(j => !j.run && !j.row && !j.hold).length; put("tab-Experiments", "Experiments" + (open ? ` (${open} waiting)` : xs.some(j => j.hold) ? " (correction needed)" : "")); if (!changed("jobs", xs)) return;
   $("jobs").replaceChildren(...xs.map(j => { if (j.run) return going(j);
     const no = stopper("Don't run it"), why = el("textarea"), box = el("div", null, "no"), sure = stopper("Decline it", "stop sure"), back = el("button", "Cancel"), lab = el("label", "Why not? Optional, the AIs read it in the next round.", "", why); box.hidden = true; box.append(lab, el("div", null, "row", sure, back));
-    no.onclick = () => { box.hidden = false; why.focus(); }; back.onclick = () => { box.hidden = true; no.focus(); }; sure.onclick = () => act({do: "decline", id: j.id, reason: why.value});
+    const draft = trioDraft("decline", study, j.id);
+    draft.bind(why); box.hidden = !why.value;
+    no.onclick = () => { box.hidden = false; why.focus(); }; back.onclick = () => { box.hidden = true; no.focus(); };
+    sure.onclick = async () => { const reason = why.value; if (await act({do: "decline", id: j.id, reason})) draft.clear(reason); };
     if (j.error) return el("section", null, "sum", el("h2", j.name), el("p", j.error), ...(j.hold ? [el("p", j.hold)] : []), no, box, fold("The script", 0, el("pre", j.text)));
     if (j.hold && !j.decision) {
       const review = el("button", "Run it anyway");
@@ -1293,15 +1300,21 @@ function goOn(g, busy) {
   if (!g.can || g.began && busy) { again = false; const how = g.ways.find(w => w.how === g.chosen && ["first", "smaller", "fix", "else"].includes(w.how)); return box.replaceChildren(el("p", `Round ${g.round} was set aside. Continued in round ${g.next}` + (how ? `: ${how.name.toLowerCase()}.` : "."))); }
   if (chosen && !again) { const b = el("button", "Change it"); b.onclick = () => { again = true; goOn(g, busy); }; return box.replaceChildren(el("div", null, "row", el("p", `Round ${g.round} was set aside. Saved choice for round ${g.next} is “${chosen.name}”. ` + (busy ? "It is saved for the next round." : chosen.how === "pause" ? "Nothing starts until you go on." : g.paused ? "It is kept, and starts when you go on with this study." : `Press "Run 1 round" to start round ${g.next} with it.`)), b)); }
   const set = el("fieldset"), own = el("textarea"), shown = el("pre"), send = el("button", busy ? "Save it for the next round" : "Send this and start one round", "main"), keep = el("small"); const hint = g.decision.advice.how, s = g.ways.find(w => w.how === hint && !w.no); let how = s ? hint : "";
+  const draft = trioDraft("goon", study, g.round), pending = draft.get();
+  if (pending) {
+    own.value = pending.words;
+    how = g.ways.some(w => w.how === pending.how && !w.no) ? pending.how : "";
+  }
   const text = () => how && !["pause", "accept"].includes(how) ? g.ways.find(w => w.how === how).text + (own.value.trim() ? "\n" + own.value.trim() : "") : "", lab = el("details", null, "more", el("summary", "The exact message to the AIs"), el("small", "It goes to all of them, as your words:"), shown), draw = () => { put2(shown, text()); const p = how === "pause", ac = how === "accept"; own.hidden = lab.hidden = p || ac || !how; send.disabled = !how; send.textContent = !how ? "Choose a way first" : ac ? "Accept it with these notes" : p ? "Pause this study" : busy ? "Save it for the next round" : "Send this and start one round"; }; set.setAttribute("aria-label", "How do you want to go on?");
   const whole = w => ["first", "smaller", "else"].includes(w.how), round = g.ways.find(whole);
   if (round && round.takes && !(s && whole(s))) set.append(el("small", "For a new round: " + round.takes, "costs"));
-  for (const w of g.ways) { const r = el("input"), l = el("label", null, "way", r, el("span", null, "", el("b", w.name), w.how === hint ? el("span", "Suggested", "pill mid") : "", el("span", w.what + (w.no ? " " + w.no : ""), "what"), costs(whole(w) ? {...w, takes: ""} : w))); r.type = "radio"; r.name = "how"; r.checked = w.how === how; r.disabled = !!w.no; r.onchange = () => { how = w.how; draw(); }; set.append(l); }
-  own.oninput = draw; own.setAttribute("aria-label", "Your own words, optional"); own.placeholder = "Add your own words (optional)"; draw(); keep.textContent = g.ways.some(w => w.how === "accept") ? "" : "It cannot be kept as it is, because every auditor blocked it, or what is left could change the conclusion or do harm.";
-  send.onclick = async () => { send.disabled = true; again = false; if (!await act({do: "go-on", round: g.round, how, words: own.value, text: text()})) send.disabled = false; };
+  for (const w of g.ways) { const r = el("input"), l = el("label", null, "way", r, el("span", null, "", el("b", w.name), w.how === hint ? el("span", "Suggested", "pill mid") : "", el("span", w.what + (w.no ? " " + w.no : ""), "what"), costs(whole(w) ? {...w, takes: ""} : w))); r.type = "radio"; r.name = "how"; r.checked = w.how === how; r.disabled = !!w.no; r.onchange = () => { how = w.how; own.oninput(); }; set.append(l); }
+  own.oninput = () => { draft.set(own.value && {words: own.value, how}); draw(); };
+  own.setAttribute("aria-label", "Your own words, optional"); own.placeholder = "Add your own words (optional)"; draw(); keep.textContent = g.ways.some(w => w.how === "accept") ? "" : "It cannot be kept as it is, because every auditor blocked it, or what is left could change the conclusion or do harm.";
+  send.onclick = async () => { send.disabled = true; again = false; if (await act({do: "go-on", round: g.round, how, words: own.value, text: text()})) draft.clear(); else send.disabled = false; };
   const other = el("button", s ? "Choose another way" : "Choose how to go on"), form = el("div", null, "stack otherway", set, own, lab, el("div", null, "row", send, keep)), weak = sameOnce(g.decision.weak || []), first = el("button", s ? s.name : "", "main");
   const reason = g.decision.reason || weak[0]?.text || g.decision.happened;
-  form.hidden = !again; other.setAttribute("aria-expanded", String(again)); other.onclick = () => { form.hidden = !form.hidden; other.setAttribute("aria-expanded", String(!form.hidden)); if (!form.hidden) set.querySelector("input:checked, input:not(:disabled)").focus(); };
+  form.hidden = !again && !pending; other.setAttribute("aria-expanded", String(!form.hidden)); other.onclick = () => { form.hidden = !form.hidden; other.setAttribute("aria-expanded", String(!form.hidden)); if (!form.hidden) set.querySelector("input:checked, input:not(:disabled)").focus(); };
   first.onclick = async () => { first.disabled = true; again = false; if (!await act({do: "go-on", round: g.round, how: s.how, words: "", text: s.text})) first.disabled = false; };
   const line = s ? adviceLine(g.decision.advice, [], {[s.how]: s.name.toLowerCase()}) : g.decision.advice.by.length ? adviceLine(g.decision.advice, [], {}) : "The checkers don't suggest one way.";
   box.replaceChildren(el("section", null, "deal", el("h2", `Round ${g.round} didn't pass. How should it go on?`), el("p", reason, "reason"), ...(s ? [el("p", line, "says")] : []),
@@ -1911,7 +1924,7 @@ let knewIdeas = null, comparing = false;
 const wait = t => { const m = Math.max(1, Math.round(t / 60)); return m + " min"; }, day = x => new Date(x + "T12:00").toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"});
 const given = x => x || "not given";
 function paper(s) { if (!s.link) return el("span", s.paper || "not given"); const a = el("a", s.paper || s.link); a.href = s.link; a.target = "_blank"; a.rel = "noopener noreferrer"; return a; }
-function useIdea(i) { fromIdea = i.id; $("newname").value = i.short && i.short.name || ""; $("newask").value = i.question; preview(); formAt = i.id; opened.add("new"); showParts(); const low = $("new").getBoundingClientRect().top + 220 - window.innerHeight; if (low > 0) window.scrollBy({top: low}); $("newname").focus({preventScroll: true}); }
+function useIdea(i) { fromIdea = i.id; $("newname").value = i.short && i.short.name || ""; $("newask").value = i.question; keepNew(); preview(); formAt = i.id; opened.add("new"); showParts(); const low = $("new").getBoundingClientRect().top + 220 - window.innerHeight; if (low > 0) window.scrollBy({top: low}); $("newname").focus({preventScroll: true}); }
 function ideaCard(i, open) {
   const s = i.short || {}, d = el("details", null, "part idea"), use = el("button", "Start a study", "main"), keepit = el("button", "Keep for later"), no = el("button", "Not for me"), full = el("details", null, "more"); d.dataset.id = i.id; d.open = open;
   for (const b of [use, keepit, no]) b.setAttribute("aria-label", b.textContent + ": " + i.title); use.dataset.use = i.id; use.onclick = () => useIdea(i); keepit.onclick = () => act({do: "keep-idea", id: i.id}); no.onclick = () => takeAway("idea " + i.id, `Removed: ${i.title}`, {do: "drop-idea", id: i.id}, () => act({do: "undo-idea", id: i.id}), back => redraw(back && i.id), {idea: i.id});
@@ -1961,10 +1974,39 @@ function scoutCard(p, show) {
   if (document.activeElement !== $("pctext") && !pcDirty) $("pctext").value = p.pc;
 }
 $("scoutstop").onclick = () => act({do: "scout-stop"});
-let pcDirty = false; $("pctext").oninput = () => { pcDirty = true; put("pcsaved", "Not saved yet"); }; $("pcsave").onclick = async () => { if (await act({do: "pc", text: $("pctext").value})) { pcDirty = false; put("pcsaved", "Saved. New studies and the scout use it."); if (fromIdea) preview(); } };
+let pcDirty = false;
+const pcDraft = trioDraft("pctext");
+$("pctext").oninput = () => { pcDraft.set($("pctext").value); pcDirty = true; put("pcsaved", "Not saved yet"); };
+$("pcsave").onclick = async () => {
+  const text = $("pctext").value;
+  if (await act({do: "pc", text}) && $("pctext").value === text) {
+    pcDraft.clear(); pcDirty = false; put("pcsaved", "Saved. New studies and the scout use it.");
+    if (fromIdea) preview();
+  }
+};
 // a study that starts from an idea of the scout: its whole brief, before it is made
 let fromIdea = "";  // formAt: the idea at which the form stands
-async function preview() { const box = $("newbrief"); if (!fromIdea) return box.replaceChildren(); const id = fromIdea; try { const {text} = await api("/brief?idea=" + encodeURIComponent(id)); if (id !== fromIdea) return; const no = el("button", "Start without the idea", "go"); no.type = "button"; no.onclick = () => { const was = [id, $("newname").value, $("newask").value], x = takeBack("form", "The idea is out of this form.", async () => { [fromIdea, $("newname").value, $("newask").value] = was; return true; }, () => preview()); fromIdea = ""; $("new").reset(); box.replaceChildren(x.line); x.line.querySelector("button").focus(); hear("The idea is out of this form. You can undo it."); }; box.replaceChildren(el("h3", "The brief of this study"), el("p", "Everything that the scout found goes along, marked as not checked yet. Open a part to read it.", "dim"), ...parts("newbrief", text), no); } catch (e) { fromIdea = ""; box.replaceChildren(); problem(e.message); } }
+const endFields = ["endreason", "endlearned", "endreopen", "endnote"];
+const newStudy = trioDraft("new-study");
+function keepNew() {
+  const name = $("newname").value, question = $("newask").value;
+  newStudy.set((name || question) && {name, question, fromIdea});
+}
+function restoreForms() {
+  if (!house) {
+    for (const id of endFields) trioDraft(id, study).bind($(id));
+    return;
+  }
+  const pc = pcDraft.get();
+  if (pc) { $("pctext").value = pc; pcDirty = true; put("pcsaved", "Not saved yet"); }
+  $("newname").oninput = $("newask").oninput = keepNew;
+  const draft = newStudy.get();
+  if (draft) {
+    $("newname").value = draft.name; $("newask").value = draft.question;
+    fromIdea = draft.fromIdea; if (fromIdea) preview();
+  }
+}
+async function preview() { const box = $("newbrief"); if (!fromIdea) return box.replaceChildren(); const id = fromIdea; try { const {text} = await api("/brief?idea=" + encodeURIComponent(id)); if (id !== fromIdea) return; const no = el("button", "Start without the idea", "go"); no.type = "button"; no.onclick = () => { const was = [id, $("newname").value, $("newask").value], x = takeBack("form", "The idea is out of this form.", async () => { [fromIdea, $("newname").value, $("newask").value] = was; keepNew(); return true; }, () => preview()); fromIdea = ""; newStudy.clear(); $("new").reset(); box.replaceChildren(x.line); x.line.querySelector("button").focus(); hear("The idea is out of this form. You can undo it."); }; box.replaceChildren(el("h3", "The brief of this study"), el("p", "Everything that the scout found goes along, marked as not checked yet. Open a part to read it.", "dim"), ...parts("newbrief", text), no); } catch (e) { fromIdea = ""; box.replaceChildren(); problem(e.message); } }
 $("tileWeekly").onchange = $("scouton").onchange = $("scoutday").onchange = async e => {
   const on = e.target === $("tileWeekly") ? e.target.checked : $("scouton").checked;
   if (!await act({do: "scout", on, day: +$("scoutday").value})) {
@@ -2140,7 +2182,7 @@ function others(d) {
   next.replaceChildren(...($("endnext").hidden ? [] : mainOptions(options)));
   if (options.some(s => s.id === was)) next.value = was;
 }
-$("new").onsubmit = async e => { e.preventDefault(); const name = $("newname").value, had = new Set((await api("/home?poll=1")).studies.map(s => s.id)); if (!await act({do: "new-study", name, question: $("newask").value, ...(fromIdea ? {idea: fromIdea} : {})})) return; fromIdea = ""; preview(); $("new").reset(); const d = await api("/home?poll=1"), s = d.studies.find(s => !had.has(s.id)); if (s) go(s.id, "Brief"); };
+$("new").onsubmit = async e => { e.preventDefault(); const name = $("newname").value, had = new Set((await api("/home?poll=1")).studies.map(s => s.id)); if (!await act({do: "new-study", name, question: $("newask").value, ...(fromIdea ? {idea: fromIdea} : {})})) return; fromIdea = ""; newStudy.clear(); preview(); $("new").reset(); const d = await api("/home?poll=1"), s = d.studies.find(s => !had.has(s.id)); if (s) go(s.id, "Brief"); };
 let looking = null, turns = -1, goTo = "", silent = 0, detailsAt = 0, edits = 0;
 function readyPage() {
   silent = 0; $("loading").hidden = true; document.body.classList.remove("loading", "lost");
@@ -2189,6 +2231,10 @@ async function look1() {
   if (currentStudy(id) && ++turns % 3 === 0) readOthers(id);
 }
 function studyView(d) {
+  if (!last && !d.ending && !d.warning && goTo !== "say") {
+    const q = d.needs.find(n => n.go === "say" && n.question_id && messageDraft(n.question_id).get());
+    if (q || messageDraft().get()) openSay(true, q);
+  }
   next = d.next; d.events.forEach(event); put("study", d.name); put("folder", d.folder); $("update").hidden = !d.update;
   $("pitch").disabled = d.busy; $("run").disabled = d.busy || !d.ready || d.paused; { const h = $("hold"); h.textContent = d.paused ? "Allow new rounds" : "No new rounds after this one"; h.classList.toggle("main", d.paused && !d.busy); h.onclick = () => act({do: "pause", on: !d.paused}); } $("rounds").disabled = !d.ready; $("run").classList.toggle("main", d.ready && !d.paused); $("pitch").classList.toggle("main", !d.ready); { const to = $(d.ready ? "setmore" : "controls"); if ($("pitch").parentElement !== to) to.prepend($("pitch")); } $("receipt").hidden = !d.receipt; put("receipt", d.receipt); goOn(d.goon, d.busy); $("stop").disabled = !d.busy || d.stopping; $("stopwhy").hidden = !d.busy || !d.stopping; $("stopnow").disabled = !d.busy; if ($("run").hidden !== !!(d.busy || d.ending)) for (const k of ["run", "stop", "stopnow"]) born($(k)); runNote(d); for (const k of ["stop", "stopnow"]) $(k).hidden = !d.busy; $("discuss").checked = d.discuss; { const h = d.byhand, busy = document.activeElement; $("handon").checked = h.on; $("handmore").hidden = !h.on; if (busy !== $("handwait")) $("handwait").value = h.wait; if (busy !== $("handthen")) $("handthen").value = h.then; } $("cheaper").checked = d.cheaper; $("archive").checked = d.archive; top(d); jobs(d.jobs); live(d); news(d); readyPage();
 }
@@ -2208,11 +2254,16 @@ for (const [k, id] of [["on", "handon"], ["wait", "handwait"], ["then", "handthe
 $("discuss").onchange = e => act({do: "discuss", on: e.target.checked}); $("archive").onchange = e => act({do: "archive", on: e.target.checked}); $("cheaper").onchange = e => act({do: "cheaper", on: e.target.checked}); $("limits").onclick = () => act({do: "limits"}); $("stop").onclick = () => act({do: "stop"});
 $("stopnow").onclick = async () => { if (await ask("Stop this run now?", ["The unfinished step is lost. Saved repairs and results stay. Other studies keep running. This leaves automatic starts as set and asks no AI to start work."], "Stop this run")) act({do: "stop-now"}); };
 let replying;
+const messageDraft = id => trioDraft("say", study, id);
+$("text").oninput = $("to").onchange = () => {
+  const text = $("text").value;
+  messageDraft(replying).set(text && {text, to: $("to").value});
+};
 $("say").onsubmit = async e => {
   e.preventDefault();
   const t = $("text").value.trim(), answer = replying;
   if (t && await act({do: "say", to: $("to").value, text: t, answer}) && replying === answer && $("text").value.trim() === t) {
-    $("text").value = ""; if (answer) openSay(false);
+    messageDraft(answer).clear(); $("text").value = ""; if (answer) openSay(false);
   }
 };
 function openSay(on, q) {
@@ -2220,6 +2271,8 @@ function openSay(on, q) {
     problem("Send or clear your draft first."); return $("text").focus();
   }
   replying = q?.question_id;
+  const draft = on && messageDraft(replying).get();
+  if (draft) { $("text").value = draft.text; $("to").value = draft.to; }
   put("replyto", q?.text || ""); $("replyto").hidden = !q;
   put("sendmessage", q ? "Send answer" : "Send");
   if (q) $("to").value = "all";
@@ -2249,9 +2302,10 @@ $("briefedit").onclick = () => { editing(true); $("saved").textContent = ""; $("
 addEventListener("click", e => { if (!e.composedPath().includes($("settings"))) $("settings").open = false; });
 $("setshut").onclick = () => { $("settings").open = false; $("settings").firstElementChild.focus(); };
 addEventListener("keydown", e => { if (e.key === "Escape" && $("settings").open) { $("settings").open = false; $("settings").firstElementChild.focus(); } });
-choose(); noteState();
-trioView.current = () => currentStudy(study) ? tab : "";
-if (!house && !goTo && trioView.hash === location.hash && Object.hasOwn(TABS, trioView.panel)) goTo = trioView.panel;
+choose(); noteState(); restoreForms();
+trioView.current = () => currentStudy(study) ? (house ? [...opened].at(-1) : tab) : "";
+if (!goTo && trioView.hash === location.hash && (house ? [...PARTS, ...INPLACE].includes(trioView.panel)
+    : Object.hasOwn(TABS, trioView.panel))) goTo = trioView.panel;
 trioPoll(wake => {
   if (wake) { turns = -1; detailsAt = 0; }
   return look().catch(() => {});

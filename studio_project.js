@@ -8,7 +8,11 @@ const projectPage=(()=>{
     running:"Under way",stopping:"Stopping",finished:"Plan ended"};
   let data=null, generation=0, draftId="", parent="", sending=false, previous="", nowMark="", watchMark="";
   let kind="work", automatic=true;
-  const drafts=new Map();
+  const draft=id=>trioDraft("project",id);
+  function remember(){
+    draft(here).set(words.value && {text:words.value,kind,automatic,parent,draftId,
+      minutes:$("planMinutes").value,week:$("planWeek").value});
+  }
   function say(value="",error=false){
     const note=$("projectNotice");
     note.hidden=!value;note.textContent=value;note.classList.toggle("error",error);
@@ -46,7 +50,7 @@ const projectPage=(()=>{
       $("planWeek").value=m.plan.limits.week;$("planMinutes").value=m.plan.limits.minutes;
     }
     words.placeholder=m?"What should change?":"Tell the project what you want…";
-    controls();if(focus)words.focus();
+    remember();controls();if(focus)words.focus();
   }
   $("cancelChange").onclick=()=>edit(null);
   $("projectMenu").addEventListener("click",e=>{if(e.target.closest("button"))$("projectMenu").open=false;});
@@ -56,14 +60,14 @@ const projectPage=(()=>{
       const question=/[?？]\s*$|^\s*(what|when|who|why|where|how|which|is|are|has|have|did|does)\b/i.test(words.value);
       kind=question && !request?"question":"work";
     }
-    draftId=ident();controls();
+    draftId=ident();remember();controls();
   };
   function choose(value){
     if(kind!==value)draftId=ident();
-    kind=value;automatic=false;controls();
+    kind=value;automatic=false;remember();controls();
   }
   question.onclick=()=>choose("question");plan.onclick=()=>choose("work");
-  $("planWeek").oninput=$("planMinutes").oninput=()=>{draftId=ident();};
+  $("planWeek").oninput=$("planMinutes").oninput=()=>{draftId=ident();remember();};
   for(const b of $("suggestions").children)b.onclick=()=>{
     words.value=b.textContent.replace(/…$/," ");words.oninput();words.focus();
   };
@@ -85,7 +89,7 @@ const projectPage=(()=>{
       }
       if(view!=="project" || id!==here)return;
       await request(q);
-      drafts.delete(id);
+      draft(id).clear();
       if(view!=="project" || id!==here)return;
       edit(null,false);await load();
     }catch(e){if(here===id){say(e.message,true);await load();}}
@@ -324,17 +328,14 @@ const projectPage=(()=>{
   }
   function leave(){
     ++generation;
-    if(words.value)drafts.set(here,{text:words.value,kind,automatic,parent,draftId,
-      minutes:$("planMinutes").value,week:$("planWeek").value});
-    else drafts.delete(here);
     releaseWatch();data=null;previous=watchMark=nowMark="";log.replaceChildren();$("projectNow").replaceChildren();
   }
   function open(){
     if(!here)return;
-    const draft=drafts.get(here);
-    words.value=draft?.text||"";kind=draft?.kind||"work";automatic=draft?.automatic??true;
-    draftId=draft?.draftId||ident();parent=draft?.parent||"";
-    $("planWeek").value=draft?.week??3;$("planMinutes").value=draft?.minutes??30;$("planLimits").open=false;
+    const saved=draft(here).get();
+    words.value=saved?.text||"";kind=saved?.kind||"work";automatic=saved?.automatic??true;
+    draftId=saved?.draftId||ident();parent=saved?.parent||"";
+    $("planWeek").value=saved?.week??3;$("planMinutes").value=saved?.minutes??30;$("planLimits").open=false;
     $("changing").firstElementChild.textContent="Ask for changes";
     words.placeholder=parent?"What should change?":"Tell the project what you want…";
     say();controls();load();

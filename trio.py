@@ -3414,7 +3414,7 @@ def card_unseen():
 
 def view_progress(p, limit):
     out = p | {"deadline": limit}
-    if p.get("unit") in ("percent", "%") and p.get("total"):  # older supervisors summed the parts
+    if str(p.get("unit")).lower() in ("percent", "%") and p.get("total"):  # older supervisors summed the parts
         out.update(unit="percent", done=min(100, 100 * p["done"] // p["total"]), total=100)
     if p.get("plan"):
         if not p.get("end") and max(p["plan"]) > limit:
@@ -4384,7 +4384,7 @@ class Study:
                         raise ValueError("This fault changed. Open it again.")
                     data = clean.read(self.meta, strict=True)
                     for i in ids:
-                        for field in ("sort_tries", "tries", "tried"):
+                        for field in ("sort_tries", "tries", "tried", "left_by_gpt"):
                             data.get(field, {}).pop(i, None)
                     write_json(self.meta / "clean.json", data)
             return
@@ -7240,14 +7240,19 @@ class Page:
                 if counts and any(p["done"] < p["total"] for p in counts["parts"]):
                     incomplete = True
                     del full[key]
-        ended = [s.result_time(j, full) for j in s.state["jobs"]
-                 if j["status"] == "finished" and j["id"] in full]
+        ended = {j["id"]: s.result_time(j, full) for j in s.state["jobs"]
+                 if j["status"] == "finished" and j["id"] in full}
         return s.main_times(full), ended, incomplete
 
     def known_result(self, s, roles, verified, rounds=None):
         times, ended, incomplete = self.answer_times(s, roles, verified)
         known = self.view.known(self.rounds(s) if rounds is None else rounds, times,
-                                read_json(s.meta / "told.json", {}), [t for t in ended if t > 0])
+                                read_json(s.meta / "told.json", {}), [t for t in ended.values() if t > 0])
+        if known["answer"] and (not isinstance(known["answer_test"], str) or not known["answer_test"]):
+            # Use exactly the eligible main tests that let this older round supply an answer.
+            possible = [k for k, end in ended.items() if 0 < end < known["answer_at"]]
+            known["answer_test"] = possible[0] if len(possible) == 1 else None
+            known["candidates"] = possible
         if not known["answer"] and not ended:
             main = [x for x in roles.values() if x["role"] == "main" and not x["small"] and not x["first"]]
             if incomplete:
@@ -7324,6 +7329,7 @@ class Page:
         s.summary = top = tables.summary(ME, self, s, roles, changed, rounds, brief, known)
         source = top.get("source")
         known["answer_test"] = top.get("answer_test")
+        known.pop("candidates", None)
         if top.get("answer_recounted"):
             known.update(answer=top["answer"] + ". " + top["sentence"], source=source, why="")
         elif source:
@@ -7334,8 +7340,8 @@ class Page:
             if more:
                 known["more"] = more[0]
             known.update(answer=text_[:1].upper() + text_[1:], source=source, why="Test result · not checked by a round")
-        elif top.get("recount_note"):
-            known["answer"] = (known["answer"] or top["sentence"].removesuffix(tables.NOTICE)).strip() + " " + tables.NOTICE
+        elif top.get("recount_note") and known["answer"]:
+            known["answer"] += " " + tables.NOTICE
         behind = "" if ended else self.view.behind(stages, roles, bool(known["answer"]))
         same = {known["answer"].casefold().rstrip(".")}
         if source:
@@ -7602,7 +7608,7 @@ class Page:
     def round_updates(self, s, rounds, roles, verified, tests):
         """One time per round, including those beyond the first page of summaries."""
         times, ended, _ = self.answer_times(s, roles, verified)
-        old_times = [t for t in ended if t > 0]
+        old_times = [t for t in ended.values() if t > 0]
         updates, previous = {}, ""
         for r in reversed(rounds):
             if not kept(r):

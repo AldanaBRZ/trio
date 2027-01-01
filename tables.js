@@ -248,7 +248,6 @@ const trioTables = (() => {
 
   // Keep the actual input, including its cursor and selection, while other requests change.
   function questions(box, rows, send) {
-    const drafts = box.drafts ||= new Map();
     const old = new Map([...box.children].map(e => [e.dataset.key, e]));
     const wanted = new Set();
     for (const q of rows) {
@@ -260,7 +259,8 @@ const trioTables = (() => {
         item.dataset.key = key; item.open = !q.later;
         const form = node("form"), input = label(node("textarea"), name + " · " + q.text);
         input.dataset.focus = key + "/answer";
-        input.value = drafts.get(key) || "";
+        const draft = trioDraft("fault", key);
+        draft.bind(input);
         input.required = true; input.maxLength = 2000; input.rows = 2;
         const save = label(node("button", "Save answer", q.local ? "" : "main"), "Save answer for " + name + " · " + q.text);
         const later = label(node("button", "Later"), "Later · " + name + " · " + q.text);
@@ -270,10 +270,11 @@ const trioTables = (() => {
           if (!defer && !input.value.trim()) { input.focus(); return; }
           save.disabled = later.disabled = true;
           try {
+            const text = defer ? "" : input.value;
             const ok = await send({do:defer ? "later-fault" : "answer-fault", study:id, fault:q.fault,
-                                   seen:q.seen, text:defer ? "" : input.value});
+                                   seen:q.seen, text});
             if (ok && defer) { item.open = false; item.firstChild.focus(); }
-            if (ok && !defer) { drafts.delete(key); item.remove(); }
+            if (ok && !defer) { draft.clear(text); item.remove(); }
           } finally { save.disabled = later.disabled = false; }
         };
         form.onsubmit = e => { e.preventDefault(); reply(false); };
@@ -285,12 +286,7 @@ const trioTables = (() => {
       const title = (q.later ? "Later · " : "") + name + " · " + q.text;
       if (item.firstChild.textContent !== title) item.firstChild.textContent = title;
     }
-    for (const [key, item] of old) if (!wanted.has(key)) {
-      // A damaged record can disappear for one poll. A draft belongs only to the same question.
-      const text = item.querySelector("textarea").value;
-      if (text) drafts.set(key, text);
-      item.remove();
-    }
+    for (const [key, item] of old) if (!wanted.has(key)) item.remove();
     box.hidden = !rows.length;
   }
   // Keep the tag only once the page has used the answer. A save during a read

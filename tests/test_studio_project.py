@@ -819,7 +819,8 @@ class Page(unittest.TestCase):
     def run_page(self, checks):
         if not shutil.which("node"):
             self.skipTest("Page checks need Node")
-        script = (test_loop.ROOT / "studio_project.js").read_text()
+        switch = (test_loop.ROOT / "switcher.html").read_text()
+        script = switch[switch.index("function trioPoll("):switch.index("const trioView")] + (test_loop.ROOT / "studio_project.js").read_text()
         setup = """
 const assert=require("node:assert/strict"), document={activeElement:null}, elements={};
 const make=(tag,textContent="",className="")=>({
@@ -834,7 +835,9 @@ const make=(tag,textContent="",className="")=>({
   querySelector(s){return this.querySelectorAll(s)[0];}
 });
 const $=id=>elements[id]??=make(id), button=(label,onclick,cls="mini")=>Object.assign(make("button",label,cls),{onclick});
-const here="one", view="project", state={}, names={claude:"Claude",gpt:"GPT"}, listed=xs=>xs.join(" and ");
+let here="one";
+const view="project", state={}, names={claude:"Claude",gpt:"GPT"}, listed=xs=>xs.join(" and ");
+const store=new Map(),sessionStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
 let serial=0;
 const day=()=>"",ident=()=>String(++serial),inProject=()=>[],sent=[],dialogs=[];
 const many=(n,w)=>n+" "+w+(n===1?"":"s");
@@ -964,6 +967,17 @@ await load();assert.equal($("watchList").firstElementChild.textContent,"Finished
   f.written=false;f.state="1 of 1 picture";shelf();
   assert.ok(cards.all().some(x=>x.textContent===f.state));
 }
+""")
+
+    def test_unsent_project_message_survives_navigation(self):
+        self.run_page("""
+result.confirmed=true;projectPage.open();await load();
+words.value="Why?";words.oninput();
+assert.equal(store.size,1);
+here="two";projectPage.open();await load();assert.equal(words.value,"");
+here="one";projectPage.open();await load();assert.equal(words.value,"Why?");
+await $("projectSend").onclick();assert.equal(sent[0].kind,"question");assert.equal(store.size,0);
+words.value="Keep";words.oninput();words.value="";words.oninput();assert.equal(store.size,0);
 """)
 
     def test_auto_choice_manual_override_and_one_ai(self):

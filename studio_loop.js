@@ -17,7 +17,7 @@ planner = (() => {
     compare:"Compared a piece",watch:"Listed faults",vote:"Checked the faults",route:"Chose where to go back"};
   const where={pc:"This PC",plan:"Your plan",hand:"By hand"};
   const types={picture:"Picture",clip:"Clip",voice:"Voice",sound:"Sound",music:"Music",moving:"Moving text"};
-  const pending=new Map();
+  const pending=(run,id=saved?.id)=>trioDraft("loop",id,run);
   const mediaUsers=new Map();
   let record=null, generation=0, previous="", loading=false, sending=false, wasRunning=false;
   let runs=[], uploads={}, gaps={}, disk=0, selectedRun="latest", selectedFilm="";
@@ -457,12 +457,13 @@ planner = (() => {
       wish.open=!d || d.film_version!==saved.version;
       $("loopWeek").value=d?.limits.week??3;
       $("loopMinutes").value=d?.limits.minutes??30;
-      words.value=pending.get(d?.run)?.text||"";
+      words.value=pending(d?.run).get()?.text||"";
       $("loopSent").textContent="";
     }
     record=d;loading=false;
-    if(d && d.messages.some(m=>m.id===pending.get(d.run)?.message)){
-      pending.delete(d.run);words.value="";$("loopSent").textContent="Saved for their next turns.";
+    const sent=d && pending(d.run).get()?.message;
+    if(sent && d.messages.some(m=>m.id===sent)){
+      pending(d.run).clear();words.value="";$("loopSent").textContent="Saved for their next turns.";
     }
     const mark=JSON.stringify([d?.run,d?.requests.length,d?.requests.at(-1)?.state,d?.messages.length,d?.status,d?.step,d?.orders?.map(o=>o.state),d?.watches.length,!!mine(),uploads,runs]);
     if(mark!==previous){result();previous=mark;}
@@ -509,19 +510,20 @@ planner = (() => {
   };
   $("stopPlan").onclick=()=>$("stop").click();
   words.oninput=()=>{
-    if(record)pending.set(record.run,{message:ident(),text:words.value});
+    if(record)pending(record.run).set(words.value && {message:ident(),text:words.value});
     $("loopSent").textContent="";activity();
   };
   $("tellPlan").onclick=async()=>{
-    const job=mine(), m=pending.get(record?.run);
+    const job=mine(), m=pending(record?.run).get();
     if(sending || !m?.text.trim())return;
     if(handover())return nudge(m);
     if(!job || job.round!==record?.run)return;
     sending=true;activity();
     try{
       await request({do:"loop-tell",id:job.id,round:job.round,...m});
-      if(pending.get(job.round)===m){
-        pending.delete(job.round);
+      const draft=pending(job.round,job.id);
+      if(draft.get()?.message===m.message){
+        draft.clear();
         if(record?.run===job.round){words.value="";$("loopSent").textContent="Saved for their next turns.";}
       }
       await refresh();
@@ -542,7 +544,7 @@ planner = (() => {
     sending=true;activity();
     try{
       const r=await request({do:"loop-nudge",id:p.id,version:p.version,round:d.run,film,step,...m,...limits,included_only:true});
-      pending.delete(d.run);words.value="";selectedRun=r.round;loading=true;
+      pending(d.run,p.id).clear();words.value="";selectedRun=r.round;loading=true;
       message();await refresh();panel.scrollIntoView({block:"start"});
     }catch(e){fail(e);}finally{sending=false;activity();}
   }

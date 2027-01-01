@@ -512,6 +512,7 @@ function drawScene(shot,i){
   box.append(go);
   if(makers.length){
     const wish=make("textarea"),label=make("label","What should change?"),more=make("details","","small");wish.maxLength=1000;wish.rows=2;wish.placeholder="For example: warmer light, and the camera closer";label.append(wish);
+    trioDraft("wish",saved.id,shot.id,best.id).bind(wish);more.open=!!wish.value;
     more.append(make("summary","Change this scene"),label,b("Ask for this change",()=>{if(!wish.value.trim())return Promise.reject(Error("Write what should change."));const w=wish.value;wish.blur();return scene(who(tool),i,best,w);},"mini"));box.append(more);
   }
   code.className="small code";code.append(make("summary","Read the program"));
@@ -580,7 +581,11 @@ async function drawIt(m,x,i){
 }
 async function sendOrder(p,q){
   if(p!==saved||dirty||busy)return;busy=true;controls();
-  try{await request({id:p.id,version:p.version,...q});message();await refresh();}finally{busy=false;controls();drawMedia();}
+  try{
+    await request({id:p.id,version:p.version,...q});
+    if(q.wish)trioDraft("wish",p.id,q.shots[0],q.scene).clear(q.wish);
+    message();await refresh();
+  }finally{busy=false;controls();drawMedia();}
 }
 // What the person makes by hand on another website. Studio waits for the new file and asks before it takes it.
 let hand={sites:{},open:null,folder:"",usual:""},handShown="",handFile=new Map();
@@ -741,6 +746,8 @@ function collect(){
 function setFilm(p, draft=false, files=[]){
   clearMedia();for(const u of urls.values())u.then(x=>URL.revokeObjectURL(x),()=>{});urls=new Map();media=files;saved=p.id?p:null;dirty=draft;
   for(const k of ["title","audience","format","languages","notes"])$(k).value=p[k];
+  const notes=trioDraft("notes",p.id).get();
+  if(notes && notes!==p.notes){$("notes").value=notes;dirty=true;}
   $("goal").value=p.brief;$("duration").value=p.seconds;$("heading").textContent=p.title||"New film";
   for(const k in names)$("use-"+k).checked=p.team.includes(k);
   loadCut(p.cut);updateDirection();$("rounds").replaceChildren();$("results").replaceChildren();
@@ -749,7 +756,11 @@ function setFilm(p, draft=false, files=[]){
   history.replaceState(null,"",p.id?"#"+p.id:"#new");lastList="";if(view!=="film")scrollTo(0,0);place("film");homes();list();message();controls();tab("brief");
 }
 for(const k of ["title","goal","audience","duration","format","languages","notes","hook","music","question"]){
-  $(k).oninput=()=>{modified();if(k==="duration")total();if(k==="title")$("heading").textContent=$("title").value||"New film";};
+  $(k).oninput=()=>{
+    modified();
+    if(k==="notes")trioDraft("notes",saved?.id).set($(k).value!==saved?.notes && $(k).value);
+    if(k==="duration")total();if(k==="title")$("heading").textContent=$("title").value||"New film";
+  };
 }
 function list(){
   const mark=JSON.stringify([state.films,state.projects,saved?.id,here]);
@@ -911,7 +922,9 @@ async function save(){
   busy=true;controls();
   try{
     const film=collect(),data=await request(saved?{do:"save",id:saved.id,version:saved.version,film}:{do:"create",film,...(here?{project:here}:{})});
+    trioDraft("notes",saved?.id).clear();
     saved=data.film;dirty=JSON.stringify(film)!==JSON.stringify(collect());
+    if($("notes").value!==film.notes)$("notes").oninput();
     history.replaceState(null,"","#"+saved.id);message();await refresh();return !dirty;
   }catch(e){fail(e);return false;}finally{busy=false;controls();}
 }
@@ -1121,7 +1134,7 @@ $("mark").onclick=()=>{
   if(player.hidden)return message("Choose a take first.");
   player.pause();const n=$("notes"),mark="["+activeTake+" "+player.currentTime.toFixed(2)+"s] ";
   if(n.value.length+mark.length+1>n.maxLength)return message("Review notes are full.",true);
-  n.value+=(n.value?"\n":"")+mark;n.focus();modified();
+  n.value+=(n.value?"\n":"")+mark;n.focus();n.oninput();
 };
 addEventListener("beforeunload",e=>{if(dirty||sameDirty()){e.preventDefault();e.returnValue="";}});
 addEventListener("pagehide",()=>{player.pause();bed.pause();});

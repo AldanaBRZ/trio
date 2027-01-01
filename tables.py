@@ -101,23 +101,30 @@ def citations(basis):
     return [f.rstrip(".") for f in re.findall(r"(?<![\w./-])results/[\w./-]+", basis)]
 
 
-def findings(kept, files, measured, row):
-    """Use only the files of the selected finding. Reading files belong to their original test."""
+def newer_count(cited, verified, changes, began):
+    return next((k for k, (end, _) in changes.items() if end >= (began or 0)
+                 and any(f in verified[k] for f in cited)), None)
+
+
+def findings(kept, verified, changes, files=None):
+    """A finding can supply a headline without supplying a study answer."""
     other = None
     for x in kept["findings"]:
         if not (text := whole(x["text"])):
             continue
         basis = x["basis"]
         cited = citations(basis)
-        if cited and all(f in files for f in cited):
-            owners = {files[f] for f in cited}
-            if len(owners) == 1:
-                row["answer_test"] = owners.pop()
-            return "none", text, "round"
+        if key := newer_count(cited, verified, changes, kept["began"]):
+            text = changes[key][1]
+        if files is not None:
+            if cited and all(f in files for f in cited):
+                return "none", text, "round"
+            continue
         source = "reading" if not cited and re.search(r"https?://\S+", basis) else "round"
         if not other or other[2] == "reading" and source == "round":
             other = "none", text, source
-    return measured or other or ("none", whole(kept["did"]) or NONE[1], "")
+    if files is None:
+        return other or ("none", whole(kept["did"]) or NONE[1], "")
 
 
 def knowledge(T, s, roles, changed, rounds, row, known, verified):
@@ -127,6 +134,7 @@ def knowledge(T, s, roles, changed, rounds, row, known, verified):
     kept = next((r for r in rounds if r["passed"] and r["rule"] not in ("small", "first")
                  and (r["answer"] or r["findings"])), None)
     since = (kept or {}).get("began") or 0
+    changes = row["recounts"]
     ended = []
     for j in s.state["jobs"]:
         role = roles[j["id"]]
@@ -140,31 +148,24 @@ def knowledge(T, s, roles, changed, rounds, row, known, verified):
     ended.sort(key=lambda pair: pair[0])
     at = ended[-1][0] if ended else 0
     if known["answer"]:
-        key = known["answer_test"]
-        if not isinstance(key, str) or not key:
-            # Old rounds did not name the main test. Do not guess between two.
-            mains = [j["id"] for end, j in ended if 0 < end < known["answer_at"]
-                     and roles[j["id"]]["role"] == "main" and j["status"] == "finished"]
-            key = mains[0] if len(mains) == 1 else None
-        row["answer_test"] = key
+        key = row["answer_test"] = known["answer_test"]
+        row["candidates"] = known.get("candidates", [key])
         if key and since > known["answer_at"]:
             # Home can show a newer finding about this same measurement.
-            match = findings(kept, dict.fromkeys(verified.get(key, {}), key), ("", "", ""), row)
-            if match[2]:
+            if match := findings(kept, verified, {}, verified.get(key, {})):
                 return match
         if known["provisional"]:
             return "none", known["answer"], "accepted"
         return (*answer(known["answer"]), "round")
     if kept:
-        files = {f: j["id"] for end, j in ended if end < since and roles[j["id"]]["role"] != "pilot"
+        files = {f for end, j in ended if end < since and roles[j["id"]]["role"] != "pilot"
                  for f in verified.get(j["id"], {})}
-        match = findings(kept, files, ("", "", ""), row)
-        if match[2]:
+        if match := findings(kept, verified, changes, files):
             return match
     fresh = not kept or bool(at and at >= since)
     # A pilot cannot replace a round's result. An older, unlabelled test
     # cannot replace an original finding either, but can supplement a reading.
-    own = kept and not fresh and findings(kept, {}, None, row)[2] == "round"
+    own = kept and not fresh and findings(kept, verified, changes)[2] == "round"
     for _, job in sorted(reversed(ended), key=lambda pair: roles[pair[1]["id"]]["role"] == "pilot"):
         key = job["id"]
         files = verified.get(key)
@@ -192,6 +193,8 @@ def knowledge(T, s, roles, changed, rounds, row, known, verified):
                 current["label"] == "Finished" and (result or why or current["reading"])):
             row["source"] = key
             row["answer_test"] = key
+        elif key in changes:
+            return "none", changes[key][1], "test"
         if current["reading"] and not words:
             return "none", current["answer"], "test"
         if current["label"] == "Can't tell":
@@ -204,7 +207,7 @@ def knowledge(T, s, roles, changed, rounds, row, known, verified):
             return "none", result, "test"
     if not kept:
         kept = next((r for r in rounds if r["passed"] and r["rule"] == "full" and r["did"]), None)
-    return findings(kept, {}, None, row) if kept else NONE
+    return findings(kept, verified, changes) if kept else NONE
 
 
 NOTICE = "There is a recount. Its link to the answer is unclear."
@@ -215,21 +218,25 @@ def recounts(s, runs, verified):
     changes, counted = {}, set()
     times = {j["id"]: s.result_time(j, verified) for j in s.state["jobs"]
              if verified.get(j["id"]) and s.completed(j)} if runs else {}
-    unclear = False
+    unclear = {}
     for end, count in clean.counts(runs):
         key = count.get("experiment")
-        if not key and count.get("changes") is True:
+        if not key:
             # A legacy count without an id is safe only with one possible result.
-            possible = [k for k, at in times.items() if 0 < at < end]
+            possible = {k for k, at in times.items() if 0 < at < end}
             if len(possible) != 1:
-                unclear |= bool(possible)
+                if count.get("changes") is True:
+                    for k in possible - counted - changes.keys():
+                        unclear.setdefault(k, end)
                 continue
-            key = possible[0]
+            key = possible.pop()
         if not isinstance(key, str) or not 0 < times.get(key, 0) < end:
+            continue
+        if key in counted or key in changes:
             continue
         if count.get("changes") is False and count.get("counted") is True:
             counted.add(key)
-        elif count.get("changes") is True and key not in changes:
+        elif count.get("changes") is True:
             text = count.get("plain")
             text = " ".join(text.split()) if isinstance(text, str) else ""
             changes[key] = end, text or "No new figures were given."
@@ -238,13 +245,12 @@ def recounts(s, runs, verified):
 
 def correct_findings(findings, verified, top):
     recounts = top["recounts"]
-    files = {f: key for key in recounts for f in verified[key]}
     out = []
     for finding in findings:
         cited = citations(finding["basis"])
-        key = next((files[f] for f in cited if f in files), None)
+        key = newer_count(cited, verified, recounts, finding.get("began"))
         if key:
-            if key != top.get("source"):
+            if not top.get("answer_recounted") or key != top.get("source"):
                 out.append(dict(text=recounts[key][1], basis=view.RECOUNT, checked=False, source="recount"))
         elif cited or not top.get("answer_recounted"):
             out.append(finding)
@@ -255,18 +261,23 @@ def headline(T, page, s, roles, changed, rounds, runs, known=None):
     """Resolve the answer and its test together, including provisional and pinned answers."""
     row = {}
     verified = s.verified(changed=changed)
+    changes, row["counted"], unclear = recounts(s, runs, verified)
+    row["recounts"] = changes
     since = 0
     if not main_result(T, page, s, row, changed, rounds):
         known = known or page.known_result(s, roles, verified, rounds)
         row["answer"], row["sentence"], row["basis"] = knowledge(T, s, roles, changed, rounds, row, known, verified)
         since = known["answer_at"] or 0
     target = row.get("answer_test")
-    changes, row["counted"], unclear = recounts(s, runs, verified)
-    row["recounts"] = changes
-    if target in changes and changes[target][0] > since:
+    mains = {k for k, r in roles.items() if r["role"] == "main" and not r["small"] and not r["first"]}
+    # Either the original answer or the recount can lack a test id in older records.
+    candidates = mains.intersection(row.pop("candidates", [target]))
+    newer = {k for k, (end, _) in changes.items() if end > since}
+    unknown = {k for k, end in unclear.items() if end > since and k in mains}
+    if target in candidates and target in newer:
         row.update(answer=view.RECOUNT, sentence=changes[target][1], answer_recounted=True,
                    source=target, check="", open="")
-    elif (unclear or not target and changes) and not row.get("invalid"):
+    elif (len(candidates) > 1 and candidates & newer) or (len(unknown) > 1 and candidates & unknown):
         row["recount_note"] = NOTICE
         row["sentence"] += " " + NOTICE
     if row["answer"] != "none":

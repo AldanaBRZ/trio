@@ -46,6 +46,29 @@ function trioPoll(check, delay, first = 0) {
   });
   if (first) schedule(first); else poll();
 }
+// Only explicitly chosen text fields opt in. Never scan forms for drafts.
+const unsent = new Map();
+function trioDraft(...parts) {
+  const key = "trio-draft-" + JSON.stringify(parts);
+  function get() {
+    try { return JSON.parse(sessionStorage.getItem(key)); }
+    catch { return unsent.get(key); }
+  }
+  function set(value) {
+    try {
+      if (value) sessionStorage.setItem(key, JSON.stringify(value));
+      else sessionStorage.removeItem(key);
+    } catch { if (value) unsent.set(key, value); else unsent.delete(key); }
+  }
+  function bind(input) {
+    input.value = get() || "";
+    input.oninput = () => set(input.value);
+  }
+  function clear(sent) {
+    if (sent === undefined || sent === get()) set(null);
+  }
+  return {get, set, bind, clear};
+}
 const trioView = {current: () => ""};
 (() => {
   const icons = {
@@ -71,7 +94,7 @@ const trioView = {current: () => ""};
     }
   });
   // Only a workspace link carries the panel. Keep ordinary links and reloads as they were.
-  const address = /^(#[a-zA-Z0-9_-]+)(?::([a-zA-Z]+))?$/;
+  const address = /^(#[a-zA-Z0-9_-]*)(?::([a-zA-Z]+))?$/;
   const match = location.hash.match(address);
   if (match?.[2]) {
     trioView.hash = match[1];
@@ -95,7 +118,7 @@ const trioView = {current: () => ""};
   addEventListener("pagehide", () => {
     try {
       const panel = trioView.current();
-      sessionStorage.setItem("trio-view-{{MODE}}", location.hash + (panel ? ":" + panel : ""));
+      sessionStorage.setItem("trio-view-{{MODE}}", panel ? (location.hash || "#") + ":" + panel : location.hash);
     } catch {}
   });
 })();

@@ -15,6 +15,14 @@ def part(page, start, end):
     return page[page.index(start):page.index(end, page.index(start))]
 
 
+DRAFT = part((ROOT / "switcher.html").read_text(), "function trioPoll(", "const trioView")
+STORAGE = """
+const store=new Map(),sessionStorage={getItem:k=>store.get(k)??null,
+ setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
+const typeIn=(e,v)=>{e.value=v;e.oninput?.();},assert=require("node:assert/strict");
+"""
+
+
 def js(code):
     """Also run the page functions when node is available."""
     if shutil.which("node"):
@@ -323,10 +331,11 @@ studyState({});if(!$("holdClean").hidden || $("holdClean").textContent)throw Err
         self.check_held(p, s)
         self.assertIn('do: "undo-review"', PAGE)
         self.assertIn("on hold until you approve", PAGE)
-        js("""
-let sent, title;
+        js(DRAFT + STORAGE + """
+let sent, title, why;
+const study="rain";
 const Node=class {}, boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.children=kids;}},
- el=(tag,text,cls,...kids)=>({tag,text,kids,append(...xs){kids.push(...xs)}}), stopper=text=>el("button",text),
+ el=(tag,text,cls,...kids)=>tag==="textarea"?(why={tag}):({tag,text,kids,append(...xs){kids.push(...xs)}}), stopper=text=>el("button",text),
  born=()=>{}, act=q=>sent=q, changed=()=>true, put=(_,text)=>title=text,
  button=(e,t)=>e?.tag==="button" && e.text===t ? e : e?.kids?.map(x=>button(x,t)).find(Boolean);
 """ + part(PAGE, "const shield =", "function going(") + part(PAGE, "function jobs(", "function undecline(")
@@ -338,6 +347,8 @@ for (const [j,label,action] of [[closed,"Run it anyway","review-job"],[opened,"C
   button($("jobs").children[0],label).onclick();
   if(sent.do!==action || sent.request!==j.request || sent.id!==j.id)throw Error(label);
 }
+jobs([closed]);typeIn(why,"Too slow");jobs([closed]);assert.equal(why.value,"Too slow");
+await button($("jobs").children[0],"Decline it").onclick();assert.equal(store.size,0);
 """)
 
     def test_held_test_shows_both_unfixed_remarks_first(self):
@@ -496,7 +507,7 @@ if(picked.checked)throw Error("Ignored a new pause");
             self.assertIn("needs the result", s.stuck())
 
     def test_answer_keeps_the_question_shown(self):
-        js("""
+        js(DRAFT + """const study="one";
 const boxes={}, $=id=>boxes[id]??={value:"",focus(){},setAttribute(){}}, put=(k,v)=>$(k).textContent=v,
  calls=[], act=async q=>{calls.push(q);return true;}, problem=()=>{}, event={preventDefault(){}};
 """ + part(PAGE, "let replying;", '$("sayopen").onclick') + """
@@ -507,6 +518,41 @@ if(calls[0].answer)throw Error("Used the draft as an answer");
 openSay(true,q); $("text").value="Friday"; q.question_id="two";
 await $("say").onsubmit(event);
 if(calls[1].answer!=="one" || replying)throw Error("Sent to the wrong question");
+""")
+
+    def test_unsent_messages_and_forms_survive_workspace_changes(self):
+        js(DRAFT + STORAGE + """
+let ok=false;
+function visit(study,q){
+  const boxes={}, $=id=>boxes[id]??={value:"",focus(){},reset(){},setAttribute(){}}, put=()=>{},
+    act=async()=>ok,problem=()=>{},api=async()=>({studies:[]}),preview=()=>{},house=study==="all";
+""" + part(PAGE, "let replying;", '$("sayopen").onclick')
+           + part(PAGE, 'let pcDirty =', 'async function preview()')
+           + part(PAGE, '$("new").onsubmit', 'let looking =')
+           + part(PAGE, '$("endform").onsubmit', '$("reopen").onclick') + """
+  restoreForms();openSay(true,q);return $;
+}
+const submit={preventDefault(){}},q={question_id:"q",text:"When?"};
+for(const question of [q,undefined]){
+  let $=visit("a",question);
+  typeIn($("text"),"Friday");await $("say").onsubmit(submit);
+  assert.equal(visit("b",question)("text").value,"");
+  assert.equal(visit("a",{question_id:"other"})("text").value,"");
+  $=visit("a",question);assert.equal($("text").value,"Friday");
+  ok=true;await $("say").onsubmit(submit);ok=false;assert.equal(visit("a",question)("text").value,"");
+}
+ok=true;
+for(const [study,form,fields] of [["a","endform",["endreason","endlearned","endreopen","endnote"]],
+                                  ["all","new",["newname","newask"]]]){
+  for(const id of fields)typeIn(visit(study)(id),id);
+  const $=visit(study);for(const id of fields)assert.equal($(id).value,id);
+  await $(form).onsubmit(submit);assert.equal(store.size,0);
+}
+const $=visit("a");typeIn($("text"),"Erase");typeIn($("text"),"");assert.equal(store.size,0);
+typeIn(visit("all")("pctext"),"Two drives");assert.equal(visit("all")("pctext").value,"Two drives");
+await visit("all")("pcsave").onclick();assert.equal(store.size,0);
+sessionStorage.getItem=sessionStorage.setItem=()=>{throw Error("Storage off")};
+typeIn(visit("a")("text"),"Still usable");
 """)
 
     def test_question_replaces_older_feed(self):
@@ -582,6 +628,49 @@ media[0].hand=true;
 if(missing("picture").length!==0)throw Error("Hand-made picture");
 media[0].hand=false;media[0].text="new";
 if(missing("picture").length!==0)throw Error("New text");
+""")
+
+    def test_scene_wish_is_local_to_the_film_and_shot(self):
+        js(DRAFT + STORAGE + """
+const boxes={},$=k=>boxes[k]??=make(k),document={},media=[],Option=class{},controls=()=>{},drawMedia=()=>{},
+  state={makers:[{ai:"a",tool:"blender",makes:"scene"}]},mine=()=>[{id:"scene",state:"done"}],making=()=>[],
+  button=(label,onclick)=>({label,onclick}),fail=e=>{throw e},save=async()=>true,request=async()=>{},refresh=async()=>{},
+  confirmAction=async()=>accept,message=()=>{},shots=[{id:"s",shot:"Sea"}],saved={id:"f",cut:{shots}};
+let wish,ask,accept=false,busy=false,dirty=false;
+function make(tag){const e={options:[],value:"",dataset:{},contains(){},querySelector(){},setAttribute(){},blur(){},
+  append(...xs){for(const x of xs)if(x.label==="Ask for this change")ask=x;},replaceChildren(){}};
+  if(tag==="textarea")wish=e;return e;}
+""" + part(STUDIO, "const drawsWith=", "const usd=") + part(STUDIO, "async function sendOrder(", "// What the person makes") + """
+const show=()=>drawScene(shots[0],0);
+show();typeIn(wish,"More blue");await ask.onclick();
+saved.id="other";show();assert.equal(wish.value,"");
+saved.id="f";shots[0].id="t";show();assert.equal(wish.value,"");
+shots[0].id="s";show();assert.equal(wish.value,"More blue");
+accept=true;await ask.onclick();show();assert.equal(wish.value,"");assert.equal(store.size,0);
+""")
+
+    def test_film_notes_survive_until_saved(self):
+        js(DRAFT + STORAGE + """
+let saved,dirty,busy=false,urls=new Map(),media,here="",view="film",lastList,planner;
+const boxes={},$=k=>boxes[k]??={value:"",replaceChildren(){}},noop=()=>{},names={},history={replaceState:noop},
+ state={films:[]},clearMedia=noop,loadCut=noop,updateDirection=noop,place=noop,homes=noop,list=noop,
+ modified=()=>dirty=true,controls=noop,tab=noop,refresh=noop,message=noop,collect=()=>({notes:$("notes").value}),
+ film={id:"f",title:"Rain",brief:"Rain",notes:"Earlier"},request=async q=>({film:{...film,...q.film}});
+""" + part(STUDIO, "function setFilm(", "function list(") + part(STUDIO, "async function save()", '$("save").onclick') + """
+setFilm(film);typeIn($("notes"),"Keep scene one");setFilm({...film,id:"g"});assert.equal($("notes").value,"Earlier");
+setFilm(film);assert.equal($("notes").value,"Keep scene one");assert.ok(dirty);
+await save();assert.equal(store.size,0);
+""")
+
+    def test_film_loop_message_survives_until_sent(self):
+        loop = (ROOT / "studio_loop.js").read_text()
+        js(DRAFT + STORAGE + """
+const boxes={},$=k=>boxes[k]??={},words=$("loopWords"),record={run:"r"},saved={id:"a"},mine=()=>({id:"a",round:"r"}),
+  ident=()=>"m",activity=()=>{},request=async()=>{},refresh=async()=>{},handover=()=>false;
+let sending=false;
+""" + part(loop, "  const pending", "  const mediaUsers") + part(loop, "  words.oninput=", "  function terms(") + """
+typeIn(words,"More rain");assert.equal(store.size,1);
+await $("tellPlan").onclick();assert.equal(store.size,0);
 """)
 
     def test_settings_in_header(self):  # 27
@@ -1770,7 +1859,7 @@ if(location.href!=="/studies#studies")throw Error("Did not navigate to Research"
         self.assertIn('id="endreason" required maxlength="200"', PAGE)
         for field in ("endlearned", "endreopen", "endnote"):
             self.assertIn(f'id="{field}" maxlength="200"', PAGE)
-        js("""
+        js(DRAFT + part(PAGE, "const endFields =", "const newStudy =") + """
 const study="a", md=t=>el("p",t), fold=()=>el("details"), summaryText=String, boxes={}, $=id=>boxes[id]??={replaceChildren(...kids){this.kids=kids;}},
  put=(id,t)=>$(id).textContent=t, changed=()=>true,
  document={createElement:tag=>({tag,dataset:{},append(...kids){this.kids=kids;}})};
@@ -2030,10 +2119,10 @@ function research(hash,listed="all rain snow"){
   const p=page("research",hash), {location,history,document,$,addEventListener}=p;
 """ + switch.replace("{{MODE}}", "research") + part(PAGE, "const TABS =", "const homeUpdates") + """
   let house,goTo="";
-  const PARTS=[],INPLACE=[],noteState=()=>{};
+  const PARTS=["new","night"],INPLACE=["scout","library"],opened=new Set(),noteState=()=>{},restoreForms=()=>{};
 """ + part(PAGE, "function choose()", "function readOthers(").replace('"{{STUDIES}}"', "listed")
            + part(PAGE, "choose(); noteState();", "trioPoll(") + """
-  return {...p,study,goTo,open(t){tab=t}};
+  return {...p,study,goTo,open(t){tab=t;opened.add(t)}};
 }
 async function studio(hash,films=["fog"],active=null){
   const p=page("studio",hash), {location,history,document,$,addEventListener}=p;
@@ -2069,8 +2158,29 @@ const other=research("#snow");other.open("Brief");other.leave();film.back();
 const back=research(film.switch());assert.equal(back.study,"snow");assert.equal(back.goTo,"Brief");
 back.open("");back.leave();film.back();
 assert.equal(research(film.switch()).goTo,"");
+for(const k of ["new","scout","night","library"]){
+  const all=research("#all");all.open(k);all.leave();film.back();
+  assert.equal(research(film.switch()).goTo,k);
+}
 sessionStorage.getItem=()=>{throw Error("Storage off")};
 assert.equal(research("#rain").study,"rain");assert.equal((await studio("#fog")).current,"brief");
+""")
+
+    def test_home_drawer_on_return(self):
+        js(STORAGE + """
+function visit(hash){
+  const events={},addEventListener=(k,f)=>events[k]=f,location={hash},history={replaceState(_,__,v){location.hash=v}},
+    buttons=["faults","night","pc","new"].map(part=>({dataset:{part},setAttribute(){},click(){this.onclick()}})),
+    document={addEventListener(){},querySelectorAll:s=>s.includes("footRow")?buttons:[]},
+    $=()=>({}),loadPart=()=>{},partData={};
+  let openPart="";
+""" + part((ROOT / "switcher.html").read_text(), "function trioPoll(", "</script>").replace("{{MODE}}", "home")
+           + part(HOME, 'for (const btn of document.querySelectorAll("#footRow', "function frontTime()") + """
+  return {buttons,leave:events.pagehide,get current(){return openPart}};
+}
+const first=visit("");first.buttons[0].click();first.leave();
+const back=visit(store.get("trio-view-home"));assert.equal(back.current,"faults");
+back.buttons[0].click();back.leave();assert.equal(visit(store.get("trio-view-home")).current,"");
 """)
 
     def test_one_timer_hidden_and_visible(self):
@@ -2135,7 +2245,7 @@ if(!$("ownOrder").hidden||$("milestones").className!=="farQuiet"||
 """)
 
     def table_js(self, code):
-        js((ROOT / "tables.js").read_text() + """
+        js(DRAFT + (ROOT / "tables.js").read_text() + """
 class Element {
   constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.textContent="";}
   get firstChild(){return this.children[0];}
@@ -2154,6 +2264,29 @@ class Element {
 const document={createElement:tag=>new Element(tag)}, box=new Element("div"), bad="<img onerror=alert(1)>";
 const check=(ok,msg)=>{if(!ok)throw Error(msg);}, all=q=>box.querySelectorAll(q);
 """ + code)
+
+    def test_fault_answer_follows_only_the_same_question(self):
+        self.table_js(STORAGE + """
+const q={id:"rain",name:"Rain",fault:"r1",seen:["When?",3],text:"When?"};
+let ok=false;
+function visit(row){
+  const box=new Element("div");
+  trioTables.questions(box,[row],async()=>ok);
+  return box;
+}
+const field=(row=q)=>visit(row).querySelector("textarea");
+typeIn(field(),"Friday");
+assert.equal(field({...q,id:"snow"}).value,"");
+assert.equal(field({...q,seen:["What?",4]}).value,"");
+assert.equal(field({...q,at:"rain"}).value,"Friday");
+const submit=async()=>{visit(q).querySelector("form").onsubmit({preventDefault(){}});await Promise.resolve()};
+await submit();assert.equal(field().value,"Friday");
+typeIn(field(),"");assert.equal(store.size,0);
+typeIn(field(),"Monday");ok=true;
+const pending=visit(q);pending.querySelector("form").onsubmit({preventDefault(){}});
+typeIn(pending.querySelector("textarea"),"A newer draft");await Promise.resolve();
+assert.equal(field().value,"A newer draft");await submit();assert.equal(store.size,0);
+""")
 
     def test_resting_card_has_a_step_or_no_next_line(self):
         study = trio.Study(self.study().path)
@@ -2289,18 +2422,19 @@ check(sent.do==="later-fault"&&!box.firstChild.open && input.value==="a draft","
 box.firstChild.open=true;all("form")[0].onsubmit({preventDefault(){}});await Promise.resolve();
 check(sent.do==="answer-fault"&&sent.study==="s"&&sent.fault==="k2"&&sent.text==="a draft","wrong answer");
 check(all("textarea").length===2,"saved question stayed open");
-all("textarea")[0].value="keep";show([]);show(qs.slice(2));
+all("textarea")[0].value="keep";all("textarea")[0].oninput();show([]);show(qs.slice(2));
 check(all("textarea")[0].value==="keep","temporary read error lost a draft");
 show([{...qs[2],seen:["Changed",4]}]);check(!all("textarea")[0].value,"draft moved to a new question");
 """)
 
     def test_stuck_line(self):  # 38
         live = part(PAGE, "const percent =", "const loads =") + part(PAGE, "function liveLine(", "const memoryBack")
-        js('''const loads=()=>false,since=()=>"8 min",ago=()=>"10 min",
+        js('''const loads=()=>true,since=()=>"8 min",ago=()=>"10 min",loadCard=()=>[],planEnd=()=>"",
  num=String,one=String,el=(tag,text)=>text||{setAttribute(){}};
 ''' + live + '''const p={state:"stuck",done:4,total:10,unit:"drops",last:10,at:0,part_done:4};
 if (amount({...p, unit:"percent",total:100,done:40})!=="40%") throw Error("Duplicate percentage");
 if (amount({...p, unit:"questions",share:25})!=="4 of 10 questions (25%)") throw Error("Lost count or share");
+if (liveCard({...p,state:"loading",done:0,share:25})[1]?.value!==25) throw Error("Lost retained share");
 const xs=liveCard(p);
 if(xs.length!==1 || !xs[0].includes("4 of 10") || xs[0].split("8 min").length!==2) throw Error("Repeated status");''')
         self.assertIn('if (p.state === "stuck")', live)
@@ -2331,17 +2465,25 @@ if(xs.length!==1 || !xs[0].includes("4 of 10") || xs[0].split("8 min").length!==
         s.state["round"] = 2
         g = p.weigh(s, dict(round=2, can=True, ways=[]), p.story, trio.AIS)
         self.assertEqual(g["decision"]["reason"], "The sum is too high.")
-        js("""const box={classList:{toggle(){}},before(){},after(){},replaceChildren(x){this.result=x;}},
+        js(DRAFT + STORAGE + """const study="rain",box={classList:{toggle(){}},before(){},after(){},replaceChildren(x){this.result=x;}},
  $=()=>box,changed=()=>true,put2=()=>{},who=String,Node=class{},
  el=(tag,text,cls,...kids)=>({tag,text,cls,kids,value:"",append(...xs){kids.push(...xs);},setAttribute(){}});
 """ + part(PAGE, "let again = false", "function approval(") + block + """
 const ways=["first","smaller","else"].map(how=>({how,name:how,takes:"not measured yet"}));
-goOn({can:true,round:1,ways,decision:{weak:[{text:"The count is wrong.",by:[]}],meanwhile:"nothing",fixed:[],
- advice:{how:"first",by:["GPT"]}}},false);
+const g={can:true,round:1,ways,decision:{weak:[{text:"The count is wrong.",by:[]}],meanwhile:"nothing",fixed:[],
+ advice:{how:"first",by:["GPT"]}}};
+goOn(g,false);
 const out=JSON.stringify(box.result);
 if(!out.includes("The count is wrong.") || out.indexOf("The count is wrong.")>out.indexOf("Choose another way"))
  throw Error("The problem is buried");
-if(out.split("not measured yet").length!==2)throw Error("Repeated estimate");""")
+if(out.split("not measured yet").length!==2)throw Error("Repeated estimate");
+const find=(x,match)=>match(x)?x:x?.kids?.map(k=>find(k,match)).find(Boolean);
+const field=x=>find(x,e=>e?.tag==="textarea"),act=async()=>true;
+typeIn(field(box.result),"Try again");goOn({...g,round:2},false);assert.equal(field(box.result).value,"");
+goOn({...g,decision:{...g.decision,advice:{how:"",by:[]}}},false);
+assert.equal(field(box.result).value,"Try again");assert.ok(!field(box.result).hidden);
+const form=find(box.result,e=>e?.cls==="stack otherway");assert.ok(!form.hidden);
+await find(form,e=>e?.tag==="button").onclick();assert.equal(store.size,0);""")
 
     def test_logbook_fits(self):  # L1
         brought = part(PAGE, "function brought(", "function logBook(")
@@ -2737,7 +2879,7 @@ if(heading("Fixed the faults/the faults.")!=="Fixed the faults.")throw Error(hea
     def test_logbook_shows_ai_decision_and_override_and_recommendation(self):
         # 2: logbook shows AI decisions with override form; questions show plain recommendation
         log_fn = part(PAGE, "function brought(", "// where the faults")
-        js("""let allLines=false,dataOf="",sent=null,shown=0,heard="";const openRows=new Set();const boxes={},$=id=>boxes[id]??={textContent:"",hidden:false,children:[],replaceChildren(...xs){this.kids=xs;this.children=xs;}},
+        js(DRAFT + STORAGE + """let allLines=false,dataOf="",sent=null,shown=0,heard="";const openRows=new Set();const boxes={},$=id=>boxes[id]??={textContent:"",hidden:false,children:[],replaceChildren(...xs){this.kids=xs;this.children=xs;}},
  put=(id,t)=>{$(id).textContent=t;},changed=()=>true,study="s",show=async()=>{shown++;},hear=t=>{heard=t;},
  act=async q=>{sent=q;return true;},count=(n,a,b=a+"s")=>n+" "+(n===1?a:b),dayTime=()=>"12 Jan",updateLine=()=>[],chart=()=>({}),
  el=(tag,text,cls,...kids)=>({tag,text,cls,kids,value:"",hidden:false,append(...xs){kids.push(...xs);},setAttribute(){},focus(){},cloneNode(){return this;}});
@@ -2750,8 +2892,9 @@ if(!tree.includes("Decided by the AIs")||!tree.includes("Keep unclear replies in
 if(tree.includes("r1-K1"))throw Error("Leaked fault mark into logbook text");
 if(!tree.includes("Change this decision"))throw Error("Missing override control");
 const det=boxes.logbody.kids[1],inside=det.kids[1],form=inside.kids.find(x=>x.tag==="form");
-form.kids[0].value="Drop them only if empty.";
+typeIn(form.kids[0],"Drop them only if empty.");assert.equal(store.size,1);
 await form.onsubmit({preventDefault(){}});
+assert.equal(store.size,0);
 if(!sent||sent.do!=="override-decision"||sent.fault!=="r1-K1"||sent.text!=="Drop them only if empty.")throw Error("Override did not submit");
 """)
         self.table_js("""

@@ -686,13 +686,13 @@ def known(rounds, mains, hand, old_times=None):
     new = {str(x.get("text")) for x in hand.get("findings") or [] if isinstance(x, dict) and x.get("unchecked")}
     if by:
         first = by.get("rule") in ("first", "small")
-        rows = [f | {"checked": by["passed"] and not first, "first": first,
+        rows = [f | {"checked": by["passed"] and not first, "first": first, "began": by.get("began"),
                      "accepted": not by["passed"], "checkers": by.get("checkers", 0)} for f in by["findings"]]
     else:
         rows = [f | {"checked": f["text"] not in new} for f in told(hand)["findings"]]
     last = rounds[0] if rounds else None
     if last and last not in good:
-        rows += [f | {"checked": False} for f in last["findings"] if f["text"] not in {x["text"] for x in rows}]
+        rows += [f | {"checked": False, "began": last.get("began")} for f in last["findings"] if f["text"] not in {x["text"] for x in rows}]
     why = "" if answer else "The main experiment has run, but no round that passed has drawn an answer from it yet." if mains \
         else "The main experiment has not run yet."
     upto = hand.get("upto") if isinstance(hand.get("upto"), int) else 0

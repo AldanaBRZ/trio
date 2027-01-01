@@ -476,7 +476,9 @@ for (const btn of document.querySelectorAll("#footRow .footWord")) {
       loadPart(openPart);
     }
   };
+  if (btn.dataset.part === trioView.panel) btn.click();
 }
+trioView.current = () => openPart;
 function frontTime() {
   greet();
   if (!last) return;
