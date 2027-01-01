@@ -1089,8 +1089,8 @@ function going(j) {
 // how far a running experiment is, never what comes out of it
 const oclock = t => new Date(Math.ceil(t / 300) * 300000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}), num = n => n.toLocaleString("en-GB");
 const since = t => { const s = Math.max(0, Math.round(Date.now() / 1000 - t)); return s < 60 ? `${s} seconds` : ago(t); }, one = u => u.replace(/ies$/, "y").replace(/s$/, "");
-const percent = p => Math.min(100, Math.floor(100 * p.done / p.total));
-const amount = p => p.unit === "percent" ? percent(p) + "%" : `${num(p.done)} of ${num(p.total)} ${p.unit}`;
+const percent = p => Math.min(100, p.share ?? Math.floor(100 * p.done / p.total));
+const amount = p => p.unit === "percent" ? percent(p) + "%" : `${num(p.done)} of ${num(p.total)} ${p.unit} (${percent(p)}%)`;
 const loads = p => !p.part_done && p.done < p.total && ["loading", "slow", "stuck"].includes(p.state);  // no reply of this part yet
 const mins = s => s < 90 ? "about 1" : String(Math.round(s / 60)), range = (a, b, unit = " min") => mins(a) === mins(b) ? mins(a) + unit : `${mins(a).replace("about ", "")} to ${mins(b)}${unit}`;
 const speed = s => !s ? "" : s < 25 ? `about ${Math.round(60 / s)} a minute` : s < 90 ? `one about every ${Math.round(s / 5) * 5} seconds` : `one about every ${Math.round(s / 60)} minutes`;
@@ -1120,8 +1120,8 @@ function liveCard(p) {
   if (p.state === "stuck") return [el("p", liveLine(p), "bad")];
   if (loads(p) && p.total && !p.done) return loadCard(p);
   if (!p.total) return [el("p", `It has been running for ${ago(p.at)}. ` + (p.plan ? planEnd(p) : "")), ...(p.none ? [el("p", `Its script does not report progress, so there is no percentage. Last file change ${since(p.last)} ago` + (p.card === null ? "." : `, graphics card ${p.card}% busy.`), "dim")] : [])];
-  const bar = el("progress"), state = {running: "● Running", loading: "● Loading", slow: "Slower than usual", finishing: "● Finishing"}[p.state]; bar.max = p.total; bar.value = p.done; bar.setAttribute("aria-label", "How far the experiment is");
-  return [el("div", null, "row", el("b", amount(p)), ...(p.unit === "percent" ? [] : [el("span", `${percent(p)}%`)]), el("span", state, "pill " + (p.state === "slow" ? "mid" : "good"))), bar,
+  const bar = el("progress"), state = {running: "● Running", loading: "● Loading", slow: "Slower than usual", finishing: "● Finishing"}[p.state]; bar.max = 100; bar.value = percent(p); bar.setAttribute("aria-label", "How far the experiment is");
+  return [el("div", null, "row", el("b", amount(p)), el("span", state, "pill " + (p.state === "slow" ? "mid" : "good"))), bar,
     el("p", p.state === "finishing" ? "All items are done. It is writing its result." : `Now: ${p.part}` + (p.of > 1 ? ` (part ${p.n} of ${p.of}).` : ".")),
     ...(p.state === "finishing" ? [] : [el("p", planEnd(p) + (p.pace ? ` Speed: ${speed(p.pace)}.` : ""))]),
     ...(p.moved ? [el("p", `That is about ${Math.round(Math.abs(p.moved.to - p.moved.from) / 300) * 5} minutes ${p.moved.to > p.moved.from ? "later" : "earlier"} than the previous estimate` + (p.moved.why ? `, because ${p.moved.why}.` : "."))] : []),
@@ -1136,7 +1136,7 @@ function live(d) {
 async function stopExp(p, s, started = false) {
   const title = started ? "This test has started. Stop it?" : "Stop this test?";
   const name = (s ? s.name + " — " : "") + (p.about || "This test");
-  const loss = `What it has computed so far is lost${p.total ? ` (${amount(p)})` : ""}. A new try starts over. Saved results and other tests stay. This sends no AI request.`;
+  const loss = (p.total ? amount(p) + ". " : "") + "What it has computed so far is lost. A new try starts over. Saved results and other tests stay. This sends no AI request.";
   if (await ask(title, [name, loss], "Stop this test", "Let it run")) await act({do: "stop-job", id: p.id, study: s?.id, attempt: p.attempt, status: "running"});
 }
 async function withdraw(p, s) {
@@ -1729,7 +1729,7 @@ async function stopAll(d) {
   for (const {p, s} of waiting) if (await ask("Take back this approval?", [`${s.name} — ${p.name}`, "It can start by itself if you leave it approved."], "Take it back", "Leave approved")) await withdraw(p, s);
   for (const {p, s} of exps) await stopExp(p, s);
 }
-function liveHome(d) { for (const s of d.studies) for (const p of s.live || []) { const l = $("hx" + s.id + p.id); if (!l) continue; put("he" + s.id + p.id, testEnds(p)); const bar = el("progress"); if (p.total) { bar.max = p.total; bar.value = p.done; bar.setAttribute("aria-label", "How far the experiment is"); }
+function liveHome(d) { for (const s of d.studies) for (const p of s.live || []) { const l = $("hx" + s.id + p.id); if (!l) continue; put("he" + s.id + p.id, testEnds(p)); const bar = el("progress"); if (p.total) { bar.max = 100; bar.value = percent(p); bar.setAttribute("aria-label", "How far the experiment is"); }
   l.replaceChildren(...(p.state === "stuck" ? liveCard(p) : p.total ? [bar, el("p", `${amount(p)}. ` + (p.state === "finishing" ? "It is writing its result." : (p.done ? `Last sign of life ${since(p.last)} ago.` : "")))] : [el("p", liveLine(p))]), ...memoryBack(p)); } }
 // how the studies work: one setting for the line and for the time away
 let seenAt = Date.now() / 1000, draft = null, changing = false, draftOf = "";

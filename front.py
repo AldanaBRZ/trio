@@ -90,7 +90,11 @@ def signal(story, experiment):
     if experiment:
         done, total = experiment.get("done"), experiment.get("total")
         if isinstance(done, (int, float)) and isinstance(total, (int, float)) and 0 <= done <= total and total > 0:
-            return {"done": done, "total": total}
+            out = {"done": done, "total": total}
+            share = experiment.get("share")
+            if type(share) is int and 0 <= share <= 100 and experiment.get("unit") != "percent":
+                out["share"] = share
+            return out
     elif story:
         marks = [step["mark"] for step in story.get("steps", [])]
         if "now" in marks:

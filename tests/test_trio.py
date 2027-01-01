@@ -20,8 +20,11 @@ me = {"claude": "claude", "codex": "gpt", "agy": "gemini"}[Path(sys.argv[0]).nam
 a, ctl = sys.argv, Path(__file__).parent.parent / "ctl"
 if (ctl / "nolimits").exists() and ("/usage" in a or "usage" in a or "app-server" in a): sys.exit(1)
 if a[1:3] == ["auth", "status"]: print(json.dumps({"planTier": "max_5x"})); sys.exit()
-if "/usage" in a: print(json.dumps({"result": "x\n\nCurrent session: 30% used · 90m of 5h · resets Jan 5, 4:20pm (America/New_York)\nCurrent week (all models): 40% used · resets Jan 8, 3pm (America/New_York)\nCurrent week (Fable): 75% used\n"})); sys.exit()
-if a[1:2] == ["usage"]: print(json.dumps({"buckets": [{"id": "3p-5h", "remaining_fraction": 1}, {"id": "gemini-weekly", "remaining_fraction": 0.75, "reset_time": "2027-01-15T12:00:00Z"}, {"id": "gemini-5h", "remaining_fraction": 0.5}]})); sys.exit()
+reset = int(time.time()) + 7 * 86400
+if "/usage" in a:
+    day = lambda days: time.strftime("%b %d", time.gmtime(time.time() + days * 86400))
+    print(json.dumps({"result": f"x\n\nCurrent session: 30% used · 90m of 5h · resets {day(1)}, 4:20pm (America/New_York)\nCurrent week (all models): 40% used · resets {day(7)}, 3pm (America/New_York)\nCurrent week (Fable): 75% used\n"})); sys.exit()
+if a[1:2] == ["usage"]: print(json.dumps({"buckets": [{"id": "3p-5h", "remaining_fraction": 1}, {"id": "gemini-weekly", "remaining_fraction": 0.75, "reset_time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(reset))}, {"id": "gemini-5h", "remaining_fraction": 0.5}]})); sys.exit()
 if a[1:2] == ["models"]: print("Fetching available models...\ngemini-4-neon-high\tNeon\ngemini-4-neon-xhigh\tNeon\ngemini-4-hydrogen-medium\tH\ngemini-4-hydrogen-low\tH\ngemini-pro-orchestrator\tO\nclaude-opus-5-5-low\tC"); sys.exit()
 if a[1:2] == ["app-server"]:
     n = 0
@@ -30,7 +33,7 @@ if a[1:2] == ["app-server"]:
         if "id" not in d: continue
         if d["method"] == "model/list": print(json.dumps({"id": d["id"], "result": {"data": [{"id": m, "hidden": m == "secret", "supportedReasoningEfforts": [{"reasoningEffort": e} for e in ("low", "medium", "xhigh", "ultra")]} for m in ("gpt-6.3-astra", "gpt-6.1-terra", "secret")]}}), flush=True); continue
         n += 1
-        print(json.dumps({"id": d["id"], "result": {"rateLimits": {"primary": {"usedPercent": 70 if n > 2 else 0, "windowDurationMins": 10080, "resetsAt": 1800000000}, "secondary": None, "credits": {"hasCredits": True, "balance": "12000.0"}}, "rateLimitResetCredits": {"availableCount": 3, "credits": [{"status": "available", "expiresAt": None}, {"status": "available", "expiresAt": 1800100000}, {"status": "used", "expiresAt": 1}, {"status": "available", "expiresAt": 1800050000}]}}}), flush=True)
+        print(json.dumps({"id": d["id"], "result": {"rateLimits": {"primary": {"usedPercent": 70 if n > 2 else 0, "windowDurationMins": 10080, "resetsAt": reset}, "secondary": None, "credits": {"hasCredits": True, "balance": "12000.0"}}, "rateLimitResetCredits": {"availableCount": 3, "credits": [{"status": "available", "expiresAt": None}, {"status": "available", "expiresAt": reset + 100000}, {"status": "used", "expiresAt": 1}, {"status": "available", "expiresAt": reset + 50000}]}}}), flush=True)
     sys.exit()
 flag = {"claude": "--resume", "gpt": "resume", "gemini": "--conversation"}[me]
 sid = a[a.index(flag) + 1] if flag in a else None
@@ -719,7 +722,7 @@ class CreditSteps(Base):
             return [x["credit"] for x in out["left"] if "credit" in x]
         self.page.forget()
         self.assertEqual(line(), [])
-        self.page.change({"expires": "2099-01-03", "key": self.secret, "research": True})
+        self.page.change({"expires": f"{trio.dt.date.today().year + 1}-01-03", "key": self.secret, "research": True})
         self.assertEqual(line(), ["Claude credit: $0.00 of $90 used, until 3 January"])
         with self.page.step("audit", "opus") as step:
             self.page.book.debit(step.number, 12_400_000_000)
@@ -3975,7 +3978,8 @@ with credit_link.ask("audit", "opus") as (data, check):
         d = self.until(lambda: (x := look()) and all(v and v.get("rows") for v in x.values()) and x["gpt"].get("resets") and x)
         rows = lambda a: [(r["name"], r["left"] if r["left"] is None else round(r["left"])) for r in d[a]["rows"]]
         self.assertEqual(rows("claude"), [("5-hour", 70), ("Week", 60), ("Week, Fable", 25)])
-        self.assertEqual(rows("gpt"), [("5-hour", None), ("Week", 30)]); self.assertEqual(d["gpt"]["balance"], 12000); self.assertEqual(d["gpt"]["resets"], {"count": 3, "expire": [1800050000, 1800100000, None]}); self.assertIsNone(d["claude"]["resets"])
+        reset = d["gpt"]["rows"][1]["resets"]
+        self.assertEqual(rows("gpt"), [("5-hour", None), ("Week", 30)]); self.assertEqual(d["gpt"]["balance"], 12000); self.assertEqual(d["gpt"]["resets"], {"count": 3, "expire": [reset + 50000, reset + 100000, None]}); self.assertIsNone(d["claude"]["resets"])
         self.assertEqual(rows("gemini"), [("5-hour", 50), ("Week", 75)])
         self.assertEqual(d["claude"]["rows"][0]["resets"] % 3600, 1200)
         self.assertFalse((self.ctl / "calls").exists())  # no model turn
@@ -3998,7 +4002,7 @@ with credit_link.ask("audit", "opus") as (data, check):
         """The studies, Studio, what waits for the person, the plans, the graphics card and the settings."""
         (self.ctl / "short").write_text(json.dumps({"experiments": [{"script": "jobs/pilot.sh"}]}))  # no details on the card
         m, h, get = self.m, self.srv.house, lambda p: json.loads(self.req("GET", p)[1]); h.limits.refresh = lambda *a: None
-        left = {a: {"at": 1.0, "rows": [{"name": "5-hour", "left": 80.0, "resets": 9e9}, {"name": "Week", "left": 40.4, "resets": None}, {"name": "Week, Fable", "left": 5.0, "resets": None}]} for a in ("claude", "gpt")}; h.limits.last = dict(left); h.limits.plans["gpt"] = "Pro"
+        left = {a: {"at": 1.0, "rows": [{"name": "5-hour", "left": 80.0, "resets": time.time() + 3600}, {"name": "Week", "left": 40.4, "resets": None}, {"name": "Week, Fable", "left": 5.0, "resets": None}]} for a in ("claude", "gpt")}; h.limits.last = dict(left); h.limits.plans["gpt"] = "Pro"
         code, page = self.req("GET", "/", key=None, cookie=self.cookie); self.assertEqual(code, 200); [self.assertIn(f'id="{x}"', page) for x in ("welcome", "needs", "overview", "now", "studio")]; self.assertIn('id="surekeep"', self.req("GET", "/studies", key=None, cookie=self.cookie)[1])
         self.assertEqual(self.req("GET", "/front", key=None)[0], 403); d = get("/front"); i = h.listed()[0]["id"]
         self.assertEqual([(s["name"], s["sentence"], s["next"], s["how_far"]["done"]) for s in d["studies"]][:1], [("study", "No answer yet.", "nothing planned", 0)]); self.assertEqual((d["studio"]["film"], d["studio"]["idle"], d["needs"]), (None, "Start with an idea for a short film.", []))
@@ -5061,7 +5065,7 @@ class View(unittest.TestCase):
         for bad in (None, [], {}, {"parts": []}, {"parts": [{"done": 1, "total": 0}]}, {"parts": [{"done": "1", "total": 5}]}, {"parts": [{"done": True, "total": 5}]}): self.assertIsNone(view.progress(bad))
         t = view.track(t, P(0, 0, 0, cost=(1, 1, 3)), now, 1000); self.assertEqual((t["state"], t["end"]), ("loading", None)); now += 60
         for k in range(1, 101): t = view.track(t, P(k, 0, 0, cost=(1, 1, 3)), now, 1000); now += 2
-        self.assertAlmostEqual(t["end"] - now, 258 * 4, delta=20); self.assertEqual((t["done"], t["part"], t["state"], t["moved"]), (20, "part 1", "loading", ""))  # 1.0 and then 3 times as long
+        self.assertAlmostEqual(t["end"] - now, 258 * 4, delta=20); self.assertEqual((t["done"], t["total"], t["share"], t["part"], t["state"], t["moved"]), (100, 300, 20, "part 1", "loading", ""))  # 1.0 and then 3 times as long
         for k in range(1, 60): t = view.track(t, P(100, k, 0, cost=(1, 1, 3)), now, 1000); now += 8
         self.assertEqual(t["moved"]["why"], "the part 'part 1' is slower than expected"); self.assertGreater(t["moved"]["to"] - t["moved"]["from"], 600); s = lambda more: view.track(t, P(100, 59, 0, cost=(1, 1, 3)), t["last"] + more, 1000)["state"]; self.assertEqual([s(5), s(200), s(301)], ["running", "slow", "stuck"])
         t = view.track(t, P(100, 100, 100), now, 1000); self.assertEqual((t["state"], t["end"]), ("finishing", None)); self.assertEqual(view.track(t, P(100, 100, 100), now + 1000, 1000)["state"], "stuck")

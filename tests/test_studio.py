@@ -816,7 +816,7 @@ open("/film/out." + ("mp4" if job["clip"] else "png"), "wb").write(mp4 if job["c
         with patch.object(studio.google.time, "sleep"): self.answers[down] = [self.error(503), OSError(), self.mp4(4)]; _, x = self.pay(); self.assertEqual(x["state"], "done")
         now = spent(); self.s.do({"do": "google", "limit": math.ceil(now)}); self.s.google.reserve("rest", round(math.ceil(now) - now, 2), "x"); self.asked.clear(); _, x = self.pay("google-music"); self.assertEqual((x["state"], self.asked, "paid" in x), ("failed", [], False)); self.assertIn("$0.00 of your limit", x["why"])
         with self.assertRaises((ValueError, RuntimeError)): self.s.google.reserve("rest", 0, "x")
-        with patch.object(studio.google.Account, "month", lambda s: "2027-01"): self.assertEqual(spent(), 0)
+        with patch.object(studio.google.Account, "month", return_value=f"{time.localtime().tm_year + 1}-01"): self.assertEqual(spent(), 0)
 
     def test_google_stopped_and_from_a_picture(self):
         self.google(); gate = threading.Event(); real = self.s.google.send

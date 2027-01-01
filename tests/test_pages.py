@@ -2257,6 +2257,8 @@ for(const t of ["Now","Then","At its limit · Week"])
  check(box.all().some(e=>e.textContent===t),t);
 worker.now=[{...task,progress:{done:25,total:100,timed:true}}];trioTables.queue(box,{queue:[worker]},[]);
 check(all("progress")[0]["aria-valuetext"]==="25% of estimated time used","time bar");
+worker.now=[{...task,progress:{done:100,total:300,unit:"replies",share:20}}];trioTables.queue(box,{queue:[worker]},[]);
+check(all("progress")[0].value===20&&all("progress")[0]["aria-valuetext"]==="100 of 300 replies (20%)","weighted progress");
 worker.now=[{...task,what:"Count · step 4 of 7",round_end:{about:today(18,13),slow:today(19,0)},progress:{done:3,total:7,unit:"steps"}}];
 trioTables.queue(box,{queue:[worker]},[]);
 const times=all("small").map(x=>x.textContent).join();
@@ -2293,11 +2295,12 @@ show([{...qs[2],seen:["Changed",4]}]);check(!all("textarea")[0].value,"draft mov
 """)
 
     def test_stuck_line(self):  # 38
-        live = part(PAGE, "const amount =", "const loads =") + part(PAGE, "function liveLine(", "const memoryBack")
-        js('''const loads=()=>false,percent=()=>40,since=()=>"8 min",ago=()=>"10 min",
+        live = part(PAGE, "const percent =", "const loads =") + part(PAGE, "function liveLine(", "const memoryBack")
+        js('''const loads=()=>false,since=()=>"8 min",ago=()=>"10 min",
  num=String,one=String,el=(tag,text)=>text||{setAttribute(){}};
 ''' + live + '''const p={state:"stuck",done:4,total:10,unit:"drops",last:10,at:0,part_done:4};
 if (amount({...p, unit:"percent",total:100,done:40})!=="40%") throw Error("Duplicate percentage");
+if (amount({...p, unit:"questions",share:25})!=="4 of 10 questions (25%)") throw Error("Lost count or share");
 const xs=liveCard(p);
 if(xs.length!==1 || !xs[0].includes("4 of 10") || xs[0].split("8 min").length!==2) throw Error("Repeated status");''')
         self.assertIn('if (p.state === "stuck")', live)

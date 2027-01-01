@@ -207,8 +207,8 @@ const trioTables = (() => {
           if (x.progress && x.progress.total > 0 && Number.isFinite(x.progress.done) && x.progress.done >= 0 && x.progress.done <= x.progress.total) {
             const p = x.progress, bar = label(node("progress"), x.what + " · " + x.name);
             const amount = p.timed ? p.done + "% of " + (x.capped ? "time limit" : "estimated time") + " used"
-              : p.unit === "percent" ? p.done + "%" : (p.done + " of " + p.total + " " + p.unit).trimEnd();
-            bar.max = p.total; bar.value = p.done;
+              : p.unit === "percent" ? p.done + "%" : (p.done + " of " + p.total + " " + p.unit).trimEnd() + (p.share == null ? "" : ` (${p.share}%)`);
+            bar.max = p.share == null ? p.total : 100; bar.value = p.share ?? p.done;
             bar.setAttribute("aria-valuetext", amount);
             block.append(bar);
             if (!x.round_end || p.unit !== "steps") lines.push(amount);
