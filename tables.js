@@ -78,22 +78,27 @@ const trioTables = (() => {
   const sources = {test:"Test result · not checked by a round", beside:"Work beside the rounds · not checked by a round",
                    reading:"From other people’s papers"};
   const state = r => {
+    if (r.missing) return ["Unavailable", "idle", 5];
+    if (r.run?.wait) return ["No recent progress", "waiting", 1];
+    if (r.unfinished) return ["Interrupted", "waiting", 4];
     if (r.next === "test running") return ["Test running", "working", 1];
     if (r.beside || ["round running","clean-up running","clean-up stopping"].includes(r.next)) return ["Working now", "working", 2];
     if (r.next === "starts by itself") return ["Starts by itself", "auto", 3];
     if (r.next === "approved") return ["Approved", "auto", 3];
     if (r.next === "waits for the person") return ["Waits for you", "waiting", 4];
     if (r.resting) return ["Resting", "idle", 5];
+    if (r.pause_label) return [r.pause_label, "idle", 5];
     if (r.next === "planned") return ["Planned", "idle", 5];
     return ["Nothing planned", "idle", 5];
   };
   const capital = text => text.replace(/(^|\.\s+)(\p{Ll})/gu, (_, gap, letter) => gap + letter.toUpperCase());
   const meanings = {done:"Done", now:"In progress", again:"Needs another try", ready:"Waits for your yes", later:"Later"};
-  function key() {
+  const symbols = {done:"✓", now:"●", ready:"?", again:"!", later:""};
+  function key(matrix = false) {
     const list = node("div", null, "farKey");
     for (const [state, words] of Object.entries(meanings)) {
       const item = node("span");
-      item.append(node("i", null, "far-" + state), words);
+      item.append(matrix ? node("i", symbols[state], "mapStep " + state) : node("i", null, "far-" + state), words);
       list.append(item);
     }
     return list;
@@ -158,7 +163,7 @@ const trioTables = (() => {
         }
         return [
           [node("b", r.name), r.main && mark("main", "priority"),
-           r.paused && mark(r.pause_label || "Paused", "idle"), question,
+           r.paused && r.pause_label !== title && mark(r.pause_label || "Paused", "idle"), question,
            r.auto_tests && !r.ended && note("Automatic tests can run without asking you.")],
           distance(r),
           [answer, sentence, /^can't tell\b/i.test(r.answer) && note("The evidence leaves the question open."),
@@ -330,5 +335,149 @@ const trioTables = (() => {
       }
     };
   }
-  return {studies, queue, questions, time, endText, updates};
+
+  // These are projections of the same snapshot as the full tables below.
+  // Never estimate research progress from the number of rounds or from a clock.
+  function evidence(box, data, open) {
+    const rows = data.studies.filter(r => !r.ended && !r.resting);
+    const selected = rows.find(r => r.id === box.selected) || rows.find(r => r.main) || rows[0];
+    const headings = rows.find(r => r.how_far?.steps.length === 6)?.how_far.steps || [];
+    const expanded = !!box.expanded;
+    render(box, [rows, selected?.id, expanded], () => {
+      if (!selected) return [note("No active studies. Start with a new study or open the resting and ended studies below.")];
+      const list = node("div", null, "stageMap"), side = node("div", null, "evidenceCard");
+      const head = node("div", null, "mapLine mapHead");
+      head.append(node("span", "Study"), ...headings.map(s => node("span", s.name)));
+      list.append(head);
+      const visible = expanded ? rows : rows.slice(0, 6);
+      if (!visible.includes(selected)) visible[visible.length - 1] = selected;
+      for (const r of visible) {
+        const button = node("button", null, "mapLine"), info = node("span");
+        const [title, tone] = state(r);
+        info.append(node("b", r.name), mark(title, tone));
+        if (r.paused && title !== (r.pause_label || "Paused")) info.append(note(r.pause_label || "Paused"));
+        button.append(info);
+        button.type = "button";
+        button.dataset.focus = r.id;
+        button.setAttribute("aria-pressed", r === selected);
+        button.setAttribute("aria-controls", "selectedStudy");
+        if (!r.how_far || r.missing) button.append(note("Steps unavailable"));
+        else r.how_far.steps.forEach((s, i) => {
+          const text = `${i+1}. ${s.name} · ${s.label === "Yes" ? "Done" : s.label}`;
+          const cell = label(node("span", symbols[s.state] || "", "mapStep " + s.state), text);
+          cell.title = text;
+          button.append(cell);
+        });
+        button.onclick = () => {
+          box.selected = r.id;
+          evidence(box, data, open);
+          if (matchMedia("(max-width: 956px)").matches)
+            box.querySelector(".evidenceCard").scrollIntoView({block:"nearest"});
+        };
+        list.append(button);
+      }
+      if (rows.length > 6) {
+        const b = node("button", expanded ? "Show fewer" : "Show all " + rows.length + " studies", "quiet");
+        b.dataset.focus = "expand-studies";
+        b.setAttribute("aria-expanded", expanded);
+        b.onclick = () => { box.expanded = !expanded; evidence(box, data, open); };
+        list.append(b);
+      }
+      const r = selected;
+      side.id = "selectedStudy";
+      side.setAttribute("aria-live", "polite");
+      side.append(node("p", "Selected study", "label"), node("h3", r.name), note(r.question));
+      if (r.how_far && !r.missing) {
+        const f = r.how_far, step = f.steps[f.done];
+        side.append(node("b", `${f.done} of 6 done`));
+        if (step) side.append(node("p", `${step.name} · ${step.label}`), note(step.why || ""));
+      }
+      if (!r.missing) {
+        const run = r.run, p = run?.progress;
+        if (p && !p.timed) {
+          const label = p.unit === "percent" ? p.done + "%" : [p.done, "of", p.total, p.unit].join(" ").trim();
+          side.append(node("strong", label));
+        }
+        if (run?.until && !run.wait && run.until > Date.now()/1000)
+          side.append(note((run.capped ? "Time limit " : "Est. finish ") + time(run.until)));
+        side.append(node("p", "What we know so far", "label"));
+        if (r.answer && r.answer !== "none") side.append(node("strong", capital(r.answer)));
+        side.append(node("p", r.sentence));
+        for (const text of [!r.answer_recounted && sources[r.basis], r.check, r.source])
+          if (text) side.append(note(text));
+        const b = node("button", "Open study →", "main");
+        b.dataset.focus = "study/" + r.id;
+        b.onclick = () => open(r);
+        side.append(b);
+      }
+      if (r.detail) side.append(note(r.detail));
+      return [list, side];
+    });
+  }
+
+  function activity(box, data, limits) {
+    const now = Math.floor(Date.now() / 60000) * 60;
+    const start = now - 3600, end = now + 5400;
+    const position = t => Math.max(0, Math.min(100, (t - start) / (end - start) * 100));
+    render(box, [data.queue, limits, now], () => {
+      const out = [], head = node("div", null, "lane axis"), ticks = node("div", null, "ticks");
+      for (let t = start; t <= end; t += 1800) {
+        const clock = new Date(t * 1000).toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit"});
+        ticks.append(node("span", t === now ? "Now · " + clock : clock));
+      }
+      head.append(note("Resource"), ticks, note("Next change"));
+      out.push(head);
+      for (const w of data.queue) {
+        const future = [...w.then, ...w.ask, ...w.other.filter(x => ["overdue","blocked","unknown"].includes(x.state))]
+          .sort((a,b) => (a.order ?? -1) - (b.order ?? -1));
+        const limit = limits.find(l => l.ai === w.who)?.rows
+          .filter(x => x.resets > now).sort((a,b) => a.resets - b.resets)[0];
+        for (const x of w.now.length ? w.now : [null]) {
+          const lane = node("div", null, "lane"), info = node("div"), track = node("div", null, "timeTrack"), next = node("div");
+          info.append(node("b", workers[w.who] || w.who));
+          const status = node("span", null, "timeTask");
+          track.append(status);
+          if (x) {
+            info.append(note(x.name));
+            const p = x.progress;
+            status.textContent = p && !p.timed && p.unit !== "steps" ?
+              (p.unit === "percent" ? p.done + "%" : [p.done, "of", p.total, p.unit].join(" ").trim()) : keepStep(x.what);
+            status.title = x.what;
+            if (x.from && x.from < now) {
+              const past = node("i", null, "elapsed");
+              past.style.left = position(x.from) + "%";
+              past.style.width = (40 - position(x.from)) + "%";
+              track.append(past);
+              info.append(note("Since " + time(x.from)));
+            }
+            if (x.until && x.until > now) {
+              const futureBar = node("i", null, x.capped ? "cutoff" : "expected");
+              futureBar.style.width = (position(x.until) - 40) + "%";
+              track.append(futureBar);
+            }
+            const finish = x.round_end ? endText(x.round_end) : x.clean_end ? endText(x.clean_end, "This clean-up") :
+              x.until && x.until > now ? (x.capped ? "Time limit " : "Est. finish ") + time(x.until) : "End unknown";
+            next.append(node("b", x.wait || finish));
+          } else {
+            const low = limits.find(l => l.ai === w.who)?.rows.filter(r => r.low).map(r => r.name);
+            status.textContent = w.wait || w.use || (w.allOff ? "Turned off" : low?.length ? "At its limit · " + low.join(", ") :
+              w.who === "card" ? "No reading" : "No running task");
+          }
+          const first = future[0];
+          if (!x && w.rests?.length)
+            next.append(note(w.rests[0].name + " waits until " + time(w.rests[0].until)));
+          if (first) next.append(note((first.state === "needs yes" ? "Needs approval · " :
+            w.then.includes(first) ? "Next · " : "Waiting · ") +
+            [first.name, first.what, first.wait || first.when].filter(Boolean).join(" · ")));
+          if (limit) next.append(note(`${limit.name} resets ${time(limit.resets)}`));
+          if (!x && !first && !limit && !w.rests?.length) next.append(note("Nothing scheduled"));
+          lane.append(info, track, next);
+          out.push(lane);
+        }
+      }
+      return out;
+    });
+  }
+
+  return {studies, queue, questions, time, endText, updates, key, activity, evidence};
 })();
