@@ -42,6 +42,8 @@ def pages(root):
     for here in MODES:
         links = []
         for mode in MODES:
+            if mode.key == "research":
+                links.append('<a href="/studies#activity" data-mode="activity">Activity</a>')
             current = ' aria-current="page"' if mode == here else ''
             links.append(f'<a href="{mode.path}" data-mode="{mode.key}"{current}>{escape(mode.label)}</a>')
         nav = switcher.replace("{{LINKS}}", "".join(links)).replace("{{MODE}}", here.key)

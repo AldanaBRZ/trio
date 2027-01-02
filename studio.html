@@ -132,17 +132,20 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <div id="active" class="bar spread" hidden><div class="grow"><span id="activity" role="status"></span><progress id="howfar" max="1" hidden aria-label="How much of it is done"></progress></div><button class="stop" id="stop">Stop round</button></div>
 <div id="message" class="bar" role="status" hidden></div>
 <input id="projectFile" type="file" accept=".json,application/json" hidden>
-<section id="shelf" class="stack" hidden><div class="spread"><h1>Projects</h1><div class="actions"><button class="import" title="Adds a copy of an exported film plan here. Keeps existing films. No AI or graphics card starts.">Import exported film</button><button id="loose">New film without a project</button><button id="newProject" class="primary">New project</button></div></div><small>New opens a blank film. Import copies a saved plan and notes into Other films. Original files stay. Neither uses AIs or the graphics card.</small>
+<section id="shelf" class="stack" hidden>
+<div class="masthead" id="filmHeading"><p class="label">Studio · your films</p><h2>Pick up where you <em>left off.</em></h2></div>
+<section id="recentFilms" aria-label="Recent films" hidden></section>
+<div class="spread"><h1>Projects</h1><div class="actions"><button class="import" title="Adds a copy of an exported film plan here. Keeps existing films. No AI or graphics card starts.">Import exported film</button><button id="loose">New film without a project</button><button id="newProject" class="primary">New project</button></div></div><small>New opens a blank film. Import copies a saved plan and notes into Other films. Original files stay. Neither uses AIs or the graphics card.</small>
 <div id="cards" class="cards"></div></section>
 <section id="inside" class="stack" hidden>
   <div class="spread">
     <button id="back" class="quiet way">← All projects</button>
+    <button id="newHere" title="Open a blank film here. No AI starts.">New film here</button>
     <details id="projectMenu">
       <summary>More options</summary>
       <div class="stack card">
         <button id="rename">Rename</button>
         <button class="import" title="Copy an exported film here. The original stays. No AI starts.">Import exported film</button>
-        <button id="newHere" title="Open a blank film here. No AI starts.">New film here</button>
         <button id="putAway" class="stop quiet">Remove project, keep films</button>
       </div>
     </details>
@@ -215,6 +218,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 </section>
 <main hidden><aside>
 <button id="up" class="quiet way"></button>
+<button id="filmSwitch" class="quiet" type="button" aria-expanded="false" aria-controls="films">Switch film</button>
 <div id="films"></div>
 <details id="google" class="small"><summary>Google, paid for each use</summary><div class="stack"><p id="googleNow"></p>
 <div id="googleKey" class="stack"><label>Key from Google AI Studio<input id="gkey" type="password" autocomplete="off" spellcheck="false" maxlength="300"></label><span>After a restart of the PC you paste it again.</span></div>
@@ -263,8 +267,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <div class="row"><button id="addShot" class="next">Add shot</button><button id="undo" hidden>Undo removal</button></div>
 <div class="grid"><div class="stack"><label>Music direction<textarea id="music" rows="3" maxlength="4000" placeholder="Original instrumental, mood, cues, or silence"></textarea></label><div id="tune"></div><div id="paidmusic" class="row"></div><div id="handfilm"></div></div>
 <label>First-viewing question<textarea id="question" rows="3" maxlength="4000" placeholder="What did you think was happening?"></textarea></label></div>
-<div class="rule stack">
-<h3>Prepare a take</h3>
+<details class="rule" id="handoffTools"><summary>Prepare a take · directions and handoffs</summary><div class="stack">
 <p class="small">For everything that Trio can’t make itself: copy the direction into your chosen tool. You control generation and credits there. Bring the finished files to Screening.</p>
 <label>Shot<select id="pick"></select></label>
 <div class="row"><button id="picture">Copy picture direction</button><button id="narration">Copy narration</button><button id="effects">Copy sound effect</button><button id="score">Copy music direction</button></div>
@@ -275,7 +278,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <p class="small">Nothing is sent when you open the app. Use its included allowance and stop if it requests payment, a billing account or a credit purchase.</p>
 </div>
 <div class="row"><button id="outHand">Export handoff</button><button id="inHand">Import handoff</button><input id="handFile" type="file" accept=".json,application/json" hidden><button id="toScreen" class="primary">Screen takes</button></div>
-<p class="small">A handoff carries the selected picture and effect, plus the film’s music and viewing question. Export film includes the complete cut.</p></div>
+<p class="small">A handoff carries the selected picture and effect, plus the film’s music and viewing question. Export film includes the complete cut.</p></div></details>
 </div>
 <div class="pane" id="screen" hidden>
 <h2>Screen two takes</h2><div class="pair"><div class="stack">
@@ -816,8 +819,10 @@ function list(){
   movies.render($("finished"),currentFilm?.video?[[currentFilm]]:[],"editor");
   $("up").textContent="← "+(project(here)?.name||"All projects");
   const mine=inProject(here);
+  $("filmSwitch").hidden=!mine.length;
+  $("filmSwitch").textContent="Switch film · "+mine.length;
   movies.render($("films"),movies.groups(mine),"side",f=>{
-    const b=button(f.title,()=>openFilm(f.id).catch(fail),"");
+    const b=button(f.title,()=>openFilm(f.id).then(()=>$("filmSwitch").setAttribute("aria-expanded","false")).catch(fail),"");
     b.append(make("small",f.format+"  ·  "+f.seconds+" s · "+f.state));
     if(saved?.id===f.id)b.setAttribute("aria-current","true");
     return b;
@@ -840,11 +845,27 @@ function homes(){
   const s=$("inproject"),own=saved?state.films.find(f=>f.id===saved.id)?.project||"":here;
   s.replaceChildren(...(state.projects||[]).filter(p=>p.id).map(p=>new Option(p.name,p.id)),new Option("None (Other films)",""));s.value=own;
 }
+function recentFilms(){
+  const box=$("recentFilms"), active=document.activeElement?.dataset.film;
+  const recent=[...state.films].sort((a,b)=>b.updated-a.updated).slice(0,4);
+  box.hidden=$("filmHeading").hidden=!recent.length;
+  box.replaceChildren(...recent.map((f,i)=>{
+    const b=button("",()=>openFilm(f.id).catch(fail),"");
+    b.dataset.film=f.id;
+    b.append(make("small",i ? day(f.updated) : "Last changed · "+day(f.updated),"label"),
+      make("strong",f.title),make("small",[project(f.project)?.name,f.seconds+" s",f.format].filter(Boolean).join(" · ")),
+      make("span",doingNow([f]) || f.video?.problem || f.state));
+    if(!i)b.append(make("span","Open film →","filmAction"));
+    return b;
+  }));
+  if(active)[...box.children].find(b=>b.dataset.film===active)?.focus({preventScroll:true});
+}
 function shelf(){
   const p=project(here),mark=JSON.stringify([view,here,state.projects,state.films,state.active&&[state.active.id,state.active.waiting,state.active.bar?.end]]);if(mark===lastShelf)return;lastShelf=mark;
   if(view==="film"){if(document.activeElement!==$("inproject"))homes();return;}
   const box=$(view==="shelf"?"cards":"pfilms"),at=[...box.children].indexOf(document.activeElement);
   if(view==="shelf"){
+    recentFilms();
     box.replaceChildren(...(state.projects||[]).map(x=>card(x.name,[many2(x.films,"film")+(x.made?" · "+x.made+" made by you":""),(x.films?"Last changed ":"Made ")+day(x.updated)],()=>openProject(x.id),[doingNow(inProject(x.id)),x.plans.length?"New plans: "+x.plans.join(", "):""])));
     if(!box.children.length)box.append(make("p","Make a project for films that belong together, or start with a single film.","muted"));
   }else{
@@ -929,6 +950,11 @@ $("back").onclick=()=>openShelf();$("up").onclick=()=>openProject(here);
 $("inproject").onchange=async()=>{
   const to=$("inproject").value;if(!saved){here=to;lastList="";list();return;}
   try{await request({do:"film-move",id:saved.id,project:to});here=to;await refresh();message("Moved to “"+(project(to)?.name||"Other films")+"”.");}catch(e){fail(e);homes();}
+};
+$("filmSwitch").onclick=()=>{
+  const b=$("filmSwitch"),open=b.getAttribute("aria-expanded")!=="true";
+  b.setAttribute("aria-expanded",open);
+  if(open)$("films").querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest",inline:"center"});
 };
 $("newHere").onclick=$("loose").onclick=()=>{here=view==="project"?here:"";openFilm(null).catch(fail);};
 document.querySelectorAll(".import").forEach(b=>{b.onclick=()=>$("projectFile").click();});
@@ -1214,14 +1240,17 @@ async function rings(){
   try{
     const headers={"X-Trio-Key":KEY};
     if(ringTag)headers["If-None-Match"]=ringTag;
-    const r=await fetch("/front?poll=1",{headers});if(!r.ok)return;const d=await r.json(),NS="http://www.w3.org/2000/svg",round=2*Math.PI*9;
+    const r=await fetch("/front?poll=1",{headers});if(r.status===304){$("rings").classList.remove("stale");return;}
+    if(!r.ok)throw Error("No reading");
+    const d=await r.json(),NS="http://www.w3.org/2000/svg",round=2*Math.PI*9;
     const all=d.left.map(x=>{
       const row=x.rows.filter(y=>!y.name.includes("only")).sort((p,q)=>p.left-q.left)[0],s=make("span"),g=document.createElementNS(NS,"svg");g.setAttribute("viewBox","0 0 22 22");g.setAttribute("aria-hidden","true");
       for(const [color,dash] of [["color-mix(in srgb,var(--dim) 25%,var(--card))",""],[{claude:"#f47230",gpt:"#00b894",gemini:"#257de0"}[x.ai],`${round*(row?row.left:0)/100} ${round}`]]){
         const c=document.createElementNS(NS,"circle");for(const [k,v] of [["cx",11],["cy",11],["r",9],["stroke",color],["stroke-dasharray",dash]])if(v)c.setAttribute(k,v);g.append(c);}
-      s.append(g,x.name+" "+(row?row.left+"%":"not read"));return s;});
+      s.append(g,x.name+" "+(row?row.name+" "+row.left+"%":"not read"));return s;});
     $("rings").replaceChildren(...all);$("rings").hidden=false;ringTag=r.headers.get("ETag");
-  }catch{}
+    $("rings").classList.remove("stale");
+  }catch{$("rings").classList.add("stale");}
 }
 async function start(){
   const hash=location.hash.slice(1);

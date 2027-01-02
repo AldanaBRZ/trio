@@ -38,38 +38,42 @@ body.loading>:not(#loading):not(#alert){display:none!important}
     <p id="today"></p>
     <h1 id="greeting"></h1>
     <p id="overview"></p>
-    <div id="shortcuts" class="row"><a class="b main" href="/studies">View studies</a><a class="b go" href="/studio">Open Studio</a></div>
   </div>
 </section>
 <div id="update" class="card row" hidden><span>A new version of Trio is installed. Loading it does not stop a running round.</span><button id="loadnew" class="main">Load it</button></div>
 <div id="alert" class="card" role="alert" hidden></div>
 <div id="warnings" class="card" role="status" hidden></div>
-<section id="needs" class="card" aria-labelledby="needsTitle" hidden>
-  <h2 id="needsTitle" tabindex="-1">Needs you</h2>
-  <div id="requests"></div>
-  <div id="decisions" class="decisions"></div>
-</section>
 <main id="dashboard">
-  <div class="colMain">
     <section id="studiesCard" class="card" aria-labelledby="studyTitle">
-      <div class="cardHead"><h2 id="studyTitle">Studies</h2><a class="moreLink" href="/studies#studies">All details →</a></div>
+      <div class="cardHead"><h2 id="studyTitle">Studies <small id="studyCount"></small></h2>
+        <button id="byStage" type="button" aria-pressed="false" aria-controls="studies">By stage</button>
+        <a class="moreLink" href="/studies#studies">All details →</a></div>
+      <div class="studyLabels" aria-hidden="true"><span>Study</span><span>Research stage</span><span>Right now</span></div>
       <div id="studies"></div>
+      <a id="firstStudy" class="moreLink" href="/studies#all" hidden>Create a study →</a>
+      <div id="stageKey"></div>
+      <button id="allRows" type="button" aria-expanded="false" aria-controls="studies" hidden></button>
+    </section>
+    <section id="needs" class="card" aria-labelledby="needsTitle" hidden>
+      <div class="cardHead"><h2 id="needsTitle" tabindex="-1">Your decisions</h2><small id="needCount"></small></div>
+      <div id="requests"></div>
+      <button id="allRequests" type="button" aria-expanded="false" aria-controls="requests" hidden></button>
+      <div id="decisions" class="decisions"></div>
+    </section>
+    <section id="allowances" class="card" aria-labelledby="lefthead">
+      <div class="cardHead"><h2 id="lefthead">AI limits</h2><small class="dim">Remaining · 5 hours and this week</small></div>
+      <div id="left"></div>
+    </section>
+    <section id="rightNowCard" class="card" aria-labelledby="nowTitle">
+      <div class="cardHead"><h2 id="nowTitle">Activity</h2><a class="moreLink" href="/studies#activity">Timeline →</a></div>
+      <div id="upcoming"></div>
+      <div id="now"></div>
+      <a class="moreLink queueLink" href="/studies#queue">Whole queue →</a>
     </section>
     <section id="studioCard" class="card" aria-labelledby="studioTitle">
       <div class="cardHead"><h2 id="studioTitle">Studio</h2><a class="moreLink" href="/studio">Open Studio →</a></div>
       <div id="studio"></div>
     </section>
-  </div>
-  <div class="colSide">
-    <section id="allowances" class="card" aria-labelledby="lefthead">
-      <div class="cardHead"><h2 id="lefthead">AI limits</h2><small class="dim">left this week</small></div>
-      <div id="left"></div>
-    </section>
-    <section id="rightNowCard" class="card" aria-labelledby="nowTitle">
-      <div class="cardHead"><h2 id="nowTitle">Right now</h2><a class="moreLink" href="/studies#queue">Whole queue →</a></div>
-      <div id="now"></div>
-    </section>
-  </div>
 </main>
 <section id="foot" aria-label="More details">
   <div id="footRow">
@@ -139,11 +143,15 @@ function shortNode(tag, text, cls, max = 6) {
   return e;
 }
 function studyState(r) {
+  if (r.missing) return ["Unavailable", "interrupted", 5];
+  if (r.run?.wait) return ["No recent progress", "interrupted", 1];
   if (r.next === "test running") return ["Test running", "working", 1];
   if (r.beside || ["round running", "clean-up running", "clean-up stopping"].includes(r.next)) return ["Working now", "working", 2];
   if (r.next === "starts by itself") return ["Starts by itself", "auto", 3];
   if (r.next === "approved") return ["Approved", "auto", 3];
-  if (r.next === "waits for the person") return ["Waits for you", "waiting", 4];
+  if (r.next === "waits for the person") return [r.set_aside ? "Set aside" : r.approval ? "Needs approval" : "Waits for you", "waiting", 4];
+  if (r.unfinished) return ["Interrupted", "interrupted", 4];
+  if (r.pause_label) return [r.pause_label, "idle", 5];
   if (r.next === "planned") return ["Planned", "idle", 5];
   return ["Nothing planned", "idle", 5];
 }
@@ -168,27 +176,47 @@ function overviewParts(d) {
   const active = [];
   if (moving) active.push(moving === 1 ? "1 study is moving" : moving + " studies are moving");
   if (film) active.push("1 film is being made");
+  const stopped = (d.studies || []).filter(r => r.unfinished || r.run?.wait).length;
+  if (stopped) active.push(stopped === 1 ? "1 study needs a progress check" : stopped + " studies need a progress check");
+  if (!active.length && d.studies?.length) {
+    const waiting = d.studies.filter(r => r.next === "waits for the person").length;
+    if (waiting) active.push(waiting === 1 ? "1 study is waiting for you" : waiting + " studies are waiting for you");
+  }
+  if (!active.length && d.studies?.length && d.studies.every(r => r.pause_label)) active.push("New rounds are paused");
+  if (!active.length && d.studies?.length) {
+    const next = d.studies.find(r => ["starts by itself", "approved"].includes(r.next) && r.detail);
+    if (next) active.push(next.name + " · " + next.detail.replace(/\.$/, ""));
+    else if (d.studies.every(r => r.next === "nothing planned" && !r.missing))
+      active.push("No next step is scheduled");
+  }
   const lead = active.length ? active.join(", ") + "." : "Nothing is running.";
   const n = (d.needs || []).length;
   if (n) return {lead, needsText: n + (n === 1 ? " thing needs you." : " things need you."), hasNeeds: true};
   if ((d.warnings || []).length) return {lead, needsText: "Some requests could not be checked.", hasNeeds: false};
-  return {lead, needsText: "Nothing needs you.", hasNeeds: false};
+  return {lead, needsText: stopped ? "Open the study for details." : "Nothing needs you.", hasNeeds: false};
 }
 let nickname = "";
 try { nickname = (localStorage.getItem("trio-greeting") || "").slice(0, 24); } catch {}
-function greet() {
+function greet(count = last?.needs?.length || 0) {
   const date = new Date(), hour = date.getHours();
   const part = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
-  if (changed("greeting", [date.toDateString(), part, nickname])) {
+  if (changed("greeting", [date.toDateString(), part, nickname, count])) {
     $("today").textContent = date.toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long"});
-    $("greeting").replaceChildren(nickname ? "Good " + part + ", " : "Good ", el("em", (nickname || part) + "."));
+    if (count && !nickname) {
+      const n = ["", "One", "Two", "Three", "Four", "Five", "Six"][count] || count;
+      $("greeting").replaceChildren(n + (count === 1 ? " decision " : " decisions "), el("em", "for you."));
+    } else $("greeting").replaceChildren(nickname ? "Good " + part + ", " : "Good ", el("em", (nickname || part) + "."));
   }
 }
 function renderOverview(d) {
   const info = overviewParts(d);
+  if (!d.studies?.length && !d.studio?.bar && !d.warnings?.length && !info.hasNeeds) {
+    info.lead = d.resting ? "All studies are resting." : "Create a study to get started.";
+    info.needsText = "";
+  }
   if (!changed("overview", info)) return;
   if (info.hasNeeds) {
-    const a = el("a", info.needsText, "needsLink");
+    const a = el("a", nickname ? info.needsText : "See decisions →", "needsLink");
     a.href = "#needs";
     a.onclick = e => { e.preventDefault(); $("needs").scrollIntoView({behavior: "smooth"}); $("needsTitle").focus({preventScroll: true}); };
     $("overview").replaceChildren(info.lead + " ", a);
@@ -208,42 +236,62 @@ function stepBars(row) {
     bar.title = [lines[i], s.set].filter(Boolean).join(" · ");
     bars.append(bar);
   });
-  return el("span", null, "studyFar", bars, el("small", far.done + " of 6 done", "farCount"));
+  const stage = far.steps[far.done]?.name || (far.done === 6 ? "Complete" : "Stage unknown");
+  return el("span", null, "studyFar", bars, el("small", far.done + " of 6 done", "farCount"), el("b", stage));
 }
 function answerNode(r) {
   const whole = studyAnswer(r);
   if (r.answer_recounted || r.recount_note || whole.startsWith("Provisional (accepted by you).")) return el("small", whole, "studyAns");
+  if (whole === "No answer yet.") return null;
   const e = shortNode("small", shortAnswer(whole), "studyAns", 9);
   if (e.textContent !== whole) e.title = whole;
   return e;
 }
 function nextNode(r) {
+  if (r.run) {
+    const p = r.run.progress, parts = [];
+    if (p && !p.timed) parts.push(p.unit === "percent" ? p.done + "%" : [p.done, "of", p.total, p.unit].join(" ").trim());
+    if (!r.run.wait && r.run.until > Date.now() / 1000)
+      parts.push((r.run.capped ? "Limit " : "Est. ") + when(r.run.until));
+    if (parts.length) {
+      const e = el("span", parts.join(" · "), "nextText");
+      e.title = studyNext(r);
+      return e;
+    }
+  }
   const full = keepStep(studyNext(r)), short = keepStep(studyNextShort(r));
+  if (!short && full === studyState(r)[0]) return null;
+  if (r.set_aside && !short) return el("span", full, "nextText");
   const shown = short || firstSentence(full);
   const e = shortNode("span", shown, "nextText", 14);
   if (e.textContent !== full) e.title = full;
   return e;
 }
 function studyRow(r) {
-  const [, tone] = studyState(r);
+  const [state, tone] = studyState(r);
   const a = el("a", null, "studyRow");
   a.href = "/studies#" + r.id;
   a.dataset.k = "study/" + r.id;
   const info = el("span", null, "studyInfo",
     el("span", null, "studyNameLine", el("b", r.name), r.main && el("span", "main", "mainBadge")),
     answerNode(r));
-  const dot = el("span", null, "stateDot " + tone);
-  dot.setAttribute("aria-hidden", "true");
-  const next = el("span", null, "studyNext", dot, nextNode(r));
+  const status = r.pause_label && state !== r.pause_label ? state + " · " + r.pause_label : state;
+  const next = el("span", null, "studyNext", el("b", status, "studyStatus " + tone), nextNode(r));
   a.append(info, stepBars(r), next);
   return a;
 }
-function renderStudies(d) {
-  const rows = [...(d.studies || [])], rank = r => r.main ? 0 : studyState(r)[2];
-  rows.sort((a, b) => rank(a) - rank(b));
+function renderStudies(d, byStage = false, expanded = false) {
+  const actions = new Map();
+  for (const x of d.needs || []) if (x.approval || !actions.has(x.at)) actions.set(x.at, x);
+  const rows = (d.studies || []).map(r => ({
+    ...r, approval:actions.get(r.id)?.approval, set_aside:actions.get(r.id)?.go === "goon"
+  }));
+  const rank = r => r.main ? 0 : studyState(r)[2];
+  const stage = r => r.missing ? 7 : r.how_far?.done ?? 7;
+  rows.sort((a, b) => (byStage && stage(a) - stage(b)) || rank(a) - rank(b));
   const questions = d.resting_questions;
-  draw("studies", [rows, d.resting, questions], () => {
-    const out = rows.length ? rows.map(studyRow) : [el("p", "No active studies.", "dim")];
+  draw("studies", [rows, d.resting, questions, expanded, rows.some(r => r.run?.until) && Math.floor(Date.now()/60000)], () => {
+    const out = rows.length ? (expanded ? rows : rows.slice(0, 6)).map(studyRow) : [el("p", "No active studies.", "dim")];
     if (d.resting > 0) {
       const note = questions ? " · " + questions + (questions === 1 ? " question" : " questions") : "";
       const rest = el("a", d.resting + " resting" + note, "restingLine");
@@ -333,7 +381,7 @@ function resetLabel(r) {
 }
 function plan(x) {
   const rows = (x.rows || []).concat(x.previous || []);
-  const week = rows.find(r => r.name === "Week"), shortWin = rows.find(r => r.name === "5 hours" && r.left < 30);
+  const week = rows.find(r => r.name === "Week"), shortWin = rows.find(r => r.name === "5 hours");
   const old = week && !(x.rows || []).includes(week);
   const main = el("div", null, "limitMain", el("span", x.name, "aiName"));
   const meta = [];
@@ -343,14 +391,18 @@ function plan(x) {
     if (keep) { keep.style.left = `min(${x.keep}%, 100% - 2px)`; keep.title = "What you keep"; }
     const renew = resetLabel(week), read = week.read || x.read;
     const sub = [renew && "renews " + renew, old && read && "read at " + when(read)].filter(Boolean).join(", ");
-    main.append(bar, el("b", week.left + "%", "pct"));
+    main.append(bar, el("b", week.left + "% this week", "pct"));
     if (sub) meta.push(el("small", sub, "limitRenew"));
   } else {
     main.append(el("small", "No weekly reading yet.", "dim noRead"));
   }
   if (shortWin) {
+    const fill = el("i");
+    fill.style.width = shortWin.left + "%";
+    const shortBar = el("span", null, "bar", fill);
+    shortBar.setAttribute("aria-hidden", "true");
     const renew = resetLabel(shortWin), read = shortWin.read || x.read;
-    meta.push(el("small", shortWin.left + "% of 5 hours left" + (renew ? ", renews " + renew : "") + (read && !(x.rows || []).includes(shortWin) ? ", read at " + when(read) : ""), "limitSub"));
+    meta.push(el("small", shortWin.left + "% of 5 hours left" + (renew ? ", renews " + renew : "") + (read && !(x.rows || []).includes(shortWin) ? ", read at " + when(read) : ""), "limitSub"), shortBar);
   }
   for (const r of rows.filter(r => r.name.startsWith("Week, "))) {
     const renew = resetLabel(r);
@@ -371,7 +423,7 @@ function endUntil(x) {
   let t = x.until;
   if (!t && x.round_end) t = x.round_end.about || (x.round_end.late && x.round_end.late[0]);
   if (!t && Array.isArray(x.clean_end)) t = x.clean_end[0];
-  return t && t > now ? "until " + five(t) : "";
+  return t && t > now ? (x.capped ? "Time limit " + when(t) : "Est. finish " + when(t)) : "";
 }
 function renderNow(d) {
   const limits = d.left || [];
@@ -403,7 +455,8 @@ function renderNow(d) {
   }));
 }
 function needButton(x) {
-  if (!x.retry) return link(x.button, "b main", x.path, x);
+  const action = x.approval && x.path === "/studies" ? "Review test" : x.go === "goon" ? "See options" : x.button;
+  if (!x.retry) return link(action, "b main", x.path, x);
   const b = el("button", "Ask to retry", "main");
   b.onclick = async () => { b.disabled = true; if (await act("/do", {do: "retry", id: x.retry, study: x.at})) link("", "", x.path, x).click(); b.disabled = false; };
   return b;
@@ -479,12 +532,48 @@ for (const btn of document.querySelectorAll("#footRow .footWord")) {
   if (btn.dataset.part === trioView.panel) btn.click();
 }
 trioView.current = () => openPart;
+// Show actual reset times from this reading only. A reset is not a promise to start work.
+function upcoming(d) {
+  const resets = new Map(), now = Date.now() / 1000;
+  for (const ai of d.left || []) {
+    if (ai.warning) continue;
+    for (const row of ai.rows || []) {
+      if (!(row.resets > now)) continue;
+      const minute = Math.floor(row.resets / 60) * 60;
+      if (!resets.has(minute)) resets.set(minute, []);
+      resets.get(minute).push(ai.name + " " + row.name.toLowerCase());
+    }
+  }
+  const lines = [...resets].sort(([a],[b]) => a - b).slice(0, 3);
+  draw("upcoming", [lines, day(now)], () => lines.length ? [
+    el("strong", "Upcoming resets", "label"),
+    ...lines.map(([t, names]) => el("span", null, "", el("b", when(t)), names.join(" · ")))
+  ] : []);
+}
 function frontTime() {
   greet();
   if (!last) return;
   renderOverview(last);
+  renderStudies(last, $("byStage").getAttribute("aria-pressed") === "true",
+    toggleList("allRows", last.studies.length, 6, "studies"));
   renderNow(last);
+  upcoming(last);
 }
+const toggleList = (id, total, limit, noun) => {
+  const b = $(id), open = b.getAttribute("aria-expanded") === "true";
+  b.hidden = total <= limit;
+  b.textContent = open ? "Show fewer" : "Show all " + total + " " + noun;
+  return open;
+};
+for (const id of ["allRows", "allRequests", "byStage"]) {
+  const button = $(id), attr = id === "byStage" ? "aria-pressed" : "aria-expanded";
+  button.onclick = () => {
+    button.setAttribute(attr, button.getAttribute(attr) !== "true");
+    if (last && !lost) draw1();
+  };
+}
+to($("firstStudy"), "/studies", {at:"all", go:"new"});
+$("stageKey").replaceChildren(trioTables.key());
 function draw1() {
   const d = last, needs = (d.needs || []).filter(x => !x.fault), warnings = d.warnings || [];
   frontTime();
@@ -492,13 +581,19 @@ function draw1() {
   $("warnings").hidden = !warnings.length;
   draw("warnings", warnings, () => warnings.map(w => el("p", w)));
   $("needs").hidden = !(d.needs || []).length;
-  draw("requests", needs, () => needs.map((x, i) => {
+  const showAll = toggleList("allRequests", needs.length, 3, "requests");
+  $("needCount").textContent = d.needs.length;
+  draw("requests", [needs, showAll], () => (showAll ? needs : needs.slice(0, 3)).map((x, i) => {
     const b = named(needButton(x), [x.at, x.text, i].join("/"));
     b.setAttribute("aria-label", b.textContent + " · " + x.who + " · " + x.text);
-    return el("div", null, "need", el("span", null, "", el("b", x.who), " · " + x.text), b);
+    return el("div", null, "need", el("span", null, "", el("b", x.who), capital(x.text)), b);
   }));
   trioTables.questions($("decisions"), (d.needs || []).filter(x => x.fault), q => act("/do", q));
-  renderStudies(d);
+  const rows = d.studies.length;
+  $("studyCount").textContent = rows;
+  $("stageKey").hidden = !rows;
+  $("firstStudy").hidden = !!rows;
+  $("byStage").hidden = rows < 2;
   renderStudio(d.studio);
   draw("left", d.left || [], () => (d.left && d.left.length) ? d.left.map(plan) : [el("p", "No AI limits available yet.", "dim")]);
   $("update").hidden = !d.update;
@@ -511,10 +606,13 @@ async function look() {
       if (openPart && openPart !== "new") loadPart(openPart, true);
       return;
     }
-    $("needs").hidden = !last?.needs?.length; $("loading").hidden = true; document.body.classList.remove("loading");
+    $("needs").hidden = !last?.needs?.length; $("loading").hidden = true; document.body.classList.remove("loading", "lost");
     if (lost) problem(""); lost = false;
   } catch (e) {
     $("needs").hidden = true; lost ||= Date.now(); $("loading").hidden = true;
+    document.body.classList.add("lost");
+    $("overview").textContent = "Offline · showing the last reading.";
+    delete same.overview;
     problem("Trying to reach Trio again…" + (Date.now() - lost > 40000 ? " If you closed its window, double-click Trio." : "")); throw e;
   }
 }
@@ -613,7 +711,8 @@ async function settings() {
     catch { saved.textContent = "Browser storage is off. This lasts until you reload."; }
   };
   const display = el("section", null, "", el("h3", "Home greeting"), el("label", null, "pick", el("span", "Name"), name), saved);
-  box.replaceChildren(display, models, mine, tools);
+  const scope = el("p", "Weekly reserves apply across studies. An away plan can temporarily change them. Model changes ask for confirmation.", "scopeHint");
+  box.replaceChildren(scope, mine, models, display, tools);
   try { tools.before(credit(await api("/credit"))); } catch { tools.before(el("p", "Claude credit could not be read.")); }
 }
 $("setopen").onclick = settings; $("setshut").onclick = () => $("set").close();

@@ -777,7 +777,7 @@ if(card.includes("Old ·"))throw Error("Old label");
 if(card.includes("Low:")||card.includes("Runs out"))throw Error("Treated as current");
 if(card.includes("not known"))throw Error("Lost old reading");
 const limits=left=>JSON.stringify(plan({...x,rows:[{name:"Week",left:25,read:12,resets:999},{name:"5 hours",left}]}));
-if(limits(30).includes("5 hours")||!limits(29).includes("29% of 5 hours left"))throw Error("Short window");
+if(!limits(61).includes("61% of 5 hours left")||!limits(29).includes("29% of 5 hours left"))throw Error("Short window");
 if(!limits(29).includes("25%")||!limits(29).includes("renews"))throw Error("Week");
 if(JSON.stringify(plan({...x,renewed:42})).includes("rose early"))throw Error("Home explains an early renewal");
 """)
@@ -2623,9 +2623,93 @@ renderOverview({studies: [mk()], studio: {}, needs: [{}, {}], warnings: []});
 const link = $("overview").kids[1];
 assert.equal(link.tag, "a");
 assert.equal(link.href, "#needs");
-assert.equal(link.textContent, "2 things need you.");
+assert.equal(link.textContent, "See decisions →");
 link.onclick({preventDefault(){}});
 assert.ok(scrolled && focused);
+""")
+
+    def test_home_stage_order_and_test_progress(self):
+        js("""
+const assert=require("node:assert/strict"), capital=s=>s||"", when=()=>"19:05";
+const el=(tag,text,cls,...kids)=>({tag,textContent:text,className:cls,kids:kids.filter(Boolean),dataset:{},
+  append(...xs){this.kids.push(...xs);},setAttribute(k,v){this[k]=v;}});
+let rows;
+const draw=(id,seen,build)=>{rows=build();};
+""" + part(HOME, "function cutWords(", "function renderStudio(") + """
+function sample(done){
+  return {id:String(done),name:"Study "+done,answer:"none",sentence:"No answer yet.",next:"nothing planned",
+    how_far:{done,steps:Array.from({length:6},(_,i)=>({name:"Stage "+(i+1),
+      state:i<done?"done":"later",label:i<done?"Yes":"Not started"}))}};
+}
+const retry=sample(2);
+retry.how_far.steps[2]={name:"Main test",state:"again",label:"Needs another try"};
+retry.how_far.steps[3].state="done";
+const progress=stepBars(retry);
+assert.equal(progress.kids[0].kids.length,6);
+assert.match(progress.kids[0]["aria-label"],/Main test: Needs another try/);
+assert.equal(progress.kids[1].textContent,"2 of 6 done");
+assert.equal(progress.kids[2].textContent,"Main test");
+assert.equal(stepBars(sample(6)).kids[2].textContent,"Complete");
+assert.match(stepBars({...retry,missing:true}).textContent,/unavailable/);
+const d={studies:[4,3,6,2,1,0,5].map(sample)};
+renderStudies(d,true);
+assert.deepEqual(rows.map(x=>x.href),[0,1,2,3,4,5].map(i=>"/studies#"+i));
+renderStudies(d,false,true);
+assert.equal(rows.length,7);
+assert.equal(rows[0].href,"/studies#4");
+assert.equal(studyState({unfinished:true})[0],"Interrupted");
+const run={until:Date.now()/1000+3600,capped:true,progress:{done:3,total:10,unit:"forecasts"}};
+const row={...sample(3),run,next:"test running",pause_label:"Paused"};
+assert.equal(studyRow(row).kids[2].kids[0].textContent,"Test running · Paused");
+assert.equal(nextNode(row).textContent,"3 of 10 forecasts · Limit 19:05");
+run.capped=false;
+assert.match(nextNode(row).textContent,/Est. 19:05/);
+run.wait="No recent progress.";
+assert.equal(studyState(row)[0],"No recent progress");
+assert.equal(nextNode(row).textContent,"3 of 10 forecasts");
+""")
+
+    def test_evidence_selection_survives_refresh_and_disappearing_studies(self):
+        self.table_js("""
+const matchMedia=()=>({matches:false});
+const data={studies:[{id:"a",name:"One",sentence:"First"},{id:"b",name:bad,sentence:"Second"},
+  {id:"c",name:"Resting",resting:true},{id:"d",name:"Ended",ended:true}]};
+let opened;
+const draw=()=>trioTables.evidence(box,data,r=>opened=r.id);
+draw();
+check(all("button").length===3,"two active studies and one open button");
+all("button")[1].focus();
+all("button")[1].onclick();
+data.studies[1].sentence="New result";
+draw();
+check(document.activeElement===all("button")[1],"selection keeps keyboard focus");
+check(all("h3")[0].textContent===bad && all("p").some(e=>e.textContent==="New result"),"fresh detail");
+all("button").at(-1).onclick();
+check(opened==="b","opens selected study");
+data.studies[1].ended=true;
+draw();
+check(all("h3")[0].textContent==="One","fallback when selected study ends");
+""")
+
+    def test_activity_separates_limits_from_estimates(self):
+        self.table_js("""
+document.createElement=tag=>Object.assign(new Element(tag),{style:{}});
+const now=Date.now()/1000;
+const task={name:bad,what:"Counting",from:now-120,until:now+600,capped:true};
+const w={who:"card",now:[task],then:[],ask:[],other:[]};
+const draw=()=>trioTables.activity(box,{queue:[w]},[]);
+draw();
+check(all("b").some(b=>b.textContent.startsWith("Time limit")),"cap is not an ETA");
+check(all("i").some(i=>i.className==="cutoff"),"cap marker");
+task.capped=false;
+draw();
+check(all("b").some(b=>b.textContent.startsWith("Est. finish")),"estimate");
+task.until=null;
+draw();
+check(all("i").length===1 && all("b").some(b=>b.textContent==="End unknown"),"no invented finish");
+w.now=[];
+draw();
+check(!all("i").length,"no stale activity");
 """)
 
     def test_home_resting_studies(self):
@@ -2766,7 +2850,7 @@ renderNow({left: [], now: [
 const gpt = rows[1];
 const text = JSON.stringify(gpt);
 assert.ok(text.includes("Amber · Checking work"));
-assert.ok(text.includes("until 17:15"));
+assert.ok(text.includes("Est. finish 17:00"));
 assert.ok(text.includes("+2 more"));
 // Point 2 & 6 in Right now: waiting AI shows w.wait, active round keeps non-breaking spaces in step 4 of 7
 renderNow({left: [], now: [

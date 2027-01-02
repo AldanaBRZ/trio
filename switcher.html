@@ -72,6 +72,7 @@ function trioDraft(...parts) {
 const trioView = {current: () => ""};
 (() => {
   const icons = {
+    activity:"M2 12H7L10 3L14 21L17 12H22",
     home:"M3 10 12 3 21 10V20H15V14H9V20H3Z",
     research:"M8 3H16M10 3V10L4 19Q3 21 6 21H18Q21 21 20 19L14 10V3M7 15Q10 14 12 15T17 15",
     studio:"M3 6L20 2L21 6L4 10ZM4 10H21V20H4ZM7 5L10 8M13 4L16 7",
@@ -102,6 +103,16 @@ const trioView = {current: () => ""};
     history.replaceState(history.state, "", match[1]);
   }
   for (const link of document.querySelectorAll("#workspaces a")) {
+    // Activity shares Research's read and controls, but has its own bookmark.
+    // Visiting it must not overwrite the saved study or swallow the Research link.
+    if (link.dataset.mode === "activity") {
+      if (location.hash === "#activity" && "{{MODE}}" === "research") {
+        link.setAttribute("aria-current", "page");
+        link.addEventListener("click", e => e.preventDefault());
+      }
+      continue;
+    }
+    if (link.dataset.mode === "research" && location.hash === "#activity") link.removeAttribute("aria-current");
     if (link.hasAttribute("aria-current")) {
       link.addEventListener("click", e => e.preventDefault());
       continue;
@@ -116,6 +127,7 @@ const trioView = {current: () => ""};
     addEventListener("pageshow", restore);
   }
   addEventListener("pagehide", () => {
+    if (location.hash === "#activity") return;
     try {
       const panel = trioView.current();
       sessionStorage.setItem("trio-view-{{MODE}}", panel ? (location.hash || "#") + ":" + panel : location.hash);

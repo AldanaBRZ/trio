@@ -653,6 +653,9 @@ def study(T, house, about, row, plan, pool, snapshot=None, *, home=False, follow
         tests.extend(((0,), a, x) for a, x in calls)
     if first and first["state"] == "running":
         row.update(next="test running", detail=first["what"])
+        # Share the supervisor's measurements with the overview. Never infer
+        # test progress from elapsed time or the number of research stages.
+        row["run"] = {k: first.get(k) for k in ("progress", "until", "capped", "wait")}
     elif turn:
         row.update(next="round running", detail=calls[0][1]["what"])
     elif first and first["state"] == "planned":
@@ -708,6 +711,7 @@ def study(T, house, about, row, plan, pool, snapshot=None, *, home=False, follow
     elif not first and not need and s.choice_made() and T.chosen(path):
         row.update(next="planned", detail="Your choice is saved for the next round.")
     if not first and row["next"] == IDLE and (s.meta / "open.json").exists():
+        row["unfinished"] = True
         if not row["detail"]:
             row["detail"] = view.paused_round(T.read_json(s.meta / "open.json", None), paused=row["paused"])
     elif not first and row["next"] == IDLE and (note := written_step(T, s, roles)):
@@ -1078,7 +1082,7 @@ def home(T, house):
             workers[who]["now"].append({
                 "name": x["name"], "what": x["what"],
                 **({"short": x["short"]} if x.get("short") else {}),
-                **({k: x[k] for k in ("until", "round_end", "clean_end") if x.get(k)})
+                **({k: x[k] for k in ("until", "capped", "round_end", "clean_end") if x.get(k)})
             })
         elif who == "card" and (x.get("approved") or x.get("other")):
             workers[who]["then"].append(x)
@@ -1109,7 +1113,7 @@ def home(T, house):
     study_rows = [
         {"id": r["id"], "name": r["name"], "main": r["main"], "missing": r["missing"],
          "answer": r["answer"], "sentence": r["sentence"],
-         **{k: r[k] for k in ("answer_recounted", "recount_note") if k in r},
+         **{k: r[k] for k in ("answer_recounted", "recount_note", "pause_label", "unfinished", "run") if k in r},
          "how_far": _compact_far(r.get("how_far")), "next": r["next"], "detail": r["detail"],
          **({"short": r["short"]} if r.get("short") else {}),
          **({"beside": r["beside"]} if r.get("beside") else {}),
