@@ -24,13 +24,19 @@ OPEN = 3 * 3600  # so long Trio waits for a file, in seconds
 OURS = "trio-"  # what Studio itself saves there, such as the picture of a shot
 
 
-def place(text):
+def local_path(text):
     """The folder that the person named, also when they gave it as Windows shows it."""
     text = str(text).strip().strip('"').strip()
     if m := re.fullmatch(r"([A-Za-z]):[\\/](.*)", text):
         text = f"/mnt/{m[1].lower()}/" + m[2].replace("\\", "/")
-    path = Path(text)
-    if not text or len(text) > 500 or "\x00" in text or not path.is_absolute() or not path.is_dir():
+    if not text or len(text) > 1024 or "\x00" in text:
+        raise ValueError("Check the path.")
+    return Path(text)
+
+
+def place(text):
+    path = local_path(text)
+    if len(str(path)) > 500 or not path.is_absolute() or not path.is_dir():
         raise ValueError("This folder was not found. Copy its whole path, such as C:\\Users\\you\\Downloads.")
     path = path.resolve()
     if len(path.parts) < 3 or path.parts[1] == "mnt" and len(path.parts) < 4 or path == Path.home():

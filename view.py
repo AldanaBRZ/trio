@@ -874,7 +874,9 @@ def progress(said):
         return None
     out = []
     for n, p in enumerate(parts, 1):
-        if not isinstance(p, dict) or not number(p.get("done")) or not number(p.get("total")) or p["total"] < 1:
+        if not isinstance(p, dict) or not number(p.get("done")) or not number(p.get("total")):
+            return None
+        if 0 < p["total"] < 1 or p["total"] == 0 and p["done"] != 0:
             return None
         cost = p.get("cost")
         out.append({"name": few(p.get("name"), 8) or f"part {n}", "done": min(int(p["done"]), int(p["total"])),

@@ -5042,6 +5042,12 @@ class View(unittest.TestCase):
         self.assertEqual([view.verdict(x) for x in ("# Verdict\n\n**Verdict: STOP** (a)\nx", "| verdict | x |\nnothing", "")], ["**Verdict: STOP** (a)", "", ""])
         e = [{"who": "trio", "t": 5, "text": "gpt: working with m"}, {"who": "gpt", "t": 1, "text": '> WebSearch {"query": "old"}'}, {"who": "gpt", "t": 6, "text": '> WebSearch {"query": "new"}\n> WebFetch {"url": "https://arxiv.org/abs/1"}'}]; g = view.searches(e, 4)["gpt"]; self.assertEqual((g["state"], g["searches"], g["pages"], g["last"], g["doing"]), ("working", 1, 1, 6, "Opened a paper: arxiv.org"))
 
+    def test_progress_with_empty_parts(self):
+        for totals in ((0,), (4, 0), (0, 3)):
+            progress = view.progress({"parts": [dict(done=n, total=n) for n in totals]})
+            self.assertEqual(view.share(progress["parts"]), 100)
+            self.assertEqual(view.test_state(True, False, 0, progress, "Done.", {}, "", False)[0], "Finished")
+
     def test_progress_is_one_weighted_share(self):
         def report(previous, *done):
             parts = [dict(done=n, total=100, cost=5 if i == 5 else 1) for i, n in enumerate(done)]

@@ -10,6 +10,7 @@ import threading
 import time
 
 import loop
+import studio_video as video
 from makers import MAKERS, google
 from studio import TEAM, film_material, in_order, key, project, read, seconds, text, write
 
@@ -50,7 +51,7 @@ def prices():
 
 def film_stamp(folder, film):
     """A new draft, take or chosen loop version need not change the editor's film.json."""
-    records = [folder / "media.json", *sorted(folder.glob("loop-*.json"))]
+    records = [folder / "media.json", folder / "videos.json", *sorted(folder.glob("loop-*.json"))]
     return digest([film, [(p.name, p.lstat().st_mtime_ns) for p in records if p.is_file()]])
 
 
@@ -155,8 +156,9 @@ class ProjectDesk:
         return x["projects"][pid], x
 
     def films(self, pid, x):
-        for ident, owner in x["films"].items():
-            if owner == pid:
+        ids = x["films"] if pid else (p.parent.name for p in self.s.root.glob("*/film.json"))
+        for ident in ids:
+            if x["films"].get(ident, "") == pid:
                 # A film moved to the trash may still have an old shelf entry.
                 with contextlib.suppress(ValueError, OSError, KeyError):
                     folder = self.s.folder(ident)
@@ -167,6 +169,11 @@ class ProjectDesk:
         out = []
         for f, folder in self.films(pid, x):
             with contextlib.suppress(ValueError, KeyError, OSError, TypeError):
+                if movie := video.status(folder, f):
+                    if not movie.get("problem"):
+                        out.append(dict(id=f["id"], title=f["title"], **movie, change=video.MADE,
+                                        version="finished film made by the person"))
+                    continue
                 takes = self.s.media(folder, include_loop=bool(self.s.loop))
                 for take in takes:
                     if take["makes"] != "film" or take["state"] != "done":
@@ -184,7 +191,7 @@ class ProjectDesk:
                         line = d["nudges"][-1]["text"] if d["nudges"] else (
                             d["brief"].get("project direction") or d["cut"]["hook"])
                     out.append(dict(id=f["id"], title=f["title"], media=key(take["id"]),
-                                    time=take["time"], change=line[:240], version=version))
+                                    time=take["time"], seconds=take.get("seconds", f["seconds"]), change=line[:240], version=version))
                     break
         return sorted(out, key=lambda a: a["time"], reverse=True)
 
@@ -212,7 +219,10 @@ class ProjectDesk:
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 counts = dict.fromkeys(("picture", "sound"), (None, None))
                 available = "unknown, do not assume any material exists"
-            films.append(dict(id=folder.name, stamp=film_stamp(folder, f), title=f["title"], seconds=f["seconds"],
+            movie = video.status(folder, f)
+            if movie:
+                available = movie.get("problem", "finished film made by the person")
+            films.append(dict(video.for_team(movie), id=folder.name, stamp=film_stamp(folder, f), title=f["title"], seconds=f["seconds"],
                               pictures=counts["picture"][0], sounds=counts["sound"][0], available=available,
                               picture_directions=counts["picture"][1], sound_directions=counts["sound"][1],
                               brief=f["brief"][:800], opening=f["cut"]["hook"][:300], updated=f["updated"]))
@@ -220,7 +230,8 @@ class ProjectDesk:
         recent = [dict(message=m["text"], answer=m.get("answer"), state=m["state"],
                        plan=m.get("plan", {}).get("headline")) for m in history[-6:]]
         context = dict(project=p["name"], shared=p["same"], films=films, recent=recent,
-                       ready=[dict(title=r["title"], change=r["change"], time=r["time"]) for r in ready])
+                       ready=[dict(video.for_team(r), title=r["title"]) if "older_plan" in r else
+                              dict(title=r["title"], change=r["change"], time=r["time"]) for r in ready])
         active = self.s.active
         if active and x["films"].get(active["id"]) == pid:
             context["at the time of the message"] = dict(title=active["title"], step=active["step"])

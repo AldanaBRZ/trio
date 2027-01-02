@@ -284,32 +284,18 @@ const projectPage=(()=>{
     box.append(feedback);
   }
   function releaseWatch(){
-    for(const video of $("watchList").querySelectorAll("video")){
-      video.pause();video.removeAttribute("src");
-      const key=video.dataset.media+false;
-      urls.get(key)?.then(url=>URL.revokeObjectURL(url),()=>{});urls.delete(key);
-    }
-    $("watchList").replaceChildren();
+    if($("watchList").children.length && $("watchList").querySelector(".movie"))movies.clear($("watchList"));
+    else $("watchList").replaceChildren();
   }
   function watch(){
     const mark=JSON.stringify(data.ready);
     if(watchMark===mark)return;
     watchMark=mark;releaseWatch();
     const box=$("watchList"),more=make("details"),rest=make("div","","stack");
-    if(!data.ready.length)box.append(make("p","Finished films appear here.","muted"));
-    for(const [i,f] of data.ready.entries()){
-      const row=make("div","","stack"),top=make("div","","spread");
-      const play=button("▶ Play",async()=>{
-        const video=make("video");video.controls=true;video.dataset.media=f.media;
-        video.setAttribute("aria-label","Play "+f.title);play.remove();row.append(video);
-        try{
-          const url=await asset({id:f.media},false,f.id);
-          if(video.isConnected){video.src=url;video.play().catch(()=>{});}
-        }catch{video.replaceWith(make("small","This film could not be opened."));}
-      },"next mini");
-      top.append(make("strong",f.title),play);
-      row.append(top,make("small",day(f.time)+" · "+f.change),button("Open film",()=>openFilm(f.id).catch(fail),"quiet way mini"));
-      (i<3?box:rest).append(row);
+    if(!data.ready.length){box.append(make("p","Finished films appear here.","muted"));return;}
+    const films=data.ready.map(f=>({id:f.id,title:f.title,video:f}));
+    for(const [i,group] of movies.groups(films).entries()){
+      (i<3?box:rest).append(movies.entry(group,"watch"));
     }
     if(rest.children.length){more.append(make("summary","Show "+rest.children.length+" more"),rest);box.append(more);}
   }

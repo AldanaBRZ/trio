@@ -22,6 +22,7 @@ import app
 import draft
 import hand
 import media
+import studio_video as video
 from makers import MAKERS, google, pc, scenes
 
 LOOP = False  # The film loop is under test. No page setting.
@@ -204,6 +205,7 @@ class Studio:
         self.active = None
         self.cancel = threading.Event()
         self.closed = False
+        self.search = None
         self.problem = ""
         self.google = google.Account(root.with_name("google.json"))  # what was spent; the key itself is only in memory
         self.wait = None  # what the person makes by hand on another website now
@@ -283,18 +285,22 @@ class Studio:
             for f in mine:
                 f["project"] = p["id"]
             if p["id"] or mine:
-                out.append({k: p[k] for k in ("id", "name", "same")} | {"films": len(mine), "updated": max([f["updated"] for f in mine], default=p["time"]),
+                out.append({k: p[k] for k in ("id", "name", "same")} | {"films": len(mine),
+                           "made": sum("video" in f and not f["video"].get("problem") for f in mine),
+                           "updated": max([max(f["updated"], f.get("video", {}).get("time", 0)) for f in mine], default=p["time"]),
                            "plans": [f["title"] for f in mine if f["plans"]]})
         return sorted(out, key=lambda p: (bool(p["id"]), p["updated"]), reverse=True), ""
 
     def same(self, ident):
         """What the person wrote for all films of this film's project, for the AIs that plan it."""
+        folder = self.folder(ident)
+        status = video.for_team(video.status(folder, read(folder / "film.json"))) if (folder / "videos.json").exists() else {}
         with contextlib.suppress(ValueError):
             x = self.projects()
             if p := x["films"].get(ident):
                 if same := {k: v for k, v in x["projects"][p]["same"].items() if v}:
-                    return {"the same in every film of this project": same}
-        return {}
+                    return status | {"the same in every film of this project": same}
+        return status
 
     def folder(self, ident):
         path = self.root / key(ident)
@@ -371,6 +377,8 @@ class Studio:
     def close(self):
         with self.guard:
             self.closed = True
+            if self.search:
+                self.search.stop.set()
             self.desk.cancel.set()
             if self.active and not self.active["waiting"] and "draft" not in self.active:
                 self.cancel.set()
@@ -382,6 +390,10 @@ class Studio:
 
     def get(self, q):
         with self.guard:
+            if "search" in q:
+                if not self.search or key(q["search"]) != self.search.id:
+                    raise ValueError(video.EXPIRED)
+                return self.search.result
             if "project" in q:
                 return self.desk.get(q["project"])
             if "ready" in q:
@@ -415,7 +427,8 @@ class Studio:
                 p = read(folder / "film.json")
                 runs = sorted((f for f in folder.glob("round-*.json") if not f.is_symlink()),
                               key=lambda f: f.stat().st_mtime_ns, reverse=True)
-                return {"film": p, "rounds": [f.stem[6:] for f in runs], "media": self.media(folder)}
+                return {"film": p, "rounds": [f.stem[6:] for f in runs], "media": self.media(folder),
+                        **({"video": movie} if (movie := video.status(folder, p)) else {})}
             items, broken = [], 0
         if "ready" in q:  # may read the limits, so nothing else waits for it
             return self.traffic(team)
@@ -450,15 +463,19 @@ class Studio:
                             movie_note = "Draft saved" if movie["state"] == "done" else "Last draft unfinished"
                     except (OSError, ValueError, TypeError, KeyError, AttributeError):
                         state = "Could not check the saved pieces"
-                    items.append({"id": path.name, **{k: film[k] for k in ("title", "format", "seconds", "updated")}, "project": "",
+                    movie = video.status(path, film)
+                    if movie:
+                        written = False
+                        state, movie_note = video.MADE, movie.get("problem", "")
+                    items.append({"id": path.name, **({"video": movie} if movie else {}), **{k: film[k] for k in ("title", "format", "seconds", "updated")}, "project": "",
                                   "plans": ready, "state": " · ".join(filter(None, (planning, state, movie_note))),
                                   **({"written": True, "planning": " · ".join(filter(None, (planning, movie_note)))} if written else {})})
                 except (KeyError, OSError, TypeError, ValueError):
                     broken += 1
             shelf, lost = self.shelf(items)
-            return {"films": sorted(items, key=lambda x: x["updated"], reverse=True), "projects": shelf,
+            return {"films": sorted(items, key=lambda x: x.get("video", {}).get("time", x["updated"]), reverse=True), "projects": shelf,
                     **({"loop": True} if self.loop else {}),
-                    "order": [f["id"] for f in sorted(items, key=lambda f: in_order(f["title"]))],
+                    "order": [f["id"] for f in sorted(items, key=lambda f: (-f.get("video", {}).get("time", 0), in_order(f["title"])))],
                     "active": {k: v for k, v in self.active.items() if k != "source"} | self.bar() | {"for": self.seen[1].get("working", []) if self.active["waiting"] else []} if self.active else None, "unreadable": broken,
                     "problem": self.problem or lost,
                     "models": {a: m["model"] for a, m in self.models().items()},
@@ -526,6 +543,14 @@ class Studio:
                     finished, take = at, t
             info = {"shots": len((whole.get("cut") or {}).get("shots") or []),
                     "seconds": whole.get("seconds", 0), "when": whole.get("updated", 0)}
+            if movie := video.status(path, whole):
+                info.update(seconds=movie["seconds"], note=video.MADE)
+                if movie.get("problem"):
+                    info["note"] += " · " + movie["problem"]
+                else:
+                    info["finished"] = movie["time"]
+                # Importing older plans together must not put the last import first.
+                return movie["time"], info
             if take.get("loop"):
                 # Only the watch for this film knows how much of its own cut was included.
                 try:
@@ -608,6 +633,10 @@ class Studio:
             film = {"at": f["id"], "name": (busy["title"] if busy else f["title"]) or "New film", "seconds": f["seconds"], "shots": len((whole.get("cut") or {}).get("shots") or []),
                     "when": f["updated"], "pictures": [x["id"] for shot in whole["cut"]["shots"]
                         if (x := draft.latest(made, shot.get("id"), "picture", text=shot["shot"]))][:2]}
+            if "video" in f:
+                film.update(seconds=f["video"]["seconds"], note=f["state"])
+                if not f["video"].get("problem"):
+                    film["finished"] = f["video"]["time"]
         kind = "Paid Google order" if busy and busy.get("paid") else "A film waits" if busy and busy["waiting"] else "Making a draft film" if busy and "draft" in busy else \
             "Making pictures or sounds" if busy and "make" in busy else "Planning a film" if busy else ""
         n = len(now["films"])
@@ -726,7 +755,7 @@ class Studio:
         self.note(film["id"], entry)
         return {"made": entry}
 
-    def file(self, folder, ident, original):
+    def take(self, folder, ident, original):
         x = next((x for x in self.media(folder, include_loop=bool(self.loop)) if x["id"] == ident and x["state"] == "done"), None)
         if not x:
             raise ValueError("This file could not be found.")
@@ -735,11 +764,28 @@ class Studio:
         path = folder / "media" / f"{ident}{'.even' if copy and x['kind'] == 'mp3' else ''}.{kind}"
         if path.is_symlink() or path.parent.is_symlink():
             raise ValueError("This file could not be found.")
-        return path.read_bytes(), media.TYPES[kind]
+        return path, media.TYPES[kind]
+
+    def file(self, folder, ident, original):
+        path, kind = self.take(folder, ident, original)
+        return path.read_bytes(), kind
+
+    def stream(self, q):
+        if set(q) != {"id", "media"}:
+            raise ValueError
+        folder, ident = self.folder(q["id"]), key(q["media"])
+        for v in video.links(folder):
+            if v["id"] == ident:
+                return video.checked(v), video.TYPES[Path(v["file"]).suffix.lower()]
+        path, kind = self.take(folder, ident, True)
+        if kind != "video/mp4":
+            raise ValueError
+        # Only the configured Studio root may be a link. Pin every directory below it.
+        return video.movie(self.root.resolve() / path.parent.relative_to(self.root), path.name), kind
 
     def do(self, q):
         extra = self.loop.ACTIONS if self.loop else ()
-        if not isinstance(q, dict) or q.get("do") not in (*ARRANGE, *self.desk.ACTIONS, "create", "save", "pitch", "stop", "delete", "make", "draft", "google", *HAND, *extra):
+        if not isinstance(q, dict) or q.get("do") not in (*ARRANGE, *video.ACTIONS, *self.desk.ACTIONS, "create", "save", "pitch", "stop", "delete", "make", "draft", "google", *HAND, *extra):
             raise ValueError("Unknown Studio action.")
         with self.guard:
             if self.closed:
@@ -759,6 +805,8 @@ class Studio:
             if q["do"] in HAND:
                 return self.by_hand(q)
             with self.lock(self.root / ".edit"):
+                if q["do"] in video.ACTIONS:
+                    return video.action(self, q)
                 if q["do"] in self.desk.ACTIONS:
                     return self.desk.act(q)
                 if q["do"] in ARRANGE:
@@ -1456,7 +1504,8 @@ class Studio:
                     return
                 self.stage("Writing independent pitches")
                 same = self.same(film["id"])
-                prompt = PITCH + (KEEP_SAME if same else "") + json.dumps(dict(brief, **same, reference=film["cut"]), ensure_ascii=False)
+                shared_rules = KEEP_SAME if "the same in every film of this project" in same else ""
+                prompt = PITCH + shared_rules + json.dumps(dict(brief, **same, reference=film["cut"]), ensure_ascii=False)
                 plans = self.collect(team, lambda a: cut(self.generate(a, prompt, "shots"), brief["seconds"]),
                                      out["errors"])
                 for ai, plan in plans.items():

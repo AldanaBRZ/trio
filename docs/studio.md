@@ -134,11 +134,46 @@ fixed request count across all turns.
 
 Open a project to talk about all its films. You can start with an empty project.
 **Right now** shows current work and links to each waiting plan. **Ready for you to watch**
-has a player for the latest saved version of each film. **All films** lists the
-films in number order, including those with only a written shot list. **More options**
+has a player for the latest saved version of each film. **All films** puts linked
+films first, newest first, then lists the other films in number order. **More options**
 lets you rename or remove the project, import an exported film or open a blank
 film. Removing a project keeps its films under **Other films**. You can move a
 film from its brief.
+
+### Watch films you made outside Trio
+
+Open **Find finished videos on this PC** and paste a folder such as
+`C:\Films\Out` or `/mnt/c/Films/Out`. Press **Find videos**. Review the names,
+lengths and dates. Only a file with the same name as the film is ticked. Everything
+else is marked **Unclear**. Untick anything you want to skip or choose another file.
+Use **Choose other videos** if the names differ. Press **Link** to
+save the links. Open a film and press **Unlink** to forget its links.
+The files stay where they are. Playback depends on your browser's codecs.
+
+Trio checks the linked folders when you open the project or a film.
+If it finds a newer copy or a new video that fits, it asks once whether to link it.
+Nothing is replaced without your **Yes**. Folders named after a language, such as
+`EN` and `ES`, count as the language of the videos in them.
+Look under **Older versions** for earlier links. A file changed in place needs your approval
+again. If a folder is too large, search a smaller one. A search checks up to
+five levels of subfolders, 3,000 entries, 250 videos and eight seconds of work.
+
+For an install, put a JSON list in `studio/link-videos.json` in Trio's home
+folder (normally `.home`). Use the film ID after `#` on its page. For example
+
+```json
+[
+  {"film":"0123456789abcdef","folder":"C:\\Films\\Out","file":"04 EN Lantern.mp4"},
+  {"film":"fedcba9876543210","folder":"/mnt/c/Films/Out","file":"04 ES Luz.mp4"}
+]
+```
+
+Run `python3 trio.py link-videos`. This list confirms the files directly.
+Each file can be a name inside the folder or an absolute path within it.
+Trio keeps the links in each film's own `videos.json`, separate from the
+exported plan. The AIs get only the finished state, who made it, its length
+and whether the plan's last edit predates the video. The install list is
+read only when you run the command.
 
 ### Ask a question or get a plan
 

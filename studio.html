@@ -82,7 +82,37 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 #projectKind{gap:6px}
 #projectKind [aria-pressed=true]{background:var(--ink);color:var(--card)}
 #planLimits[open]{flex-basis:100%}
-#watchList video{width:100%}
+#projectPlayer{display:flex;flex-direction:column;scroll-margin-top:12px;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)}
+#projectPlayer .spread{flex:none}
+#playingTitle{flex:1}
+#projectPlayer video{min-height:0;max-height:none}
+#findVideos{color:var(--accent);font-weight:600;margin-top:8px}
+#findVideos>div{color:var(--ink);font-weight:400;margin-top:10px}
+#videoFolder{flex:1;min-width:120px}
+.videoPair{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
+.videoPair label,.videoPair span{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.videoPair select{flex:2 1 260px;min-width:0;max-width:100%;font-size:14px}
+#reviewVideos:empty,#offers:empty,#filmOffers:empty,#finished:empty,#lostVideos:empty{display:none}
+#pfilms,.movie,.movieGroup,#offers,#filmOffers{display:grid;min-width:0;gap:8px}
+#pfilms>button{padding:9px 10px;display:flex;align-items:center;gap:6px;min-width:0;min-height:0;font-size:14px;flex-wrap:wrap}
+#pfilms>button small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.movieLine{display:flex;align-items:center;gap:10px;min-width:0}
+.movie img{width:clamp(54px,16%,80px);height:auto;flex:none;border-radius:7px;background:#131521}
+.movieDetail{min-width:0;flex:1;line-height:1.35}
+.movieDetail small{display:block}
+.movieTitle,.movieDetail strong{display:block;text-align:left;font-weight:650;padding:0;overflow-wrap:anywhere;border:0}
+.movieDetail select{width:auto;padding:1px 5px;font-size:12px;margin-top:4px}
+#finished:not(:empty){border-block:1px solid var(--line);margin:14px 0;padding:12px 0}
+#finished .movie{grid-template-columns:1fr auto;align-items:center}
+#finished :is(video,details){grid-column:1/-1}
+#finished .way{grid-column:2;grid-row:1}
+#films .movieLine{gap:5px}
+#films .movieLine button{padding:3px;min-width:0;width:auto;font-size:13px}
+#films .movieDetail small{font-size:12px}
+#films .movieTitle[aria-current]{color:var(--accent);box-shadow:none}
+#films .movie img{width:42px}
+@media(max-width:720px){#films .movieGroup{min-width:230px}#finished .movie{grid-template-columns:1fr}#finished .way{grid-column:1;grid-row:auto}.movieLine{gap:6px}}
+
 #watchList .stack{gap:6px}
 #watchList small{white-space:pre-line}
 #watchList details[open] summary{margin-bottom:12px}
@@ -116,6 +146,20 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
     </details>
   </div>
   <div><h1 id="pname"></h1><p id="projectIntro" class="muted">You talk to the project. The three AIs decide together which films need work and who does what.</p></div>
+  <section id="projectPlayer" class="stack" aria-labelledby="playingTitle" hidden>
+    <div class="spread"><h2 id="playingTitle"></h2><button id="closeMovie" class="mini">Close</button></div>
+  </section>
+  <div>
+    <details id="findVideos">
+      <summary>Find finished videos on this PC</summary>
+      <div class="stack card">
+        <div class="row"><input id="videoFolder" aria-label="Video folder" placeholder="Paste a folder, e.g. C:\Films\Out" autocomplete="off" spellcheck="false"><button id="videoGo" class="next">Find videos</button></div>
+        <small>Windows or Linux folder · MP4, M4V, MOV or WebM. Files stay where they are.</small>
+        <div id="reviewVideos" class="stack" role="status"></div>
+      </div>
+    </details>
+    <div id="lostVideos" class="stack"></div><div id="offers" role="status"></div>
+  </div>
   <div class="projectGrid">
     <section id="conversation" class="card stack">
       <h2>Conversation</h2>
@@ -180,6 +224,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 <div class="spread" id="head"><div><p id="label">Trio Studio</p><h1 id="heading">Your first film</h1></div><div class="actions">
 <span id="saved" role="status"></span><button id="export">Export film</button><button id="save" class="next">Save film</button>
 </div></div>
+<div id="finished"></div><div id="filmOffers" role="status"></div>
 <nav class="tabs" aria-label="Film workflow">
 <button data-step="brief" aria-current="step">Brief</button><button data-step="pitches">Pitches</button>
 <button data-step="edit">Shot list</button><button data-step="screen">Screening</button>
@@ -744,7 +789,7 @@ function collect(){
     cut:{hook:$("hook").value,shots:copyObject(shots),music:$("music").value,question:$("question").value}};
 }
 function setFilm(p, draft=false, files=[]){
-  clearMedia();for(const u of urls.values())u.then(x=>URL.revokeObjectURL(x),()=>{});urls=new Map();media=files;saved=p.id?p:null;dirty=draft;
+  movies.leave();clearMedia();for(const u of urls.values())u.then(x=>URL.revokeObjectURL(x),()=>{});urls=new Map();media=files;saved=p.id?p:null;dirty=draft;
   for(const k of ["title","audience","format","languages","notes"])$(k).value=p[k];
   const notes=p.id?trioDraft("notes",p.id).get():null;
   if(notes!=null && notes!==p.notes){$("notes").value=notes;dirty=true;}
@@ -765,14 +810,17 @@ for(const k of ["title","goal","audience","duration","format","languages","notes
 function list(){
   const mark=JSON.stringify([state.films,state.projects,saved?.id,here]);
   if(mark===lastList)return;lastList=mark;
-  $("films").replaceChildren();
+  const currentFilm=state.films.find(f=>f.id===saved?.id);
+  movies.render($("finished"),currentFilm?.video?[[currentFilm]]:[],"editor");
   $("up").textContent="← "+(project(here)?.name||"All projects");
-  const mine=inProject(here);if(!mine.length)$("films").append(make("p","Your saved films will appear here.","small"));
-  for(const f of mine){
+  const mine=inProject(here);
+  movies.render($("films"),movies.groups(mine),"side",f=>{
     const b=button(f.title,()=>openFilm(f.id).catch(fail),"");
     b.append(make("small",f.format+"  ·  "+f.seconds+" s · "+f.state));
-    if(saved?.id===f.id)b.setAttribute("aria-current","true");$("films").append(b);
-  }
+    if(saved?.id===f.id)b.setAttribute("aria-current","true");
+    return b;
+  });
+  if(!mine.length)$("films").append(make("p","Your saved films will appear here.","small"));
 }
 // The projects, one of them with its films, or one film. Only one of the three is shown.
 const project=id=>(state.projects||[]).find(p=>p.id===id), inProject=id=>(state.order||[]).map(i=>state.films.find(f=>f.id===i)).filter(f=>f&&f.project===id);
@@ -795,15 +843,24 @@ function shelf(){
   if(view==="film"){if(document.activeElement!==$("inproject"))homes();return;}
   const box=$(view==="shelf"?"cards":"pfilms"),at=[...box.children].indexOf(document.activeElement);
   if(view==="shelf"){
-    box.replaceChildren(...(state.projects||[]).map(x=>card(x.name,[many2(x.films,"film"),(x.films?"Last changed ":"Made ")+day(x.updated)],()=>openProject(x.id),[doingNow(inProject(x.id)),x.plans.length?"New plans: "+x.plans.join(", "):""])));
+    box.replaceChildren(...(state.projects||[]).map(x=>card(x.name,[many2(x.films,"film")+(x.made?" · "+x.made+" made by you":""),(x.films?"Last changed ":"Made ")+day(x.updated)],()=>openProject(x.id),[doingNow(inProject(x.id)),x.plans.length?"New plans: "+x.plans.join(", "):""])));
     if(!box.children.length)box.append(make("p","Make a project for films that belong together, or start with a single film.","muted"));
   }else{
     const films=inProject(here);$("pname").textContent=p?.name||"Other films";$("rename").hidden=$("putAway").hidden=$("samebox").hidden=!here;
     $("inside").classList.toggle("loose",!here);
     for(const id of ["projectIntro","conversation","rightNow","watchBox"])$(id).hidden=!here;
     $("filmCount").textContent=films.length;
-    box.replaceChildren(...films.map(f=>{
-      const written=here && f.written, lines=[f.format+"  ·  "+f.seconds+" s","Changed "+day(f.updated)];
+    if(box.querySelector(".movie"))movies.clear(box);
+    $("lostVideos").replaceChildren(...films.filter(f=>f.video?.problem).map(f=>{
+      const line=make("div","","row");
+      line.append(make("span",f.title+" · "+f.video.problem,"small error"),button("Look again",movies.again));
+      return line;
+    }));
+    const groups=films.some(f=>f.video)?movies.groups(films):films.map(f=>[f]);
+    box.replaceChildren(...groups.map(group=>{
+      const [f]=group;
+      if(f.video)return movies.entry(group,"list");
+      const written=here && f.written, lines=[f.seconds+" s"];
       if(written)lines.unshift("Written, not made yet");
       return card(f.title,lines,()=>openFilm(f.id).catch(fail),[doingNow([f]),written?f.planning:f.state]);
     }));
@@ -816,9 +873,15 @@ function shelf(){
 const SAMES=["about","music","audience","format","languages"], sameDirty=()=>view==="project"&&!!here&&!$("sameSave").disabled;
 async function away(){  // from a film, or from the fields of a project, to another place
   if(busy||!await canLeave())return false;
-  ++navigation;const h=here;sameOf=null;if(view==="film"){player.pause();setFilm(empty());dirty=false;here=h;}message();return true;
+  movies.leave();++navigation;const h=here;sameOf=null;if(view==="film"){player.pause();setFilm(empty());dirty=false;here=h;}message();return true;
 }
-async function openProject(id){if(!await away())return;here=id;place("project");$("allFilms").open=!id;$("projectMenu").open=false;history.replaceState(null,"","#p-"+(id||"other"));lastShelf="";shelf();trioTitle("Studio, "+(project(id)?.name||"Other films"));scrollTo(0,0);projectPage.open();}
+async function openProject(id,scan=true){
+  if(!await away())return;
+  here=id;place("project");$("allFilms").open=!id;$("projectMenu").open=false;
+  history.replaceState(null,"","#p-"+(id||"other"));lastShelf="";shelf();
+  trioTitle("Studio, "+(project(id)?.name||"Other films"));scrollTo(0,0);projectPage.open();
+  if(scan)movies.search();
+}
 async function openShelf(){if(!await away())return;place("shelf");here="";history.replaceState(null,"",location.pathname);lastShelf="";shelf();trioTitle("Studio");}
 function askName(title,now=""){
   const d=$("nameit");if(d.open)return Promise.resolve("");$("nametitle").textContent=title;$("nametext").value=now;d.returnValue="";$("namekeep").onclick=()=>d.close("");
@@ -912,7 +975,7 @@ async function openFilm(id){
   const n=++navigation;
   if(!id){if(await canLeave()){const s=project(here)?.same,p=empty();if(s){for(const k of ["audience","languages","format"])if(s[k])p[k]=s[k];p.cut.music=s.music;}setFilm(p);}return;}
   const d=await request(null,{id});
-  if(n===navigation && !busy && await canLeave())setFilm(d.film,false,d.media);
+  if(n===navigation && !busy && await canLeave()){setFilm(d.film,false,d.media);movies.search();}
 }
 $("new").onclick=()=>openFilm(null).catch(fail);
 $("delete").onclick=async()=>{
@@ -1183,6 +1246,7 @@ async function start(){
   },()=>state.active?1500:hand.open?2500:4000,1500);
 }
 let planner;
+{{VIDEO_JS}}
 {{PROJECT_JS}}
 {{LOOP_JS}}
 start().catch(e=>{fail(e);$("desk").inert=true;});

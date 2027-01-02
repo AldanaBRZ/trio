@@ -25,9 +25,9 @@ MODES = (
     Workspace("research", "Research", "page.html"),
     Workspace("studio", "Studio", "studio.html", Studio),
 )
-FILES = ("trio.py", "jsonl.py", "app.py", "byhand.py", "view.py", "front.py", "clean.py", "later.py", "readers.py", "inwords.py", "idle.py", "sidework.py", "upnext.py", "memory.py", "precheck.py", "paper.py", "workspaces.py", "studio.py", "studio_project.py", "loop.py", "film_time.py", "studio_loop.py", "media.py", "draft.py", "hand.py", "switcher.html", "makers/__init__.py", "makers/google.py", "makers/scenes.py", "pc/run_remotion.mjs",
+FILES = ("trio.py", "jsonl.py", "app.py", "byhand.py", "view.py", "front.py", "clean.py", "later.py", "readers.py", "inwords.py", "idle.py", "sidework.py", "upnext.py", "memory.py", "precheck.py", "paper.py", "workspaces.py", "studio.py", "studio_project.py", "studio_video.py", "loop.py", "film_time.py", "studio_loop.py", "media.py", "draft.py", "hand.py", "switcher.html", "makers/__init__.py", "makers/google.py", "makers/scenes.py", "pc/run_remotion.mjs",
          "children.py", "temporary.py", "credit.py", "credit_book.py", "credit_link.py", "claude_step.py", "lineup.py", "howfar.py", "tables.py", "tables.js",
-         "appearance.html", "themes.css", "studio_loop.html", "studio_project.js", "studio_loop.js", "studio_loop.css", *app.LANDSCAPES,
+         "appearance.html", "themes.css", "studio_loop.html", "studio_project.js", "studio_video.js", "studio_loop.js", "studio_loop.css", *app.LANDSCAPES,
          "makers/chatgpt_picture.py", "makers/chatgpt_sound.py", "makers/gemini_picture.py", "makers/pc.py", "pc/base.py",
          *(f"pc/run_{tool}.py" for tool in TOOLS if tool != "remotion"),
          *(mode.filename for mode in MODES))
@@ -49,6 +49,7 @@ def pages(root):
         if here.key in ("home", "research"):
             page = page.replace("<!--TABLES-->", '<script nonce="{{NONCE}}">' + (root / "tables.js").read_text() + '</script>')
         if here.key == "studio":
+            page = page.replace("{{VIDEO_JS}}", (root / "studio_video.js").read_text(encoding="utf-8"))
             page = page.replace("{{PROJECT_JS}}", (root / "studio_project.js").read_text(encoding="utf-8"))
             # Keep even the optional file handling out of the default script.
             page = re.sub(r"{{#LOOP}}(.*?){{/LOOP}}", r"\1" if studio.LOOP else "", page, flags=re.S)

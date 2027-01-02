@@ -61,6 +61,7 @@ import readers
 import temporary
 import tables
 import workspaces
+import studio_video
 
 CONFIG = """\
 # Strongest model each plan offers, and a cheaper one for routine work. A choice made on the
@@ -9162,6 +9163,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                                        studio_budget, traffic, studio_call, StudioCard,
                                        lambda: read_json(home() / "local.json", {}) or {}, studio_team) for m in workspaces.MODES if m.factory}
 
+    video_path = "/api/studio/video"
+
     def same(a, b):
         return hmac.compare_digest((a or "").encode(), b.encode())
 
@@ -9179,7 +9182,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                          ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
                          ("Content-Security-Policy", "default-src 'none'; connect-src 'self'; "
                           f"script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; manifest-src 'self'; "
-                          + ("media-src blob:; img-src 'self' blob:; " if self.path.split("?")[0] in ("/", "/studio") else "img-src 'self'; ") +
+                          + ("media-src blob: 'self'; img-src 'self' blob:; " if self.path.split("?")[0] == "/studio" else
+                             "media-src blob:; img-src 'self' blob:; " if self.path.split("?")[0] == "/" else "img-src 'self'; ") +
                           "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"), *headers):
                 if code != 304 or k != "Content-Length":
                     self.send_header(k, v)
@@ -9189,8 +9193,8 @@ def make_server(path, handed=None, ports=PORTS, options=()):
         def right_host(self):
             return self.headers.get_all("Host") == [f"{HOST}:{self.server.server_port}"]
 
-        def allowed(self):
-            if self.right_host() and same(self.headers.get("X-Trio-Key"), key):
+        def allowed(self, media_key=None):
+            if self.right_host() and same(self.headers.get("X-Trio-Key", media_key), key):
                 self.server.seen = time.time()
                 return True
             self.send(403, {"error": "not allowed"})
@@ -9206,9 +9210,15 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                 links.discard(q["link"])
                 return self.send(303, "", "text/plain", headers=(("Location", "/"), (
                     "Set-Cookie", f"{name}={ticket}; Path=/; HttpOnly; SameSite=Strict")))
-            if url.path in pages or url.path == "/open":
+            if url.path in pages or url.path in ("/open", video_path):
                 cookies = dict(c.strip().partition("=")[::2]
                                for c in self.headers.get("Cookie", "").split(";"))
+                if url.path == video_path:
+                    # Native <video> range requests cannot set a custom header.
+                    media_key = cookies.get(name + "_video") if same(cookies.get(name), ticket) else None
+                    if self.allowed(media_key):
+                        return studio_video.serve(self, apps["/api/studio"], q)
+                    return None
                 if not self.right_host() or not same(cookies.get(name), ticket):
                     nonce = secrets.token_urlsafe(16)
                     return self.send(403, trio_app.message("This page has been closed", "Double-click Trio on the desktop, or press "
@@ -9220,8 +9230,9 @@ def make_server(path, handed=None, ports=PORTS, options=()):
                     listed = house.listed()
                     first = listed[0]["id"] if len(listed) == 1 and not study_ended(listed[0]["path"]) else "all"
                     html = html.replace("{{STUDIES}}", " ".join([first, *(x["id"] for x in listed)]))
+                headers = (("Set-Cookie", f"{name}_video={key}; Path={video_path}; HttpOnly; SameSite=Strict"),) if url.path == "/studio" else ()
                 return self.send(200, html.replace("{{NONCE}}", nonce).replace("{{KEY}}", key),
-                                 "text/html", nonce)
+                                 "text/html", nonce, headers)
             if not self.allowed():
                 return None
             try:
@@ -9581,6 +9592,7 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("doctor")
+    sub.add_parser("link-videos", help="link the finished videos in Studio’s local link-videos.json list")
     sub.add_parser("scout").add_argument("--weekly", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("shorten")
     lineup.arguments(sub)
@@ -9693,6 +9705,16 @@ def main():
     a = ap.parse_args()
     if getattr(a, "credit_fd", None) is not None:
         credit_link.inherit(a.credit_fd)
+    if a.cmd == "link-videos":
+        try:
+            root = home() / "studio"
+            with workspace_lock(root / ".edit"):
+                count = studio_video.install(root)
+            print(f"Videos linked: {count}.")
+            return 0
+        except (OSError, ValueError, KeyError, TypeError):
+            print("Check the films, folders and videos in Studio’s link-videos.json.", file=sys.stderr)
+            return 1
     if a.cmd == "doctor":
         return doctor()
     if a.cmd in ("ask", "main-result", "how-far"):

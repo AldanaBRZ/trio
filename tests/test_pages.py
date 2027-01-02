@@ -732,7 +732,7 @@ const boxes={},$=k=>boxes[k]??={value:"",replaceChildren(){}},noop=()=>{},names=
  modified=()=>dirty=true,controls=noop,tab=noop,refresh=noop,message=noop,collect=()=>({notes:$("notes").value}),
  film={id:"f",title:"Rain",brief:"Rain",notes:"Earlier"},request=async q=>({film:{...film,...q?.film}}),
  sameDirty=()=>false,confirmAction=async()=>leave,openProject=noop,example=()=>({...film,id:null,notes:"Example"}),
- project=noop,empty=()=>({notes:""}),fail=e=>{throw e};
+ project=noop,movies={leave:noop},empty=()=>({notes:""}),fail=e=>{throw e};
 let leave=false,navigation=0;
 """ + part(STUDIO, "function setFilm(", "function list(") + part(STUDIO, "function canLeave()", '$("save").onclick') + """
 setFilm(film);typeIn($("notes"),"Keep scene one");setFilm({...film,id:"g"});assert.equal($("notes").value,"Earlier");

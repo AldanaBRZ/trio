@@ -43,7 +43,7 @@ def sound(data, most=185):
     return {"kind": "wav", "seconds": round(long, 1)}
 
 
-def video(data):
+def video(data, most=3700):
     """The length of an MP4 file, from its own header."""
     i, long = data.find(b"mvhd"), 0
     if data[4:8] == b"ftyp" and i > 0 and len(data) > i + 32:
@@ -52,7 +52,7 @@ def video(data):
             long = all_ / each
         except (struct.error, ZeroDivisionError):
             pass
-    if not 0.2 <= long <= 3700:
+    if not 0.2 <= long <= most:
         raise ValueError("What came back is not a video that Trio can play.")
     return {"kind": "mp4", "seconds": round(long, 2)}
 
