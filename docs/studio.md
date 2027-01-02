@@ -143,17 +143,16 @@ film from its brief.
 ### Watch films you made outside Trio
 
 Open **Find finished videos on this PC** and paste a folder such as
-`C:\Films\Out` or `/mnt/c/Films/Out`. Press **Find videos**. Review the names,
-lengths and dates. Only a file with the same name as the film is ticked. Everything
-else is marked **Unclear**. Untick anything you want to skip or choose another file.
-Use **Choose other videos** if the names differ. Press **Link** to
-save the links. Open a film and press **Unlink** to forget its links.
+`C:\Films\Out` or `/mnt/c/Films/Out`. Press **Find videos**. Check the film and
+its language against the folder, file name, length and date. Nothing starts
+ticked. Tick each video you want, then press **Link**. If the names differ,
+open the list of other videos for that film.
+Open a film and press **Unlink** to forget its links.
 The files stay where they are. Playback depends on your browser's codecs.
 
 Trio checks the linked folders when you open the project or a film.
-If it finds a newer copy or a new video that fits, it asks once whether to link it.
-Nothing is replaced without your **Yes**. Folders named after a language, such as
-`EN` and `ES`, count as the language of the videos in them.
+If it finds a newer copy or a new video that fits, it asks whether to link it.
+Check the folder and file name. Nothing is replaced without your **Yes**.
 Look under **Older versions** for earlier links. A file changed in place needs your approval
 again. If a folder is too large, search a smaller one. A search checks up to
 five levels of subfolders, 3,000 entries, 250 videos and eight seconds of work.

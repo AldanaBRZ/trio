@@ -192,7 +192,6 @@ def install(root):
 LANG = {name: code for code, names in dict(en="english", es="spanish español espanol", de="german deutsch",
         fr="french français", it="italian italiano", pt="portuguese português", nl="dutch", ja="japanese",
         pl="polish", zh="chinese", ru="russian", hi="hindi", ar="arabic").items() for name in [code, *names.split()]}
-FOLDER_LANG = LANG | {"francais": "fr", "portugues": "pt"}
 
 
 def plain(text):
@@ -205,26 +204,8 @@ def name_words(text):
     return [re.sub(r"^0+(?=[0-9])", "", w) for w in words[:1]] + words[1:]
 
 
-def spoken(words):
-    return {LANG[w] for w in words if w in LANG}
-
-
-def folder_languages(v):
-    """Releases are often kept in one folder per language, with the same file names in each."""
-    parts = (Path(v.get("folder", "")).name, *Path(v["file"]).parts[:-1])
-    found = set()
-    for label in map(plain, parts):
-        if tag := re.fullmatch(r"([a-z]{2})[-_]([a-z]{2})", label):
-            if tag[2] in LANG and tag[2] != tag[1]:
-                continue  # EN-ES can hold both languages. es-ES and es-MX still mean Spanish.
-            label = tag[1]
-        if label in FOLDER_LANG:
-            found.add(FOLDER_LANG[label])
-    return found
-
-
 def field_language(film):
-    found = spoken(name_words(film["languages"]))
+    found = {LANG[w] for w in name_words(film["languages"]) if w in LANG}
     return next(iter(found)) if len(found) == 1 else ""
 
 
@@ -232,8 +213,8 @@ def leading_number(words):
     return words[0] if words and re.fullmatch(r"[0-9]{1,3}[a-c]?", words[0]) else None
 
 
-def identity(film, *, for_folder=False, exact_folders=()):
-    """A folder can corroborate a title code that alone is too ambiguous to group films."""
+def identity(film):
+    """Number and language for grouping saved films in the player."""
     parts = re.findall(r"[^\W_]+", film["title"])
     number = leading_number(name_words(film["title"]))
     # Punctuation can be part of a number, as in 04-05, 1.5, 16:9 or 50%.
@@ -249,90 +230,49 @@ def identity(film, *, for_folder=False, exact_folders=()):
             code = LANG[plain(parts[codes.pop()])]
             lower = any(c.islower() for w in rest for c in w)
             caps = any(w.isupper() and len(w) > 1 for w in rest)
-            # In all caps, IT may be a word. Only an unopposed exact copy can confirm it.
-            supported = for_folder and not film["languages"] and (lower or not caps or exact_folders == {code})
-            if lower and not caps or supported:
+            if lower and not caps:
                 language = code
     return number, language
 
 
-def score(film, v, previous, exact_folders=()):
-    """Rank, certain, words in common. Only the same name is certain. All else is a question."""
+def score(film, v, previous):
+    """Rank by notes, saved name, full title, then episode number or title words."""
     path = Path(v["file"])
     name = plain(path.name)
     title, found, code = name_words(film["title"]), name_words(path.stem), field_language(film)
     full = title + [code] if code and code not in title else title
-    same = bool(title) and sorted(found) in (sorted(title), sorted(full))
-    close = abs(film["seconds"] - v["seconds"]) <= max(1, film["seconds"] * .05)
-    linked = any(name == plain(Path(old["file"]).name) for old in previous)
     common = len(set(full) & set(found)) / (len(set(full) | set(found)) or 1)
-    folders = folder_languages(v)
-    named = re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-]|\.\w)", plain(film["notes"]))
-    own = not folders or folders == {identity(film, for_folder=same, exact_folders=exact_folders)[1]}
-    if named or linked or same:
-        # A folder can support a named cut's priority without making it certain.
-        if not own and folders != {identity(film, for_folder=True)[1]}:
-            return 1, False, common
-        rank = 4 if named else 3 if linked else 2
-        return rank, own and (linked or close), common + 1
+    if re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-]|\.\w)", plain(film["notes"])):
+        return 4, common
+    if any(name == plain(Path(old["file"]).name) for old in previous):
+        return 3, common
+    if title and sorted(found) in (sorted(title), sorted(full)):
+        return 2, common
     number = leading_number(title)
-    key = [w for w in title if w != number and w not in LANG] or title
+    words = set(title) - {number} or set(title)
+    key = words.difference(LANG) or words
     return int(number is not None and number == leading_number(found)
-               or bool(key) and set(key) <= set(found)), False, common + own
-
-
-def other_language(film, v):
-    """A new export in another language is no news for this film."""
-    folders = folder_languages(v)
-    _, language = identity(film, for_folder=bool(folders))
-    if not language:
-        return False
-    if folders - {language}:
-        return True
-    # A copy may omit the episode number or language tag. Adding v2 to a shortened
-    # title doesn't turn "En" into a language either.
-    parts = name_words(film["title"])
-    title = set(parts)
-    words = set(name_words(Path(v["file"]).stem))
-    if title - {leading_number(parts), language} <= words or all(re.fullmatch(r"v\d+", w) for w in words - title):
-        words -= title
-    said = spoken(words)
-    return bool(said and language not in said)
+               or bool(key) and key <= set(found)), common
 
 
 def suggestions(films, videos, saved, automatic, check):
-    """A shared first choice or competing names require a decision, even with exact notes."""
-    picks, owners = {}, {}
+    """Keep every match. Stable sorting leaves the newest first among equals."""
+    rows = []
     linked = {x["id"] for versions in saved.values() for x in versions}
-    by_name = {}
-    if not automatic:
-        for v in videos:
-            key = tuple(sorted(name_words(Path(v["file"]).stem)))
-            by_name.setdefault(key, set()).update(folder_languages(v))
     for f in films:
         check()
-        ident = f["id"]
-        previous = saved[ident]
-        exact_folders = by_name.get(tuple(sorted(name_words(f["title"]))), ())
-        # A known file must not hide a new, less certain candidate from the question.
-        ranked = [(*score(f, v, previous, exact_folders), v) for v in videos
-                  if not automatic or v["id"] not in linked and not other_language(f, v)
-                  and (not previous or v["ns"] > previous[0]["ns"])]
-        best = max((x[0] for x in ranked), default=0)
-        if not best:
-            continue
-        ranked = sorted((x for x in ranked if x[0] == best), key=lambda x: -x[2])  # newest first among equals
-        choices = [x[3] for x in ranked]
-        for v in choices:
-            owners.setdefault(v["id"], []).append((best, ident))
-        picks[ident] = best, all(x[1] for x in ranked[:1]), choices
-    rows = []
-    for ident, (best, sure, choices) in picks.items():
-        v = choices[0]
-        shared = any(s >= best and i != ident for x in choices for s, i in owners[x["id"]])
-        clear = sure and not automatic and not shared and len({plain(Path(x["file"]).name) for x in choices}) == 1
-        rows.append(dict(film=ident, media=v["id"], clear=clear,
-                         older=[x["id"] for x in choices[1:]]))
+        previous = saved[f["id"]]
+        ranked = []
+        for v in videos:
+            if automatic and (v["id"] in linked or previous and v["ns"] <= previous[0]["ns"]):
+                continue
+            rank = score(f, v, previous)
+            if rank[0]:
+                ranked.append((rank, v["id"]))
+        if ranked:
+            ranked.sort(key=lambda x: x[0], reverse=True)
+            first, *rest = [media for _, media in ranked]
+            rows.append(dict(film=f["id"], media=first, clear=False, older=rest))
     return rows
 
 
@@ -413,7 +353,8 @@ class Search:
         videos = sorted(self.files.values(), key=lambda x: x["ns"], reverse=True)
         rows = suggestions(films, videos, self.saved, automatic, self.check)
         self.result = dict(pairs=rows, warning=self.warning,
-                           files=[dict(public(v), name=v["file"]) for v in videos])
+                           files=[dict(public(v), name=v["file"], folder=Path(v["folder"]).name if automatic else "")
+                                  for v in videos])
 
     def confirm(self, choices):
         if not isinstance(choices, list) or not 1 <= len(choices) <= MAX_VIDEOS:

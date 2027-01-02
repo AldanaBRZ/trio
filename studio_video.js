@@ -203,69 +203,63 @@ const movies=(()=>{
   function review(result,box,manual){
     const films=inProject(here).filter(f=>view!=="film"||f.id===saved?.id);
     const files=new Map(result.files.map(v=>[v.media,v]));
-    const label=v=>v.name+" · "+length(v)+" · "+new Date(v.time*1000).toLocaleString("en-GB",{dateStyle:"medium",timeStyle:"short"});
+    const date=new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"short"});
     const note=make("small",result.warning), picks=new Map(result.pairs.map(p=>[p.film,p]));
     box.replaceChildren();
     if(result.warning)box.append(note);
     if(manual && !files.size){if(!result.warning)box.append(make("p","No finished videos found here."));return;}
-    const action=button("Link selected videos",()=>confirmLinks(rows.filter(x=>x.tick.checked&&x.menu.value),action),"primary");
-    async function confirmLinks(chosen,b){
-      b.disabled=true;
+    async function confirmLinks(pairs,control){
+      control.disabled=true;
       try{
-        const pairs=chosen.map(x=>({film:x.id,media:x.menu?.value||x.media}));
         await request({do:"video-confirm",search:job,pairs});
         if(manual){box.replaceChildren();$("findVideos").open=false;$("videoFolder").value="";}
-        else for(const x of chosen)x.line.remove();
+        else control.remove();
         await refresh();
-      }catch(e){b.disabled=false;note.textContent=e.message;box.append(note);}
+      }catch(e){control.disabled=false;note.textContent=e.message;box.append(note);}
     }
-    const rows=[];
-    function count(){
-      const n=rows.filter(x=>x.tick.checked&&x.menu.value).length;
-      action.disabled=!n;
-      action.textContent=n?"Link "+many2(n,"video"):"Link selected videos";
-    }
-    function choice(f,p,where){
-      const line=make("div","","videoPair");
-      where.append(line);
-      if(!manual){
-        const yes=button("Yes",()=>confirmLinks([{id:f.id,media:p.media,line}],yes),"next mini");
-        line.append(make("span","Link "+label(files.get(p.media))+" to “"+f.title+"”?"),yes,button("No",()=>line.remove()));
-        return;
+    const selected=new Set();
+    const action=button("Link selected videos",()=>confirmLinks([...selected],action),"primary");
+    action.disabled=true;
+    function choice(f,media,where){
+      const v=files.get(media),pair={film:f.id,media};
+      const path=v.folder?v.folder+"/"+v.name:v.name;
+      const title=f.title+" · "+(f.languages||"No language set");
+      const info=path+" · "+length(v)+" · "+date.format(v.time*1000);
+      const line=make(manual?"label":"div","","videoPair");
+      if(manual){
+        const tick=make("input");
+        tick.type="checkbox";
+        tick.onchange=()=>{
+          if(tick.checked)selected.add(pair);else selected.delete(pair);
+          action.disabled=!selected.size;
+          action.textContent=selected.size?"Link "+many2(selected.size,"video"):"Link selected videos";
+        };
+        line.append(tick,make("strong",title),make("span",info));
+      }else{
+        line.append(make("span","Link "+info+" to “"+title+"”?"),
+          button("Yes",()=>confirmLinks([pair],where),"next mini"),button("No",()=>line.remove()));
       }
-      const tick=make("input"),menu=make("select"),name=make("label","","line");
-      tick.type="checkbox";tick.checked=where===box && !!p?.clear;
-      menu.setAttribute("aria-label","Video for "+f.title);
-      menu.add(new Option("Choose a video",""));
-      for(const v of files.values())menu.add(new Option(label(v),v.media));
-      menu.value=p?.media||"";
-      const item={id:f.id,tick,menu,line};
-      menu.onchange=()=>{tick.checked=!!menu.value;count();};
-      tick.onchange=()=>{if(!menu.value){tick.checked=false;menu.focus();}count();};
-      name.append(tick,make("strong",f.title));
-      if(p&&!p.clear)name.append(make("small","Unclear"));
-      line.append(name,menu);rows.push(item);
-      return item;
+      where.append(line);
     }
-    const other=make("details");other.append(make("summary","Choose other videos"));
     for(const f of films){
       const p=picks.get(f.id);
-      if(!p){if(manual)choice(f,null,other);continue;}
-      const top=choice(f,p,box);
-      if(manual && p.older.length){
-        const older=make("details","","small");older.append(make("summary","Older versions"));
-        const past=p.older.map(media=>choice(f,{media,clear:p.clear},older));
-        for(const event of [top.tick,top.menu])event.addEventListener("change",()=>{
-          for(const row of past)row.tick.checked=false;
-          count();
-        });
-        box.append(older);
+      if(!manual && !p)continue;
+      const matches=new Set(p?[p.media,...p.older]:[]);
+      const group=make(manual?"div":"fieldset","","stack");
+      for(const media of matches)choice(f,media,group);
+      if(manual && matches.size<files.size){
+        const more=make("details");
+        more.append(make("summary",(p?"Other videos for ":"Choose a video for ")+f.title));
+        more.ontoggle=()=>{
+          if(!more.open)return;
+          more.ontoggle=null;
+          for(const media of files.keys())if(!matches.has(media))choice(f,media,more);
+        };
+        group.append(more);
       }
+      box.append(group);
     }
-    if(manual){
-      if(other.children.length>1){other.open=!picks.size;box.append(other);}
-      count();box.append(action);
-    }
+    if(manual)box.append(action);
   }
   async function search(folder=null,manual=false){
     cancel();

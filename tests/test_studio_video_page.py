@@ -19,7 +19,7 @@ if not CHROME and os.environ.get("TRIO_TEST_BROWSER"):
     kit = Path(os.environ["TRIO_TEST_BROWSER"])
     CHROME = next((p for p in kit.rglob("chrome-headless-shell") if p.is_file()), None)
 SETUP = """
-const first={id:"one",project:"sky",title:"04 EN Let It Drift",video:{media:"new",seconds:8,time:100,
+const first={id:"one",project:"sky",title:"04 Lantern",languages:"English",video:{media:"new",seconds:8,time:100,
   number:4,language:"en",older:[{media:"old",seconds:7,time:50}]}};
 const other={id:"two",project:"sky",title:"05 Red Kite",seconds:8};
 const films=[first,other,...Array.from({length:7},(_,i)=>({id:"l"+i,title:"Cloud "+i,project:"",seconds:8}))];
@@ -29,8 +29,9 @@ let confirmed;
 request=async (q,query={})=>{
   if(q?.do==="video-confirm")confirmed=q.pairs;
   if(q?.do==="video-find")return {search:"find"};
-  if(query.search)return {pairs:[{film:first.id,media:"new",older:["old"],clear:true}],
-    files:[{...first.video,name:"Drift.mp4"},{...first.video.older[0],name:"Earlier/Drift.mp4"}]};
+  if(query.search)return {pairs:[{film:first.id,media:"ar",older:["us"],clear:true}],
+    files:[{media:"ar",seconds:8,time:1700000200,name:"es-AR/04_Lantern.mp4"},
+           {media:"us",seconds:7,time:1700000100,name:"en-US/04_Lantern.mp4"}]};
   return query.project ? projectData : data;
 };
 const check=(ok,why)=>{if(!ok)throw Error(why);};
@@ -83,25 +84,46 @@ class VideoPage(unittest.TestCase):
         }
         """)
 
-    def test_confirm_only_visible_suggestions_by_default(self):
+    def test_only_link_what_i_tick(self):
         self.run_page("""
         $("findVideos").open=true;
         const box=$("reviewVideos");
         await movies.search("Releases",true);
-        const fold=box.querySelector("details"),old=fold.querySelector("input"),link=box.querySelector("button");
-        check(!fold.open && !old.checked && link.textContent==="Link 1 video","hidden video selected");
+        const link=box.querySelector("button");
+        check(!box.querySelector("input:checked") && link.disabled,"video picked in advance");
+        for(const [folder,seconds] of [["es-AR","8 s"],["en-US","7 s"]]){
+          const row=[...box.querySelectorAll(".videoPair")].find(x=>x.innerText.includes(folder+"/04_Lantern.mp4"));
+          check(row?.offsetHeight && [first.title,"English",seconds,"2023"].every(x=>row.innerText.includes(x)),"missing details");
+          if(folder==="en-US")row.querySelector("input").click();
+        }
         link.click();
-        check(confirmed.length===1 && confirmed[0].media==="new","unexpected link");
+        check(confirmed.length===1 && confirmed[0].media==="us","unexpected link");
+        """,390,640)
+
+    def test_choose_other_videos_after_a_fresh_search(self):
+        self.run_page("""
+        const box=$("reviewVideos");
+        await movies.search("Releases",true);
+        box.querySelector("input").click();
+        await movies.search("Releases",true);
+        const more=box.querySelector("details");
+        more.open=true;
+        more.dispatchEvent(new Event("toggle"));
+        check(!box.querySelector("input:checked"),"old selection kept");
+        for(const tick of more.querySelectorAll("input"))tick.click();
+        box.querySelector("button").click();
+        check(confirmed.length===2 && confirmed.every(p=>p.film===other.id),"missing chosen versions");
         """)
 
-    def test_older_version_can_be_chosen_after_review(self):
+    def test_automatic_offer_shows_both_paths_and_waits_for_yes(self):
         self.run_page("""
-        await movies.search("Releases",true);
-        const fold=$("reviewVideos").querySelector("details");
-        fold.open=true;
-        fold.querySelector("input").click();
-        $("reviewVideos").querySelector("button").click();
-        check(confirmed.length===2 && confirmed[1].media==="old","missing selected version");
+        await movies.search();
+        const box=$("offers");
+        check(!confirmed && box.innerText.includes("es-AR/04_Lantern.mp4"),"missing first offer");
+        const row=[...box.querySelectorAll(".videoPair")].find(x=>x.innerText.includes("en-US/04_Lantern.mp4"));
+        check(row?.offsetHeight,"missing second offer");
+        row.querySelector("button").click();
+        check(confirmed.length===1 && confirmed[0].media==="us","wrong file");
         """)
 
     def test_screening_columns(self):

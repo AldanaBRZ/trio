@@ -90,8 +90,10 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
 #findVideos>div{color:var(--ink);font-weight:400;margin-top:10px}
 #videoFolder{flex:1;min-width:120px}
 .videoPair{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
-.videoPair label,.videoPair span{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
-.videoPair select{flex:2 1 260px;min-width:0;max-width:100%;font-size:14px}
+.videoPair strong{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
+.videoPair span{flex:2 1 260px;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap;font-weight:400}
+#reviewVideos details .videoPair{margin-top:10px}
+#offers fieldset:empty,#filmOffers fieldset:empty{display:none}
 #reviewVideos:empty,#offers:empty,#filmOffers:empty,#finished:empty,#lostVideos:empty{display:none}
 #pfilms,.movie,.movieGroup,#offers,#filmOffers{display:grid;min-width:0;gap:8px}
 #pfilms>button{padding:9px 10px;display:flex;align-items:center;gap:6px;min-width:0;min-height:0;font-size:14px;flex-wrap:wrap}
@@ -154,7 +156,7 @@ summary{cursor:pointer;color:var(--accent);font-weight:550}details p{margin:9px 
       <summary>Find finished videos on this PC</summary>
       <div class="stack card">
         <div class="row"><input id="videoFolder" aria-label="Video folder" placeholder="Paste a folder, e.g. C:\Films\Out" autocomplete="off" spellcheck="false"><button id="videoGo" class="next">Find videos</button></div>
-        <small>Windows or Linux folder · MP4, M4V, MOV or WebM. Files stay where they are.</small>
+        <small>Windows or Linux folder · MP4, M4V, MOV or WebM. Tick the videos you want to link. Files stay where they are.</small>
         <div id="reviewVideos" class="stack" role="status"></div>
       </div>
     </details>

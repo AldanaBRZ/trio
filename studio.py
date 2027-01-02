@@ -467,7 +467,7 @@ class Studio:
                     if movie:
                         written = False
                         state, movie_note = video.MADE, movie.get("problem", "")
-                    items.append({"id": path.name, **({"video": movie} if movie else {}), **{k: film[k] for k in ("title", "format", "seconds", "updated")}, "project": "",
+                    items.append({"id": path.name, **({"video": movie} if movie else {}), **{k: film[k] for k in ("title", "languages", "format", "seconds", "updated")}, "project": "",
                                   "plans": ready, "state": " · ".join(filter(None, (planning, state, movie_note))),
                                   **({"written": True, "planning": " · ".join(filter(None, (planning, movie_note)))} if written else {})})
                 except (KeyError, OSError, TypeError, ValueError):

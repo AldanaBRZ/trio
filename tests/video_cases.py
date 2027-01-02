@@ -1,6 +1,6 @@
 """Invented names shared by the matcher, video search and Studio page tests."""
 
-# Title, language field and MP4 names: 2 ticked, 1 shown as unclear, 0 not suggested.
+# Title, language field and MP4 names. Ranks are 2 for full names, 1 for partial matches and 0 for no match.
 FILES = [
     ("04 EN Lantern", "English", {
         "04 EN Lantern": 2, "04_EN_LANTERN": 2, "04_Lantern_EN": 2, "4 [EN] Lantern": 2, "EN_04_Lantern": 1, "04 – EN – Lantern": 2,

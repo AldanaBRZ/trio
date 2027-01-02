@@ -33,6 +33,20 @@ class SearchMatches(unittest.TestCase):
         saved = {f["id"]: [dict(id=previous, file=previous, ns=0)] if previous else [] for f in films}
         return video.suggestions(films, videos, saved, auto, lambda: None)
 
+    def test_paths_stay_visible_for_both_searches(self):
+        for title, language, paths in (
+                ("04 Lantern", "English", ["es-AR/04_Lantern.mp4", "en-US/04_Lantern.mp4"]),
+                ("04 DE NOCHE (cut)", "", ["DE/04_DE_NOCHE_cut.mp4", "ES/v2/04_DE_NOCHE_cut.mp4"]),
+                ("04 IT", "", ["EN/It_final.mp4"]),
+                ("01 En el Mar de Papel", "Spanish", ["ES/01_En_el_Mar_final.mp4", "ES/01_En_el_Mar_1080p.mp4"]),
+                ("04 French Press Guide", "English", ["EN/04_French_Press_final.mp4"])):
+            f = film(title) | dict(id="film", languages=language)
+            for auto in (False, True):
+                with self.subTest(title=title, auto=auto):
+                    pick, = self.picks([f], paths, "old.mp4", auto)
+                    self.assertFalse(pick["clear"])
+                    self.assertCountEqual([pick["media"], *pick["older"]], paths)
+
     def test_capitalized_title_words_do_not_choose_between_folders(self):
         for title, own, other in (("01 DE NOCHE", "ES", "DE"), ("04b IT MOVES", "EN", "IT"),
                                   ("WATCH IT", "EN", "IT"), ("01 EN EL MAR", "ES", "EN")):
@@ -46,10 +60,22 @@ class SearchMatches(unittest.TestCase):
                 offers = self.picks([f], [new, old], old, auto=True)
                 self.assertEqual([(p["media"], p["clear"]) for p in offers], [(new, False)])
 
+    def test_shortened_titles_still_match_saved_names(self):
+        for title, lang, old in (("01 En el Mar de Papel", "Spanish", "ES/En_el_Mar_final.mp4"),
+                                 ("04 French Press Guide", "English", "EN/French_Press_cut.mp4")):
+            new = old.replace("/", "/v2/")
+            f = film(title) | dict(id="film", languages=lang)
+            offer, = self.picks([f], [new, old], old, auto=True)
+            self.assertEqual((offer["media"], offer["older"]), (new, []))
+
     def test_new_exports_keep_language_words_in_the_title(self):
         for title, language, name in (
                 ("01 En el Mar de Papel", "Spanish", "ES/new/En_el_Mar_de_Papel_v1.mp4"),
                 ("01 En el Mar de Papel", "Spanish", "ES/01_En_el_Mar_v2.mp4"),
+                ("01 En el Mar de Papel", "Spanish", "ES/01_En_el_Mar_v2_final.mp4"),
+                ("01 En el Mar de Papel", "Spanish", "ES/01_En_el_Mar_2026-12-31.mp4"),
+                ("01 De Noche (Part 1)", "Spanish", "ES/01_De_Noche_final.mp4"),
+                ("02 English It Floats", "English", "EN/02_It_Floats_final.mp4"),
                 ("01 De Noche", "Spanish", "ES/new/De_Noche_v1.mp4"),
                 ("01 De Noche", "Spanish", "new/De_Noche_v1.mp4"),
                 ("01 It Moves", "English", "EN/new/It_Moves_v1.mp4"),
@@ -72,7 +98,7 @@ class SearchMatches(unittest.TestCase):
             files = [f"{folder}/04_{code}_Lantern.mp4" for code in ("EN", "ES")]
             with self.subTest(folder=folder, title="tagged"):
                 picks = self.picks(tagged, files)
-                self.assertEqual([(p["media"], p["clear"]) for p in picks], [(name, True) for name in files])
+                self.assertEqual([(p["media"], p["clear"]) for p in picks], [(name, False) for name in files])
             with self.subTest(folder=folder, search="automatic"):
                 new = f"{folder}/v2/04_ES_Lantern.mp4"
                 offers = self.picks(tagged[1:], [new], files[1], auto=True)
@@ -81,7 +107,7 @@ class SearchMatches(unittest.TestCase):
     def test_named_and_linked_cuts_outrank_a_number_match(self):
         old, new, other = "EN/cut.mp4", "EN/v2/cut.mp4", "EN/04_Other.mp4"
         for notes, previous in (("Use cut.mp4", old), ("", old), ("Use cut.mp4", "EN/old.mp4")):
-            f = film("04 EN AI Basics") | dict(id="film", languages="", notes=notes)
+            f = film("04 Lantern") | dict(id="film", languages="", notes=notes)
             with self.subTest(notes=notes, previous=previous, search="manual"):
                 for files, first in (([other, old], old), ([other, new, old], new)):
                     pick, = self.picks([f], files, previous)
@@ -158,11 +184,11 @@ class Videos(unittest.TestCase):
             pairs = self.find()["pairs"]
         self.s.do(dict(do="video-confirm", pairs=pairs, **self.job))
 
-    def assert_clear_matches(self, expected):
+    def assert_first_choices(self, expected):
         result = self.find()
         names = {v["media"]: v["name"] for v in result["files"]}
-        self.assertEqual({p["film"]: (names[p["media"]], p["clear"], p["older"]) for p in result["pairs"]},
-                         {ident: (name, True, []) for ident, name in expected.items()})
+        self.assertFalse(any(p["clear"] for p in result["pairs"]))
+        self.assertEqual({p["film"]: names[p["media"]] for p in result["pairs"]}, expected)
         return result["pairs"]
 
     def top(self):
@@ -184,32 +210,28 @@ class Videos(unittest.TestCase):
         self.assertEqual(len(d["files"]), 4)
         names = {x["media"]: x["name"] for x in d["files"]}
         pairs = {x["film"]: (names[x["media"]], x["clear"]) for x in d["pairs"]}
-        self.assertEqual(pairs[self.f], ("Sunset.mp4", True))
-        self.assertEqual(pairs[es], ("04_ES_Lantern.MP4", True))
+        self.assertEqual(pairs[self.f], ("Sunset.mp4", False))
+        self.assertEqual(pairs[es], ("04_ES_Lantern.MP4", False))
         self.assertIn(("05 EN Lantern.mp4", False), pairs.values())
         self.assertEqual(hand.local_path(r'C:\Films\Out'), Path("/mnt/c/Films/Out"))
         self.assertEqual(hand.local_path("/mnt/c/Films/Out"), Path("/mnt/c/Films/Out"))
 
-    def test_only_the_same_name_is_certain(self):
+    def test_name_ranking(self):
         for title, field, files in FILES:
             f = film(title) | dict(languages=field)
             for stem, expected in files.items():
                 with self.subTest(title=title[:40], field=field, file=stem):
                     v = dict(file=stem + ".mp4", seconds=10)
-                    got = lambda f, v, old=(): video.score(f, v, old)[:2]
-                    self.assertEqual(got(f, v), (expected, expected == 2))
-                    self.assertEqual(got(f, v | dict(seconds=30)), (expected, False))
-                    # A file named in the notes or linked before is always offered.
-                    self.assertEqual(got(f | dict(notes=f"Use ‘{v['file']}’"), v), (4, True))
-                    self.assertEqual(got(f | dict(notes=f"Use {v['file']}"), v | dict(seconds=30)), (4, False))
-                    self.assertEqual(got(f, v | dict(seconds=30), [dict(file="Other.mp4"), v]), (3, True))
+                    self.assertEqual(video.score(f, v, [])[0], expected)
+                    self.assertEqual(video.score(f | dict(notes=f"Use ‘{v['file']}’"), v, [])[0], 4)
+                    self.assertEqual(video.score(f, v, [dict(file="Other.mp4"), v])[0], 3)
 
     def test_number_and_language_of_an_entry(self):
         for title, field, number, language in ENTRIES:
             with self.subTest(title=title, field=field):
                 self.assertEqual(video.identity(film(title) | dict(languages=field)), (number, language))
 
-    def test_competing_unclear_names_are_all_available(self):
+    def test_competing_names_are_all_available(self):
         self.file.unlink()
         ident = self.add("04 EN Lantern", languages="English")
         stems = ["04_Lantern_EN_final", "04_Lantern_EN_v2", "04_Lantern_ES_final"]
@@ -232,7 +254,7 @@ class Videos(unittest.TestCase):
                 path.write_bytes(mp4())
                 self.f = self.add("04 EN Lantern", "Use " + path.name, "English")
                 pick, = self.find()["pairs"]
-                self.assertTrue(pick["clear"])
+                self.assertFalse(pick["clear"])
                 self.confirm([pick])
                 # The next export must match on the saved name alone.
                 current = self.s.get(dict(id=self.f))["film"]
@@ -240,67 +262,41 @@ class Videos(unittest.TestCase):
                 newer = self.base / "new" / path.name
                 newer.write_bytes(mp4(11))
                 os.utime(newer, (self.top()["time"] + 5,) * 2)
-                other = stem == "04_ES_Lantern"  # The language is no news for this film.
-                offers = self.find(True)["pairs"]
-                self.assertEqual(len(offers), 0 if other else 1)
+                offer, = self.find(True)["pairs"]
                 self.assertEqual(self.top()["seconds"], 8)  # Nothing is replaced without a yes.
-                self.confirm(offers) if offers else None
-                self.assertEqual(self.top()["seconds"], 8 if other else 11)
+                self.confirm([offer])
+                self.assertEqual(self.top()["seconds"], 11)
                 self.s.do(dict(do="delete", id=self.f, version=2))
                 newer.unlink()
                 path.unlink()
 
-    def test_newer_wrong_language_is_never_ticked(self):
+    def test_manual_keeps_all_matches_and_auto_only_newer_ones(self):
         self.s.do(dict(do="delete", id=self.f, version=1))
         self.file.unlink()
-        self.add("04 EN Lantern", languages="English")
-        for name, at in (("04_EN_Lantern.mp4", 100), ("04_ES_Lantern.mp4", 200)):
-            (self.base / name).write_bytes(mp4())
-            os.utime(self.base / name, (at, at))
+        self.f = self.add("04 Lantern", languages="English")
+        es = self.add("04 Farol", languages="Spanish")
+        self.assertEqual({f["id"]: f["languages"] for f in self.s.get({})["films"]},
+                         {self.f: "English", es: "Spanish"})
+        for name, at in (("en-US/04_Lantern.mp4", 100), ("es-AR/04_Lantern.mp4", 200),
+                         ("04_ES_Lantern.mp4", 100), ("04_Lantern.mp4", 50)):
+            path = self.base / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(mp4())
+            os.utime(path, (at, at))
         result = self.find()
-        row = lambda d: [({v["media"]: v["name"] for v in d["files"]}[p["media"]], p["clear"], p["older"]) for p in d["pairs"]]
-        self.assertEqual(row(result), [("04_EN_Lantern.mp4", True, [])])
-        self.confirm(result["pairs"])
-        self.assertEqual(self.find(True)["pairs"], [])
-        (self.base / "04_EN_Lantern.mp4").unlink()
-        self.assertEqual(row(self.find()), [("04_ES_Lantern.mp4", False, [])])
+        ids = {v["name"]: v["media"] for v in result["files"]}
+        self.assertEqual({p["film"] for p in result["pairs"]}, {self.f, es})
+        for p in result["pairs"]:
+            self.assertFalse(p["clear"])
+            self.assertCountEqual([p["media"], *p["older"]], ids.values())
+        self.confirm([dict(film=self.f, media=ids["en-US/04_Lantern.mp4"])])
+        result = self.find(True)
+        names = {v["media"]: v["name"] for v in result["files"]}
+        offer, = (p for p in result["pairs"] if p["film"] == self.f)
+        self.assertEqual((names[offer["media"]], offer["older"]), ("es-AR/04_Lantern.mp4", []))
+        self.assertEqual(self.top()["media"], ids["en-US/04_Lantern.mp4"])
 
-    def test_language_folders_with_the_same_names(self):
-        self.s.do(dict(do="delete", id=self.f, version=1))
-        self.file.unlink()
-        en, es = self.add("04 Lantern", languages="English"), self.add("04 Farol", languages="Spanish")
-        for folder, at in (("EN", 100), ("Spanish", 200)):
-            (self.base / folder).mkdir()
-            (self.base / folder / "04_Lantern.mp4").write_bytes(mp4())
-            os.utime(self.base / folder / "04_Lantern.mp4", (at, at))
-
-        def seen(automatic=False):
-            d = self.find(automatic)
-            names = {v["media"]: v["name"] for v in d["files"]}
-            return {p["film"]: (names[p["media"]], p["clear"]) for p in d["pairs"]}, d["pairs"]
-        found, pairs = seen()
-        self.assertEqual(found, {en: ("EN/04_Lantern.mp4", True), es: ("Spanish/04_Lantern.mp4", False)})
-        self.confirm([p for p in pairs if p["film"] == en])
-        self.assertNotIn(en, seen(True)[0])  # The newer Spanish copy is no news for the English film.
-        (self.base / "EN/04_Lantern.mp4").unlink()
-        self.assertEqual(seen()[0][en], ("Spanish/04_Lantern.mp4", False))
-
-    def test_links_and_notes_do_not_claim_another_language_folder(self):
-        self.s.do(dict(do="delete", id=self.f, version=1))
-        expected = {}
-        for folder, language, at in (("EN", "English", 100), ("ES", "Spanish", 200)):
-            (self.base / folder).mkdir()
-            for title, notes, name in (("04 Lantern", "", "04_Lantern.mp4"), ("Welcome", "Intro.mp4", "Intro.mp4")):
-                path = self.base / folder / name
-                path.write_bytes(mp4())
-                os.utime(path, (at, at))
-                expected[self.add(title, notes, language)] = f"{folder}/{name}"
-            if folder == "EN":
-                self.confirm()
-        self.confirm(self.assert_clear_matches(expected))
-        self.assert_clear_matches(expected)
-
-    def test_folder_confirms_title_code_without_grouping_films(self):
+    def test_folder_does_not_change_film_grouping(self):
         self.s.do(dict(do="delete", id=self.f, version=1))
         expected = {}
         for folder, title in (("EN", "04 EN AI Basics"), ("JA", "04 JA 桜"), ("EN", "SUNSET EN"), ("EN", "04 EN 2.05")):
@@ -309,49 +305,35 @@ class Videos(unittest.TestCase):
             path.write_bytes(mp4())
             expected[self.add(title)] = f"{folder}/{path.name}"
             self.assertEqual(video.identity(dict(title=title, languages=""))[1], "")
-        self.assert_clear_matches(expected)
+        self.assert_first_choices(expected)
 
-    def test_automatic_search_skips_conflicting_folder_for_title_code(self):
-        self.confirm()
-        self.add("04 EN AI Basics")
-        (self.base / "ES").mkdir()
-        (self.base / "ES/04 EN AI Basics.mp4").write_bytes(mp4())
-        self.assertEqual(self.find(True)["pairs"], [])
-
-    def test_searched_folder_itself_counts_in_manual_and_automatic_search(self):
-        self.base /= "ES"
+    def test_searched_folder_name_does_not_hide_a_new_cut(self):
+        self.base /= "English"
         self.base.mkdir()
-        self.add("06 Farol", languages="Spanish")
-        (self.base / "06_Farol.mp4").write_bytes(mp4())
-        self.confirm()
-        en = self.add("05 Harbor", languages="English")
-        (self.base / "05_Harbor.mp4").write_bytes(mp4())
-        with self.subTest(search="manual"):
-            match, = (p for p in self.find()["pairs"] if p["film"] == en)
-            self.assertFalse(match["clear"])
-        with self.subTest(search="automatic"):
-            self.assertEqual(self.find(True)["pairs"], [])
+        self.f = self.add("01 DE NOCHE", "Use cut.mp4", "English, Spanish")
+        for name, at in (("cut.mp4", 100), ("v2/cut.mp4", 200), ("01_Other.mp4", 250)):
+            path = self.base / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(mp4())
+            os.utime(path, (at, at))
+            if at == 100:
+                self.confirm()
+        for auto in (False, True):
+            result = self.find(auto)
+            pick, = result["pairs"]
+            v = next(v for v in result["files"] if v["media"] == pick["media"])
+            self.assertEqual((v["folder"], v["name"]), ("English" if auto else "", "v2/cut.mp4"))
+            self.assertFalse(pick["clear"])
 
-    def test_conflicting_language_folders_are_unclear(self):
+    def test_folder_does_not_change_name_rank(self):
         f = film("06 Bridge") | dict(languages="English")
-        for folder in ("es-ES", "es-MX", "pt-BR", "Francais", "Portugues", "EN/ES"):
+        for folder in ("es-AR", "es_AR", "es-ES", "es-MX", "pt-BR", "Francais", "Portugues", "EN/ES"):
             with self.subTest(folder=folder):
                 v = dict(file=f"{folder}/06_Bridge.mp4", seconds=10)
-                self.assertEqual(video.score(f, v, [])[:2], (1, False))
-                self.assertTrue(video.other_language(f, v))
+                self.assertEqual(video.score(f, v, [])[0], 2)
         other = dict(file="ES/Intro.mp4", seconds=10)
-        self.assertEqual(video.score(f, other, [dict(file="EN/Intro.mp4")])[:2], (1, False))
-        self.assertEqual(video.score(f | dict(notes="Intro.mp4"), other, [])[:2], (1, False))
-
-    def test_automatic_search_checks_the_file_even_in_a_matching_folder(self):
-        es = film("01 En el Mar de Papel") | dict(languages="Spanish")
-        en = film("04 Lantern") | dict(languages="English")
-        for f, name, skip in ((es, "01_EN_Lantern.mp4", True), (es, "01_En_el_Mar_de_Papel.mp4", False),
-                              (es, "En_el_Mar_de_Papel.mp4", False),
-                              (es, "ES/01_EN_Lantern_v2.mp4", True), (es, "ES/En_el_Mar_de_Papel_FR_v1.mp4", True),
-                              (en, "EN/04_ES_Lantern.mp4", True), (en, "EN/04_Lantern.mp4", False)):
-            with self.subTest(file=name):
-                self.assertEqual(video.other_language(f, dict(file=name)), skip)
+        self.assertEqual(video.score(f, other, [dict(file="EN/Intro.mp4")])[0], 3)
+        self.assertEqual(video.score(f | dict(notes="Intro.mp4"), other, [])[0], 4)
 
     def test_number_suffix_and_language_used_for_suggestions_and_both_lists(self):
         self.s.do(dict(do="delete", id=self.f, version=1))
@@ -365,7 +347,7 @@ class Videos(unittest.TestCase):
             ident = self.add(title, languages=field)
             (self.base / (title.replace(" ", "_") + ".mp4")).write_bytes(mp4())
             expected[ident] = (title.replace(" ", "_") + ".mp4", number, language)
-        self.confirm(self.assert_clear_matches({i: name for i, (name, _, _) in expected.items()}))
+        self.confirm(self.assert_first_choices({i: name for i, (name, _, _) in expected.items()}))
         for rows in (self.s.get({})["films"], self.s.get(dict(project=self.pid))["ready"]):
             seen = {row["id"]: (row.get("video", row)["number"], row.get("video", row)["language"]) for row in rows}
             self.assertEqual(seen, {i: (n, lang) for i, (_, n, lang) in expected.items()})
@@ -388,7 +370,7 @@ class Videos(unittest.TestCase):
         other.write_bytes(mp4(7))
         os.utime(other, (100, 100))
         p, = self.find()["pairs"]
-        self.assertTrue(p["clear"])
+        self.assertFalse(p["clear"])
         self.assertEqual(len(p["older"]), 1)
         self.confirm([p, dict(film=self.f, media=p["older"][0])])
         self.assertEqual(self.top()["seconds"], 8)
